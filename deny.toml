@@ -1,0 +1,17 @@
+[advisories]
+# Include transitive dependencies even when cargo-deny defaults to direct ones.
+unmaintained = "all"
+
+[licenses]
+allow = [
+    "Apache-2.0",
+    "MIT",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+    "CC0-1.0",
+    "Unlicense",
+]
+unused-allowed-license = "allow"
