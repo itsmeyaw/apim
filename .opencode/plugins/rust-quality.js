@@ -1,5 +1,7 @@
 import { execFile } from "node:child_process"
+import { stat } from "node:fs/promises"
 import { join } from "node:path"
+import { promisify } from "node:util"
 
 const MAX_ROUNDS = 3
 const MAX_OUTPUT = 20_000
@@ -12,27 +14,52 @@ const runGate = (root) =>
     )
   })
 
+const rustChangedSince = async (root, time) => {
+  const args = ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.rs", "*Cargo.toml"]
+  const { stdout } = await promisify(execFile)("git", args, { cwd: root, maxBuffer: Infinity })
+  const files = stdout.split("\0").filter(Boolean)
+  // A tracked file the command deleted has no mtime.
+  const times = await Promise.all(files.map((file) => stat(join(root, file)).then((s) => s.mtimeMs, () => 0)))
+  return times.some((mtime) => mtime >= time)
+}
+
 export default {
   id: "rust-quality",
   async setup(ctx) {
+    const root = ctx.location.project.directory
     const edited = new Set()
     const rounds = new Map()
+    const shellStarts = new Map()
 
-    await ctx.tool.hook("execute.after", ({ tool, input, sessionID }) => {
-      if (!["edit", "write", "patch"].includes(tool)) return
-      if (/(\.rs|Cargo\.toml)$/m.test(input.path ?? input.patchText)) edited.add(sessionID)
+    await ctx.tool.hook("execute.before", ({ tool, id }) => {
+      if (tool === "shell") shellStarts.set(id, Date.now())
+    })
+
+    await ctx.tool.hook("execute.after", async ({ tool, input, id, sessionID }) => {
+      if (tool === "shell") {
+        const start = shellStarts.get(id)
+        shellStarts.delete(id)
+        if (await rustChangedSince(root, start).catch(() => false)) edited.add(sessionID)
+      } else if (["edit", "write", "patch"].includes(tool)) {
+        if (/(\.rs|Cargo\.toml)$/m.test(input.path ?? input.patchText)) edited.add(sessionID)
+      }
     })
 
     const check = async (sessionID) => {
       if (!edited.delete(sessionID)) return
-      const output = await runGate(ctx.location.project.directory)
+      const output = await runGate(root)
+      if (output === undefined) return void rounds.delete(sessionID)
       const round = (rounds.get(sessionID) ?? 0) + 1
-      // The cap stops a session that cannot fix a finding from looping forever.
-      if (output === undefined || round > MAX_ROUNDS) return void rounds.delete(sessionID)
-      rounds.set(sessionID, round)
+      // Past the cap, report without waking the agent, so an unfixable finding cannot loop forever.
+      const resume = round <= MAX_ROUNDS
+      if (resume) rounds.set(sessionID, round)
+      else rounds.delete(sessionID)
       await ctx.session.synthetic({
         sessionID,
-        description: `Rust quality gate failed (round ${round}/${MAX_ROUNDS})`,
+        resume,
+        description: resume
+          ? `Rust quality gate failed (round ${round}/${MAX_ROUNDS})`
+          : `Rust quality gate still fails after ${MAX_ROUNDS} rounds`,
         text: [
           "scripts/quality.sh failed on the Rust code in this checkout. Fix the code you changed.",
           "Do not loosen lint levels, limits or the script. If a finding is wrong, use",

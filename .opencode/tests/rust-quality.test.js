@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -8,21 +9,29 @@ import plugin from "../plugins/rust-quality.js"
 // Runs `turns` (each a list of tool calls) through the plugin and returns the messages it sent.
 async function run(gate, turns) {
   const directory = mkdtempSync(join(tmpdir(), "rust-quality-"))
+  execFileSync("git", ["init", "-q"], { cwd: directory })
   mkdirSync(join(directory, "scripts"))
   writeFileSync(join(directory, "scripts/quality.sh"), `#!/bin/sh\n${gate}\n`, { mode: 0o755 })
+  writeFileSync(join(directory, "main.rs"), "fn main() {}\n")
+  await new Promise((resolve) => setTimeout(resolve, 20))
 
   const sent = []
-  let afterTool
+  const hooks = {}
   let finished
   const done = new Promise((resolve) => (finished = resolve))
   await plugin.setup({
     location: { project: { directory } },
-    tool: { hook: async (_name, callback) => (afterTool = callback) },
+    tool: { hook: async (name, callback) => (hooks[name] = callback) },
     session: { synthetic: async (message) => sent.push(message) },
     event: {
       async *subscribe() {
         for (const calls of turns) {
-          for (const [tool, input] of calls) afterTool({ tool, input, status: "completed", sessionID: "ses_1" })
+          for (const [tool, input] of calls) {
+            const event = { tool, input, id: "call_1", sessionID: "ses_1" }
+            await hooks["execute.before"]?.(event)
+            if (tool === "shell") execFileSync("sh", ["-c", input.command], { cwd: directory })
+            await hooks["execute.after"]({ ...event, status: "completed" })
+          }
           yield { type: "session.execution.succeeded", data: { sessionID: "ses_1" } }
         }
         finished()
@@ -48,6 +57,15 @@ test("sees Rust files inside a patch", async () => {
   assert.equal((await run("exit 1", [[["patch", { patchText }]]])).length, 1)
 })
 
+test("sees Rust files changed by a shell command", async () => {
+  assert.equal((await run("exit 1", [[["shell", { command: "echo '// x' >> main.rs" }]]])).length, 1)
+  assert.equal((await run("exit 1", [[["shell", { command: "echo '[package]' > Cargo.toml" }]]])).length, 1)
+})
+
+test("ignores shell commands that only read Rust files", async () => {
+  assert.deepEqual(await run("exit 1", [[["shell", { command: "cat main.rs" }]]]), [])
+})
+
 test("stays silent when the gate passes", async () => {
   assert.deepEqual(await run("exit 0", [edit]), [])
 })
@@ -57,7 +75,10 @@ test("does not run for turns without Rust edits", async () => {
   assert.deepEqual(await run("exit 1", turns), [])
 })
 
-test("stops after three failed rounds, then starts over", async () => {
-  assert.equal((await run("exit 1", [edit, edit, edit, edit])).length, 3)
-  assert.equal((await run("exit 1", [edit, edit, edit, edit, edit])).length, 4)
+test("reports the failure after three rounds without waking the agent, then starts over", async () => {
+  const sent = await run("exit 1", [edit, edit, edit, edit, edit])
+  assert.deepEqual(
+    sent.map((message) => message.resume),
+    [true, true, true, false, true],
+  )
 })
