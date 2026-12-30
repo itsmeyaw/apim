@@ -1,0 +1,4 @@
+#!/bin/sh
+# Runs the quality gate when Rust changes are staged. Enable with: git config core.hooksPath .githooks
+# shortcut: checks the working tree, not the staged snapshot; stash unstaged work first if they differ.
+git diff --cached --quiet -- '*.rs' '*Cargo.toml' || exec scripts/quality.sh
