@@ -4,3 +4,33 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+
+[lints.rust]
+unsafe_code = "forbid"
+
+# Levels are "warn" so work in progress compiles; scripts/quality.sh denies warnings.
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+# These three ask for boilerplate docs and attributes.
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+must_use_candidate = "allow"
+# Stubs and debug leftovers.
+todo = "warn"
+unimplemented = "warn"
+dbg_macro = "warn"
+# Crashing instead of returning an error.
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+# Swallowed errors.
+let_underscore_must_use = "warn"
+unused_result_ok = "warn"
+map_err_ignore = "warn"
+# Silenced lints: use #[expect(lint, reason = "...")] instead.
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+# Tangled or repeated logic. Limits are in clippy.toml.
+cognitive_complexity = "warn"
+branches_sharing_code = "warn"
+redundant_clone = "warn"
