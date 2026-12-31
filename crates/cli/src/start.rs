@@ -24,7 +24,7 @@ use crate::{data, openapi};
     192.168.1.1\n  mockaw start --data https://file-server/data.json\n  \
     mockaw start --data ~/data.json --watch")]
 pub(crate) struct Args {
-    /// Path(s) or URL(s) to your Environment or `OpenAPI` File(s)
+    /// Path(s) or URL(s) to your Environment File(s) or `OpenAPI` File(s)
     #[arg(short, long, value_name = "FILE", required = true, num_args = 1..)]
     data: Vec<String>,
     /// Override the port(s), in the order of the files
@@ -79,14 +79,15 @@ pub(crate) struct Args {
     #[arg(long, value_name = "SIZE", default_value = "100MB", value_parser = byte_size)]
     max_request_body_size: u64,
     /// Templates read only the environment variables whose name starts with this
-    #[arg(short = 'x', long, value_name = "PREFIX", default_value = "MOCKOON_")]
+    #[arg(short = 'x', long, value_name = "PREFIX", default_value_t = Options::default().env_vars_prefix)]
     env_vars_prefix: String,
     /// What the `baseUrl` Helper gives instead of the server's address, in the order of the files
     #[arg(long, value_name = "URL", num_args = 1..)]
     public_base_url: Vec<String>,
     /// Locale of the fake data, as Mockoon names them. Only `en` is available; the others give
     /// English and a warning
-    #[arg(short = 'c', long, value_name = "LOCALE", default_value = "en", value_parser = locale)]
+    #[arg(short = 'c', long, value_name = "LOCALE", value_parser = locale,
+          default_value_t = Options::default().faker_locale)]
     faker_locale: String,
     /// Number that makes random values repeat after every start
     #[arg(
