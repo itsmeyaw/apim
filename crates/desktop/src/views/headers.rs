@@ -19,6 +19,7 @@ pub(super) fn section(
     col()
         .key(format!("section-{list:?}"))
         .w_full()
+        .max_w(720.0)
         .gap(6.0)
         .child(
             text(title.to_owned())

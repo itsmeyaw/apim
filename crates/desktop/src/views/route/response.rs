@@ -302,8 +302,8 @@ fn crud(
     col()
         .w_full()
         .gap(12.0)
-        .child(labelled("Data Bucket", bucket, k))
-        .child(labelled("Id property", key, k))
+        .child(labelled("Data Bucket", bucket, k).max_w(360.0))
+        .child(labelled("Id property", key, k).max_w(360.0))
 }
 
 fn typed_body(
@@ -352,7 +352,10 @@ fn typed_body(
 fn scrolled(content: El) -> El {
     col()
         .key("tab-content")
-        .w_full()
+        // A field's edge is drawn just outside it, and the box clips at its own.
+        .padding(2.0)
+        .mx(-2.0)
+        .mt(-2.0)
         .h(0.0)
         .grow(1.0)
         .min_h(160.0)
