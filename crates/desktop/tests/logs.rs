@@ -786,10 +786,8 @@ fn all_requests_and_one_are_exported_without_secrets() {
     let words = said(&mut rt);
     assert_eq!(
         words,
-        format!(
-            "Exported 4 requests to {}. Left out: 1 WebSocket connection.",
-            all.display()
-        )
+        "Exported 4 requests. Left out: 1 WebSocket connection. Known secrets are hidden. \
+         Tokens in your own headers or in paths are not: check the file before you share it."
     );
     let written = har(&all);
     assert_eq!(entries(&written), 4);
@@ -806,7 +804,7 @@ fn all_requests_and_one_are_exported_without_secrets() {
     );
     export(&mut rt, "Export this request as HAR", "Export as HAR…");
     assert_eq!(save_as(&mut rt, Some(&one)), "get-heard.har");
-    assert!(said(&mut rt).starts_with("Exported 1 request to "));
+    assert!(said(&mut rt).starts_with("Exported 1 request. "));
     assert_eq!(entries(&har(&one)), 1);
 }
 
@@ -863,6 +861,7 @@ fn sensitive_data_is_exported_only_after_a_confirmation() {
     save_as(&mut rt, Some(&out));
     let words = said(&mut rt);
     assert!(words.contains("with sensitive data"), "{words}");
+    assert!(!words.contains("Known secrets"), "{words}");
     let text = har(&out).to_string();
     assert!(text.contains("Bearer fake-secret"), "{text}");
     assert!(text.contains("token=fake-secret"), "{text}");

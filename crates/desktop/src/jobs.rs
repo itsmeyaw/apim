@@ -153,7 +153,7 @@ fn export_har(export: &HarExport, to: &Path) -> Result<String, String> {
         ""
     };
     let requests = counted(entries, "request", "requests");
-    let mut words = format!("Exported {requests}{with} to {}.", to.display());
+    let mut words = format!("Exported {requests}{with}.");
     if *sockets > 0 {
         let left = counted(*sockets, "WebSocket connection", "WebSocket connections");
         words = format!("{words} Left out: {left}.");
@@ -166,6 +166,12 @@ fn export_har(export: &HarExport, to: &Path) -> Result<String, String> {
     if cut > 0 {
         let cut = counted(cut, "body is", "bodies are");
         words = format!("{words} {cut} cut to 64 KiB and marked so.");
+    }
+    if !sensitive {
+        words.push_str(
+            " Known secrets are hidden. Tokens in your own headers or in paths are not: check \
+             the file before you share it.",
+        );
     }
     Ok(words)
 }

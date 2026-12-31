@@ -175,6 +175,7 @@ fn duplicate_to(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
 fn note(window: &Window, k: &Kit) -> Option<El> {
     let note = window.workspace.note.as_ref()?;
     let toast = Toast::new(format!("note-{}", note.number), note.words.clone())
+        .wrap_title(true)
         .closable()
         .on_close(|window: &mut Window| window.workspace.note = None);
     Some(toast.build(k))
