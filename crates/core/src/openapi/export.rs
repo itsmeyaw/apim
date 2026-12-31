@@ -2,10 +2,10 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use serde::de::IgnoredAny;
 use serde_json::{Map, Value, json};
 
 use super::document::key_order;
+use super::import::is_json;
 use super::yaml;
 use crate::model::{
     BodyType, ChildType, Environment, FolderChild, Header, Method, Route, RouteResponse, RouteType,
@@ -145,18 +145,32 @@ fn content_type(headers: &[Header]) -> Option<&str> {
         .filter(|value| !value.is_empty())
 }
 
+/// The `example` of a Response: the body itself where that is what is sent, else what Mockoon
+/// writes, which is the text of a JSON body or `{}`.
+fn example_of(response: &RouteResponse, media_type: &str) -> Value {
+    if response.body_type != BodyType::Inline {
+        return json!({});
+    }
+    let body = &response.body;
+    if !is_json(media_type) {
+        return json!(body);
+    }
+    match serde_json::from_str::<Value>(body) {
+        Ok(value) if response.disable_templating => value,
+        // Read back, the text of an object or array is that JSON again, but that of anything else
+        // would become a quoted string.
+        Ok(value) if !value.is_object() && !value.is_array() && !body.contains("{{") => value,
+        Ok(_) => json!(body),
+        Err(_) if response.disable_templating => json!(body),
+        Err(_) => json!({}),
+    }
+}
+
 fn response(environment: &Environment, response: &RouteResponse) -> Value {
     let kind = content_type(&response.headers)
         .or_else(|| content_type(&environment.headers))
         .unwrap_or("*/*");
-    // An inline body is the example when it is JSON, which a Template is usually not.
-    let is_json = response.body_type == BodyType::Inline
-        && serde_json::from_str::<IgnoredAny>(&response.body).is_ok();
-    let example = if is_json {
-        json!(response.body)
-    } else {
-        json!({})
-    };
+    let example = example_of(response, kind);
     let headers = environment.headers.iter().chain(&response.headers);
     let headers = headers.filter(|h| !h.key.eq_ignore_ascii_case("content-type"));
     let mut described = Map::new();

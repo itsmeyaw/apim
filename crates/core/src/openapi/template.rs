@@ -23,6 +23,31 @@ impl Default for Generator {
     }
 }
 
+/// Stands for a literal `{{` of the specification in a generated text, which must not be run as a
+/// Template. A noncharacter, so no specification needs it.
+// Known: one that holds it anyway, in a generated body or a header, comes out with `\{{` there.
+const LITERAL: &str = "\u{fdd0}";
+
+/// Marks each literal `{{`, for [`escape_literals`].
+pub(super) fn mark_literals(value: Value) -> Value {
+    match value {
+        Value::String(text) => text.replace("{{", LITERAL).into(),
+        Value::Array(items) => items.into_iter().map(mark_literals).collect(),
+        Value::Object(object) => {
+            let entries = object.into_iter();
+            let marked = entries.map(|(k, v)| (k.replace("{{", LITERAL), mark_literals(v)));
+            Value::Object(marked.collect())
+        }
+        other => other,
+    }
+}
+
+/// Writes the marked `{{` as `\{{`, which a Template gives as `{{`. Done on the finished text,
+/// where JSON would otherwise double the backslash.
+pub(super) fn escape_literals(text: &str) -> String {
+    text.replace(LITERAL, "\\{{")
+}
+
 /// The template for a type and format.
 fn of_type(kind: &str, format: &str) -> Option<&'static str> {
     Some(match (kind, format) {
@@ -181,7 +206,7 @@ impl Generator {
             return Ok(Some(template.into()));
         }
         if let Some(value) = schema.get("example").or_else(|| schema.get("default")) {
-            return self.copy(value, level).map(Some);
+            return self.copy(value, level).map(mark_literals).map(Some);
         }
         if let Some(all) = schema.get("allOf").and_then(|all| all.items())
             && !all.is_empty()

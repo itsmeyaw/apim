@@ -36,7 +36,7 @@ impl Drop for Folder {
 fn import(specification: &Path) -> Result<String, ImportError> {
     let text = fs::read_to_string(specification).expect("reads");
     let mut load = openapi::file_loader(specification);
-    let environment = openapi::import(&text, Some(&mut load))?;
+    let environment = openapi::import(&text, Some(&mut load))?.environment;
     Ok(environment.routes[0].responses[0].body.clone())
 }
 
@@ -82,7 +82,7 @@ fn files_are_followed_from_the_file_that_names_them() {
 fn nothing_is_read_when_external_references_are_disabled() {
     let text = specification("missing.yaml#/Pet");
 
-    let environment = openapi::import(&text, None).expect("imports");
+    let environment = openapi::import(&text, None).expect("imports").environment;
 
     assert_eq!(environment.routes[0].responses[0].body, "\"\"");
 }
@@ -142,7 +142,9 @@ fn urls_are_handed_to_the_caller() {
     };
 
     let text = specification("https://example.test/pet.yaml#/Pet");
-    let environment = openapi::import(&text, Some(&mut load)).expect("imports");
+    let environment = openapi::import(&text, Some(&mut load))
+        .expect("imports")
+        .environment;
 
     assert_eq!(environment.routes[0].responses[0].body, "\"Rex\"");
     assert_eq!(
@@ -165,7 +167,9 @@ fn a_url_is_followed_whatever_the_case_of_its_scheme() {
         };
 
         let text = specification(&format!("{scheme}://example.test/pet#/Pet"));
-        let environment = openapi::import(&text, Some(&mut load)).expect("imports");
+        let environment = openapi::import(&text, Some(&mut load))
+            .expect("imports")
+            .environment;
 
         assert_eq!(environment.routes[0].responses[0].body, "\"Rex\"");
     }

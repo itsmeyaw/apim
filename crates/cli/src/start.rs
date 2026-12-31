@@ -1,7 +1,7 @@
 //! `mockaw start`: the flags of Mockoon's `start` command.
 
 use std::fs;
-use std::io::{self, Write as _};
+use std::io::{self, IsTerminal as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -22,12 +22,14 @@ use crate::{data, openapi};
 #[command(after_help = "Examples:\n  mockaw start --data ~/data.json\n  \
     mockaw start --data ~/data1.json ~/data2.json --port 3000 3001 --hostname 127.0.0.1 \
     192.168.1.1\n  mockaw start --data https://file-server/data.json\n  \
-    mockaw start --data ~/data.json --watch")]
+    mockaw start --data ~/data.json --watch\n\nWith the Admin API token, \
+    GET /mockoon-admin/logs lists the requests, oldest first, 10 a page (?page=2&limit=100).")]
 pub(crate) struct Args {
     /// Path(s) or URL(s) to your Environment File(s) or `OpenAPI` File(s)
     #[arg(short, long, value_name = "FILE", required = true, num_args = 1..)]
     data: Vec<String>,
-    /// Override the port(s), in the order of the files
+    /// Override the port(s), in the order of the files; 0 picks a free port, named by the "Server
+    /// started on port" log line
     #[arg(short, long, num_args = 1..)]
     port: Vec<u16>,
     /// Override the listening hostname(s), in the order of the files
@@ -43,7 +45,7 @@ pub(crate) struct Args {
     // The Docker image passes it already, and a script may pass it again.
     #[arg(short = 'X', long, overrides_with = "disable_log_to_file")]
     disable_log_to_file: bool,
-    /// Log each request and response in full
+    /// Log each request and response in full, with their bodies
     #[arg(short = 't', long)]
     log_transaction: bool,
     /// Turn off the Admin API at `/mockoon-admin`
@@ -89,7 +91,7 @@ pub(crate) struct Args {
     #[arg(short = 'c', long, value_name = "LOCALE", value_parser = locale,
           default_value_t = Options::default().faker_locale)]
     faker_locale: String,
-    /// Number that makes random values repeat after every start
+    /// Number that makes random values, and the RANDOM response mode, repeat after every start
     #[arg(
         short = 's',
         long,
@@ -276,7 +278,20 @@ impl Args {
     }
 
     async fn load(&self, index: usize, may_ask: bool) -> Result<Environment, String> {
-        let repair = |json: &str| self.repair || (may_ask && confirm(json));
+        let repair = |json: &str| {
+            if self.repair || !may_ask {
+                return Ok(self.repair);
+            }
+            // Nobody may be there to answer, and an open pipe would be waited on for ever.
+            if !io::stdin().is_terminal() {
+                return Err(format!(
+                    "{} does not seem to be a valid Mockoon environment or is too old. \
+                     Add --repair to let mockaw attempt to repair it.",
+                    self.data[index]
+                ));
+            }
+            Ok(confirm(json))
+        };
         let mut environment = openapi::load(
             &self.data[index],
             self.token().as_deref(),

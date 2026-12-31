@@ -7,12 +7,12 @@
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
-use mockaw_server::Event;
+use mockaw_server::{Event, Options};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio::time::timeout;
 
-use crate::support::{Reply, Server, environment, response, route, send, start, uuid};
+use crate::support::{Reply, Server, environment, response, route, send, start, start_with, uuid};
 
 /// A Response that is given when `rules` are fulfilled.
 fn when(body: &str, rules: &[Value]) -> Value {
@@ -159,6 +159,29 @@ async fn random_mode_gives_every_response() {
     }
 
     assert_eq!(Vec::from_iter(seen), ["a", "b", "c"]);
+}
+
+#[tokio::test]
+async fn a_seed_repeats_the_choices_of_random_mode() {
+    let responses = [response("a"), when("b", &[]), when("c", &[])];
+    let routes = [choosing("r", Some("RANDOM"), &responses)];
+    let choices = async |seed| {
+        let options = Options {
+            faker_seed: Some(seed),
+            ..Options::default()
+        };
+        let server = start_with(environment(&routes, json!({})), options).await;
+        let mut seen = String::new();
+        for _ in 0..20 {
+            seen += server.get("/r").await.text();
+        }
+        seen
+    };
+
+    let first = choices(1).await;
+
+    assert_eq!(choices(1).await, first);
+    assert_ne!(choices(2).await, first);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

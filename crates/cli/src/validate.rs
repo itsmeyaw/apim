@@ -2,7 +2,7 @@
 
 use std::io::{self, IsTerminal as _, Write};
 
-use crate::data;
+use crate::{data, unless_closed};
 
 /// Validate Environment Files.
 #[derive(clap::Args)]
@@ -56,7 +56,8 @@ pub(crate) async fn run(args: &Args) -> Result<(), String> {
     }
     let mut out = io::stdout().lock();
     let colour = out.is_terminal();
-    report(&mut out, &checked, colour).map_err(|error| format!("cannot write: {error}"))?;
+    unless_closed(report(&mut out, &checked, colour))
+        .map_err(|error| format!("cannot write: {error}"))?;
     if checked.iter().all(|(_, problems)| problems.is_empty()) {
         Ok(())
     } else {

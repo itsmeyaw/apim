@@ -250,3 +250,52 @@ fn export_refuses_another_format_and_a_url() {
     let expected = "Error: could not load file http://127.0.0.1:1/a.json: Cannot fetch the URL: ";
     assert!(stderr.starts_with(expected), "{stderr}");
 }
+
+/// Two Responses describe a body, one of which cannot be had.
+const EXAMPLES: &str = r#"{"openapi": "3.0.0", "paths": {"/a": {"get": {"responses": {
+    "200": {"content": {"application/json": {"examples": {
+        "here": {"value": {"a": 1}},
+        "far": {"externalValue": "http://127.0.0.1:1/a.json"}}}}},
+    "404": {"content": {"application/xml": {"schema": {"type": "object"}}}}}}}}}"#;
+
+#[test]
+fn import_says_on_stderr_what_it_left_out() {
+    let folder = Folder::new("warnings");
+    let input = folder.file("api.json");
+    let output = folder.file("out.json");
+    fs::write(&input, EXAMPLES).expect("writes");
+
+    let run = mockaw(&["import", "-i", &input, "-o", &output]);
+
+    assert_eq!(run.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "");
+    assert_eq!(
+        String::from_utf8_lossy(&run.stderr),
+        "Warning: 1 Response(s) with an empty body although the specification describes one: \
+         GET /a 404\n\
+         Warning: 1 example(s) with externalValue not fetched: GET /a 200 far\n"
+    );
+    let imported = without_ids(&fs::read_to_string(&output).expect("written"));
+    assert_eq!(
+        imported["routes"][0]["responses"][0]["body"],
+        "{\n  \"a\": 1\n}"
+    );
+}
+
+/// A pipe nothing reads, as after `| head` has ended.
+#[cfg(unix)]
+#[test]
+fn output_into_a_closed_pipe_ends_quietly() {
+    let (reader, writer) = std::io::pipe().expect("pipe");
+    drop(reader);
+
+    let run = Command::new(env!("CARGO_BIN_EXE_mockaw"))
+        .args(["export", "-i", "mock-export.json", "-o", "/dev/stdout"])
+        .current_dir(DATA)
+        .stdout(writer)
+        .output()
+        .expect("runs");
+
+    assert_eq!(String::from_utf8_lossy(&run.stderr), "");
+    assert_eq!(run.status.code(), Some(0));
+}
