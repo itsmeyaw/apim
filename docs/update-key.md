@@ -11,20 +11,23 @@ sign one.** Keep it off shared machines, out of chats and out of the repository.
 ## Create it, once
 
 On your own computer, not in CI. This repository is public, so the key is made in a folder outside
-it that no cloud service syncs. Run these in your checkout, in one terminal:
+it that no cloud service syncs. Use OpenSSL 3 or later; the `openssl` of macOS is LibreSSL, so run
+`brew install openssl` and call `$(brew --prefix openssl)/bin/openssl`. Run these in one terminal:
 
 ```sh
-rev=$(sed -n 's/^rune-update = .*rev = "\([0-9a-f]*\)".*/\1/p' Cargo.toml)
-cargo install --locked --git https://github.com/anomalyco/rune --rev "$rev" rune-update \
-    --features manifest-sign --bin rune-update-sign
 keys=~/mockaw-update-key
 mkdir -m 700 "$keys"
-rune-update-sign keygen --out "$keys/mockaw-update.key"
+(umask 077; openssl genpkey -algorithm ed25519 -outform DER | tail -c 32 | base64 >"$keys/mockaw-update.key")
 ```
 
-`mockaw-update.key` is the private key: one line of base64, readable only by you. The command prints
-`public_key_hex`, which is not a secret. Note it down. Do not print the key file: it would stay on
-the screen and in the terminal's scrollback.
+`mockaw-update.key` is the private key: one line of base64, readable only by you. Do not print it:
+it would stay on the screen and in the terminal's scrollback. This prints the public key, which is
+not a secret, as 64 hexadecimal digits. Note it down:
+
+```sh
+{ printf 302e020100300506032b657004220420 | xxd -r -p; base64 -d <"$keys/mockaw-update.key"; } |
+    openssl pkey -inform DER -pubout -outform DER | tail -c 32 | xxd -p -c 32
+```
 
 ## Back it up, and test the backup
 
@@ -50,8 +53,7 @@ the screen and in the terminal's scrollback.
        openssl pkey -inform DER -pubout -outform DER | tail -c 32 | xxd -p -c 32
    ```
 
-   It must print the `public_key_hex` from above. Use OpenSSL 3; the `openssl` of macOS is LibreSSL,
-   so run `brew install openssl` and call `$(brew --prefix openssl)/bin/openssl`.
+   It must print the public key from above.
 
 ## Give it to the release workflow
 
