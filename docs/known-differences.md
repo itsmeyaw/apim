@@ -27,14 +27,21 @@
 ## Extensions of the command line
 
 Mockoon has none of these. Without the new flags, `validate` writes what it did to stdout and exits
-as it did; a failure adds one line to stderr that names `mockaw skill format`.
+as it did; a failure adds one line to stderr that names `mockaw skill format`. For an OpenAPI file it
+says that it is one and to run `import` first, where Mockoon lists the properties it lacks.
 
 - `mockaw skill` prints a guide for coding agents, and `mockaw skill schema` a JSON Schema of the
   Environment File.
 - `mockaw init` writes a small Environment File to start from.
-- `validate --strict` also reports unknown properties, Route paths that cannot be served or that read like a query string (`users?page=1`), Templates
-  that do not parse, and references to Data Buckets, Callbacks, Routes and Folders that are not
-  there. `validate --json` prints the result as one JSON document, and goes on to the next file
+- `validate --strict` also reports unknown properties; Route paths that cannot be served, that read
+  like a query string (`users?page=1`) or that have a segment such as `{id}`; Templates that do not
+  parse or call a helper that does not exist; Data Buckets that start like JSON and do not parse;
+  references to Data Buckets, Callbacks, Routes and Folders that are not there; and UUIDs used twice.
+- `start` says on stderr, in one line, how many problems `validate --strict` finds in its
+  Environment Files of the newest format, and the command that lists them. It starts all the same,
+  and writes nothing else to stdout or to its log file.
+- `import` says on stderr how many Routes it wrote and under which prefix.
+- `validate --json` prints the result as one JSON document, and goes on to the next file
   when one cannot be read. A path given to `validate` has to be valid UTF-8.
 
 ## Serving

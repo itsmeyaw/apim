@@ -20,7 +20,8 @@ pub(crate) struct Args {
     #[arg(short, long, value_name = "FILE", required = true, num_args = 1..)]
     data: Vec<String>,
     /// Also report unknown properties, Route paths that cannot be served, Templates that do not
-    /// parse and references to what does not exist
+    /// parse or call an unknown helper, broken JSON in Data Buckets, references to what does not
+    /// exist and UUIDs used twice
     #[arg(long)]
     strict: bool,
     /// Print one JSON document for all files
