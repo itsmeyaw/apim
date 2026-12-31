@@ -53,7 +53,7 @@ pub(super) struct Body<'a> {
 
 /// The content type a body is served with: the first `Content-Type` of the headers, or else what
 /// the server sends without one.
-pub(super) fn content_type<'a>(headers: [&'a [Header]; 2]) -> &'a str {
+pub(super) fn content_type(headers: [&[Header]; 2]) -> &str {
     let mut headers = headers.into_iter().flatten();
     let found = headers.find(|h| h.key.eq_ignore_ascii_case("content-type"));
     found.map_or("text/html", |h| h.value.as_str())

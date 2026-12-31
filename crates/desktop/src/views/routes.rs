@@ -161,6 +161,20 @@ fn row_height(document: &Document, row_: &Row) -> f32 {
     }
 }
 
+fn note_line(note: &str, theme: &Theme) -> El {
+    let k = &theme.kit;
+    let color = if note == DUPLICATE {
+        k.c.warning.fg
+    } else {
+        k.c.text_muted
+    };
+    text(note.to_owned())
+        .font(k.ty.small)
+        .color(color)
+        .truncate()
+        .w_full()
+}
+
 fn route_item(document: &Document, route: &Route, theme: &Theme) -> El {
     let k = &theme.kit;
     let disabled = document.disabled.contains(&route.uuid);
@@ -194,18 +208,7 @@ fn route_item(document: &Document, route: &Route, theme: &Theme) -> El {
     } else {
         ROUTE_HEIGHT
     };
-    let note = note.map(|note| {
-        let color = if note == DUPLICATE {
-            k.c.warning.fg
-        } else {
-            k.c.text_muted
-        };
-        text(note.to_owned())
-            .font(k.ty.small)
-            .color(color)
-            .truncate()
-            .w_full()
-    });
+    let note = note.map(|note| note_line(note, theme));
     row()
         .w_full()
         .h(height)

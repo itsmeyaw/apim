@@ -16,7 +16,7 @@ mod save;
 mod server;
 mod sockets;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::mem;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -108,6 +108,16 @@ pub struct Selection {
     callback: Option<String>,
 }
 
+/// What the menu of an Environment changes about the list, or takes from it.
+#[derive(Clone, Copy, Debug)]
+pub enum Listed {
+    /// Swaps it with the one below or above it.
+    Move {
+        down: bool,
+    },
+    CopyAddress,
+}
+
 /// Something the user did, or that the background reports.
 #[derive(Debug)]
 pub enum Action {
@@ -160,9 +170,8 @@ pub enum Action {
     Prefer(Box<Settings>),
     Library(LibraryAction),
     Resize(Columns),
-    /// Swaps an Environment with the one below or above it in the list.
-    MoveEnvironment(EnvironmentId, bool),
-    CopyAddress(EnvironmentId),
+    /// Something done to an Environment of the list.
+    Listed(EnvironmentId, Listed),
     /// The columns have not been resized for a moment since the resize with this number.
     LayoutDue(u64),
     /// The time of this note is over.
@@ -280,6 +289,8 @@ pub struct Workspace {
     pub columns: Columns,
     resizes: u64,
     searches: u64,
+    /// Environments whose files changed while they were being read.
+    recheck: HashSet<EnvironmentId>,
     notes: u64,
     /// The key of what was pressed once and asks for a second press, and which press that was.
     armed: Option<(String, u64)>,
@@ -430,8 +441,7 @@ impl Workspace {
             | Action::Library(_)
             | Action::Resize(_)
             | Action::LayoutDue(_)
-            | Action::MoveEnvironment(..)
-            | Action::CopyAddress(_) => self.keep(action),
+            | Action::Listed(..) => self.keep(action),
             Action::DismissUndo
             | Action::Disarm(_)
             | Action::HideUndo(_)
@@ -476,8 +486,8 @@ impl Workspace {
             Action::Library(action) => self.library(action),
             Action::Resize(columns) => self.resize(columns),
             Action::LayoutDue(number) => self.layout_due(number),
-            Action::MoveEnvironment(id, down) => self.move_environment(id, down),
-            Action::CopyAddress(id) => self.copy_address(id),
+            Action::Listed(id, Listed::Move { down }) => self.move_environment(id, down),
+            Action::Listed(id, Listed::CopyAddress) => self.copy_address(id),
             _ => Vec::new(),
         }
     }
@@ -823,7 +833,7 @@ impl Workspace {
             }
             Err(reason) => entry.content = Content::Failed(reason),
         }
-        let recheck = mem::take(&mut entry.recheck);
+        let recheck = self.recheck.remove(&id);
         let check = recheck.then(|| Effect::Check(id, entry.path.clone()));
         check.into_iter().collect()
     }

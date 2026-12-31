@@ -14,7 +14,7 @@ use std::thread;
 
 use common::{Folder, port, shown, wait, window};
 use mockaw_desktop::Window;
-use mockaw_desktop::state::{Action, LibraryAction};
+use mockaw_desktop::state::{Action, LibraryAction, OpenEnvironment};
 use rune::Runtime;
 use serde_json::{Value, json};
 use ui::{choose, click, loaded, on_disk, retype, saved, step, type_text};
@@ -102,7 +102,7 @@ fn a_get_route_of_a_running_server_opens_in_the_browser() {
 
 fn names(rt: &Runtime<Window>) -> Vec<String> {
     let entries = rt.state.workspace.environments.iter();
-    entries.map(|e| e.name()).collect()
+    entries.map(OpenEnvironment::name).collect()
 }
 
 fn choose_for(rt: &mut Runtime<Window>, environment: &str, choice: &str) {
@@ -140,15 +140,15 @@ fn an_environments_menu_copies_shows_moves_and_closes_it() {
         .into_iter()
         .map(|r| r.path)
         .collect();
-    assert_eq!(shown_files, [bank_file.clone()]);
+    assert_eq!(shown_files, [bank_file]);
 
     choose_for(&mut rt, "Shop", "Move down");
     assert_eq!(names(&rt), ["Bank", "Shop"]);
     // The order is there again at the next start.
     wait(&mut rt, "the list", |_| {
-        let list = fs::read_to_string(data.0.join("environments.json")).unwrap_or_default();
-        let at = |file: &str| list.find(file);
-        at("bank.json") < at("shop.json")
+        let list = fs::read_to_string(data.0.join("environments.json")).ok();
+        let order = list.and_then(|list| Some((list.find("bank.json")?, list.find("shop.json")?)));
+        order.is_some_and(|(bank, shop)| bank < shop)
     });
 
     choose_for(&mut rt, "Bank", "Close");
@@ -156,6 +156,7 @@ fn an_environments_menu_copies_shows_moves_and_closes_it() {
 }
 
 /// Answers one request on a port of its own with `body`, and returns the URL.
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
 fn serve(body: &'static str) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
     let address = listener.local_addr().expect("an address");

@@ -154,6 +154,7 @@ fn server_problems_are_kept_up_to_a_limit_and_cleared_by_a_new_start() {
     assert_eq!(workspace.environments[0].problems, [] as [String; 0]);
 }
 
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
 fn search_of(effects: &[Effect]) -> Job {
     let search = effects.iter().find_map(|e| match e {
         Effect::Job(Job::FindMockoon {
@@ -171,6 +172,7 @@ fn search_of(effects: &[Effect]) -> Job {
 }
 
 /// What `search` finds: nothing.
+#[expect(clippy::panic, reason = "a test helper fails the test")]
 fn nothing_found(search: &Job) -> Action {
     let &Job::FindMockoon { asked, search, .. } = search else {
         panic!("not a search");
@@ -219,6 +221,7 @@ fn closing_without_saving_takes_back_the_queued_writes() {
     );
 }
 
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
 fn shop_on(port: u16) -> Box<Opened> {
     let json = format!(r#"{{"lastMigration":33,"name":"Shop","port":{port}}}"#);
     Box::new(Environment::parse(&json).expect("an Environment"))

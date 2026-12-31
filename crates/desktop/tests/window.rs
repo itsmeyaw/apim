@@ -237,6 +237,12 @@ fn what_was_repaired_on_open_is_shown_until_dismissed() {
     assert!(!shown(&rt).contains("Invalid values were replaced on open"));
 }
 
+fn view_tabs(rt: &Runtime<Window>) -> Vec<String> {
+    let tabs = rt.elements().into_iter();
+    let tabs = tabs.filter(|e| e.role == "tab" && e.path.contains("views"));
+    tabs.filter_map(|e| e.accessible_name).collect()
+}
+
 #[test]
 fn routes_folders_responses_and_views_can_be_browsed() {
     let folder = Folder::new();
@@ -270,14 +276,8 @@ fn routes_folders_responses_and_views_can_be_browsed() {
 
     // The window is named after the Environment, and the views count what they hold.
     assert_eq!(rt.window_title(), Some("Mockaw - Shop"));
-    let views: Vec<String> = rt
-        .elements()
-        .into_iter()
-        .filter(|e| e.role == "tab" && e.path.contains("views"))
-        .filter_map(|e| e.accessible_name)
-        .collect();
     assert_eq!(
-        views,
+        view_tabs(&rt),
         [
             "Routes (1)",
             "Data",

@@ -6,7 +6,7 @@ use rune_kit::{
 };
 
 use crate::Window;
-use crate::state::{Action, Content, EnvironmentId, OpenEnvironment, Server};
+use crate::state::{Action, Content, EnvironmentId, Listed, OpenEnvironment, Server};
 use crate::theme::Theme;
 use crate::views::{library, reveal, send};
 
@@ -136,6 +136,14 @@ fn open_menu(window: &mut Window, tx: &mut Tx) {
     window.files_menu = Some(pressed_at(tx));
 }
 
+/// An item of an Environment's menu, which closes it.
+fn item(label: &str, run: impl Fn(&mut Window, &mut Tx) + 'static) -> MenuItem {
+    MenuItem::new(label).on_select_tx(move |window: &mut Window, tx: &mut Tx| {
+        window.environment_menu = None;
+        run(window, tx);
+    })
+}
+
 /// What can be done with one Environment of the list.
 fn actions(window: &Window, id: EnvironmentId) -> Vec<Vec<MenuItem>> {
     let environments = &window.workspace.environments;
@@ -143,36 +151,28 @@ fn actions(window: &Window, id: EnvironmentId) -> Vec<Vec<MenuItem>> {
         return Vec::new();
     };
     let loaded = environments[position].document().is_some();
-    let item = |label: &str, run: Box<dyn Fn(&mut Window, &mut Tx)>| {
-        MenuItem::new(label).on_select_tx(move |window: &mut Window, tx: &mut Tx| {
-            window.environment_menu = None;
-            run(window, tx);
+    let listed = |label: &str, change: Listed| {
+        item(label, move |window, tx| {
+            window.dispatch(Action::Listed(id, change), tx);
         })
     };
-    let action = |label: &str, action: fn(EnvironmentId) -> Action| {
-        item(
-            label,
-            Box::new(move |window, tx| window.dispatch(action(id), tx)),
-        )
-    };
-    let duplicate = item(
-        "Duplicate…",
-        Box::new(move |window, tx| library::choose_copy(window, id, false, tx)),
-    );
-    let show = item(
-        "Show in file manager",
-        Box::new(move |window, tx| {
-            let path = window.workspace.environment(id).map(|e| e.path.clone());
-            if let Some(path) = path {
-                reveal(window, &path, tx);
-            }
-        }),
-    );
-    let up = action("Move up", |id| Action::MoveEnvironment(id, false));
-    let down = action("Move down", |id| Action::MoveEnvironment(id, true));
+    let duplicate = item("Duplicate…", move |window, tx| {
+        library::choose_copy(window, id, false, tx);
+    });
+    let show = item("Show in file manager", move |window, tx| {
+        let path = window.workspace.environment(id).map(|e| e.path.clone());
+        if let Some(path) = path {
+            reveal(window, &path, tx);
+        }
+    });
+    let up = listed("Move up", Listed::Move { down: false });
+    let down = listed("Move down", Listed::Move { down: true });
+    let close = item("Close", move |window, tx| {
+        window.dispatch(Action::Close(id), tx);
+    });
     vec![
         vec![
-            action("Copy address", Action::CopyAddress).disabled(!loaded),
+            listed("Copy address", Listed::CopyAddress).disabled(!loaded),
             duplicate.disabled(!loaded),
             show,
         ],
@@ -180,7 +180,7 @@ fn actions(window: &Window, id: EnvironmentId) -> Vec<Vec<MenuItem>> {
             up.disabled(position == 0),
             down.disabled(position + 1 == environments.len()),
         ],
-        vec![action("Close", Action::Close)],
+        vec![close],
     ]
 }
 

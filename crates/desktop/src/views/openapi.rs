@@ -5,7 +5,7 @@ use rune::{El, FileDialogOptions, ScrollSpec, TextEdit, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Dialog};
 
 use crate::Window;
-use crate::state::{Action, EnvironmentId, LibraryAction, Reimporting};
+use crate::state::{Action, EnvironmentId, LibraryAction, OpenEnvironment, Reimporting};
 use crate::theme::Theme;
 use crate::views::library;
 use crate::views::widgets::{input, labelled};
@@ -79,12 +79,44 @@ fn choose_file(_: &mut Window, tx: &mut Tx) {
     tx.open_file(options, |window: &mut Window, answer, tx| match answer {
         Ok(Some(path)) => {
             if let Some(source) = &mut window.specification {
-                source.edit = TextEdit::new(&path.display().to_string());
+                source.edit = TextEdit::new(path.display().to_string());
             }
         }
         Ok(None) => {}
         Err(error) => library::dialog_failed(window, &error, tx),
     });
+}
+
+fn source_footer(source: &Source, go: &str, theme: &Theme) -> El {
+    let k = &theme.kit;
+    let file = source.reimport.map(|_| {
+        Button::new("Choose file…")
+            .variant(ButtonVariant::Ghost)
+            .on_press(choose_file)
+            .build(k)
+            .key("specification-file")
+    });
+    row()
+        .w_full()
+        .gap(8.0)
+        .items_center()
+        .children(file)
+        .child(col().grow(1.0))
+        .child(
+            Button::new("Cancel")
+                .variant(ButtonVariant::Neutral)
+                .on_press(|window: &mut Window| window.specification = None)
+                .build(k)
+                .key("specification-cancel"),
+        )
+        .child(
+            Button::new(go)
+                .variant(ButtonVariant::Contrast)
+                .disabled(answer(source).is_none())
+                .on_press(submit)
+                .build(k)
+                .key("specification-go"),
+        )
 }
 
 fn source_dialog(window: &Window, source: &Source, theme: &Theme, layer: &mut Vec<El>) {
@@ -117,34 +149,7 @@ fn source_dialog(window: &Window, source: &Source, theme: &Theme, layer: &mut Ve
     .on_submit(submit)
     .build(k)
     .key("specification");
-    let file = source.reimport.map(|_| {
-        Button::new("Choose file…")
-            .variant(ButtonVariant::Ghost)
-            .on_press(choose_file)
-            .build(k)
-            .key("specification-file")
-    });
-    let footer = row()
-        .w_full()
-        .gap(8.0)
-        .items_center()
-        .children(file)
-        .child(col().grow(1.0))
-        .child(
-            Button::new("Cancel")
-                .variant(ButtonVariant::Neutral)
-                .on_press(|window: &mut Window| window.specification = None)
-                .build(k)
-                .key("specification-cancel"),
-        )
-        .child(
-            Button::new(go)
-                .variant(ButtonVariant::Contrast)
-                .disabled(answer(source).is_none())
-                .on_press(submit)
-                .build(k)
-                .key("specification-go"),
-        );
+    let footer = source_footer(source, go, theme);
     Dialog::new("openapi-source", title)
         .description(words)
         .width(520.0)
@@ -163,12 +168,42 @@ fn source_dialog(window: &Window, source: &Source, theme: &Theme, layer: &mut Ve
         .build(k, layer);
 }
 
+fn dismiss(window: &mut Window, tx: &mut Tx) {
+    let action = Action::Library(LibraryAction::DismissReimport);
+    window.dispatch(action, tx);
+}
+
+fn preview_footer(found: bool, theme: &Theme) -> El {
+    let k = &theme.kit;
+    row()
+        .w_full()
+        .gap(8.0)
+        .justify_end()
+        .child(
+            Button::new("Cancel")
+                .variant(ButtonVariant::Neutral)
+                .on_press(dismiss)
+                .build(k)
+                .autofocus()
+                .key("reimport-cancel"),
+        )
+        .child(
+            Button::new("Add")
+                .variant(ButtonVariant::Contrast)
+                .disabled(!found)
+                .on_press(|window: &mut Window, tx: &mut Tx| {
+                    let action = Action::Library(LibraryAction::ApplyReimport);
+                    window.dispatch(action, tx);
+                })
+                .build(k)
+                .key("reimport-add"),
+        )
+}
+
 fn preview(window: &Window, reimporting: &Reimporting, theme: &Theme, layer: &mut Vec<El>) {
     let k = &theme.kit;
     let name = window.workspace.environment(reimporting.id);
-    let name = name
-        .map(|environment| environment.name())
-        .unwrap_or_default();
+    let name = name.map_or_default(OpenEnvironment::name);
     let found = reimporting.found.as_ref();
     let words = match found {
         None => "Reading the specification…".to_owned(),
@@ -191,33 +226,7 @@ fn preview(window: &Window, reimporting: &Reimporting, theme: &Theme, layer: &mu
             stick_bottom: false,
         })
         .children(lines);
-    let dismiss = |window: &mut Window, tx: &mut Tx| {
-        let action = Action::Library(LibraryAction::DismissReimport);
-        window.dispatch(action, tx);
-    };
-    let footer = row()
-        .w_full()
-        .gap(8.0)
-        .justify_end()
-        .child(
-            Button::new("Cancel")
-                .variant(ButtonVariant::Neutral)
-                .on_press(dismiss)
-                .build(k)
-                .autofocus()
-                .key("reimport-cancel"),
-        )
-        .child(
-            Button::new("Add")
-                .variant(ButtonVariant::Contrast)
-                .disabled(found.is_none())
-                .on_press(|window: &mut Window, tx: &mut Tx| {
-                    let action = Action::Library(LibraryAction::ApplyReimport);
-                    window.dispatch(action, tx);
-                })
-                .build(k)
-                .key("reimport-add"),
-        );
+    let footer = preview_footer(found.is_some(), theme);
     Dialog::new("openapi-reimport", "Reimport OpenAPI")
         .description(words)
         .width(520.0)

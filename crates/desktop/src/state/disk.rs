@@ -61,7 +61,9 @@ impl Workspace {
             Content::Loaded(document) => document,
             // What is being read may be older than what was found: looked at again after it.
             Content::Loading => {
-                entry.recheck |= !matches!(found, OnDisk::Same);
+                if !matches!(found, OnDisk::Same) {
+                    self.recheck.insert(id);
+                }
                 return Vec::new();
             }
             // A file that could not be opened is read again when it changes.
