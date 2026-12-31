@@ -9,18 +9,22 @@ use mockaw_server::{Headers, Transaction};
 use rune::{Color, El, Key, KeyEvent, LiveRegion, ScrollSpec, TextStyle, Tx, col, icon, row, text};
 use rune_kit::code_editor::CodeEditor;
 use rune_kit::shell::SplitPane;
-use rune_kit::{Button, ButtonVariant};
+use rune_kit::{Button, ButtonVariant, MenuItem, context_menu};
 use serde_json::Value;
 
 use crate::Window;
 use crate::form::BodyField;
 use crate::state::{
-    Action, Document, Entry, LogRow, Logs, LogsAction, Notice, OpenEnvironment, Server, local_time,
+    Action, Document, Entry, HarExport, LogRow, Logs, LogsAction, Notice, OpenEnvironment, Server,
+    local_time,
 };
 use crate::theme::{Theme, space};
+use crate::views::environments::pressed_at;
 use crate::views::routes::METHOD_WIDTH;
 use crate::views::widgets::{Confirm, confirm, framed, input, toggle};
-use crate::views::{ROW_PADDING, centered, column_title, marked, muted, send, socket_log, title};
+use crate::views::{
+    ROW_PADDING, centered, column_title, library, marked, muted, send, socket_log, title,
+};
 
 const LIST: &str = "log-list";
 const ROW_HEIGHT: f32 = 44.0;
@@ -126,6 +130,61 @@ fn second_line(transaction: &Transaction, theme: &Theme) -> El {
     }
 }
 
+/// Asks where to write a HAR file.
+pub(super) fn choose_har(export: HarExport, tx: &mut Tx) {
+    let name = export.file_name();
+    library::save_to(tx, "Export Logs as HAR", None, name, move |path| {
+        logs_action(LogsAction::Export(Box::new(export), path))
+    });
+}
+
+/// Exports every kept request, or the one in the row `only`.
+fn export(window: &mut Window, only: Option<&str>, sensitive: bool, tx: &mut Tx) {
+    let Some(export) = window.workspace.har_export(only, sensitive) else {
+        return;
+    };
+    if export.transactions.is_empty() {
+        let message = "There are no HTTP requests to export. A HAR file cannot hold WebSocket \
+                       connections.";
+        window.dispatch(Action::Failed(message.to_owned()), tx);
+    } else if sensitive {
+        window.confirm_export = Some(export);
+    } else {
+        choose_har(export, tx);
+    }
+}
+
+/// The menu at `window.export_menu`, over `view`.
+fn export_menu(window: &Window, view: El, theme: &Theme, layer: &mut Vec<El>) -> El {
+    let (only, at) = match &window.export_menu {
+        Some((only, at)) => (only.clone(), Some(*at)),
+        None => (None, None),
+    };
+    let item = |label: &str, sensitive: bool| {
+        let only = only.clone();
+        MenuItem::new(label).on_select_tx(move |window: &mut Window, tx: &mut Tx| {
+            window.export_menu = None;
+            export(window, only.as_deref(), sensitive, tx);
+        })
+    };
+    context_menu("export-menu", view, at)
+        .item(item("Export as HAR…", false))
+        .item(item("Export HAR with sensitive data…", true))
+        .on_close(|window: &mut Window| window.export_menu = None)
+        .build(&theme.kit, layer)
+}
+
+/// A button that opens the menu that exports, for all requests or the one in the row `only`.
+fn export_button(label: &str, name: &str, only: Option<String>, theme: &Theme) -> El {
+    Button::new(label)
+        .variant(ButtonVariant::Neutral)
+        .on_press(move |window: &mut Window, tx: &mut Tx| {
+            window.export_menu = Some((only.clone(), pressed_at(tx)));
+        })
+        .build(&theme.kit)
+        .label(name.to_owned())
+}
+
 /// The row at `index` of the list.
 fn item(window: &Window, index: usize, theme: &Theme) -> El {
     let logs = window.workspace.selected_environment().map(|e| &e.logs);
@@ -154,6 +213,15 @@ fn item(window: &Window, index: usize, theme: &Theme) -> El {
         .on_press(send(move || logs_action(LogsAction::Select(id.clone()))))
         .child(first)
         .child(second);
+    let content = match listed.entry {
+        Entry::Http(_) => {
+            let id = listed.id.clone();
+            content.on_secondary_press(move |window: &mut Window, at, _| {
+                window.export_menu = Some((Some(id.clone()), at));
+            })
+        }
+        Entry::Socket(_) => content,
+    };
     marked(content, selected, theme)
 }
 
@@ -242,6 +310,8 @@ fn toolbar(window: &Window, logs: &Logs, theme: &Theme) -> El {
         };
         confirm(window, button, || logs_action(LogsAction::Clear), k)
     });
+    let export = some
+        .then(|| export_button("Export all", "Export all requests", None, theme).key("export-all"));
     row()
         .w_full()
         .px(space::EDGE)
@@ -252,6 +322,7 @@ fn toolbar(window: &Window, logs: &Logs, theme: &Theme) -> El {
         .child(muted(count, theme).font(k.ty.small).key("log-count"))
         .child(record)
         .children(clear)
+        .children(export)
 }
 
 /// Where the field of a body lives.
@@ -664,10 +735,16 @@ fn transaction_detail(
         || LogsAction::CopyAsCurl,
         theme,
     );
+    let logs = &environment.logs;
+    let selected = logs.selected().map(|row| row.id.clone());
+    let export = export_button("Export…", "Export this request as HAR", selected, theme);
     let request = format!("{} {}", transaction.method, target(transaction));
     let lines = [summary(transaction, theme), answered];
-    let actions = go.into_iter().chain(create).chain([curl]).collect();
-    let logs = &environment.logs;
+    let actions = go
+        .into_iter()
+        .chain(create)
+        .chain([curl, export.key("export-one")])
+        .collect();
     std::iter::once(head(request, lines, actions, theme))
         .chain(logs.notice.as_ref().map(|n| notice_line(n, theme)))
         .chain(exchange(window, transaction, theme))
@@ -744,7 +821,12 @@ fn first_step(environment: &OpenEnvironment, theme: &Theme) -> Option<El> {
     }
 }
 
-pub(super) fn view(window: &Window, environment: &OpenEnvironment, theme: &Theme) -> El {
+pub(super) fn view(
+    window: &Window,
+    environment: &OpenEnvironment,
+    theme: &Theme,
+    layer: &mut Vec<El>,
+) -> El {
     let k = &theme.kit;
     let logs = &environment.logs;
     let content = if logs.rows.is_empty() && logs.filter.is_empty() && logs.selected().is_none() {
@@ -783,10 +865,11 @@ pub(super) fn view(window: &Window, environment: &OpenEnvironment, theme: &Theme
             .on_change(|window: &mut Window, ratio| window.logs_width = ratio)
             .build(k)
     };
-    col()
+    let view = col()
         .key("logs")
         .w_full()
         .h_full()
         .child(toolbar(window, logs, theme))
-        .child(col().w_full().grow(1.0).min_h(0.0).child(content))
+        .child(col().w_full().grow(1.0).min_h(0.0).child(content));
+    export_menu(window, view, theme, layer)
 }

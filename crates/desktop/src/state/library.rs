@@ -8,7 +8,7 @@ use mockaw_core::openapi::Format;
 use mockaw_core::{Environment, Opened, Route, RouteType};
 use mockaw_server::is_url;
 
-use super::{Content, Document, Effect, EnvironmentId, View, Workspace};
+use super::{Content, Document, Effect, EnvironmentId, HarExport, View, Workspace};
 
 /// An Environment of Mockoon's that can be copied.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -67,6 +67,10 @@ pub enum Job {
         to: PathBuf,
         format: Format,
     },
+    ExportHar {
+        export: Box<HarExport>,
+        to: PathBuf,
+    },
 }
 
 /// What came of a [`Job`].
@@ -84,7 +88,8 @@ pub enum Report {
         copied: Vec<Candidate>,
         problems: Vec<String>,
     },
-    Exported(Result<PathBuf, String>),
+    /// What was written, in words, or why it was not.
+    Exported(Result<String, String>),
     /// The Environment a specification describes, to be added to an open one.
     Reimport {
         number: u64,
@@ -451,7 +456,7 @@ impl Workspace {
                 effects
             }
             Report::Reimport { number, found } => self.preview(number, found),
-            Report::Exported(Ok(path)) => self.tell(format!("Exported to {}", path.display())),
+            Report::Exported(Ok(words)) => self.tell(words),
             Report::Exported(Err(problem)) => {
                 self.messages.push(problem);
                 Vec::new()

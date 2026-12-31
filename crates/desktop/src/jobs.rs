@@ -7,12 +7,12 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use mockaw_core::openapi;
-use mockaw_core::{Environment, replace_file};
+use mockaw_core::{Environment, replace_file, replace_private_file};
 use mockaw_server::{fetch_text, is_url, reference_loader};
 use tokio::runtime::Handle;
 
 use crate::mockoon;
-use crate::state::{Candidate, Job, Report};
+use crate::state::{Candidate, HarExport, Job, Report};
 
 /// A small Environment that shows what a mock can do.
 const EXAMPLE: &str = include_str!("example.json");
@@ -110,6 +110,57 @@ fn import(specification: &str, into: &Path) -> Result<(), String> {
     replace_file(into, json.as_bytes()).map_err(|error| error.to_string())
 }
 
+/// `count` of a thing, in words.
+fn counted(count: usize, one: &str, many: &str) -> String {
+    let noun = if count == 1 { one } else { many };
+    format!("{count} {noun}")
+}
+
+/// Writes a HAR file and says what is in it and what is not.
+fn export_har(export: &HarExport, to: &Path) -> Result<String, String> {
+    let failed =
+        |error: &dyn std::fmt::Display| format!("Cannot export to {}: {error}", to.display());
+    let HarExport {
+        transactions,
+        origin,
+        sensitive,
+        sockets,
+        ..
+    } = export;
+    let har = mockaw_server::har(transactions, origin, *sensitive, *sockets);
+    if har.entries == 0 {
+        return Err("There are no HTTP requests that a HAR file can hold.".to_owned());
+    }
+    let json = serde_json::to_vec_pretty(&har.json).map_err(|error| failed(&error))?;
+    let write = if *sensitive {
+        replace_private_file
+    } else {
+        replace_file
+    };
+    write(to, &json).map_err(|error| failed(&error))?;
+    let with = if *sensitive {
+        " with sensitive data"
+    } else {
+        ""
+    };
+    let requests = counted(har.entries, "request", "requests");
+    let mut words = format!("Exported {requests}{with} to {}.", to.display());
+    if *sockets > 0 {
+        let left = counted(*sockets, "WebSocket connection", "WebSocket connections");
+        words = format!("{words} Left out: {left}.");
+    }
+    let unusable = transactions.len() - har.entries;
+    if unusable > 0 {
+        let left = counted(unusable, "request", "requests");
+        words = format!("{words} Left out: {left} without a usable URL.");
+    }
+    if har.cut > 0 {
+        let cut = counted(har.cut, "body is", "bodies are");
+        words = format!("{words} {cut} cut to 64 KiB and marked so.");
+    }
+    Ok(words)
+}
+
 /// `mockoon` are the folders searched when the job names none.
 pub(crate) fn run(job: Job, mockoon: &[PathBuf]) -> Report {
     match job {
@@ -160,9 +211,10 @@ pub(crate) fn run(job: Job, mockoon: &[PathBuf]) -> Report {
                     replace_file(&to, text.as_bytes()).map_err(|error| error.to_string())
                 });
             let exported = written
-                .map(|()| to.clone())
+                .map(|()| format!("Exported to {}", to.display()))
                 .map_err(|error| format!("Cannot export to {}: {error}", to.display()));
             Report::Exported(exported)
         }
+        Job::ExportHar { export, to } => Report::Exported(export_har(&export, &to)),
     }
 }

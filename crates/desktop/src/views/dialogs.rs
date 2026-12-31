@@ -8,7 +8,7 @@ use crate::Window;
 use crate::state::{Action, OpenEnvironment};
 use crate::theme::{Theme, space};
 use crate::views::routes::method_label;
-use crate::views::{commands, scrolling, send};
+use crate::views::{commands, logs, scrolling, send};
 
 /// Two choices at the foot of a dialog; the first is the safe one and has the focus.
 fn choices(
@@ -211,10 +211,53 @@ fn undo(window: &Window, theme: &Theme) -> Option<El> {
     Some(toast)
 }
 
+/// Asked before secrets go into a file.
+fn exporting(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
+    let export = window.confirm_export.as_ref();
+    let what = export.map_or_else(String::new, |export| {
+        let what = match export.transactions.len() {
+            _ if export.one => "This request is exported.".to_owned(),
+            1 => "The one request that is kept is exported.".to_owned(),
+            count => format!(
+                "All {count} requests that are kept are exported, also those the filter hides."
+            ),
+        };
+        let left = match export.sockets {
+            0 => String::new(),
+            1 => " 1 WebSocket connection is left out.".to_owned(),
+            count => format!(" {count} WebSocket connections are left out."),
+        };
+        format!("{what}{left}")
+    });
+    let words = format!(
+        "{what} The file holds tokens, cookies, query strings and bodies as they were sent. Anyone \
+         who reads it can use them."
+    );
+    let cancel = |window: &mut Window, _: &mut rune::Tx| window.confirm_export = None;
+    let go = |window: &mut Window, tx: &mut rune::Tx| {
+        if let Some(export) = window.confirm_export.take() {
+            logs::choose_har(export, tx);
+        }
+    };
+    Dialog::new("export-sensitive", "Export with sensitive data?")
+        .description(words)
+        .width(420.0)
+        .fit()
+        .open(export.is_some())
+        .on_close_tx(cancel)
+        .footer(choices(
+            ("Cancel", cancel),
+            ("Export with sensitive data", go),
+            theme,
+        ))
+        .build(&theme.dialog(), layer);
+}
+
 pub(super) fn views(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
     toasts(window, theme, layer);
     repairs(window, theme, layer);
     duplicate_to(window, theme, layer);
     closing(window, theme, layer);
     quitting(window, theme, layer);
+    exporting(window, theme, layer);
 }

@@ -468,9 +468,25 @@ A Route made from a Transaction gives the same status, headers and body again.
 - Recording makes no Route for a request that a Route answered. Mockoon makes one unless a Route with
   the same method and path exists.
 - "Copy as cURL" quotes for a POSIX shell, and refuses a binary or cut request body.
-- The list shows each request's time and duration. There is no HAR export, and no filter by kind.
+- The list shows each request's time and duration. There is no filter by kind.
 - A Callback in the list offers no "Create a Route", as it was sent, not received.
 - A WebSocket connection is listed when it opens, for each message from its client, and when it
   ends. Mockoon lists the connection only. What a Route sends is not listed. The limit on
   Transactions also limits these entries, and the two together in the list. They are not part of the
   Admin API's logs.
+
+## HAR export
+
+The file holds what Mockoon's holds, with these differences.
+
+- The creator is Mockaw.
+- `time` and `timings.wait` are how long the request took, and `startedDateTime` is when it began.
+  Mockoon has no durations and writes 0.
+- Header names are in lower case, and `statusText` is always the standard reason of the status.
+- A body of which only the first 64 KiB were kept has a `comment` that says so. A binary body is left
+  out, with a `comment`, also from the request.
+- The `comment` of the file says how many WebSocket connections were left out.
+- A Callback's entry has a `comment` with the Callback's name.
+- "Export all" takes every kept request of the Environment, also those the filter hides.
+- A request's URL is built from where the Mock Server listens now.
+- A file with sensitive data can be read by its owner only, on macOS and Linux.

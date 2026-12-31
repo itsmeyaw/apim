@@ -2,16 +2,17 @@
 //! into Routes and cURL commands. They stay in the server crate's list; only references are held.
 
 use std::cmp::Reverse;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::SystemTime;
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
-use mockaw_server::{Headers, MAX_TRANSACTIONS, Transaction, Transactions};
+use mockaw_server::{Headers, MAX_TRANSACTIONS, Transaction, Transactions, har_file_name};
 
 use super::recorded::{File, known, recorded, target};
-use super::{Action, Effect, EnvironmentId, MAX_PROBLEMS, SocketEntry, View, Workspace, curl};
+use super::{Action, Effect, EnvironmentId, Job, MAX_PROBLEMS, SocketEntry, View, Workspace, curl};
 
 /// Something done in the Logs view, or what a Mock Server reports about what it received.
 #[derive(Debug)]
@@ -32,6 +33,32 @@ pub enum LogsAction {
         route: String,
         response: String,
     },
+    /// Writes a HAR file.
+    Export(Box<HarExport>, PathBuf),
+}
+
+/// What a HAR file is to hold, taken when it was asked for.
+#[derive(Debug)]
+pub struct HarExport {
+    /// Oldest first.
+    pub transactions: Vec<Arc<Transaction>>,
+    /// Where the Mock Server listens, as `http://localhost:3000`.
+    pub origin: String,
+    pub sensitive: bool,
+    /// The WebSocket connections that a HAR cannot hold.
+    pub sockets: usize,
+    /// One request that was picked, not all that are kept.
+    pub one: bool,
+}
+
+impl HarExport {
+    /// The name the save dialog offers.
+    pub fn file_name(&self) -> String {
+        match self.transactions.first() {
+            Some(transaction) if self.one => har_file_name(transaction),
+            _ => "mockaw-logs.har".to_owned(),
+        }
+    }
 }
 
 /// One line of the list.
@@ -321,6 +348,7 @@ impl Workspace {
             LogsAction::Record(on) => return self.set_recording(on),
             LogsAction::CreateRoute => self.create_route(),
             LogsAction::CopyAsCurl => return self.copy_as_curl(),
+            LogsAction::Export(export, to) => return self.export_har(export, to),
             LogsAction::GoToRoute { route, response } => {
                 self.go_to_route(&route, &response);
                 Vec::new()
@@ -332,6 +360,41 @@ impl Workspace {
         };
         self.refresh_logs();
         effects
+    }
+
+    /// Every request the selected Environment keeps, also those the filter hides, or the one in
+    /// the row `only`.
+    pub fn har_export(&self, only: Option<&str>, sensitive: bool) -> Option<HarExport> {
+        let environment = self.selected_environment()?;
+        let logs = &environment.logs;
+        let transactions: Vec<Arc<Transaction>> = match only {
+            None => logs.store.list(),
+            Some(id) => {
+                let mut rows = logs.rows.iter().chain(logs.selected());
+                let row = rows.find(|row| row.id == id)?;
+                row.transaction().cloned().into_iter().collect()
+            }
+        };
+        // A connection has an entry for each thing that happened on it.
+        let sockets = logs.sockets.iter().filter_map(|row| match &row.entry {
+            Entry::Socket(socket) => Some(socket.connection.uuid),
+            Entry::Http(_) => None,
+        });
+        let sockets: HashSet<_> = sockets.collect();
+        Some(HarExport {
+            transactions,
+            origin: environment.origin()?,
+            sensitive,
+            sockets: if only.is_none() { sockets.len() } else { 0 },
+            one: only.is_some(),
+        })
+    }
+
+    fn export_har(&mut self, export: Box<HarExport>, to: PathBuf) -> Vec<Effect> {
+        if self.refuse_open(&to) {
+            return Vec::new();
+        }
+        vec![Effect::Job(Job::ExportHar { export, to })]
     }
 
     fn selected_logs(&mut self) -> Option<&mut Logs> {

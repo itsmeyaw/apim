@@ -709,6 +709,215 @@ fn callbacks_and_web_sockets_are_listed_within_the_limit() {
     });
 }
 
+/// Answers the save dialog with `file`, or cancels it. Returns the name it offered.
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+fn save_as(rt: &mut Runtime<Window>, file: Option<&Path>) -> String {
+    let (_, options) = rt.file_dialog().expect("a save dialog");
+    let offered = options.file_name.clone().unwrap_or_default();
+    let file = file.map(Path::to_path_buf);
+    rt.resolve_file_dialog(file).expect("answered");
+    rt.frame(1.0 / 60.0);
+    offered
+}
+
+/// Picks `item` of the menu that the button `opener` opens.
+fn export(rt: &mut Runtime<Window>, opener: &str, item: &str) {
+    click(rt, "button", opener);
+    click(rt, "menuitem", item);
+}
+
+/// Waits for the note that says what was written.
+fn said(rt: &mut Runtime<Window>) -> String {
+    wait(rt, "the export", |w| w.workspace.note.is_some());
+    let note = rt.state.workspace.note.take();
+    note.map_or_else(String::new, |n| n.words)
+}
+
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+fn har(file: &Path) -> Value {
+    let text = std::fs::read_to_string(file).expect("the file");
+    serde_json::from_str(&text).expect("JSON")
+}
+
+fn entries(har: &Value) -> usize {
+    har["log"]["entries"].as_array().map_or(0, Vec::len)
+}
+
+const SECRET_REQUEST: &str = "GET /go?token=fake-secret HTTP/1.1\r\nHost: localhost\r\n\
+    Authorization: Bearer fake-secret\r\nConnection: close\r\n\r\n";
+
+#[test]
+fn all_requests_and_one_are_exported_without_secrets() {
+    let folder = Folder::new();
+    let file = folder.environment("mock.json", &callbacks_and_a_web_socket(free_port()));
+    let mut rt = started(&folder, &[&file], &["Mock"]);
+    let port = port(&rt.state, "Mock");
+    show_logs(&mut rt);
+    send(port, SECRET_REQUEST);
+    wait(&mut rt, "the Callbacks", |w| listed(w) == 4);
+    chat(port);
+    wait(&mut rt, "the WebSocket", |w| listed(w) == 7);
+    // From its row, without selecting it first.
+    let one = folder.0.join("one.har");
+    let row = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.role == "option" && e.accessible_name.as_deref() == Some("GET /go 200"));
+    let [x, y, width, height] = row.expect("the row").rect;
+    rt.secondary_down(x + width / 2.0, y + height / 2.0);
+    rt.secondary_up(x + width / 2.0, y + height / 2.0);
+    rt.frame(1.0 / 60.0);
+    click(&mut rt, "menuitem", "Export as HAR…");
+    assert_eq!(save_as(&mut rt, Some(&one)), "get-go.har");
+    said(&mut rt);
+    assert_eq!(
+        har(&one)["log"]["entries"][0]["request"]["url"],
+        format!("http://127.0.0.1:{port}/go")
+    );
+
+    // What the filter hides is exported too.
+    let filter = Action::Logs(LogsAction::Filter("heard".into()));
+    rt.state.workspace.apply(filter);
+    rt.frame(1.0 / 60.0);
+
+    export(&mut rt, "Export all requests", "Export as HAR…");
+    let all = folder.0.join("all.har");
+    assert_eq!(save_as(&mut rt, Some(&all)), "mockaw-logs.har");
+    let words = said(&mut rt);
+    assert_eq!(
+        words,
+        format!(
+            "Exported 4 requests to {}. Left out: 1 WebSocket connection.",
+            all.display()
+        )
+    );
+    let written = har(&all);
+    assert_eq!(entries(&written), 4);
+    let text = written.to_string();
+    for expected in ["Sent by the Callback answered", "Bearer [REDACTED]"] {
+        assert!(text.contains(expected), "{expected}: {text}");
+    }
+    assert!(!text.contains("fake-secret"), "{text}");
+
+    click(
+        &mut rt,
+        "option",
+        &format!("GET http://127.0.0.1:{port}/heard 200"),
+    );
+    export(&mut rt, "Export this request as HAR", "Export as HAR…");
+    assert_eq!(save_as(&mut rt, Some(&one)), "get-heard.har");
+    assert!(said(&mut rt).starts_with("Exported 1 request to "));
+    assert_eq!(entries(&har(&one)), 1);
+}
+
+#[test]
+fn sensitive_data_is_exported_only_after_a_confirmation() {
+    let folder = Folder::new();
+    let file = folder.environment("mock.json", &callbacks_and_a_web_socket(free_port()));
+    let mut rt = started(&folder, &[&file], &["Mock"]);
+    let port = port(&rt.state, "Mock");
+    show_logs(&mut rt);
+    send(port, SECRET_REQUEST);
+    wait(&mut rt, "the Callbacks", |w| listed(w) == 4);
+    let sensitive = "Export HAR with sensitive data…";
+
+    export(&mut rt, "Export all requests", sensitive);
+    let asked = shown(&rt);
+    for expected in ["Export with sensitive data?", "All 4 requests"] {
+        assert!(asked.contains(expected), "{expected}: {asked}");
+    }
+    assert!(rt.file_dialog().is_none(), "asks first");
+    click(&mut rt, "button", "Cancel");
+    assert!(rt.file_dialog().is_none());
+    assert!(!shown(&rt).contains("Export with sensitive data?"));
+
+    // Cancelling the save dialog writes nothing.
+    export(&mut rt, "Export all requests", sensitive);
+    click(&mut rt, "button", "Export with sensitive data");
+    let out = folder.0.join("all.har");
+    save_as(&mut rt, None);
+    assert!(rt.state.workspace.note.is_none());
+    assert!(!out.exists());
+
+    export(&mut rt, "Export all requests", sensitive);
+    click(&mut rt, "button", "Export with sensitive data");
+    save_as(&mut rt, Some(&out));
+    let words = said(&mut rt);
+    assert!(words.contains("with sensitive data"), "{words}");
+    let text = har(&out).to_string();
+    assert!(text.contains("Bearer fake-secret"), "{text}");
+    assert!(text.contains("token=fake-secret"), "{text}");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = std::fs::metadata(&out)
+            .expect("the file")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+}
+
+#[test]
+fn what_cannot_be_exported_or_written_is_said() {
+    let folder = Folder::new();
+    let long = "x".repeat(70_000);
+    let mut environment = callbacks_and_a_web_socket(free_port());
+    environment["routes"][1]["responses"][0]["body"] = long.into();
+    let file = folder.environment("mock.json", &environment);
+    let mut rt = started(&folder, &[&file], &["Mock"]);
+    let port = port(&rt.state, "Mock");
+    show_logs(&mut rt);
+    chat(port);
+    wait(&mut rt, "the WebSocket", |w| listed(w) == 3);
+
+    export(&mut rt, "Export all requests", "Export as HAR…");
+    assert!(rt.file_dialog().is_none());
+    let text = shown(&rt);
+    assert!(
+        text.contains("There are no HTTP requests to export"),
+        "{text}"
+    );
+
+    send(
+        port,
+        "POST /heard HTTP/1.1\r\nHost: localhost\r\nContent-Length: 3\r\n\
+         Connection: close\r\n\r\na\0b",
+    );
+    get(port, "/heard");
+    wait(&mut rt, "the requests", |w| listed(w) == 5);
+    export(
+        &mut rt,
+        "Export all requests",
+        "Export HAR with sensitive data…",
+    );
+    click(&mut rt, "button", "Export with sensitive data");
+    let out = folder.0.join("all.har");
+    save_as(&mut rt, Some(&out));
+    let words = said(&mut rt);
+    assert!(
+        words.contains("1 body is cut to 64 KiB and marked so."),
+        "{words}"
+    );
+    let written = har(&out).to_string();
+    for expected in [
+        "Cut: only the first 64 KiB of the body were kept.",
+        "A binary body is left out.",
+    ] {
+        assert!(written.contains(expected), "{expected}");
+    }
+
+    export(&mut rt, "Export all requests", "Export as HAR…");
+    save_as(&mut rt, Some(&folder.0.join("missing").join("all.har")));
+    wait(&mut rt, "the error", |w| {
+        w.workspace
+            .messages
+            .iter()
+            .any(|m| m.starts_with("Cannot export to "))
+    });
+    assert!(rt.state.workspace.note.is_none());
+}
+
 /// Whether the button keyed `key` says that it is open.
 fn open(rt: &mut Runtime<Window>, key: &str) -> Option<bool> {
     let tree = rt.accessibility_tree();
