@@ -5,4 +5,5 @@ mod proxy;
 mod responses;
 mod routing;
 mod support;
+mod templates;
 mod tls;
