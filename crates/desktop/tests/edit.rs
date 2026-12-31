@@ -18,6 +18,9 @@ use ui::{
 
 const HELLO: &str = "11111111-1111-4111-8111-111111111111";
 
+/// Reads one text of the open Environment.
+type ReadText<'a> = &'a dyn Fn(&Runtime<Window>) -> Option<String>;
+
 /// A window on one Environment File with the Route `GET /hello`.
 fn shop_window(folder: &Folder) -> (Runtime<Window>, std::path::PathBuf) {
     let file = folder.environment("shop.json", &shop("Shop", 0));
@@ -680,8 +683,7 @@ fn undo_takes_back_what_format_json_did_and_redo_does_it_again() {
         data.and_then(|d| d.environment.data.first())
             .map(|bucket| bucket.value.clone())
     };
-    type Text<'a> = &'a dyn Fn(&Runtime<Window>) -> Option<String>;
-    let check = |rt: &mut Runtime<Window>, key: &str, format: &str, text: Text<'_>| {
+    let check = |rt: &mut Runtime<Window>, key: &str, format: &str, text: ReadText<'_>| {
         retype(rt, key, "[1]");
         tap(rt, format);
         assert_eq!(text(rt).as_deref(), Some("[\n  1\n]"));
