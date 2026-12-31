@@ -1,5 +1,6 @@
 //! Swagger 2 and `OpenAPI` 3 to an Environment.
 
+use std::rc::Rc;
 use std::{io, thread};
 
 use regress::Regex;
@@ -505,9 +506,17 @@ impl<'a> Importer<'a> {
         if self.version == Version::Swagger {
             return;
         }
-        let content = response.truthy("content").into_iter();
-        for (name, media) in content.flat_map(|content| content.entries()) {
-            if Some(name.as_str()) != chosen && has_examples(media) {
+        let Some(content) = response.truthy("content") else {
+            return;
+        };
+        let taken = chosen.and_then(|name| content.get(name)?.truthy("schema"));
+        for (name, media) in content.entries() {
+            // A schema that both media types refer to loses nothing.
+            let own_schema = media
+                .truthy("schema")
+                .filter(|schema| !taken.is_some_and(|taken| Rc::ptr_eq(schema, taken)));
+            let example = own_schema.and_then(|schema| schema.get("example"));
+            if Some(name.as_str()) != chosen && (has_examples(media) || example.is_some()) {
                 self.left_out.media_types.push(format!("{place} {name}"));
             }
         }

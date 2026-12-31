@@ -497,6 +497,29 @@ fn swagger_examples_have_the_same_limit() {
 }
 
 #[test]
+fn a_schema_example_of_another_media_type_is_warned_about() {
+    let own = json!({ "type": "string", "example": "x" });
+    let shared = json!({ "$ref": "#/components/schemas/Shared" });
+    let ok = |json_schema: &Value, xml_schema: &Value| {
+        json!({ "get": { "responses": { "200": { "content": {
+            "application/json": { "schema": json_schema },
+            "application/xml": { "schema": xml_schema },
+        } } } } })
+    };
+    let specification = json!({
+        "openapi": "3.0.0",
+        // One schema for both media types loses nothing.
+        "paths": { "/own": ok(&own, &own), "/shared": ok(&shared, &shared) },
+        "components": { "schemas": { "Shared": own } },
+    });
+
+    assert_eq!(
+        warnings_of(&specification),
+        ["1 other media type(s) with examples left out: GET /own 200 application/xml"]
+    );
+}
+
+#[test]
 fn a_body_that_is_not_described_is_no_warning() {
     let specification = json!({
         "openapi": "3.0.0",

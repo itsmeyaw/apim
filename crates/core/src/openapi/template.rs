@@ -25,6 +25,7 @@ impl Default for Generator {
 
 /// Stands for a literal `{{` of the specification in a generated text, which must not be run as a
 /// Template. A noncharacter, so no specification needs it.
+// Known: one that holds it anyway, in a generated body or a header, comes out with `\{{` there.
 const LITERAL: &str = "\u{fdd0}";
 
 /// Marks each literal `{{`, for [`escape_literals`].
