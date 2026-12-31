@@ -57,8 +57,8 @@ rcgen = { version = "0.14", default-features = false, features = ["pem", "ring"]
 time = "0.3"
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 x509-parser = "0.18"
-# Route paths are matched with the ECMAScript regular expressions Mockoon builds from them.
-regress = "0.12"
+# Route paths, Rules and `jsonPath`.
+regress = { workspace = true }
 # One socket that accepts IPv4 and IPv6 on every platform.
 socket2 = "0.6"
 thiserror = "2"
