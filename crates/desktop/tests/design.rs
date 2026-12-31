@@ -87,11 +87,9 @@ fn sized(folder: &Folder, files: Vec<PathBuf>, size: (f32, f32)) -> Runtime<Wind
 }
 
 fn open_settings(rt: &mut Runtime<Window>) {
-    let cmd = Mods {
-        cmd: true,
-        ..Mods::default()
-    };
-    press(rt, Key::Command(','), cmd);
+    // Not by its shortcut, which is in the system's menu on macOS.
+    click(rt, "button", "Import, export and settings");
+    click(rt, "menuitem", "Settings…");
     settle(rt);
 }
 
