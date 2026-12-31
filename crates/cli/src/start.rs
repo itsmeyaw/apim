@@ -11,7 +11,7 @@ use mockaw_server::{AdminApi, MAX_TRANSACTIONS, MockServer, Options, Transaction
 use tokio::time::{MissedTickBehavior, interval};
 
 use crate::log::{Console, Log};
-use crate::{data, openapi};
+use crate::{data, openapi, validate};
 
 /// Start one or more mock APIs.
 #[expect(
@@ -277,7 +277,12 @@ impl Args {
         (!token.is_empty()).then(|| token.to_owned())
     }
 
-    async fn load(&self, index: usize, may_ask: bool) -> Result<Environment, String> {
+    /// The Environment of the file at `index`, with the file's text if it is an Environment File.
+    async fn load(
+        &self,
+        index: usize,
+        may_ask: bool,
+    ) -> Result<(Environment, Option<String>), String> {
         let repair = |json: &str| {
             if self.repair || !may_ask {
                 return Ok(self.repair);
@@ -292,7 +297,7 @@ impl Args {
             }
             Ok(confirm(json))
         };
-        let mut environment = openapi::load(
+        let (mut environment, written) = openapi::load_written(
             &self.data[index],
             self.token().as_deref(),
             !self.disable_external_refs,
@@ -308,7 +313,7 @@ impl Args {
         if let Some(proxy) = self.proxy {
             environment.proxy_mode = matches!(proxy, Switch::Enabled);
         }
-        Ok(environment)
+        Ok((environment, written))
     }
 
     async fn serve(&self, index: usize, environment: Environment) -> Result<Served, String> {
@@ -401,7 +406,7 @@ impl Args {
         }
         served.stamp = changed;
         match self.load(served.index, false).await {
-            Ok(environment) => self.replace(&mut served, environment).await,
+            Ok((environment, _)) => self.replace(&mut served, environment).await,
             Err(message) => served.log.error(&message),
         }
         served
@@ -452,8 +457,11 @@ pub(crate) async fn run(args: &Args) -> Result<(), String> {
     // A wrong number of tokens is told before anything is loaded.
     args.admin_tokens()?;
     let mut environments = Vec::with_capacity(args.data.len());
+    let mut written = Vec::new();
     for index in 0..args.data.len() {
-        environments.push(args.load(index, true).await?);
+        let (environment, text) = args.load(index, true).await?;
+        environments.push(environment);
+        written.extend(text.map(|text| (args.data[index].clone(), text)));
     }
     // Only now, so that Ctrl+C still ends a question or a download above.
     let stopped = stop_requested().map_err(|error| format!("cannot handle signals: {error}"))?;
@@ -462,6 +470,7 @@ pub(crate) async fn run(args: &Args) -> Result<(), String> {
     for (index, environment) in environments.into_iter().enumerate() {
         servers.push(args.serve(index, environment).await?);
     }
+    validate::warn_of_problems(written);
     let mut poll = interval(Duration::from_millis(args.polling_interval));
     poll.set_missed_tick_behavior(MissedTickBehavior::Delay);
     loop {

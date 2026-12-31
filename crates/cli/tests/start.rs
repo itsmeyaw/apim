@@ -1049,3 +1049,64 @@ fn callbacks_are_logged_and_limited_by_the_depth_flag() {
         message.is_some_and(|message| message.contains("Max callback depth reached (1)"))
     }));
 }
+
+/// The file `mockaw init` writes, after `change`.
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+fn initial(folder: &Path, file: &str, change: impl FnOnce(&mut Value)) {
+    assert_eq!(run(folder, &["init", file], "").0, Some(0));
+    let written = std::fs::read_to_string(folder.join(file)).expect("read");
+    let mut environment = serde_json::from_str(&written).expect("JSON");
+    change(&mut environment);
+    write(folder, file, &environment);
+}
+
+#[test]
+fn says_once_on_stderr_that_the_strict_check_finds_problems() {
+    let folder = folder("problems");
+    let misspell = |file: &mut Value| {
+        let response = &mut file["routes"][0]["responses"][0];
+        response["statuscode"] = response["statusCode"].take();
+        response
+            .as_object_mut()
+            .into_iter()
+            .for_each(|response| drop(response.remove("statusCode")));
+    };
+    initial(&folder, "good.json", |_| {});
+    initial(&folder, "my mock.json", misspell);
+    // Mockaw brings an older file up to date, so what it lacks is no fault of it.
+    initial(&folder, "old.json", |file| {
+        file["lastMigration"] = json!(32);
+        misspell(file);
+    });
+    write(
+        &folder,
+        "api.json",
+        &json!({ "openapi": "3.0.0", "paths": {} }),
+    );
+    let files = ["good.json", "my mock.json", "old.json", "api.json"];
+    let ports = ["-p", "0", "0", "0", "0"];
+
+    let mut server = Running::new(&folder, &[&["start", "-d"][..], &files, &ports].concat());
+    let first = server.started();
+    for _ in 1..files.len() {
+        server.started();
+    }
+
+    assert_eq!(get(first, "/users").0, 200);
+    let (send, lines) = channel();
+    let stderr = BufReader::new(server.child.stderr.take().expect("piped"));
+    thread::spawn(move || {
+        for line in stderr.lines().map_while(Result::ok) {
+            drop(send.send(line));
+        }
+    });
+    assert_eq!(
+        lines.recv_timeout(PATIENCE).expect("a line"),
+        "Warning: 2 problems found; list them with \
+         `mockaw validate --strict --data 'my mock.json'`"
+    );
+    server.child.kill().expect("kills");
+    assert_eq!(lines.iter().collect::<Vec<_>>(), [""; 0]);
+    let log = std::fs::read_to_string(folder.join(".mockaw/logs/example.log")).expect("a log");
+    assert!(!log.contains("problem"), "{log}");
+}

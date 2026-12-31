@@ -2,9 +2,9 @@
 
 use std::io::{self, IsTerminal as _, Write};
 
-use mockaw_core::Problem;
 use mockaw_core::openapi::is_specification;
-use serde::Serialize;
+use mockaw_core::{NEWEST_MIGRATION, Problem};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{data, strict, unless_closed};
@@ -71,6 +71,11 @@ async fn check(file: &str, stricter: bool) -> Result<Vec<Entry>, Entry> {
     let json = data::load(file, None)
         .await
         .map_err(|message| Entry::unchecked("unreadable", message))?;
+    examine(file, &json, stricter)
+}
+
+/// The problems in `json`, the text of `file`.
+fn examine(file: &str, json: &str, stricter: bool) -> Result<Vec<Entry>, Entry> {
     let syntax = |error: serde_json::Error| {
         let message = format!("could not load file {file}: not valid JSON: {error}");
         Entry::unchecked("syntax", message)
@@ -80,9 +85,9 @@ async fn check(file: &str, stricter: bool) -> Result<Vec<Entry>, Entry> {
             "{file} is an OpenAPI file, not an Environment File; run \
              `mockaw import --input {file} --output FILE` first"
         );
-        is_specification(&json).then(|| Entry::unchecked("openapi", message))
+        is_specification(json).then(|| Entry::unchecked("openapi", message))
     };
-    let problems = mockaw_core::check(&json)
+    let problems = mockaw_core::check(json)
         .map_err(|error| specification().unwrap_or_else(|| syntax(error)))?;
     // What a specification lacks of an Environment File says nothing to anyone.
     if !problems.is_empty()
@@ -96,11 +101,58 @@ async fn check(file: &str, stricter: bool) -> Result<Vec<Entry>, Entry> {
     let mut found: Vec<Entry> = problems.map(|problem| Entry { kind, problem }).collect();
     // What a newer version means, or what is not an object, cannot be told.
     if stricter && !version {
-        let value: Value = serde_json::from_str(&json).map_err(syntax)?;
+        let value: Value = serde_json::from_str(json).map_err(syntax)?;
         let stricter = strict::check(&value).into_iter();
         found.extend(stricter.map(|(kind, problem)| Entry { kind, problem }));
     }
     Ok(found)
+}
+
+/// Whether the file is of the newest format. An older one is brought up to date when opened, so
+/// what it lacks is no fault of it.
+fn is_current(json: &str) -> bool {
+    #[derive(Deserialize)]
+    struct Written {
+        #[serde(rename = "lastMigration")]
+        last_migration: Option<Value>,
+    }
+    let written = serde_json::from_str::<Written>(json).ok();
+    let version = written.and_then(|written| written.last_migration);
+    version.is_some_and(|version| version == NEWEST_MIGRATION)
+}
+
+/// One line that says `validate --strict` has something to tell about these files, each given by
+/// its name and text.
+fn summary(files: &[(String, String)]) -> Option<String> {
+    let mut count = 0;
+    let mut listed = String::new();
+    for (file, json) in files.iter().filter(|(_, json)| is_current(json)) {
+        let found = examine(file, json, true).map_or(0, |found| found.len());
+        if found > 0 {
+            count += found;
+            let plain = |c: char| c.is_ascii_alphanumeric() || "_./:\\-".contains(c);
+            let quote = if file.chars().all(plain) { "" } else { "'" };
+            listed = format!("{listed} {quote}{file}{quote}");
+        }
+    }
+    let noun = if count == 1 { "problem" } else { "problems" };
+    (count > 0).then(|| {
+        format!(
+            "Warning: {count} {noun} found; list them with \
+             `mockaw validate --strict --data{listed}`"
+        )
+    })
+}
+
+/// Says [`summary`] on stderr, on a thread that nothing waits for, so that no file is large enough
+/// to hold up what serves it.
+pub(crate) fn warn_of_problems(files: Vec<(String, String)>) {
+    std::thread::spawn(move || {
+        if let Some(line) = summary(&files) {
+            // Nothing is left to tell the user if stderr cannot be written.
+            drop(writeln!(io::stderr(), "{line}"));
+        }
+    });
 }
 
 /// `message`, with the hint where there is a file to correct: not one that cannot be read at all.
