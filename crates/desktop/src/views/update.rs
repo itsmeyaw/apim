@@ -1,7 +1,7 @@
 //! Updates of the app: the notice, the dialog and its setting.
 
 use rune::{El, ScrollSpec, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, Callout, Dialog, Kit, Progress};
+use rune_kit::{Button, ButtonVariant, Callout, Dialog, Kit, Progress, glyphs};
 
 use crate::Window;
 use crate::state::{Action, Install, Release, Server, Step, UpdateAction};
@@ -115,6 +115,7 @@ fn copyable(line: String, k: &Kit) -> [El; 2] {
         .wrap()
         .w_full();
     let copy = Button::new("Copy")
+        .icon(&glyphs::COPY)
         .variant(ButtonVariant::Neutral)
         .on_press(move |_: &mut Window, tx: &mut Tx| tx.copy(line.clone()))
         .build(k)

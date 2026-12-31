@@ -1,7 +1,7 @@
 //! The rows of a header list: name and value, both free text.
 
 use rune::{El, TextEdit, Tx, col, row};
-use rune_kit::{Button, ButtonVariant, Kit};
+use rune_kit::{Button, ButtonVariant, Kit, glyphs};
 
 use super::{Confirm, Lens, confirm, input, lens};
 use crate::Window;
@@ -92,6 +92,7 @@ pub(crate) fn headers(window: &Window, list: HeaderList, k: &Kit) -> El {
         .children(lines)
         .child(
             Button::new("Add header")
+                .icon(&glyphs::PLUS)
                 .variant(ButtonVariant::Neutral)
                 .on_press(send(add))
                 .build(k)

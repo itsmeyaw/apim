@@ -162,6 +162,8 @@ fn visible(kit: &Kit) -> Kit {
     // A button is as high as the field it is beside.
     let mut buttons = ButtonMetrics::kit(&kit);
     buttons.regular.height = FieldMetrics::kit(&kit).height;
+    // As large as in menus and tabs, whose words are as large as a button's.
+    buttons.regular.icon = 14.0;
     kit.metrics.button = Some(buttons);
     kit.metrics.callout = Some(CalloutMetrics {
         padding_x: space::EDGE,

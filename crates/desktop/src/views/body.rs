@@ -2,7 +2,7 @@
 
 use mockaw_core::{BodyType, Environment, Header};
 use rune::{El, TextEdit, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, Kit, SelectOption};
+use rune_kit::{Button, ButtonVariant, Kit, SelectOption, glyphs};
 use serde_json::Value;
 
 use crate::Window;
@@ -136,6 +136,7 @@ fn show_button(path: &str, k: &Kit) -> Option<El> {
     let known = !path.is_empty() && !path.contains("{{");
     let path = path.to_owned();
     let button = Button::new("Show in file manager")
+        .icon(&glyphs::FOLDER_OPEN)
         .variant(ButtonVariant::Neutral)
         .on_press(move |window: &mut Window, tx: &mut Tx| {
             let environment = window.workspace.selected_environment();

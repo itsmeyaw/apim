@@ -12,7 +12,7 @@ use crate::theme::{Theme, space};
 use crate::views::body::{self, Body, Changes, Keys, bucket_select};
 use crate::views::status::CODES;
 use crate::views::widgets::{
-    Combo, Confirm, Number, act, combo, confirm, headers, input, labelled, lens, number,
+    Combo, Confirm, Number, act, combo, confirm, headers, input, labelled, lens, lucide, number,
     number_lens, query,
 };
 use crate::views::{counted, muted, scrolling};
@@ -75,7 +75,7 @@ fn actions(window: &Window, document: &Document, route: &Route, theme: &Theme) -
         !fixed && target.is_some_and(|r| !document.is_crud_default(r))
     };
     let copy = edit(Edit::DuplicateResponse);
-    let copy = act(&glyphs::COPY, "Duplicate Response", true, copy, k);
+    let copy = act(&lucide::COPY_PLUS, "Duplicate Response", true, copy, k);
     actions.push(copy.key("duplicate-response"));
     let star = if response.is_default {
         &glyphs::STAR_FILLED

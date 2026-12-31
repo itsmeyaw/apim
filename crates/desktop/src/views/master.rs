@@ -6,7 +6,7 @@ use rune_kit::{Button, ButtonVariant, glyphs};
 use crate::Window;
 use crate::state::{Action, Edit};
 use crate::theme::{Theme, space};
-use crate::views::widgets::{Confirm, act, confirm};
+use crate::views::widgets::{Confirm, act, confirm, lucide};
 use crate::views::{ROW_PADDING, centered, column_title, detail, entry, marked, muted, send};
 
 pub(super) struct Item<'a> {
@@ -37,6 +37,7 @@ fn list(master: &Master<'_>, theme: &Theme) -> El {
         .child(column_title(master.title, theme))
         .child(
             Button::new("Add")
+                .icon(&glyphs::PLUS)
                 .variant(ButtonVariant::Neutral)
                 .on_press(send(add))
                 .build(k)
@@ -113,7 +114,7 @@ pub(super) fn actions(
     let down = act(&glyphs::CHEVRON_DOWN, &down, can_down, move_to(true), k);
     let copy = format!("Duplicate {one}");
     let copy = act(
-        &glyphs::COPY,
+        &lucide::COPY_PLUS,
         &copy,
         true,
         move || Action::Edit(duplicate.clone()),

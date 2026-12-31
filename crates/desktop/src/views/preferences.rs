@@ -2,10 +2,9 @@
 
 use mockaw_server::MAX_TRANSACTIONS;
 use rune::{El, FileDialogOptions, TextEdit, Tx, col, el, row, text};
-use rune_kit::Kit;
 use rune_kit::{
-    Button, ButtonVariant, Dialog, Field, NumberField, NumberFieldState, SegmentedControl,
-    SelectOption, TextInput,
+    Button, ButtonVariant, Dialog, Field, Kit, NumberField, NumberFieldState, SegmentedControl,
+    SelectOption, TextInput, glyphs,
 };
 
 use crate::Window;
@@ -230,6 +229,7 @@ fn token(token: &str, k: &Kit) -> El {
         .wrap()
         .w_full();
     let copy = Button::new("Copy token")
+        .icon(&glyphs::COPY)
         .variant(ButtonVariant::Neutral)
         .on_press(move |_: &mut Window, tx: &mut Tx| tx.copy(copied.clone()))
         .build(k)

@@ -2,7 +2,7 @@
 
 use mockaw_core::{Environment, TlsType};
 use rune::{El, ScrollSpec, TextEdit, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant};
+use rune_kit::{Button, ButtonVariant, glyphs};
 
 use crate::Window;
 use crate::state::{Action, Edit, Setting, TlsChange};
@@ -246,6 +246,7 @@ fn self_signed(environment: &Environment, theme: &Theme) -> Option<El> {
     let shown = path.display().to_string();
     let copied = shown.clone();
     let copy = Button::new("Copy path")
+        .icon(&glyphs::COPY)
         .variant(ButtonVariant::Neutral)
         .on_press(move |_: &mut Window, tx: &mut Tx| tx.copy(copied.clone()))
         .build(k)

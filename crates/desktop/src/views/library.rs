@@ -4,13 +4,17 @@
 use std::path::{Path, PathBuf};
 
 use mockaw_core::openapi::Format;
-use rune::{El, FileDialogOptions, ScrollSpec, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, Checkbox, CheckboxColors, Dialog, MenuItem, context_menu};
+use rune::{El, FileDialogOptions, Icon, ScrollSpec, Tx, col, row, text};
+use rune_kit::{
+    Button, ButtonVariant, Checkbox, CheckboxColors, Dialog, Menu, MenuItem, context_menu, glyphs,
+};
 
 use crate::Window;
 use crate::state::{Action, Candidate, DiskAction, EnvironmentId, LibraryAction, Offer};
 use crate::theme::{Theme, space};
-use crate::views::{centered, environments, hint, muted, openapi, preferences, send, title};
+use crate::views::commands::{self, Command};
+use crate::views::widgets::lucide;
+use crate::views::{centered, environments, hint, muted, send, title};
 
 fn library(
     action: impl Fn() -> LibraryAction + 'static,
@@ -107,60 +111,64 @@ pub(super) fn choose_specification(_: &mut Window, tx: &mut Tx) {
     });
 }
 
+/// The menu of the Environment column, in groups.
+const MENU: [&[(&str, &Icon, Command)]; 3] = {
+    use Command as C;
+    [
+        &[
+            (
+                "Copy from Mockoon…",
+                &lucide::FILE_INPUT,
+                C::CopyFromMockoon,
+            ),
+            ("Import OpenAPI…", &lucide::FILE_INPUT, C::ImportOpenApi),
+            (
+                "Import OpenAPI from a URL…",
+                &lucide::LINK,
+                C::ImportOpenApiUrl,
+            ),
+            ("Reimport OpenAPI…", &lucide::REFRESH_CW, C::ReimportOpenApi),
+            ("Add the example", &glyphs::PLUS, C::AddExample),
+        ],
+        &[
+            (
+                "Duplicate Environment…",
+                &lucide::COPY_PLUS,
+                C::DuplicateEnvironment,
+            ),
+            (
+                "Export as OpenAPI (JSON)…",
+                &lucide::FILE_OUTPUT,
+                C::ExportJson,
+            ),
+            (
+                "Export as OpenAPI (YAML)…",
+                &lucide::FILE_OUTPUT,
+                C::ExportYaml,
+            ),
+        ],
+        &[("Settings…", &lucide::SETTINGS, C::Settings)],
+    ]
+};
+
 /// The menu at `window.files_menu`, opened by `trigger`.
 pub(super) fn menu(window: &Window, trigger: El, theme: &Theme, layer: &mut Vec<El>) -> El {
-    let open = window.workspace.document().and(window.workspace.selected);
-    let none_open = open.is_none();
-    let item = |label: &str, run: fn(&mut Window, &mut Tx)| {
-        MenuItem::new(label).on_select_tx(move |window: &mut Window, tx: &mut Tx| {
-            window.files_menu = None;
-            run(window, tx);
-        })
+    let item = |&(label, icon, command): &(&str, &'static Icon, Command)| {
+        MenuItem::new(label)
+            .icon(icon)
+            .disabled(!commands::available(&window.workspace, command))
+            .on_select_tx(move |window: &mut Window, tx: &mut Tx| {
+                commands::run(window, command, tx);
+            })
     };
     let mut built = context_menu("files-menu", trigger, window.files_menu)
-        .item(item("Copy from Mockoon…", |window, tx| {
-            let find = Action::Library(LibraryAction::FindMockoon(None));
-            window.dispatch(find, tx);
-        }))
-        .item(item("Import OpenAPI…", choose_specification))
-        .item(item("Import OpenAPI from a URL…", |window, tx| {
-            openapi::ask(window, None, tx);
-        }))
-        .item(
-            item("Reimport OpenAPI…", |window, tx| {
-                if let Some(id) = window.workspace.selected {
-                    openapi::ask(window, Some(id), tx);
-                }
-            })
-            .disabled(none_open),
-        )
-        .item(item("Add the example", |window, tx| {
-            window.dispatch(Action::Library(LibraryAction::Example), tx);
-        }))
-        .separator()
-        .item(
-            item("Duplicate Environment…", |window, tx| {
-                if let Some(id) = window.workspace.selected {
-                    choose_copy(window, id, false, tx);
-                }
-            })
-            .disabled(none_open),
-        )
-        .item(
-            item("Export as OpenAPI (JSON)…", |window, tx| {
-                choose_export(window, Format::PrettyJson, tx);
-            })
-            .disabled(none_open),
-        )
-        .item(
-            item("Export as OpenAPI (YAML)…", |window, tx| {
-                choose_export(window, Format::Yaml, tx);
-            })
-            .disabled(none_open),
-        )
-        .separator()
-        .item(item("Settings…", |window, _| preferences::open(window)));
-    built = built.on_close(|window: &mut Window| window.files_menu = None);
+        .on_close(|window: &mut Window| window.files_menu = None);
+    for (number, group) in MENU.into_iter().enumerate() {
+        if number > 0 {
+            built = built.separator();
+        }
+        built = group.iter().map(item).fold(built, Menu::item);
+    }
     built.build(&theme.kit, layer)
 }
 

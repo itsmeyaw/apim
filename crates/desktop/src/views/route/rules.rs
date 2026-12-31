@@ -297,6 +297,7 @@ pub(super) fn view(
         .map(|each| rule(window, each, count, theme, layer))
         .collect();
     let add = Button::new("Add Rule")
+        .icon(&glyphs::PLUS)
         .variant(ButtonVariant::Neutral)
         .on_press(send(|| change(RuleChange::Add)))
         .build(k)

@@ -110,6 +110,7 @@ pub(super) fn view(
         .collect();
     let add = (!none).then(|| {
         Button::new("Add Callback")
+            .icon(&glyphs::PLUS)
             .variant(ButtonVariant::Neutral)
             .on_press(send(|| change(SendChange::Add)))
             .build(k)

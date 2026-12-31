@@ -1,30 +1,32 @@
 //! Buttons that show a glyph, named for screen readers and by a tooltip.
 
-use rune::{El, Icon, Tx};
+use rune::{Color, El, Icon, Tx, icon};
 use rune_kit::{IconButton, IconButtonVariant, Kit};
 
+use super::lucide;
 use crate::Window;
 use crate::state::Action;
 use crate::views::send;
 
-pub(crate) static TRASH: Icon = Icon {
-    name: "mockaw-trash",
-    view: 16.0,
-    body: r#"<path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5M6.8 7v3.5M9.2 7v3.5" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>"#,
-};
+/// The size of an icon beside words. A button that is only an icon has a larger one.
+const BESIDE: f32 = 14.0;
 
-/// Dots that are centred on the line they stand in, which those of a font are not.
-static MORE: Icon = Icon {
-    name: "mockaw-more",
-    view: 16.0,
-    body: r#"<path d="M3.5 8h.01M8 8h.01M12.5 8h.01" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>"#,
-};
+/// An icon beside words that say the same.
+pub(crate) fn beside(glyph: &'static Icon, color: Color) -> El {
+    icon(glyph, BESIDE).color(color).a11y_hidden()
+}
+
+/// An icon in a row that says what is so, which its tooltip `name`s. The row itself says it to
+/// screen readers.
+pub(crate) fn mark(glyph: &'static Icon, name: &str, color: Color) -> El {
+    beside(glyph, color).help(name).key(name)
+}
 
 /// The button that opens a menu, which `name` says.
 pub(crate) fn more(name: String, open: impl Fn(&mut Window, &mut Tx) + 'static, k: &Kit) -> El {
-    IconButton::new(&MORE)
+    IconButton::new(&lucide::ELLIPSIS)
         .variant(IconButtonVariant::GhostMuted)
-        .label(name)
+        .help(name)
         .on_press(open)
         .build(k)
 }
