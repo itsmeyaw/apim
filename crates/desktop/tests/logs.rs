@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use common::{Folder, named, port, shown, wait, window};
 use mockaw_desktop::Window;
 use mockaw_desktop::state::{Action, Content, LogsAction, Server, Settings, View};
-use rune::Runtime;
+use rune::{Key, KeyEvent, Mods, Runtime};
 use serde_json::{Value, json};
 
 /// `{"zipped":"{{kept}}"}`, gzip.
@@ -707,4 +707,96 @@ fn callbacks_and_web_sockets_are_listed_within_the_limit() {
                     .all(|r| r.transaction().is_some_and(|t| t.path == "/heard"))
         })
     });
+}
+
+/// Whether the button keyed `key` says that it is open.
+fn open(rt: &mut Runtime<Window>, key: &str) -> Option<bool> {
+    let tree = rt.accessibility_tree();
+    let node = tree
+        .nodes
+        .iter()
+        .find(|(_, node)| node.author_id() == Some(key));
+    node.and_then(|(_, node)| node.is_expanded())
+}
+
+fn has(rt: &Runtime<Window>, key: &str) -> bool {
+    let elements = rt.elements();
+    elements
+        .iter()
+        .any(|e| !e.exiting && e.key.as_deref() == Some(key))
+}
+
+/// Presses `key` with the focus on the element keyed `on`.
+fn press(rt: &mut Runtime<Window>, on: &'static str, key: Key) {
+    rt.update(move |_, tx| tx.focus(on, true));
+    rt.frame(1.0 / 60.0);
+    rt.key(KeyEvent {
+        key,
+        mods: Mods::default(),
+    });
+    rt.frame(1.0 / 60.0);
+}
+
+#[test]
+fn parts_fold_by_mouse_and_keyboard_and_stay_folded() {
+    let folder = Folder::new();
+    let file = folder.environment(
+        "mock.json",
+        &environment(
+            "Mock",
+            0,
+            &[route(1, "post", "hello", json!({ "body": "greetings" }))],
+        ),
+    );
+    let mut rt = started(&folder, &[&file], &["Mock"]);
+    let port = port(&rt.state, "Mock");
+    let request = |path: &str| {
+        format!(
+            "POST {path} HTTP/1.1\r\nHost: localhost\r\nX-Mine: unfolded\r\n\
+             Content-Length: 5\r\nConnection: close\r\n\r\nhello"
+        )
+    };
+    send(port, &request("/hello?a=1"));
+    send(port, &request("/other?b=2"));
+    show_logs(&mut rt);
+    wait(&mut rt, "the requests", |w| listed(w) == 2);
+    click(&mut rt, "option", "POST /hello 200");
+    let text = shown(&rt);
+    for heading in [
+        "Request headers (4)",
+        "Query parameters (1)",
+        "Request body (5 bytes)",
+        "Response body (9 bytes)",
+    ] {
+        assert!(
+            rt.find_by_role("button", heading).is_ok(),
+            "{heading}: {text}"
+        );
+    }
+    assert!(text.contains("unfolded"));
+
+    let headers = "fold-request-headers";
+    assert_eq!(open(&mut rt, headers), Some(true));
+    click(&mut rt, "button", "Request headers (4)");
+    assert_eq!(open(&mut rt, headers), Some(false));
+    assert!(!shown(&rt).contains("unfolded"));
+    assert!(has(&rt, "editor-request-body"));
+    click(&mut rt, "button", "Request body (5 bytes)");
+    assert!(!has(&rt, "editor-request-body"));
+    // Copy is a button of its own, and stays.
+    assert!(rt.find_by_role("button", "Copy the request body").is_ok());
+
+    // Another request, and back.
+    for row in ["POST /other 404", "POST /hello 200"] {
+        click(&mut rt, "option", row);
+        assert_eq!(open(&mut rt, headers), Some(false), "{row}");
+        assert!(!has(&rt, "editor-request-body"), "{row}");
+        assert!(!shown(&rt).contains("unfolded"), "{row}");
+    }
+
+    for key in [Key::Enter, Key::Text(" ".to_owned())] {
+        let was = open(&mut rt, headers);
+        press(&mut rt, headers, key.clone());
+        assert_ne!(open(&mut rt, headers), was, "{key:?}");
+    }
 }

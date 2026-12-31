@@ -2,10 +2,11 @@
 //! detail. Only the rows in sight are built.
 
 use std::borrow::Cow;
+use std::f32::consts::FRAC_PI_2;
 
 use mockaw_core::Method;
 use mockaw_server::{Headers, Transaction};
-use rune::{Color, El, Key, KeyEvent, LiveRegion, ScrollSpec, TextStyle, Tx, col, row, text};
+use rune::{Color, El, Key, KeyEvent, LiveRegion, ScrollSpec, TextStyle, Tx, col, icon, row, text};
 use rune_kit::code_editor::CodeEditor;
 use rune_kit::shell::SplitPane;
 use rune_kit::{Button, ButtonVariant};
@@ -256,10 +257,46 @@ fn toolbar(window: &Window, logs: &Logs, theme: &Theme) -> El {
 /// Where the field of a body lives.
 type Edit = fn(&mut Window) -> Option<&mut BodyField>;
 
+/// The heading of a part of a request or an answer, which folds it. Also says whether it is open.
+fn heading(window: &Window, title: &str, key: &'static str, theme: &Theme) -> (El, bool) {
+    let k = &theme.kit;
+    let open = !window.folded.contains(key);
+    // Down while open, to the side while folded.
+    let chevron = icon(k.glyph.chevron_down, 12.0)
+        .color(k.c.icon_muted)
+        .icon_rotation(if open { 0.0 } else { -FRAC_PI_2 })
+        .a11y_hidden();
+    let heading = row()
+        .key(format!("fold-{key}"))
+        .role("button")
+        .label(title.to_owned())
+        .expanded(open)
+        .grow(1.0)
+        .min_h(24.0)
+        // Reaches past its words, which stay in line with what is under them.
+        .px(space::TIGHT)
+        .mx(-space::TIGHT)
+        .gap(space::TIGHT)
+        .items_center()
+        .radius(k.radius.md)
+        .hover(k.c.layer_02)
+        .focusable(true)
+        .press_on_return()
+        .on_press(move |window: &mut Window| {
+            if !window.folded.remove(key) {
+                window.folded.insert(key);
+            }
+        })
+        .child(column_title(title, theme))
+        .child(chevron);
+    (heading, open)
+}
+
 /// Names and their values, which can be selected and copied.
 pub(super) fn pairs(
+    window: &Window,
     title: &str,
-    key: &str,
+    key: &'static str,
     pairs: Vec<(String, String)>,
     theme: &Theme,
 ) -> Option<El> {
@@ -268,6 +305,8 @@ pub(super) fn pairs(
         return None;
     }
     let title = format!("{title} ({})", pairs.len());
+    let (heading, open) = heading(window, &title, key, theme);
+    let pairs = if open { pairs } else { Vec::new() };
     let lines = pairs.into_iter().map(|(name, value)| {
         row()
             .w_full()
@@ -290,20 +329,47 @@ pub(super) fn pairs(
             )
     });
     let block = col().key(key).w_full().gap(space::TIGHT);
-    Some(block.child(column_title(&title, theme)).children(lines))
+    Some(block.child(row().w_full().child(heading)).children(lines))
 }
 
-pub(super) fn headers(title: &str, key: &str, headers: &Headers, theme: &Theme) -> Option<El> {
-    pairs(title, key, headers.pairs().collect(), theme)
+pub(super) fn headers(
+    window: &Window,
+    title: &str,
+    key: &'static str,
+    headers: &Headers,
+    theme: &Theme,
+) -> Option<El> {
+    pairs(window, title, key, headers.pairs().collect(), theme)
 }
 
-/// The title of a body, with what was done to it and a way to copy it.
-fn body_head(title: &'static str, key: &str, field: &BodyField, edit: Edit, theme: &Theme) -> El {
+/// How long a body is, in words.
+fn size(bytes: usize) -> String {
+    match bytes {
+        1 => "1 byte".to_owned(),
+        0..1024 => format!("{bytes} bytes"),
+        _ => format!("{} KiB", bytes.div_ceil(1024)),
+    }
+}
+
+/// The title of a part and its key.
+type Part = (&'static str, &'static str);
+
+/// The heading of a body, with what was done to it and a way to copy it. Also says whether the body
+/// is open.
+fn body_head(
+    window: &Window,
+    (title, key): Part,
+    field: &BodyField,
+    edit: Edit,
+    theme: &Theme,
+) -> (El, bool) {
+    let words = format!("{title} ({})", size(field.bytes));
+    let (heading, open) = heading(window, &words, key, theme);
     let mut head = row()
         .w_full()
         .gap(space::NEAR)
         .items_center()
-        .child(col().grow(1.0).child(column_title(title, theme)));
+        .child(heading);
     if field.decompressed {
         head = head.child(muted("Decompressed", theme));
     }
@@ -322,26 +388,27 @@ fn body_head(title: &'static str, key: &str, field: &BodyField, edit: Edit, them
             .key(format!("copy-{key}"));
         head = head.child(copy);
     }
-    head
+    (head, open)
 }
 
 pub(super) fn body(
-    title: &'static str,
-    key: &'static str,
+    window: &Window,
+    (title, key): Part,
     field: Option<&BodyField>,
     edit: Edit,
     theme: &Theme,
 ) -> Option<El> {
     let k = &theme.kit;
     let field = field?;
-    let head = body_head(title, key, field, edit, theme);
+    let (head, open) = body_head(window, (title, key), field, edit, theme);
+    // Said while folded too, as the size in the heading is not the body's.
     let cut = field.cut.then(|| {
         text("Only the first 64 KiB are kept")
             .font(k.ty.small_medium)
             .color(k.c.warning.fg)
             .wrap()
     });
-    let content = match &field.edit {
+    let content = open.then(|| match &field.edit {
         None => muted(format!("Binary content, {} bytes", field.bytes), theme),
         Some(shown) => {
             let editor = CodeEditor::new(shown)
@@ -361,9 +428,9 @@ pub(super) fn body(
                 .key(format!("editor-{key}"));
             framed(editor, k)
         }
-    };
+    });
     let block = col().key(key).w_full().gap(space::TIGHT);
-    Some(block.child(head).children(cut).child(content))
+    Some(block.child(head).children(cut).children(content))
 }
 
 /// What answered, and a way to its Route while that is there.
@@ -470,7 +537,11 @@ fn notice_line(notice: &Notice, theme: &Theme) -> El {
 }
 
 /// The parameters of the path and of the query.
-fn parameters(transaction: &Transaction, theme: &Theme) -> impl Iterator<Item = El> {
+fn parameters(
+    window: &Window,
+    transaction: &Transaction,
+    theme: &Theme,
+) -> impl Iterator<Item = El> {
     let route = transaction.route.as_ref();
     let params = route.map_or_else(Vec::new, |route| route.params.clone());
     let query = match transaction.query_params() {
@@ -484,8 +555,8 @@ fn parameters(transaction: &Transaction, theme: &Theme) -> impl Iterator<Item = 
         _ => Vec::new(),
     };
     [
-        pairs("Route parameters", "route-params", params, theme),
-        pairs("Query parameters", "query-params", query, theme),
+        pairs(window, "Route parameters", "route-params", params, theme),
+        pairs(window, "Query parameters", "query-params", query, theme),
     ]
     .into_iter()
     .flatten()
@@ -495,34 +566,36 @@ fn parameters(transaction: &Transaction, theme: &Theme) -> impl Iterator<Item = 
 fn exchange(window: &Window, transaction: &Transaction, theme: &Theme) -> Vec<El> {
     let form = &window.form.logs;
     let request_headers = headers(
+        window,
         "Request headers",
         "request-headers",
         &transaction.request_headers,
         theme,
     );
     let request_body = body(
-        "Request body",
-        "request-body",
+        window,
+        ("Request body", "request-body"),
         form.request_body.as_ref(),
         |window| window.form.logs.request_body.as_mut(),
         theme,
     );
     let response_headers = headers(
+        window,
         "Response headers",
         "response-headers",
         &transaction.response_headers,
         theme,
     );
     let response_body = body(
-        "Response body",
-        "response-body",
+        window,
+        ("Response body", "response-body"),
         form.response_body.as_ref(),
         |window| window.form.logs.response_body.as_mut(),
         theme,
     );
     request_headers
         .into_iter()
-        .chain(parameters(transaction, theme))
+        .chain(parameters(window, transaction, theme))
         .chain(request_body)
         .chain(response_headers)
         .chain(response_body)

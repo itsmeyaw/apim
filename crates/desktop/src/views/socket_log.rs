@@ -99,13 +99,14 @@ pub(super) fn detail(
     let time = local_time(entry.time, "%Y-%m-%d %H:%M:%S%.3f");
     let summary = muted(format!("{happened} · {time}"), theme).key("summary");
     let message = body(
-        "Message",
-        "message",
+        window,
+        ("Message", "message"),
         window.form.logs.request_body.as_ref(),
         |window| window.form.logs.request_body.as_mut(),
         theme,
     );
     let headers = headers(
+        window,
         "Connection request headers",
         "request-headers",
         &connection.request_headers,
