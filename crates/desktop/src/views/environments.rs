@@ -6,7 +6,8 @@ use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, MenuItem, g
 use crate::Window;
 use crate::state::{Action, Content, Disk, EnvironmentId, Listed, OpenEnvironment, Server};
 use crate::theme::{Theme, space};
-use crate::views::widgets::{MenuAt, OpenMenu, lucide, mark, menu, more};
+use crate::views::commands::Command;
+use crate::views::widgets::{MenuAt, OpenMenu, at_end, lucide, mark, menu, more, with_keys};
 use crate::views::{self, ROW_PADDING, column_title, detail, library, marked, reveal, send};
 
 pub(super) fn choose_files(_: &mut Window, tx: &mut Tx) {
@@ -86,6 +87,12 @@ fn buttons(id: EnvironmentId, name: &str, selected: bool, theme: &Theme) -> El {
         .on_press(send(move || Action::Close(id)))
         .build(k)
         .key("close");
+    // The shortcut closes the selected one.
+    let close = if selected {
+        with_keys(close, Command::CloseEnvironment)
+    } else {
+        close
+    };
     let key = format!("actions-{id:?}");
     let at = MenuAt::Button(key.clone());
     let open = move |window: &mut Window, _: &mut Tx| {
@@ -242,6 +249,14 @@ fn item(
         })
 }
 
+/// A menu item that does nothing, with the reason why, stays in reach of the keyboard.
+fn off(item: MenuItem, why: Option<&str>) -> MenuItem {
+    match why {
+        Some(why) => item.help(why).aria_disabled(true),
+        None => item,
+    }
+}
+
 /// What can be done with one Environment of the list.
 fn actions(window: &Window, id: EnvironmentId) -> Vec<Vec<MenuItem>> {
     let environments = &window.workspace.environments;
@@ -276,15 +291,14 @@ fn actions(window: &Window, id: EnvironmentId) -> Vec<Vec<MenuItem>> {
     let close = item("Close", &glyphs::CLOSE, move |window, tx| {
         window.dispatch(Action::Close(id), tx);
     });
+    let unread = (!loaded).then_some("The file is not open.");
+    let count = environments.len();
+    let copy = listed("Copy address", &glyphs::COPY, Listed::CopyAddress);
     vec![
+        vec![off(copy, unread), off(duplicate, unread), show],
         vec![
-            listed("Copy address", &glyphs::COPY, Listed::CopyAddress).disabled(!loaded),
-            duplicate.disabled(!loaded),
-            show,
-        ],
-        vec![
-            up.disabled(position == 0),
-            down.disabled(position + 1 == environments.len()),
+            off(up, at_end(false, position, count)),
+            off(down, at_end(true, position, count)),
         ],
         vec![close],
     ]
@@ -300,7 +314,7 @@ fn title(theme: &Theme) -> El {
     let menu = more("Import, export and settings".to_owned(), open, k).key("more");
     let files = row()
         .gap(space::NEAR)
-        .child(
+        .child(with_keys(
             Button::new("New…")
                 .icon(&glyphs::PLUS)
                 .variant(ButtonVariant::Neutral)
@@ -308,8 +322,9 @@ fn title(theme: &Theme) -> El {
                 .on_press(choose_new_file)
                 .build(k)
                 .key("new"),
-        )
-        .child(
+            Command::NewEnvironment,
+        ))
+        .child(with_keys(
             Button::new("Open…")
                 .icon(&glyphs::FOLDER_OPEN)
                 .variant(ButtonVariant::Neutral)
@@ -317,7 +332,8 @@ fn title(theme: &Theme) -> El {
                 .on_press(choose_files)
                 .build(k)
                 .key("open"),
-        );
+            Command::OpenEnvironment,
+        ));
     let heading = row()
         .w_full()
         .items_center()

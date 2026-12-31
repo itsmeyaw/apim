@@ -8,7 +8,7 @@ use super::streaming;
 use crate::Window;
 use crate::state::ResponseField;
 use crate::theme::{Theme, space};
-use crate::views::widgets::{labelled, toggle};
+use crate::views::widgets::{explain, labelled, toggle};
 
 pub(super) fn view(
     window: &Window,
@@ -25,6 +25,9 @@ pub(super) fn view(
         |on| response_edit(ResponseField::DisableTemplating(on)),
         k,
     );
+    let words =
+        "When on, Templates such as {{body}} in the inline body or the file are sent as written.";
+    let templating = explain(templating, "disable-templating", words);
     let fallback = (route.kind != RouteType::Ws).then(|| {
         toggle(
             "Send the inline body with status 404 when the file is missing",

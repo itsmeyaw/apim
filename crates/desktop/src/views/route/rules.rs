@@ -5,13 +5,15 @@ use mockaw_core::{
     StreamingMode,
 };
 use rune::{El, TextEdit, col, row, text};
-use rune_kit::{Button, ButtonVariant, Checkbox, SelectOption, glyphs};
+use rune_kit::{Button, ButtonVariant, Checkbox, SelectOption, SelectState, glyphs};
 
 use super::response::response_edit;
 use crate::Window;
 use crate::state::{Action, Edit, ResponseField, RuleChange};
 use crate::theme::{Theme, space};
-use crate::views::widgets::{Choice, Confirm, Lens, act, confirm, input, lens, options, select};
+use crate::views::widgets::{
+    Choice, Confirm, Lens, act, at_end, confirm, input, lens, options, select,
+};
 use crate::views::{muted, send};
 
 /// The two lines of a Rule line up: what is looked at is as wide as "Not" and the operator.
@@ -91,6 +93,8 @@ struct Text<'a> {
     label: String,
     edit: &'a TextEdit,
     hint: Option<&'static str>,
+    /// Why a field without a hint is switched off.
+    unused: &'static str,
     change: fn(usize, String) -> RuleChange,
 }
 
@@ -100,7 +104,7 @@ fn typed(field: &Text<'_>, index: usize, lens: impl Lens, theme: &Theme) -> El {
         window.dispatch(change(to(index, text)), tx);
     })
     .label(field.label.clone())
-    .placeholder(field.hint.unwrap_or("Not used"))
+    .placeholder(field.hint.unwrap_or(field.unused))
     .disabled(field.hint.is_none())
     .width(None)
     .build(&theme.kit)
@@ -115,6 +119,7 @@ fn modifier(window: &Window, index: usize, rule: &Rule, theme: &Theme) -> Option
         label: format!("Rule {} modifier", index + 1),
         edit,
         hint: modifier_hint(rule.target),
+        unused: "Not used with this target",
         change: RuleChange::Modifier,
     };
     let at = lens(move |window: &mut Window| {
@@ -131,6 +136,7 @@ fn value(window: &Window, index: usize, rule: &Rule, theme: &Theme) -> Option<El
         label: format!("Rule {} value", index + 1),
         edit,
         hint: value_hint(rule.operator),
+        unused: "Not used with this operator",
         change: RuleChange::Value,
     };
     let at = lens(move |window: &mut Window| {
@@ -160,9 +166,20 @@ fn target(window: &Window, index: usize, rule: &Rule, theme: &Theme, layer: &mut
 fn operator(window: &Window, index: usize, rule: &Rule, theme: &Theme, layer: &mut Vec<El>) -> El {
     let key = format!("rule-operator-{index}");
     let label = format!("Rule {} operator", index + 1);
+    // The reason is an owned text for every switched-off choice of every Rule.
+    let open = window.selects.get(&key).is_some_and(SelectState::is_open);
     let choices: Vec<SelectOption> = OPERATORS
         .iter()
-        .map(|&(id, words)| SelectOption::new(id, words).disabled(!allowed(rule.target, id)))
+        .map(|&(id, words)| {
+            let option = SelectOption::new(id, words);
+            if allowed(rule.target, id) {
+                option
+            } else if open {
+                option.detail("not for this target").disabled(true)
+            } else {
+                option.disabled(true)
+            }
+        })
         .collect();
     let choice = Choice {
         key: &key,
@@ -184,15 +201,11 @@ fn actions(window: &Window, index: usize, count: usize, theme: &Theme) -> [El; 3
     let number = index + 1;
     let move_to = |down| move || change(RuleChange::Step(index, down));
     let up = format!("Move Rule {number} up");
-    let up = act(&glyphs::CHEVRON_UP, &up, index > 0, move_to(false), k);
+    let off = at_end(false, index, count);
+    let up = act(&glyphs::CHEVRON_UP, &up, off, move_to(false), k);
     let down = format!("Move Rule {number} down");
-    let down = act(
-        &glyphs::CHEVRON_DOWN,
-        &down,
-        number < count,
-        move_to(true),
-        k,
-    );
+    let off = at_end(true, index, count);
+    let down = act(&glyphs::CHEVRON_DOWN, &down, off, move_to(true), k);
     let delete = Confirm {
         key: format!("delete-rule-{index}"),
         label: None,

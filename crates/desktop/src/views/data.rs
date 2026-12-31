@@ -2,6 +2,7 @@
 
 use mockaw_core::DataBucket;
 use rune::{El, col, el, row, text};
+use rune_kit::Kit;
 
 use super::master::{self, Item, Master};
 use crate::Window;
@@ -38,6 +39,32 @@ fn fields(window: &Window, theme: &Theme) -> (El, El) {
     .build(k)
     .key("bucket-documentation");
     (name, documentation)
+}
+
+/// Whether `data` with the Data Bucket's id finds it: it takes the first whose id that is or
+/// whose name holds it.
+fn found_by_its_id(buckets: &[DataBucket], bucket: &DataBucket) -> bool {
+    let wanted = bucket.id.to_lowercase();
+    let first = buckets
+        .iter()
+        .find(|other| other.id == bucket.id || other.name.to_lowercase().contains(&wanted));
+    let writable = !wanted.is_empty() && !wanted.contains('\'');
+    writable && first.is_some_and(|first| first.uuid == bucket.uuid)
+}
+
+/// How a Template of a Response reads the Data Bucket with `id`.
+fn usage(id: &str, k: &Kit) -> El {
+    let words = format!(
+        "A Response Template reads it with {{{{data '{id}'}}}}, or (dataRaw '{id}') inside another \
+         Helper."
+    );
+    text(words)
+        .key("bucket-use")
+        .font(k.ty.small)
+        .color(k.c.text_muted)
+        .wrap()
+        .w_full()
+        .selectable(true)
 }
 
 fn detail(
@@ -102,6 +129,7 @@ fn detail(
         .child(top)
         .child(documentation)
         .child(bar)
+        .children(found_by_its_id(&document.environment.data, bucket).then(|| usage(&bucket.id, k)))
         .child(editor(&code, value, k))
 }
 
@@ -130,4 +158,30 @@ pub(super) fn view(
         .map(|bucket| detail(window, document, bucket, room, theme));
     let empty = "A Data Bucket holds data that Responses, Templates and CRUD Routes can use.";
     master::view(&master, detail, empty, theme)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bucket(uuid: &str, id: &str, name: &str) -> DataBucket {
+        let mut bucket = DataBucket::new();
+        (bucket.uuid, bucket.id, bucket.name) = (uuid.into(), id.into(), name.into());
+        bucket
+    }
+
+    // server/src/template/helpers/state.rs `named`: the id, or part of the name in any case, and
+    // `find_bucket` takes the first.
+    #[test]
+    fn a_data_bucket_is_read_by_its_id_only_if_no_earlier_one_takes_it() {
+        let mine = bucket("2", "user", "people");
+        let taken = [bucket("1", "aaaa", "All Users"), mine.clone()];
+        assert!(!found_by_its_id(&taken, &mine));
+        let free = [bucket("1", "aaaa", "orders"), mine.clone()];
+        assert!(found_by_its_id(&free, &mine));
+        for id in ["", "it's"] {
+            let odd = bucket("1", id, "odd");
+            assert!(!found_by_its_id(std::slice::from_ref(&odd), &odd), "{id}");
+        }
+    }
 }

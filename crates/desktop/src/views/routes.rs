@@ -12,8 +12,9 @@ use rune_kit::{
 
 use crate::state::{Action, Document, Edit, Row, RowItem};
 use crate::theme::{Theme, space};
+use crate::views::commands::Command;
 use crate::views::widgets::{
-    CARET, MenuAt, OpenMenu, beside, caret, input, lens, lucide, mark, menu, more,
+    CARET, MenuAt, OpenMenu, at, beside, caret, input, lens, lucide, mark, menu, more, with_keys,
 };
 use crate::views::{ROW_PADDING, column_title, muted, send};
 use crate::{MenuTarget, Renaming, RowMenu, Window};
@@ -563,12 +564,14 @@ pub(super) fn view(window: &Window, document: &Document, theme: &Theme, layer: &
         .pt(space::FIELD)
         .gap(space::NEAR)
         .child(title)
-        .child(
-            col()
-                .w_full()
-                .px(space::EDGE)
-                .child(filter_field(window, k)),
-        )
+        .child(col().w_full().px(space::EDGE).child(at(
+            filter_field(window, k),
+            "input",
+            |input| {
+                let words = "Matches type, method, path and documentation";
+                with_keys(input.help(words), Command::Filter)
+            },
+        )))
         .children(empty)
         .child(list(window, document, theme));
     if let Some(RowMenu { target, at }) = &window.menu {

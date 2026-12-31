@@ -8,8 +8,8 @@ use crate::Window;
 use crate::state::{Action, Edit, Setting, TlsChange};
 use crate::theme::{Theme, space};
 use crate::views::widgets::{
-    Choice, Lens, Number, PathField, halves, input, labelled, lens, number, number_lens, options,
-    path_field, select, toggle,
+    Choice, Lens, Number, PathField, explain, halves, input, labelled, lens, number, number_lens,
+    options, path_field, select, toggle,
 };
 use crate::views::{hint, section};
 
@@ -60,18 +60,19 @@ fn name_and_host(window: &Window, theme: &Theme) -> [El; 2] {
         edit: &fields.hostname,
         change: |host| setting(Setting::Hostname(host)),
     };
-    [
-        typed(
-            &name,
-            lens(|window: &mut Window| Some(&mut window.form.environment.name)),
-            theme,
-        ),
-        typed(
-            &host,
-            lens(|window: &mut Window| Some(&mut window.form.environment.hostname)),
-            theme,
-        ),
-    ]
+    let name = typed(
+        &name,
+        lens(|window: &mut Window| Some(&mut window.form.environment.name)),
+        theme,
+    );
+    let host = typed(
+        &host,
+        lens(|window: &mut Window| Some(&mut window.form.environment.hostname)),
+        theme,
+    );
+    let words = "Empty listens on all available interfaces, so other computers may connect. \
+                 127.0.0.1 keeps it to this computer.";
+    [name, explain(host, "input", words)]
 }
 
 fn numbers(window: &Window, theme: &Theme) -> El {
@@ -103,6 +104,9 @@ fn numbers(window: &Window, theme: &Theme) -> El {
         k,
     )
     .key("environment-latency");
+    let words = "Delays the answers of HTTP and CRUD Routes, and proxied ones. A Response adds its own \
+                 latency.";
+    let latency = explain(latency, "input", words);
     halves(
         labelled("Port", port, k),
         labelled("Latency of every response", latency, k),
@@ -124,6 +128,8 @@ fn server(window: &Window, environment: &Environment, theme: &Theme) -> El {
         lens(|window: &mut Window| Some(&mut window.form.environment.prefix)),
         theme,
     );
+    let words = "With api/v1 here, the Route users answers at /api/v1/users.";
+    let prefix = explain(prefix, "input", words);
     let cors = toggle(
         "Answer CORS preflight requests",
         "cors",
@@ -131,6 +137,8 @@ fn server(window: &Window, environment: &Environment, theme: &Theme) -> El {
         |on| setting(Setting::Cors(on)),
         k,
     );
+    let words = "When on, an OPTIONS request that no Route takes gets status 200 and CORS headers.";
+    let cors = explain(cors, "cors", words);
     let [name, host] = name_and_host(window, theme);
     let fields = vec![name, host, numbers(window, theme), prefix, cors];
     section("Mock Server", None, fields, theme).key("server")

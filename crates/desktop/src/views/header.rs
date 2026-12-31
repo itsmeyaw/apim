@@ -7,7 +7,8 @@ use rune_kit::{Button, ButtonVariant, Kit, SegmentedControl, SegmentedLook, Spin
 use crate::Window;
 use crate::state::{Action, OpenEnvironment, Problem, Server, View};
 use crate::theme::{Theme, leading, space};
-use crate::views::widgets::{beside, lucide};
+use crate::views::commands::Command;
+use crate::views::widgets::{beside, lucide, with_keys};
 use crate::views::{MAIN_MIN_WIDTH, counted, environments, send};
 
 /// How long a restart takes before the button shows that it works, in seconds.
@@ -58,12 +59,14 @@ fn server_buttons(environment: &OpenEnvironment, theme: &Theme) -> Vec<El> {
     match environment.server {
         Server::Stopped | Server::Failed(_) => {
             let start = button("Start", ButtonVariant::Contrast, Action::Start);
-            vec![start.icon(&lucide::PLAY).build(k).key("start")]
+            let start = start.icon(&lucide::PLAY).build(k).key("start");
+            vec![shortcut(start, "Start the Mock Server")]
         }
         // A restart only switches both off, so that nothing moves and the focus stays.
         Server::Running { .. } | Server::Restarting { .. } => {
             let restarting = matches!(environment.server, Server::Restarting { .. });
-            let variant = if environment.needs_restart {
+            let stale = environment.needs_restart;
+            let variant = if stale {
                 ButtonVariant::Warning
             } else {
                 ButtonVariant::Ghost
@@ -71,15 +74,28 @@ fn server_buttons(environment: &OpenEnvironment, theme: &Theme) -> Vec<El> {
             let kit = k.clone();
             let restart = button("Restart", variant, Action::Restart)
                 .leading_with(move |color| restart_icon(restarting, color, &kit))
-                .aria_disabled(restarting);
+                .aria_disabled(restarting)
+                .build(k)
+                .key("restart");
             let stop = button("Stop", ButtonVariant::Neutral, Action::Stop)
                 .icon(&lucide::SQUARE)
-                .aria_disabled(restarting);
-            vec![restart.build(k).key("restart"), stop.build(k).key("stop")]
+                .aria_disabled(restarting)
+                .build(k)
+                .key("stop");
+            // The one shortcut restarts a Mock Server that needs it and stops any other.
+            if stale {
+                vec![shortcut(restart, "Restart to apply the changes"), stop]
+            } else {
+                vec![restart, shortcut(stop, "Stop the Mock Server")]
+            }
         }
         Server::Starting => vec![busy("Starting…")],
         Server::Stopping => vec![busy("Stopping…")],
     }
+}
+
+fn shortcut(button: El, words: &str) -> El {
+    with_keys(button.help(words), Command::StartStop)
 }
 
 /// What of the Environment is not in its file yet, in words and as their colour.

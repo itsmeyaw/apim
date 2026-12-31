@@ -6,13 +6,23 @@ use std::sync::Arc;
 use mockaw_core::{Method, RouteType};
 
 use super::environment::Started;
-use super::preferences::Served;
+use super::preferences::{Served, Settings};
 use super::{Action, Content, Effect, EnvironmentId, OpenEnvironment, Server, Workspace};
 
 impl OpenEnvironment {
     /// Whether a Mock Server is running or about to.
     pub(super) fn serving(&self) -> bool {
         self.server.is_up() || self.server.is_starting()
+    }
+
+    /// Whether the certificate of the proxy target is checked: as the running Mock Server was
+    /// started, or else as `settings` would start it.
+    pub fn verifies_proxy_tls(&self, settings: &Settings) -> bool {
+        let started = self.started.as_ref().filter(|_| self.serving());
+        started.map_or(settings.proxy_verify_tls, |started| {
+            let (_, _, [_, verify, _]) = started.settings;
+            verify
+        })
     }
 
     /// Sets `needs_restart` from what the Mock Server was started with and what it would be

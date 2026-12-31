@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use mockaw_core::{Environment, Opened};
 use mockaw_desktop::state::{
     Action, DiskAction, Edit, Effect, EnvironmentId, ImportStep, Install, Job, LibraryAction,
-    MAX_PROBLEMS, OnDisk, Release, Remembered, Report, Server, Setting, Step, UpdateAction,
-    UpdateEffect, Workspace,
+    MAX_PROBLEMS, OnDisk, Release, Remembered, Report, Server, Setting, Settings, Step,
+    UpdateAction, UpdateEffect, WatchMode, Workspace,
 };
 
 fn paths(names: &[&str]) -> Vec<PathBuf> {
@@ -336,6 +336,31 @@ fn a_file_changed_while_its_server_starts_asks_for_a_restart() {
     workspace.apply(Action::Disk(id, DiskAction::Found(changed)));
     workspace.apply(Action::Started(id, Ok(3000)));
     assert!(workspace.environments[0].needs_restart);
+}
+
+#[test]
+fn a_change_found_after_watching_was_turned_off_is_left_for_the_next_save() {
+    let mut workspace = workspace(&["/a"]);
+    let id = workspace.environments[0].id;
+    let settings = Settings {
+        watch: WatchMode::Off,
+        ..Settings::default()
+    };
+    workspace.apply(Action::Prefer(Box::new(settings)));
+    let port = |workspace: &Workspace| {
+        let document = workspace.environments[0].document();
+        document.map(|document| document.environment.port)
+    };
+    let before = port(&workspace);
+    let changed = || OnDisk::Changed((1, 1), Ok(shop_on(3001)));
+
+    workspace.apply(Action::Disk(id, DiskAction::Found(changed())));
+    assert_eq!(port(&workspace), before);
+    assert!(workspace.environments[0].disk.is_none());
+
+    workspace.apply(Action::Edit(Edit::Setting(Setting::Name("Mine".into()))));
+    workspace.apply(Action::Disk(id, DiskAction::Found(changed())));
+    assert!(workspace.environments[0].disk.is_some());
 }
 
 #[test]

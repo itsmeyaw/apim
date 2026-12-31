@@ -132,6 +132,11 @@ pub struct Unknown {
     pub helpers: Vec<String>,
 }
 
+/// Whether the Template calls a Helper that reads the request being answered.
+pub fn reads_request(source: &str) -> bool {
+    Template::parse(source).is_ok_and(|template| template.calls(&helpers::REQUEST_NAMES))
+}
+
 /// What `source` names that is not there, with each Data Bucket given by its id and name. An error
 /// if it is not a Template.
 pub fn unknown_in_template(source: &str, buckets: &[(&str, &str)]) -> Result<Unknown, String> {

@@ -18,9 +18,11 @@ use crate::state::{
     local_time,
 };
 use crate::theme::{Theme, space};
+use crate::views::commands::Command;
 use crate::views::routes::METHOD_WIDTH;
 use crate::views::widgets::{
-    Confirm, MenuAt, OpenMenu, caret, confirm, framed, input, lucide, mark, menu, toggle, with_icon,
+    Confirm, MenuAt, OpenMenu, at, caret, confirm, explain, framed, input, lucide, mark, menu,
+    toggle, with_icon, with_keys,
 };
 use crate::views::{
     ROW_PADDING, centered, column_title, library, marked, muted, send, socket_log, title,
@@ -363,6 +365,12 @@ fn filter_field(window: &Window, k: &Kit) -> El {
     .key("log-filter")
 }
 
+fn filter_with_keys(window: &Window, k: &Kit) -> El {
+    at(filter_field(window, k), "input", |input| {
+        with_keys(input.help("Jump here"), Command::Filter)
+    })
+}
+
 /// How many are listed, in words.
 fn count(logs: &Logs) -> String {
     let sockets = logs
@@ -390,6 +398,9 @@ fn toolbar(window: &Window, logs: &Logs, width: Option<f32>, theme: &Theme) -> E
         |on| logs_action(LogsAction::Record(on)),
         k,
     );
+    let words = "While on, new requests that no Route answers become Routes where possible. Turning \
+                 it on also starts a stopped Mock Server.";
+    let record = explain(record, "record", words);
     let some = !logs.rows.is_empty() || !logs.filter.is_empty();
     let clear = some.then(|| {
         let button = Confirm {
@@ -409,7 +420,12 @@ fn toolbar(window: &Window, logs: &Logs, width: Option<f32>, theme: &Theme) -> E
         .py(space::FIELD)
         .gap(space::FIELD)
         .items_center()
-        .child(col().grow(1.0).min_w(0.0).child(filter_field(window, k)))
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .child(filter_with_keys(window, k)),
+        )
         .child(muted(count(logs), theme).font(k.ty.small).key("log-count"))
         .child(record)
         .children(clear)

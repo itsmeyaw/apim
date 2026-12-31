@@ -52,34 +52,43 @@ pub(crate) fn more(name: String, open: impl Fn(&mut Window, &mut Tx) + 'static, 
         .build(k)
 }
 
-/// A button that is `name`d by its tooltip and does `press`. Without `enabled` it stays in place
-/// and in reach of the keyboard, and does nothing.
+/// A button that is `name`d by its tooltip and does `press`. With a reason why it is `off` it stays
+/// in place and in reach of the keyboard, does nothing and gives the reason in its tooltip.
 fn icon_button(
     glyph: &'static Icon,
     name: &str,
-    enabled: bool,
+    off: Option<&str>,
     press: impl Fn(&mut Window, &mut Tx) + 'static,
     k: &Kit,
 ) -> El {
     let button = IconButton::new(glyph)
         .variant(IconButtonVariant::Ghost)
         .help(name)
-        .aria_disabled(!enabled);
-    let button = if enabled {
-        button.on_press(press)
-    } else {
-        button
+        .aria_disabled(off.is_some());
+    let Some(why) = off else {
+        return button.on_press(press).build(k);
     };
-    button.build(k)
+    // The name is heard as the label already.
+    let words = format!("{name}. {why}");
+    button.build(k).help(words).description(why.to_owned())
+}
+
+/// Why the thing at `index` of `count` cannot move `down`, or up.
+pub(crate) fn at_end(down: bool, index: usize, count: usize) -> Option<&'static str> {
+    if down {
+        (index + 1 >= count).then_some("It is already last.")
+    } else {
+        (index == 0).then_some("It is already first.")
+    }
 }
 
 /// An [`icon_button`] that sends an [`Action`].
 pub(crate) fn act(
     glyph: &'static Icon,
     name: &str,
-    enabled: bool,
+    off: Option<&str>,
     action: impl Fn() -> Action + 'static,
     k: &Kit,
 ) -> El {
-    icon_button(glyph, name, enabled, send(action), k)
+    icon_button(glyph, name, off, send(action), k)
 }
