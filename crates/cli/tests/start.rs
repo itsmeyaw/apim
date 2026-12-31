@@ -287,6 +287,30 @@ fn route_flags_are_applied() {
 }
 
 #[test]
+fn faker_flags_seed_the_fake_data_and_name_a_locale() {
+    let folder = folder("faker");
+    let body = "{{faker 'person.fullName'}} {{int}}";
+    write(&folder, "env.json", &environment("faker", body));
+    let base = ["start", "-d", "env.json", "-p", "0", "-X"];
+    let answer = |flags: &[&str]| {
+        let server = Running::new(&folder, &[&base[..], flags].concat());
+        get(server.started(), "/api/test").1
+    };
+
+    let seeded = answer(&["--faker-seed", "-12"]);
+    assert_eq!(seeded, answer(&["-s", "-12"]));
+    assert_ne!(seeded, answer(&["--faker-seed", "13"]));
+
+    let server = Running::new(&folder, &[&base[..], &["--faker-locale", "fr"]].concat());
+    let warning = "Faker locale `fr` is not available, so fake data is in English";
+    while server.line()["message"] != warning {}
+
+    let (code, _, stderr) = run(&folder, &[&base[..], &["-c", "xx"]].concat(), "");
+    assert_eq!(code, Some(2));
+    assert!(stderr.contains("Invalid Faker.js locale"), "{stderr}");
+}
+
+#[test]
 fn a_bad_body_size_is_refused() {
     let folder = folder("size");
     write(&folder, "env.json", &environment("size", "x"));
