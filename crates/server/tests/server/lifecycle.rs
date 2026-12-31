@@ -4,7 +4,7 @@ use std::net::TcpListener;
 use std::time::{Duration, Instant};
 
 use crate::support::{environment, route, send, start, start_with};
-use mockaw_server::{MockServer, Options, StartError, fetch_text};
+use mockaw_server::{Event, MockServer, Options, StartError, fetch_text};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
@@ -240,4 +240,73 @@ async fn no_more_connections_are_open_than_the_limit() {
     assert!(!answered(&mut third, Duration::from_millis(300)).await);
     drop(first);
     assert!(answered(&mut third, SOON).await);
+}
+
+/// Sends `slow`, then `GET /fast`, to a server with one worker thread, and tells which of the two
+/// was answered first.
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+async fn answered_first(slow_route: Value, slow: String, changes: Value) -> String {
+    let routes = [slow_route, route("get", "fast", "here")];
+    let server = start_with(environment(&routes, changes), Options::default()).await;
+    let address = server.address();
+    let slow = tokio::spawn(async move { send(address, &slow).await });
+    // Long enough for the slow request to have arrived, and much shorter than it takes.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let fast = send(
+        address,
+        "GET /fast HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n",
+    )
+    .await;
+    assert_eq!(fast.text(), "here");
+    slow.await.expect("answers");
+    let events = server.events.lock().expect("lock");
+    let mut paths = events.iter().filter_map(|event| match event {
+        Event::Transaction(transaction) => Some(transaction.path.clone()),
+        _ => None,
+    });
+    paths.next().expect("recorded")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn a_slow_template_does_not_hold_up_other_requests() {
+    let shuffle = "{{len (faker 'helpers.shuffle' (data 'numbers'))}}";
+    let shuffles = format!("{{{{#repeat 40}}}}{shuffle}{{{{/repeat}}}}");
+    let numbers = json!({
+        "uuid": "1f0a6a0e-8f9b-4a53-9a55-0d8f7a6c1b2e", "id": "nums", "name": "numbers",
+        "value": "[{{#repeat 100000}}1{{/repeat}}]",
+    });
+    let request = "GET /slow HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n".to_owned();
+
+    let first = answered_first(
+        route("get", "slow", &shuffles),
+        request,
+        json!({ "data": [numbers] }),
+    )
+    .await;
+
+    assert_eq!(first, "/fast");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn a_slow_rule_does_not_hold_up_other_requests() {
+    let mut slow = route("post", "slow", "unmatched");
+    // It reads the whole body again from every place in it.
+    let rule = json!({
+        "target": "body", "modifier": "", "operator": "regex", "value": "(?=.*)(.)\\1x",
+    });
+    let matched = json!({
+        "uuid": "2f0a6a0e-8f9b-4a53-9a55-0d8f7a6c1b2e", "body": "matched",
+        "rules": [rule],
+    });
+    let responses = slow["responses"].as_array_mut().expect("responses");
+    responses.push(matched);
+    let body = "a".repeat(8 * 1024);
+    let request = format!(
+        "POST /slow HTTP/1.1\r\nHost: t\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+
+    let first = answered_first(slow, request, json!({})).await;
+
+    assert_eq!(first, "/fast");
 }

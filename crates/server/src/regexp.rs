@@ -12,6 +12,8 @@ const MAX_INPUT: usize = 1024 * 1024;
 /// A lookaround or backreference can read the text again and again without backtracking, which
 /// no other limit sees until the search ends. At this size that is about a second.
 const MAX_REREAD_INPUT: usize = 64 * 1024;
+/// A text this short is read again and again within milliseconds.
+const QUICK_REREAD_INPUT: usize = 4 * 1024;
 /// Under 100 ms even for an exponential pattern, and no real search seen needs as many.
 const MAX_BACKTRACKS: u64 = 1_000_000;
 const MAX_TIME: Duration = Duration::from_millis(500);
@@ -67,7 +69,13 @@ impl Searches {
             return false;
         }
         let started = Instant::now();
-        let found = expression.regex.find_from_budgeted(text, 0, MAX_BACKTRACKS);
+        let find = || expression.regex.find_from_budgeted(text, 0, MAX_BACKTRACKS);
+        let slow = expression.max_input == MAX_REREAD_INPUT && text.len() > QUICK_REREAD_INPUT;
+        let found = if slow {
+            crate::off_worker(find)
+        } else {
+            find()
+        };
         self.spent += started.elapsed();
         self.gave_up = matches!(found, BudgetedMatch::BudgetExhausted);
         matches!(found, BudgetedMatch::Match(_))

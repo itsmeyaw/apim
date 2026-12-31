@@ -14,7 +14,7 @@ pub(crate) mod value;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 
 use mockaw_core::{Environment, Header};
 use tokio::sync::watch;
@@ -230,7 +230,13 @@ impl Templates {
     /// Keeps other changes of Data Buckets waiting. Never held over an `await`.
     pub(crate) fn writing(&self) -> MutexGuard<'_, ()> {
         // It guards no data of its own.
-        self.writers.lock().unwrap_or_else(PoisonError::into_inner)
+        let wait = || self.writers.lock().unwrap_or_else(PoisonError::into_inner);
+        match self.writers.try_lock() {
+            Ok(free) => free,
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            // Another Template can take long with it.
+            Err(TryLockError::WouldBlock) => crate::off_worker(wait),
+        }
     }
 
     pub(crate) fn render<'a>(&self, source: &'a str, scope: Scope<'_>) -> Rendered<'a> {
@@ -262,6 +268,8 @@ impl Templates {
 
 fn run(template: &Result<Template, Error>, render: &mut Render<'_>) -> Result<String, Error> {
     match template {
+        // Only a loop can make a Template take long. Moving off costs more than most Templates.
+        Ok(template) if template.loops => crate::off_worker(|| render.program(&template.nodes)),
         Ok(template) => render.program(&template.nodes),
         Err(error) => Err(error.clone()),
     }

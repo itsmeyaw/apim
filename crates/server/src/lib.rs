@@ -44,6 +44,20 @@ pub use transaction::{
 };
 pub use websocket::WebSocketConnection;
 
+/// Runs what can take seconds, such as a Template or a hostile regular expression, once the
+/// worker's other connections have moved to another thread. A runtime of one thread cannot do that.
+pub(crate) fn off_worker<T>(work: impl FnOnce() -> T) -> T {
+    use tokio::runtime::{Handle, RuntimeFlavor};
+
+    let many = Handle::try_current()
+        .is_ok_and(|runtime| runtime.runtime_flavor() == RuntimeFlavor::MultiThread);
+    if many {
+        tokio::task::block_in_place(work)
+    } else {
+        work()
+    }
+}
+
 /// Lets the process hold up to 10,240 files and connections open, if the system allows that many.
 /// macOS starts an app with 256.
 pub fn raise_open_file_limit() {
