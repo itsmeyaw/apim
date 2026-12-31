@@ -1,9 +1,10 @@
 //! `mockaw mcp`: a Model Context Protocol server on stdin and stdout, so that an assistant can list,
-//! inspect and run local mocks.
+//! inspect, run and change local mocks.
 //!
 //! Both kinds of client are served: those that open with `initialize` (up to 2025-11-25) and those
 //! that name the version with each request (2026-07-28). Only protocol messages go to stdout.
 
+mod definitions;
 mod tools;
 
 use std::io::{self, BufRead as _, IsTerminal as _, Read as _, Write as _};
@@ -21,7 +22,7 @@ use tools::Mocks;
 /// Run a Model Context Protocol server, for AI assistants, on stdin and stdout.
 #[derive(clap::Args)]
 #[command(
-    after_help = "Only the app's data folder and the folders named here are read.\n\n\
+    after_help = "Only the app's data folder and the folders named here are read or written.\n\n\
     Example:\n  mockaw mcp --data-dir ~/mocks"
 )]
 pub(crate) struct Args {
@@ -66,6 +67,11 @@ impl Refused {
     }
 }
 
+/// What an assistant is told before it uses a tool.
+const INSTRUCTIONS: &str = "Mock HTTP APIs, each described by one JSON file. Before you write or \
+    change a mock, call get_guide: it explains the file and which tool does what. get_guide with a \
+    topic gives the details.";
+
 fn versions() -> Vec<&'static str> {
     [STATELESS].into_iter().chain(HANDSHAKE).collect()
 }
@@ -108,24 +114,34 @@ async fn dispatch(mocks: &mut Mocks, method: &str, params: &Value) -> Result<Val
                 "protocolVersion": version.unwrap_or(&HANDSHAKE[0]),
                 "capabilities": { "tools": {} },
                 "serverInfo": server_info(),
+                "instructions": INSTRUCTIONS,
             }))
         }
         "ping" => Ok(json!({})),
         "server/discover" => Ok(cached(json!({
             "supportedVersions": versions(),
             "capabilities": { "tools": {} },
+            "instructions": INSTRUCTIONS,
         }))),
-        "tools/list" => Ok(cached(json!({ "tools": tools::definitions() }))),
+        "tools/list" => Ok(cached(json!({ "tools": definitions::definitions() }))),
         "tools/call" => {
             let name = params["name"].as_str().unwrap_or_default();
             let outcome = mocks.call(name, &params["arguments"]).await;
             let outcome = outcome
                 .ok_or_else(|| Refused::new(INVALID_PARAMS, format!("Unknown tool: {name}")))?;
-            let failed = outcome.is_err();
-            let (Ok(text) | Err(text)) = outcome;
-            let mut result = json!({ "content": [{ "type": "text", "text": text }] });
-            if failed {
-                result["isError"] = true.into();
+            let (text, data) = match outcome {
+                Ok(done) => (done.text, Some(done.data)),
+                Err(message) => (vec![message], None),
+            };
+            let content = text
+                .into_iter()
+                .map(|text| json!({ "type": "text", "text": text }))
+                .collect::<Vec<_>>();
+            let mut result = json!({ "content": content });
+            // Older clients ignore it.
+            match data {
+                Some(data) => result["structuredContent"] = data,
+                None => result["isError"] = true.into(),
             }
             Ok(result)
         }

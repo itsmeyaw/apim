@@ -180,9 +180,7 @@ impl Routes {
             .into_iter()
             .filter(|route| route.kind == RouteType::Ws || !route.responses.is_empty())
             .filter_map(|route| {
-                let endpoint = route.endpoint.replace(' ', "%20");
-                let path = dedup_slashes(&format!("/{}/{endpoint}", environment.endpoint_prefix))
-                    .into_owned();
+                let path = route_path(&environment.endpoint_prefix, &route.endpoint);
                 match Compiled::new(route, environment, counters, &path) {
                     Ok(compiled) => Some(compiled),
                     Err(error) => {
@@ -232,6 +230,19 @@ impl Routes {
         self.find(&route.uuid)
             .filter(|compiled| compiled.route == *route)
     }
+}
+
+/// The UUID of the HTTP or CRUD Route that is tried first for this request.
+pub fn first_route(environment: &Environment, method: &str, path: &str) -> Option<String> {
+    let routes = Routes::new(environment, &[], &Counters::default(), |_| {});
+    let first = routes.matching(method, path).next();
+    first.map(|hit| hit.route.uuid().to_owned())
+}
+
+/// The path that a Route with this endpoint is served at, under the Environment's prefix.
+pub fn route_path(prefix: &str, endpoint: &str) -> String {
+    let endpoint = endpoint.replace(' ', "%20");
+    dedup_slashes(&format!("/{prefix}/{endpoint}")).into_owned()
 }
 
 /// Why a Route with this path is never served, if so.

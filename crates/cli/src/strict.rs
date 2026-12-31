@@ -254,7 +254,21 @@ fn uuids(list: &Value) -> HashSet<&str> {
     items(list).map(|(_, item)| text(&item["uuid"])).collect()
 }
 
-pub(crate) fn check(file: &Value) -> Vec<Found> {
+/// What `validate` reports of the text of a file and, if `strict`, what that adds.
+pub(crate) fn report(json: &str, strict: bool) -> Result<Vec<Found>, serde_json::Error> {
+    let problems = mockaw_core::check(json)?;
+    let version = problems.iter().any(|problem| problem.path.is_empty());
+    let kind = if version { "version" } else { "schema" };
+    let problems = problems.into_iter();
+    let mut found: Vec<Found> = problems.map(|problem| (kind, problem)).collect();
+    // What a newer version means, or what is not an object, cannot be told.
+    if strict && !version {
+        found.extend(check(&serde_json::from_str(json)?));
+    }
+    Ok(found)
+}
+
+fn check(file: &Value) -> Vec<Found> {
     let unknown = mockaw_core::unknown_properties(file);
     let buckets = items(&file["data"]);
     let mut check = Check {

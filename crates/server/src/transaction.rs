@@ -416,7 +416,15 @@ impl Transactions {
     }
 
     pub(crate) fn push(&self, transaction: Arc<Transaction>) {
+        self.push_if(transaction, || true);
+    }
+
+    /// Adds `transaction` if `wanted`, which is asked while nothing else can change the list.
+    pub(crate) fn push_if(&self, transaction: Arc<Transaction>, wanted: impl FnOnce() -> bool) {
         let mut kept = self.kept();
+        if !wanted() {
+            return;
+        }
         let limit = self.limit();
         let evicted = (limit > 0 && kept.len() >= limit)
             .then(|| kept.pop_front())

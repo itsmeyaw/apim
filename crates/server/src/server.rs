@@ -50,6 +50,9 @@ pub struct Options {
     pub max_connections: usize,
     /// How many Transactions are kept. 0 keeps none.
     pub max_transactions: usize,
+    /// Whether the Callbacks it sends are kept as Transactions, beside the requests it received.
+    /// Events tell of them either way.
+    pub keep_callbacks: bool,
     /// Serves plain HTTP even when the Environment enables TLS.
     pub disable_tls: bool,
     /// Where the self-signed certificate is kept: `~/.mockaw/tls`. Without a folder, each start
@@ -87,6 +90,7 @@ impl Default for Options {
             admin_api: Some(AdminApi::default()),
             max_connections: 1024,
             max_transactions: MAX_TRANSACTIONS,
+            keep_callbacks: true,
             disable_tls: false,
             certificate_folder: std::env::home_dir().map(|home| home.join(".mockaw").join("tls")),
             proxy_verify_tls: false,
@@ -253,13 +257,21 @@ impl Live {
     /// Serves `environment` from the next request on, on the same port. Data Buckets that it
     /// does not change keep what they hold.
     pub(crate) fn update(&self, environment: Environment) -> io::Result<()> {
-        self.replace(environment, &self.options(), true)
+        self.replace(environment, &self.options(), true, self.globals())
     }
 
     /// Renders every Data Bucket again.
     pub(crate) fn reset_data_buckets(&self) -> io::Result<()> {
+        self.rebuild(self.globals())
+    }
+
+    fn globals(&self) -> Arc<Globals> {
+        Arc::clone(&self.current().templates.globals)
+    }
+
+    fn rebuild(&self, globals: Arc<Globals>) -> io::Result<()> {
         let environment = self.current().environment.clone();
-        self.replace(environment, &self.options(), false)
+        self.replace(environment, &self.options(), false, globals)
     }
 
     fn replace(
@@ -267,11 +279,11 @@ impl Live {
         mut environment: Environment,
         options: &Options,
         keep_buckets: bool,
+        globals: Arc<Globals>,
     ) -> io::Result<()> {
         // The listener stays as it is.
         environment.tls_options.enabled = self.tls;
         let old = self.current();
-        let globals = Arc::clone(&old.templates.globals);
         let seeds = Arc::clone(&old.templates.seeds);
         let processed = Arc::clone(&self.processed);
         let settings = settings(options, old.templates.port, globals, seeds, processed);
@@ -286,9 +298,20 @@ impl Live {
         Ok(())
     }
 
+    /// Everything as after a start. The Data Buckets are built with no global variables, so that
+    /// they see none of the old ones and keep those they set. A request still being answered
+    /// keeps the old variables, so what it writes does not come back.
+    pub(crate) fn start_over(&self) -> io::Result<()> {
+        self.counters.clear();
+        self.rebuild(Arc::default())?;
+        self.clear_transactions();
+        Ok(())
+    }
+
     /// Mockoon's state purge: no Transactions or global variables, new Data Buckets, and Routes
-    /// that count from the start.
-    pub(crate) fn reset(&self) -> io::Result<()> {
+    /// that count from the start. As in Mockoon, the Data Buckets are built while the global
+    /// variables are still there.
+    pub(crate) fn purge_state(&self) -> io::Result<()> {
         let current = self.current();
         self.counters.clear();
         self.reset_data_buckets()?;
@@ -409,7 +432,15 @@ impl MockServer {
             disabled_routes,
             ..self.live.options.clone()
         };
-        self.live.replace(environment, &options, true)
+        self.live
+            .replace(environment, &options, true, self.live.globals())
+    }
+
+    /// Puts everything back to how it was at the start: no Transactions or global variables, new
+    /// Data Buckets and Routes that count from the start. The Environment stays as it was last
+    /// given.
+    pub fn reset(&self) -> io::Result<()> {
+        self.live.start_over()
     }
 
     /// The bearer token of the Admin API, given or generated. `None` if the API is disabled.

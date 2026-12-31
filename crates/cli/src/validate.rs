@@ -88,25 +88,20 @@ fn examine(file: &str, json: &str, stricter: bool) -> Result<Vec<Entry>, Entry> 
         );
         is_specification(json).then(|| Entry::unchecked("openapi", message))
     };
-    let problems = mockaw_core::check(json)
+    let found = strict::report(json, stricter)
         .map_err(|error| specification().unwrap_or_else(|| syntax(error)))?;
     // What a specification lacks of an Environment File says nothing to anyone.
-    if !problems.is_empty()
+    if found
+        .iter()
+        .any(|(kind, _)| matches!(*kind, "schema" | "version"))
         && let Some(found) = specification()
     {
         return Ok(vec![found]);
     }
-    let version = problems.iter().any(|problem| problem.path.is_empty());
-    let kind = if version { "version" } else { "schema" };
-    let problems = problems.into_iter();
-    let mut found: Vec<Entry> = problems.map(|problem| Entry { kind, problem }).collect();
-    // What a newer version means, or what is not an object, cannot be told.
-    if stricter && !version {
-        let value: Value = serde_json::from_str(json).map_err(syntax)?;
-        let stricter = strict::check(&value).into_iter();
-        found.extend(stricter.map(|(kind, problem)| Entry { kind, problem }));
-    }
-    Ok(found)
+    let found = found.into_iter();
+    Ok(found
+        .map(|(kind, problem)| Entry { kind, problem })
+        .collect())
 }
 
 /// Whether the file is of the newest format. An older one is brought up to date when opened, so
