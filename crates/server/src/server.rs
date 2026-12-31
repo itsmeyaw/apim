@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
-use mockaw_core::{Environment, TlsOptions};
+use mockaw_core::{Environment, TlsOptions, file_within};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
@@ -29,6 +29,9 @@ use crate::transaction::{MAX_TRANSACTIONS, Transactions};
 pub struct Options {
     /// The folder of the Environment File. Relative paths in the Environment start here.
     pub folder: PathBuf,
+    /// Folders outside of which no file is read for the Environment: file bodies and TLS files.
+    /// Links and `..` are followed first. `None` reads any file.
+    pub allowed_folders: Option<Vec<PathBuf>>,
     /// UUIDs of Routes, parts of Route paths or parts of Folder names. `*` disables every Route.
     pub disabled_routes: Vec<String>,
     /// Waits a random time up to each latency instead of the whole of it.
@@ -59,6 +62,7 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             folder: PathBuf::from("."),
+            allowed_folders: None,
             disabled_routes: Vec::new(),
             random_latency: false,
             route_metadata_headers: false,
@@ -118,6 +122,23 @@ fn parsed(templates: &Templates, options: &TlsOptions) -> Result<TlsOptions, Str
         *setting = parse(setting)?;
     }
     Ok(parsed)
+}
+
+/// Refuses a TLS file outside the allowed folders.
+fn check_allowed(tls: &TlsOptions, options: &Options) -> Result<(), String> {
+    let Some(folders) = &options.allowed_folders else {
+        return Ok(());
+    };
+    let named = [&tls.pfx_path, &tls.cert_path, &tls.key_path, &tls.ca_path];
+    let outside = named.into_iter().find(|named| {
+        !named.is_empty() && file_within(folders, &options.folder.join(named)).is_none()
+    });
+    match outside {
+        Some(named) => Err(format!(
+            "its TLS file {named} is missing or outside the allowed folders"
+        )),
+        None => Ok(()),
+    }
 }
 
 /// What the connections of one Mock Server share. The Admin API can replace the Environment.
@@ -199,6 +220,7 @@ impl MockServer {
             .then(|| {
                 let certificates = options.certificate_folder.as_deref();
                 let tls_options = parsed(&templates, &environment.tls_options)?;
+                check_allowed(&tls_options, &options)?;
                 tls::load(&tls_options, &options.folder, certificates)
             })
             .transpose()

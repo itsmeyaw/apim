@@ -156,6 +156,40 @@ fn run(folder: &Path, args: &[&str], input: &str) -> (Option<i32>, String, Strin
     )
 }
 
+/// The most memory the program has held, in kB.
+#[cfg(target_os = "linux")]
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+fn peak_memory(process: u32) -> u64 {
+    let status = std::fs::read_to_string(format!("/proc/{process}/status")).expect("status");
+    let peak = status.lines().find_map(|line| line.strip_prefix("VmHWM:"));
+    let peak = peak.expect("VmHWM").trim().trim_end_matches(" kB");
+    peak.parse().expect("a number")
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_large_file_is_sent_without_being_held_in_memory() {
+    let folder = folder("large-file");
+    let size: u64 = 512 << 20;
+    let file = std::fs::File::create(folder.join("large.bin"));
+    assert!(file.and_then(|file| file.set_len(size)).is_ok());
+    let mut large = environment("Large", "");
+    large["routes"][0]["responses"][0]["bodyType"] = "FILE".into();
+    large["routes"][0]["responses"][0]["filePath"] = "large.bin".into();
+    write(&folder, "env.json", &large);
+    let server = Running::new(&folder, &["start", "--data", "env.json", "--port", "0"]);
+    let port = server.started();
+
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connects");
+    let request = b"GET /api/test HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n";
+    stream.write_all(request).expect("sends");
+    let received = std::io::copy(&mut stream, &mut std::io::sink()).expect("reads");
+
+    assert!(received > size, "{received}");
+    let peak = peak_memory(server.child.id());
+    assert!(peak < 64 * 1024, "{peak} kB");
+}
+
 #[test]
 fn an_environment_is_served_and_logged_as_json_lines() {
     let folder = folder("logs");

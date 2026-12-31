@@ -14,6 +14,7 @@ use tokio::time::sleep;
 use crate::admin;
 use crate::cors;
 use crate::events::{Event, Events, RouteRef};
+use crate::file::{self, FileAccess};
 use crate::proxy::Proxy;
 use crate::record::{Copied, Tee, record};
 use crate::request::{dedup_slashes, read_body, streamed_body, undecodable_segment};
@@ -32,6 +33,7 @@ pub(crate) struct Shared {
     pub(crate) environment: Environment,
     routes: Routes,
     pub(crate) templates: Templates,
+    pub(crate) files: FileAccess,
     random_latency: bool,
     route_metadata_headers: bool,
     max_request_body_size: u64,
@@ -54,6 +56,10 @@ impl Shared {
             environment,
             routes,
             templates,
+            files: FileAccess {
+                folder: options.folder.clone(),
+                allowed: options.allowed_folders.clone(),
+            },
             random_latency: options.random_latency,
             route_metadata_headers: options.route_metadata_headers,
             max_request_body_size: options.max_request_body_size,
@@ -247,11 +253,22 @@ async fn serve_route(
         });
         response
     };
-    let (status, problem) = match content(shared, chosen, request) {
-        Ok((status, body)) => return matched(response::send(status, headers, &body)),
+    let answered = match response::status(chosen.status_code) {
+        None => Err((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            unservable(&format!("status {} cannot be sent", chosen.status_code)),
+        )),
+        // A file Response without a path gives its inline body, as in Mockoon.
+        Some(status) if chosen.body_type == BodyType::File && !chosen.file_path.is_empty() => {
+            file::respond(shared, chosen, request, status, &mut headers).await
+        }
+        Some(status) => inline(shared, chosen, request, status)
+            .map(|(status, body)| response::send(status, std::mem::take(&mut headers), &body)),
+    };
+    let (status, message) = match answered {
+        Ok(response) => return matched(response),
         Err(failed) => failed,
     };
-    let message = format!("Error while serving the content: {problem}");
     shared.report(Event::Error {
         message: message.clone(),
         route: Some(RouteRef {
@@ -262,34 +279,31 @@ async fn serve_route(
     matched(response::text(status, headers, &message))
 }
 
-/// The status and body of a Response, or the status to answer with and why it cannot be served.
-fn content<'a>(
+fn unservable(problem: &str) -> String {
+    format!("Error while serving the content: {problem}")
+}
+
+/// The status and rendered inline body of a Response, or the status to answer with and why it
+/// cannot be served.
+pub(crate) fn inline<'a>(
     shared: &Shared,
     chosen: &'a RouteResponse,
     request: &RequestData,
+    status: StatusCode,
 ) -> Result<(StatusCode, Cow<'a, str>), (StatusCode, String)> {
-    let failed = |problem: String| (StatusCode::INTERNAL_SERVER_ERROR, problem);
-    let Some(status) = response::status(chosen.status_code) else {
-        return Err(failed(format!(
-            "status {} cannot be sent",
-            chosen.status_code
-        )));
-    };
-    if chosen.body_type != BodyType::Inline {
-        return Err(failed(
-            "file and Data Bucket bodies are not supported yet".to_owned(),
-        ));
+    let failed = |problem: &str| (StatusCode::INTERNAL_SERVER_ERROR, unservable(problem));
+    if chosen.body_type == BodyType::DataBucket {
+        return Err(failed("Data Bucket bodies are not supported yet"));
     }
     let rendered = shared.render_body(chosen, request);
     let status = match rendered.status {
-        Some(code) => {
-            response::status(code).ok_or_else(|| failed(format!("status {code} cannot be sent")))?
-        }
+        Some(code) => response::status(code)
+            .ok_or_else(|| failed(&format!("status {code} cannot be sent")))?,
         None => status,
     };
     // A Template that fails is answered with the Response's status, as Mockoon does.
     match rendered.text {
         Ok(body) => Ok((status, body)),
-        Err(error) => Err((status, error.to_string())),
+        Err(error) => Err((status, unservable(&error.to_string()))),
     }
 }
