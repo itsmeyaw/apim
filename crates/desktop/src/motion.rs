@@ -38,6 +38,17 @@ pub(crate) fn sliding(kit: &Kit) -> Kit {
     kit
 }
 
+/// Lets the rows of `list` step aside for a dragged one and close the gap of a deleted one. Rune
+/// puts rows that are added or moved in their place at once, as it only lays out those in sight.
+pub(crate) fn rows(list: El) -> El {
+    list.motion(COME)
+}
+
+/// Keeps still what is in such a row.
+pub(crate) fn in_row(content: El) -> El {
+    content.motion(Spring::NONE)
+}
+
 /// Sets apart the actions that move nothing, or that move something nobody pressed for.
 pub(crate) fn pace(action: &Action, tx: &mut Tx) {
     match action {

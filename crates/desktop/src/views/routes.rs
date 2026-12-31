@@ -10,6 +10,7 @@ use rune_kit::{
     SortableKeyboardMode, SortableList, SortableMove, glyphs,
 };
 
+use crate::motion;
 use crate::state::{Action, Document, Edit, Row, RowItem};
 use crate::theme::{Theme, space};
 use crate::views::widgets::{
@@ -280,6 +281,7 @@ fn item(window: &Window, index: usize, theme: &Theme) -> SortableItem {
             let target = MenuTarget::Row(menu_target.clone());
             open_menu(window, target, MenuAt::Pointer(at));
         });
+    let content = motion::in_row(content);
     // The list only says which row is selected, it does not paint it.
     let content = if selected {
         content.radius(k.radius.md).fill(k.c.surface_raised_hover)
@@ -379,7 +381,7 @@ fn list(window: &Window, document: &Document, theme: &Theme) -> El {
         // In line with the heading and the filter above.
         .px(space::EDGE - ROW_PADDING)
         .on_key(move_keys)
-        .child(list.h_full())
+        .child(motion::rows(list.h_full()))
 }
 
 /// A menu item that sends an [`Action`] and closes the menu.
