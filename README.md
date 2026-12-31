@@ -1,0 +1,67 @@
+# Mockaw
+
+Mock HTTP APIs on your own computer: a desktop app and a `mockaw` command that read and write
+[Mockoon](https://mockoon.com) environment files. Written in Rust.
+
+Mockaw is **not affiliated with Mockoon**.
+
+## Install
+
+**The first release is pending**, so there is nothing to download yet. Until then, build from source
+(below). The release will have:
+
+- a desktop app for macOS (Apple Silicon), Windows (x64) and Linux (x64, `.deb` and AppImage),
+- the `mockaw` command for macOS, Windows and Linux (x64 and arm64),
+- a container image, `ghcr.io/itsmeyaw/mockaw`.
+
+The packages are not signed, so macOS and Windows warn at the first start; the release notes say what
+to do.
+
+## First use
+
+In the app, open an environment file (`.json`), or make a new one or the example, and press
+**Start**. The header shows the address. If you have Mockoon, the app offers to copy its
+environments; your Mockoon files are not changed.
+
+## Command line
+
+```sh
+mockaw start --data ./environment.json          # serve it; Ctrl+C stops
+mockaw validate ./environment.json              # check the file
+mockaw import --input openapi.yaml --output environment.json
+mockaw dockerize --data ./environment.json --port 3000 --output ./build/Dockerfile
+mockaw --help                                   # everything, including `export` and `mcp`
+```
+
+## Docker
+
+```sh
+docker run -p 3000:3000 -v "$PWD/environment.json:/data/environment.json:ro" \
+  ghcr.io/itsmeyaw/mockaw --data /data/environment.json
+```
+
+Before the first release, build the image here: `docker build -t mockaw .`, and use `mockaw` as the
+image name.
+
+## Differences from Mockoon
+
+Most of Mockoon works the same way. What does not is listed in
+[docs/known-differences.md](docs/known-differences.md).
+
+## Build from source
+
+Rust comes from `rust-toolchain.toml`. On Linux the desktop app also needs `libxkbcommon-dev` and
+`libwayland-dev`.
+
+```sh
+cargo run --release -p mockaw-cli -- start --data ./environment.json
+cargo run --release -p mockaw-desktop
+```
+
+`scripts/quality.sh` is the check every change passes. `scripts/package.sh` builds the release
+packages of the system it runs on.
+
+## Licence
+
+[Apache 2.0](LICENSE). Parts are derived from Mockoon and other projects under their own licences:
+see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

@@ -1,0 +1,29 @@
+# The desktop packages, built by `scripts/package.sh` with `rune bundle`.
+[bundle]
+package = "mockaw-desktop"
+bin = "mockaw-desktop"
+name = "Mockaw"
+id = "id.itsmeyaw.mockaw"
+publisher = "itsmeyaw"
+min_macos = "13.0"
+resources = ["LICENSE", "THIRD_PARTY_NOTICES.md", "THIRD_PARTY_LICENSES.txt"]
+
+[bundle.linux]
+icons = [
+    "packaging/icons/mockaw-256.png",
+    "packaging/icons/mockaw-512.png",
+    "packaging/icons/mockaw.svg",
+]
+
+[bundle.deb]
+# The libraries the app loads, and one font: it has none of its own.
+depends = [
+    "libc6 (>= 2.35)",
+    "libxkbcommon0",
+    "libxkbcommon-x11-0",
+    "libwayland-client0",
+    "libx11-6",
+    "libxcb1",
+    "libfontconfig1",
+    "fonts-dejavu-core | fonts-noto-core",
+]

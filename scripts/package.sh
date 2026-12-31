@@ -1,0 +1,87 @@
+#!/bin/sh
+# Builds this system's release packages into dist/. Needs `rune` (rune-cli at the pinned revision)
+# and THIRD_PARTY_LICENSES.txt (scripts/notices.sh). Linux also needs APPIMAGETOOL_REAL and
+# APPIMAGE_RUNTIME_FILE. Publishes nothing.
+set -eu
+cd "$(dirname "$0")/.."
+version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+out=target/package
+rm -rf dist "$out"
+mkdir -p dist "$out"
+
+# Puts the `mockaw` command and the notices into one folder, ready to be packed.
+cli_folder() {
+    mkdir "$out/$1"
+    cp "$2" LICENSE THIRD_PARTY_NOTICES.md THIRD_PARTY_LICENSES.txt "$out/$1/"
+}
+
+case "$(uname -s)" in
+Darwin)
+    export MACOSX_DEPLOYMENT_TARGET=13.0
+    rune bundle --out-dir "$out" --format app --icon packaging/icons/mockaw.icns \
+        --category public.app-category.developer-tools --file-type json:application/json::Editor
+    app="$out/Mockaw.app"
+    # Offer the app under "Open With" and never make it the app that opens .json files.
+    /usr/libexec/PlistBuddy \
+        -c 'Add :CFBundleDocumentTypes:0:LSHandlerRank string Alternate' \
+        -c 'Add :CFBundleDocumentTypes:0:LSItemContentTypes array' \
+        -c 'Add :CFBundleDocumentTypes:0:LSItemContentTypes:0 string public.json' \
+        "$app/Contents/Info.plist"
+    # The ad-hoc signature Apple Silicon needs. It covers Info.plist, so it comes last.
+    codesign --force --deep --sign - "$app"
+    mkdir "$out/dmg"
+    cp -R "$app" "$out/dmg/"
+    ln -s /Applications "$out/dmg/Applications"
+    hdiutil create -quiet -volname Mockaw -srcfolder "$out/dmg" -format ULMO \
+        "dist/Mockaw-$version-macos-arm64.dmg"
+
+    cargo build --release --locked -p mockaw-cli
+    name="mockaw-cli-$version-macos-arm64"
+    cli_folder "$name" target/release/mockaw
+    tar -czf "dist/$name.tar.gz" -C "$out" "$name"
+    ;;
+Linux)
+    export APPIMAGE_EXTRACT_AND_RUN=1
+    rune bundle --out-dir "$out" --format deb,appimage --category Development \
+        --appimagetool "$PWD/scripts/appimagetool.sh"
+    # rune bundle names no file argument in the desktop entry unless it also claims a file type,
+    # which on Linux could make the app the default for .json. `%F` lets "Open With" pass a file.
+    dpkg-deb --raw-extract "$out"/*.deb "$out/deb"
+    sed -i 's/^Exec=mockaw-desktop$/Exec=mockaw-desktop %F/' "$out"/deb/usr/share/applications/*.desktop
+    sed -i 's/^Maintainer: .*/Maintainer: itsmeyaw <itsmeyaw@users.noreply.github.com>/' \
+        "$out/deb/DEBIAN/control"
+    dpkg-deb --root-owner-group -Zxz --build "$out/deb" "dist/mockaw-desktop_${version}_amd64.deb"
+    cp "$out"/*.AppImage "dist/Mockaw-$version-linux-x86_64.AppImage"
+    ;;
+*)
+    # No Visual C++ Redistributable needed.
+    export RUSTFLAGS='-C target-feature=+crt-static'
+    rune bundle --out-dir "$out" --format win-zip
+    cp "$out"/*.zip "dist/Mockaw-$version-windows-x64.zip"
+    # `rune bundle` puts the binary it is given in front of the packed app, and packs that same
+    # binary as the app. Give it the small installer, and the app as a resource under the same
+    # name, which replaces the installer in the packed files.
+    cargo build --release --locked -p mockaw-desktop --bin mockaw-setup
+    rune bundle --out-dir "$out/setup" --format win-setup --file-type json:application/json \
+        --bin-path target/release/mockaw-setup.exe \
+        --resource target/release/mockaw-desktop.exe:mockaw-desktop.exe
+    cp "$out"/setup/*-setup.exe "dist/Mockaw-$version-windows-x64-setup.exe"
+
+    cargo build --release --locked -p mockaw-cli
+    name="mockaw-cli-$version-windows-x64"
+    cli_folder "$name" target/release/mockaw.exe
+    (cd "$out" && 7z a -tzip -bso0 "../../dist/$name.zip" "$name")
+    ;;
+esac
+ls -l dist
+
+# The size limit of every desktop download.
+for download in dist/Mockaw-* dist/mockaw-desktop_*; do
+    [ -e "$download" ] || continue
+    bytes=$(($(wc -c <"$download")))
+    echo "$download: $bytes bytes" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+    if [ "$bytes" -gt 30000000 ]; then
+        echo "$download is over the 30 MB limit" >&2
+        exit 1
+    fi
+done

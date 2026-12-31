@@ -113,6 +113,8 @@ pub struct Selection {
 pub enum Action {
     /// The app started, asked to open these files.
     Launch(Vec<PathBuf>),
+    /// Start the Mock Servers of these files once they are read.
+    StartWhenLoaded(Vec<PathBuf>),
     Open(Vec<PathBuf>),
     /// Makes a new Environment in this file.
     Create(PathBuf),
@@ -288,6 +290,8 @@ pub struct Workspace {
     remembered: Remembered,
     /// Files asked for at launch, opened after the ones in the list.
     requested: Vec<PathBuf>,
+    /// Files whose Mock Servers start once they are read.
+    start_when_loaded: Vec<PathBuf>,
     next_id: u64,
     deletions: u64,
 }
@@ -383,7 +387,7 @@ impl Workspace {
         self.disarm_for(&action);
         match action {
             Action::Arm(key) => self.arm(key),
-            Action::Launch(paths) => self.launch(paths),
+            Action::Launch(_) | Action::StartWhenLoaded(_) => self.launch(action),
             Action::ListRead {
                 remembered,
                 problem,
@@ -443,15 +447,25 @@ impl Workspace {
         }
     }
 
-    /// Reads the list first, and opens `paths` after what it names.
-    fn launch(&mut self, paths: Vec<PathBuf>) -> Vec<Effect> {
-        self.requested = paths;
-        vec![Effect::ReadList]
-    }
-
     fn selected_mut(&mut self) -> Option<&mut Document> {
         let id = self.selected?;
         self.environment_mut(id)?.document_mut()
+    }
+
+    /// What the app was started with. The list is read first, and the files asked for are opened
+    /// after what it names.
+    fn launch(&mut self, action: Action) -> Vec<Effect> {
+        match action {
+            Action::Launch(paths) => {
+                self.requested = paths;
+                vec![Effect::ReadList]
+            }
+            Action::StartWhenLoaded(paths) => {
+                self.start_when_loaded = paths;
+                Vec::new()
+            }
+            _ => Vec::new(),
+        }
     }
 
     /// Files, settings and the layout.
@@ -801,6 +815,11 @@ impl Workspace {
                     document.select_route(route);
                 }
                 entry.content = Content::Loaded(Box::new(document));
+                let asked = self.start_when_loaded.iter().position(|p| *p == entry.path);
+                if let Some(asked) = asked {
+                    self.start_when_loaded.swap_remove(asked);
+                    return self.start(id, false);
+                }
             }
             Err(reason) => entry.content = Content::Failed(reason),
         }
