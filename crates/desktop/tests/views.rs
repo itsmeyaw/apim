@@ -553,3 +553,30 @@ fn no_view_has_an_unnamed_control_or_a_key_used_twice() {
         audit(&mut rt, name);
     }
 }
+
+#[test]
+fn an_http_route_can_stream_and_a_passphrase_is_masked() {
+    let folder = Folder::new();
+    let mut environment = everything();
+    environment["tlsOptions"] = json!({ "enabled": true, "passphrase": "hunter2" });
+    let (mut rt, file) = open(&folder, &environment);
+    choose(&mut rt, "streaming-mode", "Stream to each client");
+    retype(&mut rt, "interval", "250");
+    assert!(shown(&rt).contains("Mockoon ignores this"));
+    saved(&mut rt, &file, |f| {
+        let route = &f["routes"][0];
+        route["streamingMode"] == "UNICAST" && route["streamingInterval"] == 250
+    });
+
+    view(&mut rt, "Settings");
+    assert!(!shown(&rt).contains("hunter2"));
+    // A masked field's words are kept from the accessibility tree, shown or not.
+    tap(&mut rt, "passphrase-shown");
+    assert!(rt.find_by_role("button", "Hide the passphrase").is_ok());
+    tap(&mut rt, "passphrase-shown");
+    retype(&mut rt, "passphrase", "swordfish");
+    assert!(!shown(&rt).contains("swordfish"));
+    saved(&mut rt, &file, |f| {
+        f["tlsOptions"]["passphrase"] == "swordfish"
+    });
+}

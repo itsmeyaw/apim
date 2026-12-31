@@ -29,6 +29,8 @@ pub struct EnvironmentFields {
     pub key_path: TextEdit,
     pub ca_path: TextEdit,
     pub passphrase: TextEdit,
+    /// Whether the passphrase is shown, not masked.
+    pub passphrase_shown: bool,
     /// The filter of the Route list.
     pub filter: TextEdit,
     pub headers: HeaderFields,
