@@ -94,7 +94,7 @@ fn a_failed_save_is_shown_keeps_the_edits_and_can_be_tried_again() {
     wait(&mut rt, "the failure", |w| {
         named(w, "Shop").save.problem.is_some()
     });
-    assert!(shown(&rt).contains("The changes are not saved"));
+    assert!(shown(&rt).contains("Your changes are not saved"));
     assert!(shown(&rt).contains("Not saved"));
     assert!(named(&rt.state, "Shop").save.dirty());
 
@@ -133,7 +133,7 @@ fn a_file_changed_by_another_program_is_not_written_over() {
     retype(&mut rt, "path", "mine");
     fs::write(&file, &theirs).expect("their change");
     wait(&mut rt, "the notice", |w| named(w, "Shop").disk.is_some());
-    assert!(shown(&rt).contains("The file was changed by another program"));
+    assert!(shown(&rt).contains("Another program changed the file"));
     retype(&mut rt, "path", "mine-too");
     assert_eq!(fs::read_to_string(&file).expect("the file"), theirs);
 

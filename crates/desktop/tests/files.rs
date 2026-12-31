@@ -185,7 +185,7 @@ fn a_file_that_can_no_longer_be_read_keeps_what_is_shown() {
     wait(&mut rt, "the question", |w| {
         matches!(named(w, "Mine").disk, Some(Disk::Changed(..)))
     });
-    assert!(shown(&rt).contains("The file was changed by another program"));
+    assert!(shown(&rt).contains("Another program changed the file"));
 }
 
 #[test]

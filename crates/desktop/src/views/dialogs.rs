@@ -6,9 +6,9 @@ use rune_kit::{Button, ButtonVariant, Dialog, Kit, Toast, ToastRegion};
 
 use crate::Window;
 use crate::state::{Action, OpenEnvironment};
-use crate::theme::Theme;
+use crate::theme::{Theme, space};
 use crate::views::routes::method_label;
-use crate::views::{commands, send};
+use crate::views::{commands, scrolling, send};
 
 /// Two choices at the foot of a dialog; the first is the safe one and has the focus.
 fn choices(
@@ -19,7 +19,7 @@ fn choices(
     let k = &theme.kit;
     row()
         .w_full()
-        .gap(8.0)
+        .gap(space::NEAR)
         .justify_end()
         .child(
             Button::new(keep.0)
@@ -53,7 +53,7 @@ fn quitting(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
     let workspace = &window.workspace;
     let open = workspace.quitting && workspace.unsaved().any(|e| e.save.problem.is_some());
     let words = format!(
-        "These Environments have changes that are not saved: {}.",
+        "These Environments have unsaved changes: {}.",
         names(workspace.unsaved())
     );
     let leave = |window: &mut Window, tx: &mut rune::Tx| {
@@ -63,10 +63,9 @@ fn quitting(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
         .description(words)
         .width(420.0)
         .fit()
-        .body_padded(true)
         .open(open)
         .on_close_tx(cancel_quit)
-        .child(choices(
+        .footer(choices(
             ("Cancel", cancel_quit),
             ("Quit without saving", leave),
             theme,
@@ -85,15 +84,14 @@ fn closing(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
         return;
     };
     let id = environment.id;
-    let words = format!("The changes of {} could not be saved.", environment.name());
+    let words = format!("The changes to {} could not be saved.", environment.name());
     Dialog::new("close", "Close without saving?")
         .description(words)
         .width(420.0)
         .fit()
-        .body_padded(true)
         .open(true)
         .on_close_tx(send(move || Action::KeepOpen(id)))
-        .child(choices(
+        .footer(choices(
             ("Keep open", send(move || Action::KeepOpen(id))),
             ("Close without saving", send(move || Action::Discard(id))),
             theme,
@@ -107,13 +105,13 @@ fn repairs(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
     let k = &theme.kit;
     let lines = repairs.iter().map(|line| {
         text(line.clone())
-            .font(k.ty.small)
+            .font(k.ty.ui)
             .color(k.c.text_base)
             .wrap()
             .selectable(true)
             .w_full()
     });
-    Dialog::new("repairs-all", "Replaced on open")
+    Dialog::new("repairs-all", "Values replaced on open")
         .width(560.0)
         .fit()
         .body_padded(true)
@@ -124,7 +122,7 @@ fn repairs(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
                 .key("all-repairs")
                 .w_full()
                 .max_h(360.0)
-                .gap(4.0)
+                .gap(space::NEAR)
                 .scroll(ScrollSpec {
                     stick_bottom: false,
                 })
@@ -166,17 +164,9 @@ fn duplicate_to(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
         .open(true)
         .on_close(|window: &mut Window| window.duplicating = false)
         .child(
-            col()
-                .key("targets")
-                .w_full()
+            scrolling(col().key("targets"))
                 .max_h(320.0)
-                .gap(6.0)
-                // Room for the edges and focus rings, which the scrolling would cut off.
-                .px(3.0)
-                .py(3.0)
-                .scroll(ScrollSpec {
-                    stick_bottom: false,
-                })
+                .gap(space::NEAR)
                 .children(targets),
         )
         .build(&theme.dialog(), layer);

@@ -11,7 +11,7 @@ use super::fuzzy;
 use super::routes::method_label;
 use crate::Window;
 use crate::state::{Action, EnvironmentId, View};
-use crate::theme::Theme;
+use crate::theme::{Theme, space};
 use crate::views::muted;
 
 /// More than this are not listed; typing narrows the list.
@@ -183,7 +183,7 @@ fn list(hits: &[Hit], active: usize, theme: &Theme) -> El {
     PopupList::new("palette-list", "palette-input")
         .label("Commands")
         .max_height(360.0)
-        .empty_message("Nothing fits")
+        .empty_message("Nothing found")
         .items(
             hits.iter()
                 .take(SHOWN)
@@ -236,7 +236,7 @@ pub(super) fn view(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
     let body = col()
         .key("palette-body")
         .w_full()
-        .gap(8.0)
+        .gap(space::NEAR)
         .child(input)
         .child(list)
         .children(more);

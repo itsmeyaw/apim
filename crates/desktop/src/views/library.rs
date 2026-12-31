@@ -5,12 +5,12 @@ use std::path::{Path, PathBuf};
 
 use mockaw_core::openapi::Format;
 use rune::{El, FileDialogOptions, ScrollSpec, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, Checkbox, Dialog, MenuItem, context_menu};
+use rune_kit::{Button, ButtonVariant, Checkbox, CheckboxColors, Dialog, MenuItem, context_menu};
 
 use crate::Window;
 use crate::state::{Action, Candidate, DiskAction, EnvironmentId, LibraryAction, Offer};
-use crate::theme::Theme;
-use crate::views::{centered, environments, muted, openapi, preferences, send};
+use crate::theme::{Theme, space};
+use crate::views::{centered, environments, hint, muted, openapi, preferences, send, title};
 
 fn library(
     action: impl Fn() -> LibraryAction + 'static,
@@ -185,12 +185,27 @@ fn candidate(index: usize, candidate: &Candidate, theme: &Theme) -> El {
         Some(problem) => format!("Cannot be copied: {problem}"),
         None => candidate.source.display().to_string(),
     };
+    let name = text(candidate.name.clone())
+        .font(k.ty.ui)
+        .color(k.c.text_base)
+        .wrap();
+    // Centres the box on the name, as switches are on theirs.
+    let above = (k.ty.ui.line_height - CheckboxColors::kit(k).size) / 2.0;
+    let words = col()
+        .mt(-above)
+        .gap(2.0)
+        .child(name)
+        .child(hint(&detail, theme));
     Checkbox::new(candidate.chosen)
         .label(candidate.name.clone())
         .description(detail)
+        .content(words)
+        .gap(space::NEAR)
         .disabled(candidate.problem.is_some())
         .on_toggle_tx(library(move || LibraryAction::Choose(index)))
         .build(k)
+        .items_start()
+        .pt(above)
         .key(format!("candidate-{index}"))
 }
 
@@ -207,17 +222,17 @@ pub(super) fn offer(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
     let words = if *searching {
         "Looking for Mockoon…"
     } else if candidates.is_empty() {
-        "No Mockoon Environments were found. If Mockoon keeps its data somewhere else, as the \
+        "No Mockoon Environments found. If Mockoon keeps its data in another folder, as the \
          portable version does, choose that folder."
     } else {
-        "Mockaw copies the Environments you pick into its own folder. Mockoon's files are not \
-         changed, and the two apps do not share them afterwards."
+        "Mockaw copies the Environments you pick into its own folder. Mockoon's files stay as they \
+         are, and later changes are not shared."
     };
     let list = col()
         .key("candidates")
         .w_full()
         .max_h(280.0)
-        .gap(10.0)
+        .gap(space::FIELD)
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
@@ -248,11 +263,11 @@ fn offer_footer(chosen: usize, theme: &Theme) -> El {
     };
     row()
         .w_full()
-        .gap(8.0)
+        .gap(space::NEAR)
         .items_center()
         .child(
             Button::new("Choose folder…")
-                .variant(ButtonVariant::Ghost)
+                .variant(ButtonVariant::Neutral)
                 .help("Choose Mockoon's data folder")
                 .on_press(choose_mockoon_folder)
                 .build(k)
@@ -289,7 +304,7 @@ pub(super) fn welcome(theme: &Theme) -> El {
             .key(key)
     };
     let buttons = col()
-        .gap(8.0)
+        .gap(space::NEAR)
         .items_center()
         .child(button(
             "New Environment…",
@@ -320,16 +335,11 @@ pub(super) fn welcome(theme: &Theme) -> El {
         ));
     centered()
         .key("nothing-open")
-        .child(
-            text("No Environment is open")
-                .font(k.ty.body_medium)
-                .color(k.c.text_base),
-        )
+        .child(title("No Environment is open", theme))
         .child(muted(
             "An Environment is one mock API: its Routes and what they answer.",
             theme,
         ))
-        .child(buttons)
-        // With the gap of the column, 16 under the buttons.
-        .child(muted("You can also drop files on this window.", theme).mt(6.0))
+        .child(buttons.py(space::NEAR))
+        .child(muted("You can also drop files on this window.", theme))
 }

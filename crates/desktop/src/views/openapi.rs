@@ -6,7 +6,7 @@ use rune_kit::{Button, ButtonVariant, Dialog};
 
 use crate::Window;
 use crate::state::{Action, EnvironmentId, LibraryAction, OpenEnvironment, Reimporting};
-use crate::theme::Theme;
+use crate::theme::{Theme, space};
 use crate::views::library;
 use crate::views::widgets::{input, labelled};
 
@@ -91,14 +91,14 @@ fn source_footer(source: &Source, go: &str, theme: &Theme) -> El {
     let k = &theme.kit;
     let file = source.reimport.map(|_| {
         Button::new("Choose file…")
-            .variant(ButtonVariant::Ghost)
+            .variant(ButtonVariant::Neutral)
             .on_press(choose_file)
             .build(k)
             .key("specification-file")
     });
     row()
         .w_full()
-        .gap(8.0)
+        .gap(space::NEAR)
         .items_center()
         .children(file)
         .child(col().grow(1.0))
@@ -129,13 +129,15 @@ fn source_dialog(window: &Window, source: &Source, theme: &Theme, layer: &mut Ve
         Some(name) => (
             "Reimport OpenAPI",
             "File or URL",
-            format!("New Routes and Responses are added to {name}. What is there stays."),
+            format!(
+                "Adds what is new to {name}. The Routes and Responses it has stay as they are."
+            ),
             "Preview",
         ),
         None => (
             "Import OpenAPI from a URL",
             "URL of the specification",
-            "A new Environment File is made from the specification.".to_owned(),
+            "Makes a new Environment File from the specification.".to_owned(),
             "Import…",
         ),
     };
@@ -157,13 +159,7 @@ fn source_dialog(window: &Window, source: &Source, theme: &Theme, layer: &mut Ve
         .body_padded(true)
         .open(true)
         .on_close(|window: &mut Window| window.specification = None)
-        .child(
-            col()
-                .w_full()
-                .px(3.0)
-                .py(3.0)
-                .child(labelled(label, field, k)),
-        )
+        .child(labelled(label, field, k))
         .footer(footer)
         .build(&theme.dialog(), layer);
 }
@@ -177,7 +173,7 @@ fn preview_footer(found: bool, theme: &Theme) -> El {
     let k = &theme.kit;
     row()
         .w_full()
-        .gap(8.0)
+        .gap(space::NEAR)
         .justify_end()
         .child(
             Button::new("Cancel")
@@ -207,7 +203,7 @@ fn preview(window: &Window, reimporting: &Reimporting, theme: &Theme, layer: &mu
     let found = reimporting.found.as_ref();
     let words = match found {
         None => "Reading the specification…".to_owned(),
-        Some(_) => format!("This is added to {name}. What is there stays."),
+        Some(_) => format!("This will be added to {name}. What it has stays as it is."),
     };
     let lines = found.into_iter().flat_map(|found| &found.lines);
     let lines = lines.enumerate().map(|(index, line)| {
@@ -221,7 +217,7 @@ fn preview(window: &Window, reimporting: &Reimporting, theme: &Theme, layer: &mu
         .key("reimport-list")
         .w_full()
         .max_h(320.0)
-        .gap(4.0)
+        .gap(space::TIGHT)
         .scroll(ScrollSpec {
             stick_bottom: false,
         })

@@ -58,9 +58,9 @@ fn not_saved(window: &Window, environment: &OpenEnvironment, theme: &Theme) -> O
         return None;
     };
     let callout = Callout::danger()
-        .title("The changes are not saved")
+        .title("Your changes are not saved")
         .description(format!(
-            "{reason}. They are kept here, and tried again with the next change."
+            "{reason}. Mockaw keeps them and tries again at the next change."
         ));
     let retry = Button::new("Try saving again")
         .variant(ButtonVariant::Neutral)
@@ -135,9 +135,9 @@ fn on_disk(window: &Window, environment: &OpenEnvironment, disk: &Disk, theme: &
         .build(k)
         .key("save-copy");
     let kept = if unsaved {
-        "You have changes here that are not saved. Nothing is written to the file until you choose."
+        "You have unsaved changes. Mockaw does not write to the file until you choose."
     } else {
-        "Nothing is written to the file until you choose."
+        "Mockaw does not write to the file until you choose."
     };
     let (title, words, mut actions) = match disk {
         Disk::Changed(..) => {
@@ -149,21 +149,20 @@ fn on_disk(window: &Window, environment: &OpenEnvironment, disk: &Disk, theme: &
             };
             let label = "Keep mine, overwrite the file";
             let mine = button("keep-mine", label, || DiskAction::KeepMine, true);
-            let title = "The file was changed by another program";
+            let title = "Another program changed the file";
             (title, kept.to_owned(), vec![theirs, mine])
         }
         Disk::Invalid(_, reason) => {
-            let label = "Overwrite it with what is shown";
+            let label = "Overwrite it with this version";
             let mine = button("keep-mine", label, || DiskAction::KeepMine, true);
-            let words = format!(
-                "What you see is the last version that could be read. {kept} The error: {reason}."
-            );
+            let words =
+                format!("You see the last version that could be read. {kept} The error: {reason}.");
             ("The file can no longer be read", words, vec![mine])
         }
         Disk::Gone => {
             let label = "Write the file again";
             let again = button("keep-mine", label, || DiskAction::KeepMine, false);
-            let words = "What you see is kept until you close the Environment.".to_owned();
+            let words = "Mockaw keeps what you see until you close the Environment.".to_owned();
             ("The file was deleted or moved", words, vec![again])
         }
     };
@@ -184,7 +183,7 @@ pub(super) fn environment(
     if let Server::Failed(reason) = &environment.server {
         let mut callout = Callout::danger()
             .title("The Mock Server did not start")
-            .description(reason.clone())
+            .description(format!("{reason}."))
             .banner();
         // Both of the server's errors about the port begin like this.
         if reason.starts_with("Port ") {
