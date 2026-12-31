@@ -36,8 +36,9 @@ function Get-InstalledApp {
         Where-Object { $_.Path -like "$root\*" }
 }
 
-# The portable .zip.
-Expand-Archive (Get-Item dist\Mockaw-*-windows-x64.zip).FullName "$tmp\portable"
+# The portable .zip. File names compare without case here, so `Mockaw-*` would also match the
+# command line archive.
+Expand-Archive (Get-Item dist\Mockaw-[0-9]*-windows-x64.zip).FullName "$tmp\portable"
 $exe = (Get-ChildItem "$tmp\portable" -Recurse -Filter mockaw-desktop.exe).FullName
 $folder = Split-Path $exe
 foreach ($notice in 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'THIRD_PARTY_LICENSES.txt') {
