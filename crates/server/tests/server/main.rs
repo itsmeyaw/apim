@@ -6,4 +6,5 @@ mod proxy;
 mod responses;
 mod routing;
 mod support;
+mod tls;
 mod transactions;

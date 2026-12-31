@@ -59,6 +59,9 @@ pub(crate) struct Args {
     /// How many Transactions to keep for the Admin API
     #[arg(long, value_name = "NUMBER", default_value_t = MAX_TRANSACTIONS)]
     max_transaction_logs: usize,
+    /// Serve plain HTTP even when an Environment enables TLS
+    #[arg(long)]
+    disable_tls: bool,
     /// Disable Routes by UUID, or a part of the Route path or Folder name; `*` disables all
     #[arg(short = 'e', long, value_name = "ROUTE", num_args = 1..)]
     disable_routes: Vec<String>,
@@ -265,7 +268,9 @@ impl Args {
             max_request_body_size: self.max_request_body_size,
             admin_api: self.admin_api(index)?,
             max_transactions: self.max_transaction_logs,
+            disable_tls: self.disable_tls,
             proxy_verify_tls: self.proxy_verify_tls,
+            ..Options::default()
         };
         let events = Arc::clone(&log);
         let server = MockServer::start(environment, options, move |event| events.event(event));

@@ -38,6 +38,18 @@
 - A `Content-Type` without a slash, such as `json`, is sent as written. Mockoon expands it.
 - A stopped server gives requests in progress up to a second to finish. Mockoon cuts them off.
 
+## TLS
+
+- Without a certificate of its own, an Environment gets a self-signed certificate made on this
+  computer for `localhost`, `127.0.0.1` and `::1`. Mockoon ships one certificate and private key that
+  every installation shares. Ours is kept in `~/.mockaw/tls/`: trust `certificate.pem` there once. It
+  is made again after 825 days, or at each start when the folder cannot be written.
+- TLS 1.2 and 1.3 are offered with forward secrecy and AEAD ciphers only. Node also offers older
+  cipher suites.
+- A private key must be RSA of 2048 to 4096 bits, ECDSA P-256 or P-384, or Ed25519.
+- PFX files with the old RC2 or 3DES encryption are opened. Node needs an OpenSSL option for RC2.
+  Other old algorithms, such as RC4, are refused.
+
 ## Proxy Mode
 
 - Headers that belong to one connection are not passed on, in either direction: `Connection` and

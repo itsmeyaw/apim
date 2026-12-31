@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use mockaw_core::Environment;
 use mockaw_server::{Event, MockServer, Options};
 use serde_json::{Value, json};
-use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use tokio::net::TcpStream;
 
 /// A UUID that is the same for the same name. Opening a file replaces anything else.
@@ -129,7 +129,16 @@ impl Reply {
 /// Sends `request` as written and reads until the server closes the connection.
 #[expect(clippy::expect_used, reason = "a test helper fails the test")]
 pub(crate) async fn send(address: SocketAddr, request: &str) -> Reply {
-    let mut stream = TcpStream::connect(address).await.expect("connects");
+    let stream = TcpStream::connect(address).await.expect("connects");
+    exchange(stream, request).await
+}
+
+/// [`send`] over a stream that is already open.
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+pub(crate) async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(
+    mut stream: S,
+    request: &str,
+) -> Reply {
     stream.write_all(request.as_bytes()).await.expect("sends");
     let mut bytes = Vec::new();
     stream.read_to_end(&mut bytes).await.expect("reads");

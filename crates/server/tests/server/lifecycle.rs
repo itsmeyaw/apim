@@ -52,17 +52,6 @@ async fn a_hostname_that_cannot_be_used_is_named() {
 }
 
 #[tokio::test]
-async fn tls_environments_are_refused_for_now() {
-    let tls = json!({ "enabled": true, "type": "CERT", "pfxPath": "", "certPath": "",
-                      "keyPath": "", "caPath": "", "passphrase": "" });
-
-    assert!(matches!(
-        failure(json!({ "tlsOptions": tls })).await,
-        StartError::Tls
-    ));
-}
-
-#[tokio::test]
 async fn an_empty_hostname_listens_on_ipv4_and_ipv6() {
     let server = start(&[route("get", "x", "here")], json!({ "hostname": "" })).await;
     let port = server.address().port();

@@ -16,6 +16,7 @@ mod request;
 mod response;
 mod routing;
 mod server;
+mod tls;
 mod transaction;
 
 pub use admin::AdminApi;
