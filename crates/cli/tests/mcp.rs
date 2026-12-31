@@ -238,6 +238,7 @@ fn assert_conforms(schema: &Value, value: &Value, at: &str) {
         Some("string") => value.is_string(),
         Some("integer") => value.is_u64() || value.is_i64(),
         Some("boolean") => value.is_boolean(),
+        Some("number") => value.is_number(),
         _ => false,
     };
     assert!(fits, "{at}: {value} is not as {schema}");
@@ -297,6 +298,7 @@ fn every_tool_says_what_it_does_and_what_it_gives() {
         ("get_mock", hints(true, false, true, true)),
         ("get_requests", hints(true, false, true, false)),
         ("reset_mock", hints(false, true, true, false)),
+        ("set_response", hints(false, true, true, false)),
     ];
     let expected: Vec<_> = expected
         .into_iter()
@@ -526,7 +528,7 @@ fn a_reset_mock_is_as_after_a_start() {
     let mut client = Client::new(home.command(&["--data-dir", "named"]));
     let port = client.start(&file);
     let body = |answer: std::io::Result<String>| {
-        let answer = answer.unwrap_or_default();
+        let answer = answer.ok().unwrap_or_default();
         answer
             .split_once("\r\n\r\n")
             .map(|(_, body)| body.to_owned())
@@ -593,7 +595,8 @@ fn a_client_initializes_and_sees_the_tools() {
             "stop_mock",
             "get_mock",
             "get_requests",
-            "reset_mock"
+            "reset_mock",
+            "set_response"
         ]
     );
     let start = &listed["result"]["tools"][1]["inputSchema"];
@@ -742,6 +745,31 @@ fn a_file_over_64_mib_is_not_listed() {
         list.contains("] small (") && !list.contains("] large ("),
         "{list}"
     );
+}
+
+#[test]
+fn a_list_too_long_for_one_result_is_cut_and_says_so() {
+    let home = Home::new("list-long");
+    let mut mock = environment(FIRST, &"long ".repeat(100));
+    for number in 0..300 {
+        mock["uuid"] = format!("{number:08}-ef20-4d52-9749-c47d9ffc5c67").into();
+        home.write(format!("mocks/{number:03}.json"), &mock.to_string());
+    }
+    let mut client = Client::new(home.command(&["--data-dir", "mocks"]));
+
+    let result = client.result("list_mocks", &json!({}));
+
+    let size = result.to_string().len();
+    assert!(size < 200_000, "{size}");
+    let found = &result["structuredContent"];
+    let listed = found["mocks"].as_array().map_or(0, Vec::len);
+    assert!(listed > 0 && listed < 300, "{listed}");
+    let cut = found["cut"].as_str().unwrap_or_default();
+    assert!(cut.contains("of the 300 mocks"), "{cut}");
+    let text = result["content"][0]["text"].as_str().unwrap_or_default();
+    assert_eq!(text.lines().count(), listed);
+    assert_eq!(result["content"][1]["text"], cut);
+    client.close();
 }
 
 #[test]
@@ -1008,6 +1036,408 @@ fn a_mock_too_large_for_one_result_is_cut_and_says_so() {
     assert!(note.contains("of the 2001 Routes"), "{note}");
     assert!(found.to_string().len() < 100_000);
     client.close();
+}
+
+/// The status line, the header lines and the body of an answer.
+fn parts(answer: std::io::Result<String>) -> (String, String, String) {
+    let answer = answer.ok().unwrap_or_default();
+    let (head, body) = answer.split_once("\r\n\r\n").unwrap_or_default();
+    let (status, headers) = head.split_once("\r\n").unwrap_or_default();
+    (status.to_owned(), headers.to_owned(), body.to_owned())
+}
+
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+fn json_in(file: &Path) -> Value {
+    let text = std::fs::read_to_string(file).expect("reads");
+    serde_json::from_str(&text).expect("JSON")
+}
+
+/// An Environment File as the app writes it, so that a write that changes nothing but what was
+/// asked for can be told by comparing.
+fn whole_environment(home: &Home, file: &str, mock: &Value) -> PathBuf {
+    let path = home.write(file, &mock.to_string());
+    let opened = mockaw_core::Environment::open(&path).map(|opened| opened.environment);
+    let json = opened
+        .ok()
+        .and_then(|environment| environment.to_json().ok());
+    home.write(file, &json.unwrap_or_default())
+}
+
+#[test]
+fn a_response_is_changed_and_a_running_mock_answers_so_at_once() {
+    let home = Home::new("set");
+    let mut mock = environment(FIRST, "First");
+    mock["mine"] = json!({ "keep": [1, 2] });
+    mock["routes"][0]["note"] = "route".into();
+    mock["routes"][0]["responses"][0]["note"] = "response".into();
+    mock["routes"][0]["responses"][0]["headers"] =
+        json!([{ "key": "X-Old", "value": "1" }, { "key": "X-Kept", "value": "2", "note": "h" }]);
+    add_route(&mut mock, SECOND, "get", "other");
+    let file = whole_environment(&home, "named/first.json", &mock);
+    let before = json_in(&file);
+    let mut client = Client::new(home.command(&["--data-dir", "named"]));
+    let port = client.start(&file);
+
+    let done = client.structured(
+        "set_response",
+        &json!({
+            "data": file, "method": "GET", "path": "/test",
+            "status": 503, "body": "{\"down\": true}", "latency": 1,
+            "headers": [{ "key": "x-kept", "value": "3" }, { "key": "Retry-After", "value": "2" }],
+        }),
+    );
+
+    let response = "88b0679d-7a00-4875-8d29-e66eece1b539";
+    let route = "61ec2669-447e-4b55-a22b-2a1fda1e8da3";
+    assert_eq!(
+        done,
+        json!({
+            "action": "changed",
+            "route": { "uuid": route, "method": "get", "path": "/test" },
+            "response": { "number": 1, "uuid": response, "status": 503 },
+            "running": true,
+        })
+    );
+    let (status, headers, body) = parts(get(port));
+    let headers = headers.to_ascii_lowercase();
+    assert!(status.ends_with("503 Service Unavailable"), "{status}");
+    assert!(
+        headers.contains("retry-after: 2") && headers.contains("x-kept: 3"),
+        "{headers}"
+    );
+    assert!(!headers.contains("x-old"), "{headers}");
+    assert_eq!(body, "{\"down\": true}");
+    // Nothing else of the file changed, unknown properties included.
+    let mut expected = before;
+    let changed = &mut expected["routes"][0]["responses"][0];
+    changed["statusCode"] = 503.into();
+    changed["body"] = "{\"down\": true}".into();
+    changed["latency"] = 1.into();
+    changed["headers"] = json!([
+        { "key": "x-kept", "value": "3", "note": "h" },
+        { "key": "Retry-After", "value": "2" },
+    ]);
+    assert_eq!(json_in(&file), expected);
+    client.close();
+}
+
+#[test]
+fn a_route_that_is_not_there_is_added() {
+    let home = Home::new("add");
+    let mut mock = environment(FIRST, "First");
+    mock["endpointPrefix"] = "api".into();
+    add_route(&mut mock, SECOND, "get", "users/:id");
+    let file = whole_environment(&home, "named/first.json", &mock);
+    let mut client = Client::new(home.command(&["--data-dir", "named"]));
+    let port = client.start(&file);
+
+    let arguments = json!({
+        "data": file, "method": "post", "path": "/api/users", "status": 201, "body": "made",
+    });
+    let done = client.structured("set_response", &arguments);
+
+    assert_eq!(done["action"], "added");
+    assert_eq!(done["route"]["path"], "/api/users");
+    assert_eq!(done["note"], Value::Null);
+    let (status, _, body) = parts(send(port, "POST /api/users", "", ""));
+    assert!(
+        status.ends_with("201 Created") && body == "made",
+        "{status} {body}"
+    );
+    let saved = json_in(&file);
+    let added = &saved["routes"][2];
+    assert_eq!(added["endpoint"], "users");
+    assert_eq!(saved["rootChildren"][2]["uuid"], added["uuid"]);
+    let problems = mockaw_core::check(&saved.to_string());
+    assert!(problems.is_ok_and(|problems| problems.is_empty()));
+    // Again changes the same Response.
+    let again = client.structured("set_response", &arguments);
+    assert_eq!(again["action"], "changed");
+    assert_eq!(json_in(&file), saved);
+
+    // A Route listed earlier answers this path, so the new one never does.
+    let shadowed = json!({ "data": file, "method": "get", "path": "users/me", "body": "me" });
+    let done = client.structured("set_response", &shadowed);
+    let note = done["note"].as_str().unwrap_or_default();
+    assert!(
+        note.contains("GET /api/users/:id") && note.contains("first"),
+        "{note}"
+    );
+    client.close();
+}
+
+#[test]
+fn a_choice_that_is_not_made_is_not_guessed() {
+    let home = Home::new("choose");
+    let mut mock = environment(FIRST, "First");
+    mock["routes"][0]["responses"] = json!([
+        { "uuid": SECOND, "label": "fine", "default": true },
+        { "uuid": THIRD, "label": "broken", "statusCode": 500 },
+    ]);
+    add_route(&mut mock, FOURTH, "get", "twice");
+    add_route(&mut mock, FIFTH, "get", "twice");
+    let file = whole_environment(&home, "named/first.json", &mock);
+    let before = std::fs::read(&file).ok();
+    let mut client = Client::new(home.command(&["--data-dir", "named"]));
+    let set = |more: Value| {
+        let mut arguments = json!({ "data": file, "method": "get", "path": "/test", "latency": 5 });
+        for (name, value) in more.as_object().into_iter().flatten() {
+            arguments[name] = value.clone();
+        }
+        arguments
+    };
+
+    let (text, failed) = client.call("set_response", &set(json!({})));
+    assert!(failed && text.contains("2 Responses"), "{text}");
+    assert!(
+        text.contains("1: status 200, label \"fine\", default"),
+        "{text}"
+    );
+    assert!(text.contains("2: status 500, label \"broken\""), "{text}");
+    let (text, failed) = client.call("set_response", &set(json!({ "response": 3 })));
+    assert!(failed && text.contains("2 Responses"), "{text}");
+    let (text, failed) = client.call("set_response", &set(json!({ "path": "/twice" })));
+    assert!(
+        failed && text.starts_with("2 Routes are GET /twice"),
+        "{text}"
+    );
+    assert!(text.contains(FOURTH) && text.contains(FIFTH), "{text}");
+    assert_eq!(std::fs::read(&file).ok(), before);
+
+    for (chosen, number) in [
+        (json!(2), 1),
+        (json!("fine"), 0),
+        (json!(THIRD), 1),
+        (json!("1"), 0),
+    ] {
+        let done = client.structured("set_response", &set(json!({ "response": chosen })));
+        assert_eq!(done["response"]["number"], number + 1, "{chosen}");
+        assert_eq!(
+            json_in(&file)["routes"][0]["responses"][number]["latency"],
+            5
+        );
+    }
+    let done = client.structured(
+        "set_response",
+        &set(json!({ "path": "/twice", "route": FIFTH })),
+    );
+    assert_eq!(done["route"]["uuid"], FIFTH);
+    assert_eq!(json_in(&file)["routes"][2]["responses"][0]["latency"], 5);
+    client.close();
+}
+
+#[test]
+fn a_change_that_cannot_be_served_is_not_saved() {
+    let home = Home::new("invalid");
+    let mut mock = environment(FIRST, "First");
+    mock["routes"][0]["type"] = "crud".into();
+    mock["routes"][0]["method"] = "".into();
+    mock["routes"][0]["responses"][0]["default"] = true.into();
+    add_route(&mut mock, SECOND, "get", "ok");
+    let file = whole_environment(&home, "named/first.json", &mock);
+    let before = std::fs::read(&file).ok();
+    let mut client = Client::new(home.command(&["--data-dir", "named"]));
+
+    for (method, path, change, why) in [
+        ("get", "/ok", json!({ "status": 42 }), "statusCode"),
+        ("get", "/ok", json!({}), "at least one"),
+        ("fetch", "/new", json!({}), "not a method"),
+        ("crud", "/new", json!({}), "not a method"),
+        ("get", "/a)(", json!({}), "Invalid route path"),
+        (
+            "get",
+            "/ok",
+            json!({ "headers": [{ "key": "A B", "value": "1" }] }),
+            "header",
+        ),
+        (
+            "get",
+            "/ok",
+            json!({ "headers": [{ "key": "A", "value": "1\r\nB: 2" }] }),
+            "header",
+        ),
+        ("get", "/ok", json!({ "body": "{{#if}" }), "Template"),
+        ("crud", "/test", json!({ "body": "x" }), "Data Bucket"),
+        (
+            "get",
+            "/ok",
+            json!({ "response": "absent", "latency": 1 }),
+            "1 Response",
+        ),
+        (
+            "get",
+            "/new",
+            json!({ "response": 1 }),
+            "No Route is GET /new",
+        ),
+    ] {
+        let mut arguments = json!({ "data": file, "method": method, "path": path });
+        for (name, value) in change.as_object().into_iter().flatten() {
+            arguments[name] = value.clone();
+        }
+        let (text, failed) = client.call("set_response", &arguments);
+        assert!(failed && text.contains(why), "{arguments}: {text}");
+        assert_eq!(std::fs::read(&file).ok(), before, "{arguments}");
+    }
+    // A CRUD Route's headers can change.
+    let arguments = json!({ "data": file, "method": "crud", "path": "/test", "latency": 1 });
+    client.structured("set_response", &arguments);
+    client.close();
+}
+
+#[test]
+fn a_file_that_changed_since_it_was_read_is_not_overwritten() {
+    let home = Home::new("changed");
+    let file = whole_environment(&home, "named/first.json", &environment(FIRST, "First"));
+    let mut client = Client::new(home.command(&["--data-dir", "named"]));
+    let port = client.start(&file);
+    let arguments = json!({ "data": file, "method": "get", "path": "/test", "body": "mine" });
+    // As the app would, between two calls.
+    let edit_by_hand = |name: &str| {
+        let mut saved = json_in(&file);
+        saved["name"] = name.into();
+        std::fs::write(&file, saved.to_string()).is_ok()
+    };
+
+    assert!(client.result("get_mock", &json!({ "data": file }))["isError"] != true);
+    assert!(edit_by_hand("Theirs"));
+    let before = std::fs::read(&file).ok();
+    for _ in 0..2 {
+        let (text, failed) = client.call("set_response", &arguments);
+        assert!(failed && text.contains("changed on disk"), "{text}");
+        assert!(text.contains("get_mock"), "{text}");
+    }
+    assert_eq!(std::fs::read(&file).ok(), before);
+    assert!(get(port).is_ok_and(|answer| answer.ends_with("First")));
+
+    assert!(client.result("get_mock", &json!({ "data": file }))["isError"] != true);
+    client.structured("set_response", &arguments);
+    assert_eq!(json_in(&file)["name"], "Theirs");
+    assert!(get(port).is_ok_and(|answer| answer.ends_with("mine")));
+    // Its own write does not count as a change.
+    client.structured("set_response", &arguments);
+    client.close();
+}
+
+#[test]
+fn a_file_that_cannot_be_kept_as_it_is_is_not_written() {
+    let home = Home::new("unwritable");
+    // Saving would replace the latency with 0.
+    let mut damaged = environment(FIRST, "Damaged");
+    damaged["latency"] = "soon".into();
+    let damaged = home.write("named/damaged.json", &damaged.to_string());
+    let mut old = environment(SECOND, "Old");
+    old["lastMigration"] = 20.into();
+    let old = home.write("named/old.json", &old.to_string());
+    let specification = home.write(
+        "named/api.json",
+        r#"{"openapi": "3.0.0", "info": {"title": "Spec", "version": "1"}, "paths": {}}"#,
+    );
+    let locked = whole_environment(&home, "named/locked.json", &environment(THIRD, "Locked"));
+    let permissions = std::fs::metadata(&locked).map(|found| found.permissions());
+    let locked_now = permissions.map(|mut permissions| {
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&locked, permissions)
+    });
+    assert!(locked_now.is_ok_and(|done| done.is_ok()));
+    let mut client = Client::new(home.command(&["--data-dir", "named"]));
+
+    for (file, why) in [
+        (&damaged, "latency"),
+        (&old, "older version"),
+        (&specification, "not an Environment File"),
+        (&locked, "read-only"),
+    ] {
+        let before = std::fs::read(file).ok();
+        let arguments = json!({ "data": file, "method": "get", "path": "/test", "body": "x" });
+        let (text, failed) = client.call("set_response", &arguments);
+        assert!(failed && text.contains(why), "{}: {text}", file.display());
+        assert_eq!(std::fs::read(file).ok(), before);
+    }
+    client.close();
+}
+
+#[test]
+fn files_outside_the_allowed_folders_are_not_written() {
+    let home = Home::new("outside-write");
+    let secret = whole_environment(&home, "secret.json", &environment(FIRST, "Secret"));
+    home.write("named/sub/x.json", "{}");
+    let mut paths = vec![
+        secret.clone(),
+        home.path("named/../secret.json"),
+        home.path("named/sub/../../secret.json"),
+        PathBuf::from("secret.json"),
+        home.path("named/new.json"),
+    ];
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        assert!(symlink(&secret, home.path("named/link.json")).is_ok());
+        assert!(symlink(&home.0, home.path("named/up")).is_ok());
+        paths.push(home.path("named/link.json"));
+        paths.push(home.path("named/up/secret.json"));
+        paths.push(home.path("named/up/../secret.json"));
+    }
+    let before = std::fs::read(&secret).ok();
+    let mut client = Client::new(home.command(&["--data-dir", "named"]));
+
+    for data in paths {
+        let arguments = json!({ "data": data, "method": "get", "path": "/test", "body": "x" });
+        let (text, failed) = client.call("set_response", &arguments);
+        assert!(failed, "{}: {text}", data.display());
+        assert!(
+            text.contains("it is not a file in the allowed folders"),
+            "{text}"
+        );
+    }
+    assert_eq!(std::fs::read(&secret).ok(), before);
+    assert!(!home.path("named/new.json").exists());
+    client.close();
+}
+
+#[test]
+fn an_assistant_works_on_a_mock_until_it_answers_as_wanted() {
+    let home = Home::new("loop");
+    let file = whole_environment(&home, "named/first.json", &environment(FIRST, "First"));
+    let mut client = Client::new(home.command(&["--data-dir", "named"]));
+    let meta = json!({
+        "protocolVersion": "2025-11-25", "capabilities": {},
+        "clientInfo": { "name": "test-client", "version": "1" },
+    });
+    client.request("initialize", &meta);
+    client.send_line(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#);
+
+    let found = client.structured("list_mocks", &json!({}));
+    let data = found["mocks"][0]["file"].clone();
+    let started = client.structured("start_mock", &json!({ "data": data, "port": 0 }));
+    let port = started["port"].as_u64().and_then(|p| u16::try_from(p).ok());
+    let port = port.unwrap_or_default();
+    // What is tested asks for a user, which the mock does not have yet.
+    assert!(parts(send(port, "GET /users/7", "", "")).0.contains("404"));
+    let asked = client.structured("get_requests", &json!({ "uuid": started["uuid"] }));
+    let missing = &asked["requests"][0]["request"];
+    assert_eq!(missing["urlPath"], "/users/7");
+    let reset = client.structured("reset_mock", &json!({ "uuid": started["uuid"] }));
+    assert_eq!(reset["requestsCleared"], true);
+    let mock = client.structured("get_mock", &json!({ "data": file, "summary": true }));
+    assert_eq!(mock["summary"]["routes"][0]["path"], "/test");
+    let change = json!({
+        "data": data, "method": missing["method"], "path": "/users/:id",
+        "body": "{\"id\": {{urlParam 'id'}} }",
+    });
+    client.structured("set_response", &change);
+
+    assert_eq!(parts(send(port, "GET /users/7", "", "")).2, "{\"id\": 7 }");
+    let asked = client.structured("get_requests", &json!({ "uuid": started["uuid"] }));
+    assert_eq!(
+        (
+            &asked["kept"],
+            &asked["requests"][0]["response"]["statusCode"]
+        ),
+        (&json!(1), &json!(200))
+    );
+    client.structured("stop_mock", &json!({ "uuid": started["uuid"] }));
+    assert_eq!(client.close(), "");
 }
 
 /// Every way to name `secret` must be refused, with the words used for a file that is not there.

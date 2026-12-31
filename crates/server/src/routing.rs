@@ -232,6 +232,13 @@ impl Routes {
     }
 }
 
+/// The UUID of the HTTP or CRUD Route that is tried first for this request.
+pub fn first_route(environment: &Environment, method: &str, path: &str) -> Option<String> {
+    let routes = Routes::new(environment, &[], &Counters::default(), |_| {});
+    let first = routes.matching(method, path).next();
+    first.map(|hit| hit.route.uuid().to_owned())
+}
+
 /// The path that a Route with this endpoint is served at, under the Environment's prefix.
 pub fn route_path(prefix: &str, endpoint: &str) -> String {
     let endpoint = endpoint.replace(' ', "%20");

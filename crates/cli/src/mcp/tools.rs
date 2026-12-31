@@ -1,12 +1,13 @@
 //! The tools of `mockaw mcp`: those of Mockoon's MCP server, with its names and messages (MIT
 //! license, see `THIRD_PARTY_NOTICES.md`), and `get_mock`.
 
+mod edit;
 mod inspect;
 mod limit;
 mod requests;
 mod routes;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -54,6 +55,8 @@ fn arguments<'a, T: Deserialize<'a>>(given: &'a Value) -> Result<T, String> {
 }
 
 struct Running {
+    /// The file it was started from, with links and `..` followed.
+    file: PathBuf,
     uuid: String,
     /// `http://` or `https://` and where it listens.
     address: String,
@@ -69,10 +72,19 @@ struct Listed {
     port: Value,
 }
 
-/// The folders that may be read and the mock servers of this session.
+struct Loaded {
+    /// With links and `..` followed.
+    file: PathBuf,
+    environment: Environment,
+    fingerprint: u64,
+}
+
+/// The folders that may be read and written, and the mock servers of this session.
 pub(super) struct Mocks {
     folders: Vec<PathBuf>,
     running: Vec<Running>,
+    /// What each file held when the client last saw or wrote it.
+    seen: HashMap<PathBuf, u64>,
 }
 
 impl Mocks {
@@ -80,6 +92,7 @@ impl Mocks {
         Self {
             folders,
             running: Vec::new(),
+            seen: HashMap::new(),
         }
     }
 
@@ -106,6 +119,7 @@ impl Mocks {
             },
             "get_requests" => arguments(given).and_then(|asked| self.requests(&asked)),
             "reset_mock" => arguments::<Named>(given).and_then(|named| self.reset(&named.uuid)),
+            "set_response" => arguments(given).and_then(|asked| self.set(&asked)),
             _ => return None,
         })
     }
@@ -123,17 +137,24 @@ impl Mocks {
         let mut seen = HashSet::new();
         let mut lines = Vec::new();
         let mut mocks = Vec::new();
+        let mut size = 0;
         for file in self.folders.iter().flat_map(|folder| json_files(folder)) {
             if let Some(mock) = self.describe(&file)
                 && seen.insert(mock.uuid.clone())
             {
-                lines.push(format!(
+                let line = format!(
                     "- [{}] {} (port: {}, file: {})",
                     mock.uuid,
                     mock.name,
                     mock.port,
                     file.display()
-                ));
+                );
+                size += line.len();
+                // Those that do not fit are only counted.
+                if size > limit::RESULT {
+                    continue;
+                }
+                lines.push(line);
                 let mut data =
                     json!({ "uuid": mock.uuid, "name": mock.name, "file": file.to_string_lossy() });
                 if mock.port.is_u64() {
@@ -148,7 +169,17 @@ impl Mocks {
         } else {
             lines.join("\n")
         };
-        Done::new(text, json!({ "mocks": mocks }))
+        let mut done = Done::new(text, json!({ "mocks": mocks }));
+        if size > limit::RESULT {
+            let cut = format!(
+                "Only {} of the {} mocks are listed. Name a narrower folder with --data-dir.",
+                lines.len(),
+                seen.len()
+            );
+            done.data["cut"] = cut.as_str().into();
+            done.text.push(cut);
+        }
+        done
     }
 
     /// What a list says of a mock file. `None` if it is not one, or too large to read for a list.
@@ -167,26 +198,44 @@ impl Mocks {
         })
     }
 
-    /// The Environment in `data`, and the folder its relative paths start at.
-    async fn load(&self, data: &str) -> Result<(Environment, PathBuf), String> {
-        let file = file_within(&self.folders, Path::new(data)).ok_or_else(|| {
+    /// The file that `data` leads to, if it is in the allowed folders.
+    fn allowed(&self, data: &str) -> Result<PathBuf, String> {
+        file_within(&self.folders, Path::new(data)).ok_or_else(|| {
             format!(
                 "could not load file {data}: it is not a file in the allowed folders ({}). Use \
                  list_mocks to find one, or have `mockaw mcp` started with --data-dir.",
                 self.list_folders()
             )
-        })?;
+        })
+    }
+
+    /// The file `data`, the Environment in it and a fingerprint of its content.
+    async fn load(&self, data: &str) -> Result<Loaded, String> {
+        let file = self.allowed(data)?;
+        // Before it is read for good, so that a change in between counts as one.
+        let content =
+            fs::read(&file).map_err(|error| format!("could not load file {data}: {error}"))?;
         let name = file
             .to_str()
             .ok_or_else(|| format!("could not load file {data}: its path is not UTF-8"))?;
         let environment = openapi::load(name, None, true, |_| false).await?;
-        let folder = file.parent().map(Path::to_path_buf).unwrap_or(file);
-        Ok((environment, folder))
+        Ok(Loaded {
+            environment,
+            fingerprint: edit::fingerprint(&content),
+            file,
+        })
     }
 
     async fn start(&mut self, start: Start) -> Result<Done, String> {
         let failed = |error: String| format!("Failed to start mock server: {error}");
-        let (mut environment, folder) = self.load(&start.data).await.map_err(failed)?;
+        let Loaded {
+            file,
+            mut environment,
+            fingerprint,
+        } = self.load(&start.data).await.map_err(failed)?;
+        let folder = file
+            .parent()
+            .map_or_else(|| file.clone(), Path::to_path_buf);
         let name = environment.name.clone();
         let uuid = environment.uuid.clone();
         if self.running.iter().any(|running| running.uuid == uuid) {
@@ -205,25 +254,14 @@ impl Mocks {
         } else {
             "http"
         };
-        let log = Arc::new(Log::new(&environment, true, false, Console::Errors));
-        let options = Options {
-            folder,
-            allowed_folders: Some(self.folders.clone()),
-            // What a tool does with a mock, it does here, not over the network.
-            admin_api: None,
-            max_transactions: requests::KEPT,
-            ..Options::default()
-        };
-        let events = Arc::clone(&log);
-        let server = MockServer::start(environment, options, move |event| events.event(event));
-        let server = server.await.map_err(|error| {
-            log.error(&error.to_string());
-            failed(error.to_string())
-        })?;
+        let (server, log) = self.serve(environment, folder).await.map_err(failed)?;
         let port = server.address().port();
         log.info(&format!("Server started on port {port}"));
         let address = format!("{scheme}://{}", server.address());
+        // It has not been shown, so what was seen of it before stays.
+        self.seen.entry(file.clone()).or_insert(fingerprint);
         let running = Running {
+            file,
             uuid,
             address,
             name,
@@ -241,6 +279,30 @@ impl Mocks {
         ));
         self.running.push(running);
         Ok(done)
+    }
+
+    /// Runs `environment`, logging as it goes.
+    async fn serve(
+        &self,
+        environment: Environment,
+        folder: PathBuf,
+    ) -> Result<(MockServer, Arc<Log>), String> {
+        let log = Arc::new(Log::new(&environment, true, false, Console::Errors));
+        let options = Options {
+            folder,
+            allowed_folders: Some(self.folders.clone()),
+            // What a tool does with a mock, it does here, not over the network.
+            admin_api: None,
+            max_transactions: requests::KEPT,
+            ..Options::default()
+        };
+        let events = Arc::clone(&log);
+        let server = MockServer::start(environment, options, move |event| events.event(event));
+        let server = server.await.map_err(|error| {
+            log.error(&error.to_string());
+            error.to_string()
+        })?;
+        Ok((server, log))
     }
 
     fn list_running(&self) -> Done {
@@ -287,9 +349,11 @@ impl Mocks {
         }
     }
 
-    async fn get(&self, asked: &inspect::Get) -> Result<Done, String> {
-        let (environment, _) = self.load(&asked.data).await?;
-        inspect::get(environment, asked)
+    async fn get(&mut self, asked: &inspect::Get) -> Result<Done, String> {
+        let loaded = self.load(&asked.data).await?;
+        let done = inspect::get(loaded.environment, asked)?;
+        self.seen.insert(loaded.file, loaded.fingerprint);
+        Ok(done)
     }
 }
 

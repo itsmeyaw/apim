@@ -1,5 +1,5 @@
 //! `mockaw mcp`: a Model Context Protocol server on stdin and stdout, so that an assistant can list,
-//! inspect and run local mocks.
+//! inspect, run and change local mocks.
 //!
 //! Both kinds of client are served: those that open with `initialize` (up to 2025-11-25) and those
 //! that name the version with each request (2026-07-28). Only protocol messages go to stdout.
@@ -21,7 +21,7 @@ use tools::Mocks;
 /// Run a Model Context Protocol server, for AI assistants, on stdin and stdout.
 #[derive(clap::Args)]
 #[command(
-    after_help = "Only the app's data folder and the folders named here are read.\n\n\
+    after_help = "Only the app's data folder and the folders named here are read or written.\n\n\
     Example:\n  mockaw mcp --data-dir ~/mocks"
 )]
 pub(crate) struct Args {

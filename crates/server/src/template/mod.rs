@@ -120,6 +120,14 @@ pub(crate) struct Rendered<'a> {
     pub(crate) status: Option<u16>,
 }
 
+/// Why a text cannot be read as a Template, if it cannot.
+pub fn template_problem(source: &str) -> Option<String> {
+    if !source.contains("{{") {
+        return None;
+    }
+    Template::parse(source).err().map(|error| error.to_string())
+}
+
 /// The sources that will be rendered, so that each is parsed once.
 fn sources(environment: &Environment) -> impl Iterator<Item = &String> {
     fn values(headers: &[Header]) -> impl Iterator<Item = &String> {

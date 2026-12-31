@@ -38,9 +38,10 @@ fn hide_passwords(environment: &mut Environment) {
     }
 }
 
-fn route_summary(environment: &Environment, route: &Route) -> Value {
+fn route_summary(environment: &Environment, route: &Route, most: usize) -> Value {
     let responses: Vec<_> = (1..)
         .zip(&route.responses)
+        .take(most)
         .map(|(number, response)| {
             json!({
                 "number": number,
@@ -64,7 +65,7 @@ fn summary(environment: &Environment) -> (Value, Option<String>) {
     let mut listed: Vec<_> = environment
         .routes
         .iter()
-        .map(|route| route_summary(environment, route))
+        .map(|route| route_summary(environment, route, usize::MAX))
         .collect();
     let buckets: Vec<_> = environment
         .data
@@ -120,13 +121,17 @@ pub(super) fn get(mut environment: Environment, asked: &Get) -> Result<Done, Str
     };
     if let Some(route) = route {
         let value = serde_json::to_value(route).map_err(|error| error.to_string())?;
-        return match fit(value) {
-            Some((value, was_cut)) => shown("route", &value, was_cut.then(|| cut.to_owned())),
-            None => shown(
-                "summary",
-                &route_summary(&environment, route),
-                Some("The Route is too large to give whole; this is its summary.".to_owned()),
-            ),
+        return if let Some((value, was_cut)) = fit(value) {
+            shown("route", &value, was_cut.then(|| cut.to_owned()))
+        } else {
+            let mut summary = route_summary(&environment, route, 100);
+            limit::cut_strings(&mut summary, 256);
+            let note = format!(
+                "The Route is too large to give whole; this is its summary, with at most 100 of \
+                 its {} Responses.",
+                route.responses.len()
+            );
+            shown("summary", &summary, Some(note))
         };
     }
     if !asked.summary {

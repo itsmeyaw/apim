@@ -1,7 +1,7 @@
 //! How a Route is named to a tool: by its method and path.
 
 use mockaw_core::{Environment, Route, RouteType};
-use mockaw_server::route_path;
+use mockaw_server::{first_route, route_path};
 
 /// The method of a Route, or its type if it has none.
 pub(super) fn method(route: &Route) -> &'static str {
@@ -21,6 +21,14 @@ pub(super) fn path(environment: &Environment, route: &Route) -> String {
 pub(super) fn title(environment: &Environment, route: &Route) -> String {
     let method = method(route).to_ascii_uppercase();
     format!("{method} {}", path(environment, route))
+}
+
+/// The Route that is tried before this one for a request to this one's path, if there is one.
+pub(super) fn answering_first(environment: &Environment, route: &Route) -> Option<String> {
+    let path = path(environment, route);
+    let first = first_route(environment, route.method.as_str(), &path)?;
+    let first = environment.routes.iter().find(|one| one.uuid == first)?;
+    (first.uuid != route.uuid).then(|| title(environment, first))
 }
 
 /// The Routes with this method and path, with or without the Environment's prefix.
@@ -57,6 +65,7 @@ pub(super) fn one<'a>(
         several => {
             let choices: Vec<_> = several
                 .iter()
+                .take(50)
                 .map(|route| {
                     let responses = route.responses.len();
                     format!(
