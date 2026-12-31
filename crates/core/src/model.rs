@@ -2,6 +2,10 @@
 //!
 //! Field order is the order Mockoon writes for a new object. An object read from a file keeps the
 //! order it had there, and keeps the properties this version does not know about.
+//!
+//! Read and write these types through the `Serialize` and `Deserialize` traits (or
+//! [`Environment::parse`]): `serde(remote = "Self")` also leaves methods of the same name on each
+//! type, which skip the key order.
 
 use std::sync::Arc;
 
@@ -33,23 +37,18 @@ impl KeyOrder {
     }
 
     fn apply(&self, value: Value) -> Value {
-        let (Some(order), Value::Object(object)) = (&self.0, &value) else {
-            return value;
-        };
-        let mut entries: Vec<(&String, &Value)> = object.iter().collect();
-        // Stable, so keys that were not in the file stay in model order after the others.
-        entries.sort_by_cached_key(|(key, _)| {
-            order
-                .split('\0')
-                .position(|known| known == key.as_str())
-                .unwrap_or(usize::MAX)
-        });
-        Value::Object(
-            entries
-                .into_iter()
-                .map(|(key, value)| (key.clone(), value.clone()))
-                .collect(),
-        )
+        match (&self.0, value) {
+            (Some(order), Value::Object(object)) => {
+                let mut entries: Vec<(String, Value)> = object.into_iter().collect();
+                // Stable: keys that were not in the file stay in model order, after the others.
+                entries.sort_by_cached_key(|(key, _)| {
+                    let position = order.split('\0').position(|known| known == key);
+                    position.unwrap_or(usize::MAX)
+                });
+                Value::Object(entries.into_iter().collect())
+            }
+            (_, value) => value,
+        }
     }
 }
 
