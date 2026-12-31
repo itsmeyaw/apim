@@ -855,31 +855,81 @@ fn a_long_host_is_cut_and_the_icons_stay() {
 }
 
 #[test]
-fn what_asks_for_a_look_is_said_in_words_in_the_row() {
+fn a_row_says_why_its_server_did_not_start_in_the_words_of_the_notice() {
     let folder = Folder::new();
     let taken = TcpListener::bind("127.0.0.1:0").expect("a port");
+    let port = taken.local_addr().expect("an address").port();
     let mut shop = environment("Shop");
-    shop["port"] = taken.local_addr().expect("an address").port().into();
+    shop["port"] = port.into();
     let file = folder.environment("shop.json", &shop);
     let mut rt = open_files(&folder, &[&file]);
-    assert!(
-        rt.elements()
-            .iter()
-            .all(|e| e.key.as_deref() != Some("attention"))
-    );
+    assert!(rt.elements().iter().all(|e| {
+        let key = e.key.as_deref();
+        key != Some("failure") && key != Some("attention")
+    }));
     click(&mut rt, "button", "Start");
     wait(&mut rt, "the failure", |w| {
         matches!(named(w, "Shop").server, Server::Failed(_))
     });
+    settle(&mut rt);
+    let reason = format!("Port {port} is already in use.");
+    assert_eq!(keyed(&rt, "failure").text.as_deref(), Some(&*reason));
+    let notice = found(&rt, "the reason in the notice", |e| {
+        e.path.contains("start-failed") && e.text.as_deref() == Some(&*reason)
+    });
+    assert!(notice.rect[3] > 0.0);
+    // The icon and the header still say the state.
+    let icon = keyed_in(&rt, "environment-list", "Did not start");
+    assert_eq!(icon.help.as_deref(), Some("Did not start"));
+    let state = keyed(&rt, "server-state");
+    assert_eq!(state.text.as_deref(), Some("Did not start"));
+
+    // A file that changed meanwhile is said too.
     std::fs::remove_file(&file).expect("removed");
     wait(&mut rt, "the notice", |w| named(w, "Shop").disk.is_some());
     settle(&mut rt);
-    let words = keyed(&rt, "attention");
-    assert_eq!(
-        words.text.as_deref(),
-        Some("Did not start · Changed on disk")
-    );
-    assert!(gap(&keyed(&rt, "host"), &words) >= 0.0);
+    let (failure, changed) = (keyed(&rt, "failure"), keyed(&rt, "attention"));
+    assert_eq!(failure.text.as_deref(), Some(&*reason));
+    assert_eq!(changed.text.as_deref(), Some("Changed on disk"));
+    assert!(gap(&failure, &changed) >= 0.0);
+}
+
+#[test]
+fn a_long_reason_is_one_line_in_the_row_and_can_be_read_whole() {
+    const REASON: &str = "Cannot read the certificate file\n/srv/warehouse/secrets/staging/europe/\
+                          certificate-of-the-second-quarter.pem: No such file or directory";
+    let folder = Folder::new();
+    let file = folder.environment("shop.json", &environment("Shop"));
+    for size in [(1400.0, 900.0), SMALLEST] {
+        let mut rt = sized(&folder, vec![file.clone()], size);
+        let mut fail = |reason: &str| {
+            rt.state.workspace.environments[0].server = Server::Failed(reason.to_owned());
+            rt.update(|_, _| {});
+            settle(&mut rt);
+            let row = format!("{:?}", named(&rt.state, "Shop").id);
+            let row = keyed(&rt, &row);
+            (row, trigger(&rt, "Shop"), keyed(&rt, "failure"))
+        };
+        let (short, ..) = fail("Busy");
+        let (row, trigger, failure) = fail(REASON);
+        assert_eq!(row.rect[3], short.rect[3], "the row grows at {size:?}");
+        assert!(failure.text_cut && failure.rect[3] <= 17.0, "{failure:?}");
+        assert!(
+            failure.rect[0] >= row.rect[0]
+                && failure.rect[0] + failure.rect[2] <= row.rect[0] + row.rect[2],
+            "{:?} is out of {:?}",
+            failure.rect,
+            row.rect
+        );
+        let whole = format!("{REASON}.");
+        assert_eq!(failure.help.as_deref(), Some(&*whole));
+        for said in [row.accessible_name, trigger.description] {
+            assert!(
+                said.as_deref().is_some_and(|s| s.contains(&whole)),
+                "{said:?}"
+            );
+        }
+    }
 }
 
 #[test]

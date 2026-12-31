@@ -4,10 +4,9 @@ use rune::{El, Tx};
 use rune_kit::{Button, ButtonVariant, Callout};
 
 use crate::Window;
-use crate::state::{
-    Action, Disk, DiskAction, EnvironmentId, OpenEnvironment, Problem, Server, View,
-};
+use crate::state::{Action, Disk, DiskAction, EnvironmentId, OpenEnvironment, Problem, View};
 use crate::theme::Theme;
+use crate::views::environments::failure;
 use crate::views::widgets::{Confirm, confirm};
 use crate::views::{library, send};
 
@@ -180,10 +179,10 @@ pub(super) fn environment(
 ) -> Vec<El> {
     let id = environment.id;
     let mut notices: Vec<El> = not_saved(window, environment, theme).into_iter().collect();
-    if let Server::Failed(reason) = &environment.server {
+    if let Some(reason) = failure(environment) {
         let mut callout = Callout::danger()
             .title("The Mock Server did not start")
-            .description(format!("{reason}."))
+            .description(reason.clone())
             .banner();
         // Both of the server's errors about the port begin like this.
         if reason.starts_with("Port ") {

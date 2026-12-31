@@ -390,8 +390,8 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
   "restart" only after a change that needs it.
 - A disabled Route says "Disabled" instead of being dimmed.
 - Icons are Lucide's, not Material's. The monitor of an Environment changes its shape with the state,
-  not only its colour, and what needs a look ("Did not start", "Needs restart", "Changed on disk") is
-  also said in words. The view tabs have no icons when the window is too narrow for them.
+  not only its colour, and what needs a look (why it did not start, "Needs restart", "Changed on
+  disk") is also said in words. The view tabs have no icons when the window is too narrow for them.
 - Environments are reordered with "Move up" and "Move down" in their menu, not by dragging.
 - An HTTP Route's streaming is set in the Settings tab of a Response, and that tab says when the
   Route streams.

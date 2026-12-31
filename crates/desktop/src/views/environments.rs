@@ -126,24 +126,31 @@ fn marks(
     marks.filter_map(|(on, mark)| on.then_some(mark)).collect()
 }
 
-/// What about an Environment asks for a look, in words on a line of its own.
+/// Why the Mock Server did not start, in the words of its row and of the notice.
+pub(super) fn failure(environment: &OpenEnvironment) -> Option<String> {
+    match &environment.server {
+        Server::Failed(reason) => Some(format!("{reason}.")),
+        _ => None,
+    }
+}
+
+/// What else about an Environment asks for a look.
 fn attention(environment: &OpenEnvironment, state: &'static str) -> Vec<&'static str> {
-    let stuck = matches!(environment.server, Server::Failed(_)) || environment.needs_restart;
-    let changed = environment.disk.is_some();
+    let restart = matches!(environment.server, Server::Running { .. }) && environment.needs_restart;
     let words = [
-        (stuck && environment.document().is_some(), state),
-        (changed, "Changed on disk"),
+        (restart, state),
+        (environment.disk.is_some(), "Changed on disk"),
     ];
     let words = words.into_iter();
     words.filter_map(|(on, word)| on.then_some(word)).collect()
 }
 
-fn entry(environment: &OpenEnvironment, selected: bool, theme: &Theme) -> El {
+/// The lines under the name of an Environment, and what they say to screen readers.
+fn about(environment: &OpenEnvironment, theme: &Theme) -> (Vec<El>, String) {
     let c = &theme.kit.c;
-    let id = environment.id;
-    let name = environment.name();
     let (state, glyph, color) = status(environment, theme);
     let marks = marks(environment, theme);
+    let failure = failure(environment);
     let attention = attention(environment, state);
     let host = environment.origin();
     // The scheme is what the lock says.
@@ -152,6 +159,7 @@ fn entry(environment: &OpenEnvironment, selected: bool, theme: &Theme) -> El {
     let said: Vec<&str> = std::iter::once(state)
         .chain((host != state).then_some(host.as_str()))
         .chain(marks.iter().map(|(name, ..)| *name))
+        .chain(failure.as_deref())
         .chain(attention.iter().copied().filter(|&words| words != state))
         .collect();
     let said = said.join(" · ");
@@ -167,28 +175,43 @@ fn entry(environment: &OpenEnvironment, selected: bool, theme: &Theme) -> El {
                 .min_w(0.0)
                 .help_when_truncated(host),
         );
-    let color = if matches!(environment.server, Server::Failed(_)) {
-        c.danger.fg
-    } else {
-        c.warning.fg
-    };
+    let failure = failure.map(|failure| {
+        // A message with line breaks is one line here.
+        let words: Vec<&str> = failure.split_whitespace().collect();
+        detail(words.join(" "), theme)
+            .color(c.danger.fg)
+            .w_full()
+            .help_when_truncated(failure)
+            .key("failure")
+    });
     let attention = (!attention.is_empty()).then(|| {
         detail(attention.join(" · "), theme)
-            .color(color)
+            .color(c.warning.fg)
             .key("attention")
     });
-    let lines = std::iter::once(line).chain(attention).collect();
+    let lines = std::iter::once(line).chain(failure).chain(attention);
+    (lines.collect(), said)
+}
+
+fn entry(environment: &OpenEnvironment, selected: bool, theme: &Theme) -> El {
+    let id = environment.id;
+    let name = environment.name();
+    let label = match failure(environment) {
+        Some(failure) => format!("{name}: {failure}"),
+        None => name.clone(),
+    };
     // The buttons stand over the end of the name, and leave the lines under it whole.
     let title = text(name.clone()).pr(BUTTONS);
     let select = move || Action::Select(id);
-    let trigger = views::entry(&name, title, (lines, said), select, theme).key("trigger");
+    let trigger =
+        views::entry(&name, title, about(environment, theme), select, theme).key("trigger");
     let buttons = buttons(id, &name, selected, theme)
         .ml(-BUTTONS - ROW_PADDING)
         .mr(ROW_PADDING)
         .mt(6.0);
     let entry = row()
         .role("listitem")
-        .label(name)
+        .label(label)
         .hover_group()
         .w_full()
         .items_start()
