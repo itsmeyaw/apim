@@ -163,9 +163,14 @@ struct Dereference<'a, 'b> {
     visits: u32,
 }
 
+/// Whether `name` is a URL to read over HTTP, not a path.
+pub fn is_url(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.starts_with("http://") || lower.starts_with("https://")
+}
+
 /// Whether a reference names another document this can follow.
 fn is_followed(reference: &str, from: Option<&str>) -> bool {
-    let is_url = |text: &str| text.starts_with("http://") || text.starts_with("https://");
     if is_url(reference) || from.is_some_and(is_url) {
         return true;
     }

@@ -2,16 +2,11 @@
 
 use std::path::Path;
 
+pub use mockaw_core::openapi::is_url;
 use mockaw_core::openapi::{self, Document};
 use tokio::runtime::Handle;
 
 use crate::client::{fetch_text, resolve_url};
-
-/// Whether `name` is a URL to read over HTTP, not a path.
-pub fn is_url(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
-    lower.starts_with("http://") || lower.starts_with("https://")
-}
 
 /// Loads what the `$ref`s of `specification` name: over HTTP for URLs and for anything referred
 /// to from a URL, otherwise from the specification's folder.
