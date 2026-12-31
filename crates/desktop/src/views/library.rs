@@ -262,8 +262,7 @@ pub(super) fn offer(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
         "No Mockoon Environments found. If Mockoon keeps its data in another folder, as the \
          portable version does, choose that folder."
     } else {
-        "Mockaw copies the Environments you pick into its own folder. Mockoon's files stay as they \
-         are, and later changes are not shared."
+        "Copies them into Mockaw. Mockoon's files stay unchanged."
     };
     let list = col()
         .key("candidates")
