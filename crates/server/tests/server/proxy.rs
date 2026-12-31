@@ -328,6 +328,18 @@ async fn the_endpoint_prefix_is_removed_only_when_asked() {
 }
 
 #[expect(clippy::expect_used, reason = "a test helper fails the test")]
+#[tokio::test]
+async fn a_head_request_gets_the_length_of_the_targets_answer_and_no_body() {
+    let server = proxy_to(target(describe).await).await;
+
+    let reply = server.request("HEAD", "/head").await;
+
+    assert_eq!(reply.status, 200);
+    let length = reply.header("content-length").expect("a length");
+    assert_ne!(length, "0");
+    assert_eq!(reply.body, [0; 0]);
+}
+
 /// Reads until what was read contains `text`.
 async fn read_until(stream: &mut TcpStream, read: &mut Vec<u8>, text: &str) {
     let mut chunk = [0; 1024];
