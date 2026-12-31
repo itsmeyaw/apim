@@ -26,6 +26,7 @@ fn launch() -> Launch {
 fn main() {
     #[cfg(windows)]
     mockaw_desktop::install::run_if_asked();
+    mockaw_server::raise_open_file_limit();
     let places = Places {
         data: AppDirs::new(mockaw_desktop::APP_ID).map(|dirs| dirs.data().to_path_buf()),
         mockoon: mockoon_folders(std::env::consts::OS, |name| std::env::var_os(name)),

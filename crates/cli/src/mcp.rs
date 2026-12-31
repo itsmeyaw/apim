@@ -6,7 +6,7 @@
 
 mod tools;
 
-use std::io::{self, BufRead as _, IsTerminal as _, Write as _};
+use std::io::{self, BufRead as _, IsTerminal as _, Read as _, Write as _};
 use std::path::PathBuf;
 use std::thread;
 
@@ -184,6 +184,9 @@ async fn answer(mocks: &mut Mocks, line: &[u8]) -> Option<Value> {
     }
 }
 
+/// No message comes near it, and a line is held whole.
+const MAX_LINE: u64 = 4 << 20;
+
 /// The lines of stdin. A thread of its own reads them, so that a pending read cannot keep the
 /// program alive after a signal.
 fn input() -> mpsc::Receiver<Vec<u8>> {
@@ -192,8 +195,15 @@ fn input() -> mpsc::Receiver<Vec<u8>> {
         let mut stdin = io::stdin().lock();
         loop {
             let mut line = Vec::new();
-            match stdin.read_until(b'\n', &mut line) {
+            match (&mut stdin).take(MAX_LINE + 1).read_until(b'\n', &mut line) {
                 Ok(0) | Err(_) => break,
+                Ok(read) if read as u64 > MAX_LINE => {
+                    let limit = MAX_LINE >> 20;
+                    let message = format!("Error: a message is longer than {limit} MiB");
+                    // Nothing is left to do if this cannot be said.
+                    drop(writeln!(io::stderr(), "{message}"));
+                    break;
+                }
                 Ok(_) => {
                     if send.blocking_send(line).is_err() {
                         break;

@@ -599,6 +599,42 @@ async fn a_message_over_the_size_limit_closes_with_1009() {
 }
 
 #[tokio::test]
+async fn replies_that_wait_hold_no_more_than_16_mib() {
+    let mut slow = response("ok");
+    slow["latency"] = json!(2000);
+    let server = start(&[socket("slow", &[slow], json!({}))], json!({})).await;
+    let (mut say, mut hear) = connect(server.address(), "/slow").await.split();
+    let large = Message::text("x".repeat(1 << 20));
+    let said = tokio::spawn(async move {
+        for _ in 0..48 {
+            say.send(large.clone()).await.expect("sends");
+        }
+        say
+    });
+    let ok = Message::text("ok");
+    let mut reply = async || {
+        let next = timeout(PATIENCE, hear.next()).await.expect("in time");
+        next.expect("open").expect("reads")
+    };
+
+    assert_eq!(reply().await, ok);
+    let read = {
+        let events = server.events.lock().expect("lock");
+        let messages = events
+            .iter()
+            .filter(|event| matches!(event, Event::WebSocketMessage { .. }));
+        messages.count()
+    };
+    // 16 MiB, and a few more for the replies that are on their way by now.
+    assert!(read <= 32, "{read} messages were read");
+    // The rest is read once replies have gone.
+    for _ in 1..20 {
+        assert_eq!(reply().await, ok);
+    }
+    said.abort();
+}
+
+#[tokio::test]
 async fn stopping_closes_connections_as_going_away() {
     let routes = [
         socket("echo", &[response("e")], json!({})),

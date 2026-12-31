@@ -36,6 +36,7 @@ const FAILURE: u8 = 2;
 
 fn main() -> ExitCode {
     let command = Cli::parse().command;
+    mockaw_server::raise_open_file_limit();
     let result = tokio::runtime::Runtime::new()
         .map_err(|error| format!("cannot start: {error}"))
         .and_then(|runtime| {

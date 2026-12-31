@@ -37,19 +37,21 @@
   the Response.
 - A `Content-Type` without a slash, such as `json`, is sent as written. Mockoon expands it.
 - A stopped server gives requests in progress up to a second to finish. Mockoon cuts them off.
+- A Mock Server holds at most 1,024 connections open at once, WebSocket ones included. Further
+  clients wait until one closes. Mockoon has no limit.
 
 ## Rules and response modes
 
 - Regular expressions, in Rules, `jsonPath` and JSON Schemas, are limited: a pattern of 2,000
   characters, a text of 1 MiB (64 KiB for a pattern with a lookaround or backreference), a million
   backtracks and half a second. A Rule past a limit is not fulfilled, inverted or not, and an error
-  is reported. Mockoon has no limits and can stall.
+  is reported. The time is checked between searches: one with a lookaround or backreference can
+  take about 2 s, while other requests go on. Mockoon has no limits and can stall.
 - `valid_json_schema` is checked by our own draft-07 validator, which follows the Ajv setup of
   Mockoon. A `$ref` must point inside the schema with `#/...`; `$id`, anchors and other files are not
   followed, and such a schema is never valid. A schema may nest 64 deep, and one check applies at
   most 200,000 schemas.
 - The text after `Invalid regular expression: /…/:` is our own.
-- Rules of WebSocket Routes are not supported yet.
 
 ## Data Buckets and CRUD Routes
 
@@ -90,8 +92,8 @@
   message for a minute, is dropped. Mockoon keeps it.
 - A client that reads too slowly gets fewer messages of a streaming Route: the ticks it misses on a
   `UNICAST` Route are not made up for, and on a `BROADCAST` Route it misses messages once it is 16
-  behind. At most 64 replies wait for their latency before more messages are read. Mockoon queues
-  without limit.
+  behind. While 64 replies, or replies to 16 MiB of messages, wait for their latency, no more
+  messages are read. Mockoon queues without limit.
 - A message larger than `--max-request-body-size` closes the connection with code 1009. Mockoon's
   limit is always 100 MiB.
 - A `BROADCAST` Route pauses while it has no client and then goes on; the next message is made for
@@ -215,7 +217,9 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
   read flags, groups or `|`.
 - One `faker` call may ask for up to 1,000,000 items.
 - A Template is limited: 100 blocks and subexpressions inside each other, values 200 levels deep,
-  2,000,000 steps, 32 MiB of output and 256 MiB of work. Mockoon has no limits.
+  2,000,000 steps, 32 MiB of output and 256 MiB of work. Within them the slowest Template found,
+  one that shuffles a long list again and again, takes about 20 s; other requests go on meanwhile.
+  Mockoon has no limits.
 - A Mock Server holds up to 10,000 global variables, 16 MiB altogether.
 - Data Buckets that read the request can read each other 4 deep.
 - `jsonPath` and `jmesPath` take up to 1,000 characters and look at up to 1,000,000 values. A
@@ -229,7 +233,10 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
 ## `start`
 
 - Logs name the app `mockaw-server`, and log files are in `~/.mockaw/logs/`.
-- With `--watch`, a file that cannot be loaded is reported and the server keeps running.
+- With `--watch`, a file that cannot be loaded is reported and the server keeps running. So is one
+  that cannot be served, such as for a port in use: the content before it is served again. Mockoon
+  exits.
+- A new log file, and the folder made for it, can be read by their owner only.
 - The token for data URLs is read from `MOCKAW_TOKEN`, or else from `MOCKOON_PRO_TOKEN`.
 - Cloud features and their flags are left out.
 
@@ -284,6 +291,8 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
 - There is one more tool, `get_mock`, which gives the content of a mock file.
 - Ports in messages are the ones really listened on.
 - The tool descriptions are our own.
+- A message of more than 4 MiB ends the program.
+- `list_mocks` leaves out files over 64 MiB.
 - Cloud tools are left out.
 
 ## Docker image

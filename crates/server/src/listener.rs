@@ -80,10 +80,12 @@ pub(crate) async fn run(
     mut stop: watch::Receiver<bool>,
 ) {
     let mut connections = JoinSet::new();
+    let limit = live.options.max_connections.max(1);
     loop {
         tokio::select! {
             _ = stop.changed() => break,
-            accepted = listener.accept() => match accepted {
+            // Past the limit a client waits in the backlog until a connection closes.
+            accepted = listener.accept(), if connections.len() < limit => match accepted {
                 Ok((stream, peer)) => {
                     // Only delays small answers if it fails.
                     drop(stream.set_nodelay(true));
