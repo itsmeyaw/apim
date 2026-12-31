@@ -57,11 +57,26 @@ pub fn replace_file(path: &Path, content: &[u8]) -> io::Result<()> {
     replace_file_if(path, content, || Ok(true)).map(drop)
 }
 
+/// Like [`replace_file`], for content that only its owner may read. On Windows the file gets the
+/// access its folder gives, as any other.
+pub fn replace_private_file(path: &Path, content: &[u8]) -> io::Result<()> {
+    replace(path, content, true, || Ok(true)).map(drop)
+}
+
 /// Like [`replace_file`], but asks `still` when only the rename is left to do, so that a file which
 /// another program changed in the meantime can be left alone. `false` if `still` said no.
 pub fn replace_file_if(
     path: &Path,
     content: &[u8],
+    still: impl FnOnce() -> io::Result<bool>,
+) -> io::Result<bool> {
+    replace(path, content, false, still)
+}
+
+fn replace(
+    path: &Path,
+    content: &[u8],
+    private: bool,
     still: impl FnOnce() -> io::Result<bool>,
 ) -> io::Result<bool> {
     let target = link_target(path)?;
@@ -73,6 +88,14 @@ pub fn replace_file_if(
             "the file is read-only",
         ));
     }
+    #[cfg(unix)]
+    let permissions = if private {
+        Some(std::os::unix::fs::PermissionsExt::from_mode(0o600))
+    } else {
+        permissions
+    };
+    #[cfg(not(unix))]
+    let _ = private;
     let temporary = target.with_file_name(format!(".mockaw-{}.tmp", uuid::Uuid::new_v4()));
     let written = write_new(&temporary, content, permissions)
         .and_then(|()| still())
