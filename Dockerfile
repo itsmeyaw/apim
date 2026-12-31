@@ -23,7 +23,11 @@ RUN case "$TARGETARCH" in \
 # No shell and no package manager: CA certificates, time zones and an unprivileged user.
 FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 COPY --from=build /mockaw /usr/local/bin/mockaw
-COPY LICENSE THIRD_PARTY_NOTICES.md /usr/share/doc/mockaw/
+# The licences of the crates are written by `scripts/notices.sh`, which the release runs first; the
+# `[t]` lets a build go on without them.
+COPY LICENSE THIRD_PARTY_NOTICES.md THIRD_PARTY_LICENSES.tx[t] /usr/share/doc/mockaw/
+LABEL org.opencontainers.image.source="https://github.com/itsmeyaw/mockaw" \
+      org.opencontainers.image.licenses="Apache-2.0"
 # A number, so that Kubernetes can tell it is not root.
 USER 65532:65532
 # As in Mockoon's image, relative paths start at the root.
