@@ -1,8 +1,7 @@
 //! A request as Templates, and later Rules, read it: query, headers, cookies and the body parsed
 //! by its Content-Type, each on first use.
 //!
-//! Parsing follows Mockoon, which uses Express, `qs`, `append-field` and `xml-js`, all MIT
-//! licence, see `THIRD_PARTY_NOTICES.md`.
+//! Parsing gives what Mockoon's does, which uses Express, `qs`, `append-field` and `xml-js`.
 
 mod form;
 mod xml;

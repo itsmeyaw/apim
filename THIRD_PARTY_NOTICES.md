@@ -4,9 +4,10 @@
 
 Parts of this repository are derived from [Mockoon](https://github.com/mockoon/mockoon): the file
 format's schema, its migrations, the faker rename table, route matching, response behaviour,
-proxying, the Admin API, the Transaction format, the OpenAPI converter, test cases and test data.
-Files that are derived from it say so at the top; the
-test data is in `crates/core/tests/data/` and `crates/cli/tests/data/`.
+proxying, the Admin API, the Transaction format, the Template helpers, the OpenAPI converter, test
+cases and test data. Files that are derived from it say so at the top; the test data is in
+`crates/core/tests/data/`, `crates/cli/tests/data/` and
+`crates/server/tests/server/template_cases.json`.
 
 The MIT License (MIT)
 

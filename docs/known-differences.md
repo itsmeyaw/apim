@@ -88,9 +88,30 @@
 - A reader of the event stream gets the kept Transactions on its own connection only; Mockoon sends
   them again to every open stream. A reader that falls more than 1,024 Transactions behind misses
   some.
-- `env-vars`, `global-vars` and `data-buckets` answer 501 for now, and resetting the state only
-  empties the Transactions.
+- `data-buckets` answers 501 for now.
+- Global variables set here have the same limits as those a Template sets; over them is a 400.
+- `PUT /mockoon-admin/environment` renders every Data Bucket again, not only the changed ones.
 - `PUT /mockoon-admin/environment` also upgrades an Environment from an older format version.
+
+## Templates
+
+Templates are read by our own engine, which follows handlebars.js 4.7.10 and Mockoon's helpers.
+
+- `faker`, the helpers that need word lists (`firstName`, `email`, `lorem`, …) and `setData` are not
+  supported yet; a Template that calls one fails. Partials and decorators fail too.
+- The text of a Template error differs, such as that of `Parse error on line N: …`. So does that of a
+  request body that cannot be parsed.
+- Random values (`int`, `uuid`, `oneOf`, …) are not those Node would give.
+- A Template is limited: 100 blocks and subexpressions inside each other, values 200 levels deep,
+  2,000,000 steps, 32 MiB of output and 256 MiB of work. Mockoon has no limits.
+- A Mock Server holds up to 10,000 global variables, 16 MiB altogether.
+- Data Buckets that read the request can read each other 4 deep.
+- `jsonPath` and `jmesPath` take up to 1,000 characters and look at up to 1,000,000 values. A
+  `jsonPath` filter compares and matches only; it runs no other script, and the `^`, `~` and `@type()`
+  operators of `jsonpath-plus` find nothing.
+- Dates are read as ISO 8601, RFC 2822 and a few other common forms. Other text is an invalid date,
+  where Node may still guess one. Local time comes from the system's time zone data.
+- In a request body, a multipart field name may have 32 parts and XML may nest 100 elements.
 
 ## `start`
 
