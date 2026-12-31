@@ -2,8 +2,9 @@
 
 use std::io::{self, IsTerminal as _, Write};
 
-use mockaw_core::Problem;
-use serde::Serialize;
+use mockaw_core::openapi::is_specification;
+use mockaw_core::{NEWEST_MIGRATION, Problem};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{data, strict, unless_closed};
@@ -19,7 +20,8 @@ pub(crate) struct Args {
     #[arg(short, long, value_name = "FILE", required = true, num_args = 1..)]
     data: Vec<String>,
     /// Also report unknown properties, Route paths that cannot be served, Templates that do not
-    /// parse and references to what does not exist
+    /// parse or call an unknown helper, broken JSON in Data Buckets, references to what does not
+    /// exist and UUIDs used twice
     #[arg(long)]
     strict: bool,
     /// Print one JSON document for all files
@@ -70,30 +72,108 @@ async fn check(file: &str, stricter: bool) -> Result<Vec<Entry>, Entry> {
     let json = data::load(file, None)
         .await
         .map_err(|message| Entry::unchecked("unreadable", message))?;
+    examine(file, &json, stricter)
+}
+
+/// The problems in `json`, the text of `file`.
+fn examine(file: &str, json: &str, stricter: bool) -> Result<Vec<Entry>, Entry> {
     let syntax = |error: serde_json::Error| {
         let message = format!("could not load file {file}: not valid JSON: {error}");
         Entry::unchecked("syntax", message)
     };
-    let problems = mockaw_core::check(&json).map_err(syntax)?;
-    let version = problems.iter().any(|problem| problem.path.is_empty());
-    let kind = if version { "version" } else { "schema" };
-    let problems = problems.into_iter();
-    let mut found: Vec<Entry> = problems.map(|problem| Entry { kind, problem }).collect();
-    // What a newer version means, or what is not an object, cannot be told.
-    if stricter && !version {
-        let value: Value = serde_json::from_str(&json).map_err(syntax)?;
-        let stricter = strict::check(&value).into_iter();
-        found.extend(stricter.map(|(kind, problem)| Entry { kind, problem }));
+    let specification = || {
+        let message = format!(
+            "{file} is an OpenAPI file, not an Environment File; run \
+             `mockaw import --input {file} --output FILE` first"
+        );
+        is_specification(json).then(|| Entry::unchecked("openapi", message))
+    };
+    let found = strict::report(json, stricter)
+        .map_err(|error| specification().unwrap_or_else(|| syntax(error)))?;
+    // What a specification lacks of an Environment File says nothing to anyone.
+    if found
+        .iter()
+        .any(|(kind, _)| matches!(*kind, "schema" | "version"))
+        && let Some(found) = specification()
+    {
+        return Ok(vec![found]);
     }
-    Ok(found)
+    let found = found.into_iter();
+    Ok(found
+        .map(|(kind, problem)| Entry { kind, problem })
+        .collect())
+}
+
+/// Whether the file is of the newest format. An older one is brought up to date when opened, so
+/// what it lacks is no fault of it.
+fn is_current(json: &str) -> bool {
+    #[derive(Deserialize)]
+    struct Written {
+        #[serde(rename = "lastMigration")]
+        last_migration: Option<Value>,
+    }
+    let written = serde_json::from_str::<Written>(json).ok();
+    let version = written.and_then(|written| written.last_migration);
+    version.is_some_and(|version| version == NEWEST_MIGRATION)
+}
+
+/// A file name as one word of a command: for a shell of POSIX, or on Windows for `cmd` and
+/// PowerShell, where no name holds `"`.
+fn quoted(file: &str) -> String {
+    let plain =
+        |c: char| c.is_ascii_alphanumeric() || "_./:-".contains(c) || (cfg!(windows) && c == '\\');
+    if file.chars().all(plain) {
+        file.to_owned()
+    } else if cfg!(windows) {
+        format!("\"{file}\"")
+    } else {
+        format!("'{}'", file.replace('\'', r"'\''"))
+    }
+}
+
+/// One line that says `validate --strict` has something to tell about these files, each given by
+/// its name and text.
+fn summary(files: &[(String, String)]) -> Option<String> {
+    let mut count = 0;
+    let mut listed = String::new();
+    for (file, json) in files.iter().filter(|(_, json)| is_current(json)) {
+        let found = examine(file, json, true).map_or(0, |found| found.len());
+        if found > 0 {
+            count += found;
+            listed = format!("{listed} {}", quoted(file));
+        }
+    }
+    let noun = if count == 1 { "problem" } else { "problems" };
+    (count > 0).then(|| {
+        format!(
+            "Warning: {count} {noun} found; list them with \
+             `mockaw validate --strict --data{listed}`"
+        )
+    })
+}
+
+/// Says [`summary`] on stderr, on a thread that nothing waits for, so that no file is large enough
+/// to hold up what serves it.
+pub(crate) fn warn_of_problems(files: Vec<(String, String)>) {
+    std::thread::spawn(move || {
+        if let Some(line) = summary(&files) {
+            // Nothing is left to tell the user if stderr cannot be written.
+            drop(writeln!(io::stderr(), "{line}"));
+        }
+    });
 }
 
 /// `message`, with the hint where there is a file to correct: not one that cannot be read at all.
 fn hinted(message: String, checked: &[Checked<'_>]) -> String {
     let there = |checked: &Checked<'_>| {
         let mut problems = checked.problems.iter();
-        // Bytes that can be read but are not text are the file's fault, not the path's.
-        problems.any(|entry| entry.kind != "unreadable" || std::fs::read(checked.file).is_ok())
+        problems.any(|entry| match entry.kind {
+            // Its message says what to do.
+            "openapi" => false,
+            // Bytes that can be read but are not text are the file's fault, not the path's.
+            "unreadable" => std::fs::read(checked.file).is_ok(),
+            _ => true,
+        })
     };
     if checked.iter().any(there) {
         format!("{message}\n{HINT}")

@@ -27,14 +27,22 @@
 ## Extensions of the command line
 
 Mockoon has none of these. Without the new flags, `validate` writes what it did to stdout and exits
-as it did; a failure adds one line to stderr that names `mockaw skill format`.
+as it did; a failure adds one line to stderr that names `mockaw skill format`. For an OpenAPI file it
+says that it is one and to run `import` first, where Mockoon lists the properties it lacks.
 
 - `mockaw skill` prints a guide for coding agents, and `mockaw skill schema` a JSON Schema of the
   Environment File.
 - `mockaw init` writes a small Environment File to start from.
-- `validate --strict` also reports unknown properties, Route paths that cannot be served or that read like a query string (`users?page=1`), Templates
-  that do not parse, and references to Data Buckets, Callbacks, Routes and Folders that are not
-  there. `validate --json` prints the result as one JSON document, and goes on to the next file
+- `validate --strict` also reports unknown properties; Route paths that cannot be served, that read
+  like a query string (`users?page=1`) or that have a segment such as `{id}`; Templates that do not
+  parse or call a helper that does not exist; Data Buckets that start like JSON and do not parse;
+  references to Data Buckets, Callbacks, Routes and Folders that are not there; and UUIDs that two
+  Routes, Folders or Callbacks share.
+- `start` says on stderr, in one line, how many problems `validate --strict` finds in its
+  Environment Files of the newest format, and the command that lists them. It starts all the same,
+  and writes nothing else to stdout or to its log file.
+- `import` says on stderr how many Routes it wrote and under which prefix.
+- `validate --json` prints the result as one JSON document, and goes on to the next file
   when one cannot be read. A path given to `validate` has to be valid UTF-8.
 
 ## Serving
@@ -158,6 +166,8 @@ Mockoon has none: it ignores `streamingMode` on an HTTP Route. Mockaw streams it
 - `//` in a query is forwarded as it is. Mockoon makes it `/`.
 - A query in the proxy host's URL is ignored. Mockoon mangles the forwarded path with it.
 - A proxy host that is not an `http` or `https` URL is reported when the server starts.
+- A user name and password in the proxy host's URL are shown as `[REDACTED]` in the error answer,
+  the log and the Transactions. Mockoon writes them out.
 - Bodies are streamed. The target may see the start of a chunked body that then turns out to be
   over the size limit.
 - Connections to the proxy host are reused for up to 4 idle seconds. Mockoon closes each one.
@@ -320,7 +330,7 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
 ## `mcp`
 
 - Only the app's data folder (`id.itsmeyaw.mockaw`) and the folders given with `--data-dir` are
-  read. Mockoon reads any path the assistant names. Its storage folder is not searched, and
+  read or written. Mockoon reads any path the assistant names. Its storage folder is not searched, and
   `MOCKOON_DATA_DIRS` is not read: pass `--data-dir` instead. The same holds for the TLS files an
   Environment names and the files its Responses send. Links and `..` are followed first.
 - `start_mock` takes local files only, not URLs, and refuses a file without `lastMigration`.
@@ -330,11 +340,28 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
 - Mocks started this way send their Callbacks, as Mockoon's do, to any URL the file names. Only
   the files they read are limited to the allowed folders.
 - The requests of a mock are logged to `~/.mockaw/logs/` only; errors also go to stderr.
-- There is one more tool, `get_mock`, which gives the content of a mock file.
+- `start_mock` lists what `validate --strict` reports of the file, and starts it all the same.
+  `list_mocks` lists every mock file, marking a UUID that several have, and OpenAPI specifications.
+  `create_mock` writes the example of `mockaw init` to a new file.
+- There are more tools. `get_mock` gives the content of a mock file, one Route or a summary,
+  without the TLS passphrase and the credentials of the proxy URL. `get_requests` gives the newest
+  requests a mock received, with secret headers hidden; each mock keeps 100. `reset_mock` puts a
+  mock back to how it was at its start and clears its requests. `set_response`
+  changes one Response in the file, or with `add: true` adds a Route, and the running mock answers
+  that way at once.
+- `set_response` refuses a change that adds something `validate --strict` reports. What the file
+  had before does not stop it.
+- `set_response` writes nothing if the file changed on disk since it was last read, is from an
+  older version, or would lose or change something else when saved. A saved file is formatted as
+  the app writes it.
+- Every tool gives its result as data too (`structuredContent`), says which data with an
+  `outputSchema` and has annotations. A long result is cut and says so: it holds about 64 KiB of
+  data, sent both as text and as data.
 - Ports in messages are the ones really listened on.
 - The tool descriptions are our own.
 - A message of more than 4 MiB ends the program.
-- `list_mocks` leaves out files over 64 MiB.
+- No tool reads a file over 64 MiB. `list_mocks` names those it leaves out.
+- `get_guide` gives the guide of `mockaw skill`, and the server's `instructions` point to it.
 - Cloud tools are left out.
 
 ## Docker image

@@ -420,7 +420,9 @@ impl Job {
             proxied: false,
             callback: Some(callback.name.clone()),
         });
-        self.live.transactions.push(Arc::clone(&transaction));
+        if self.live.options.keep_callbacks {
+            self.live.transactions.push(Arc::clone(&transaction));
+        }
         self.shared.report(Event::Transaction(transaction));
     }
 }

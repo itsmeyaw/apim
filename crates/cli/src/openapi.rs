@@ -65,6 +65,17 @@ pub(crate) async fn load(
     external_refs: bool,
     repair: impl FnOnce(&str) -> Result<bool, String>,
 ) -> Result<Environment, String> {
+    let loaded = load_written(file, token, external_refs, repair).await?;
+    Ok(loaded.0)
+}
+
+/// Like [`load`], with the text of the file too if it is an Environment File and no specification.
+pub(crate) async fn load_written(
+    file: &str,
+    token: Option<&str>,
+    external_refs: bool,
+    repair: impl FnOnce(&str) -> Result<bool, String>,
+) -> Result<(Environment, Option<String>), String> {
     let started = Instant::now();
     let text = data::load(file, token).await?;
 
@@ -78,7 +89,7 @@ pub(crate) async fn load(
                 // Nothing is left to tell the user if stderr cannot be written.
                 drop(writeln!(io::stderr(), "Warning: {warning}"));
             }
-            return Ok(imported.environment);
+            return Ok((imported.environment, None));
         }
         Err(error) => format!("{INVALID}:\nOpenAPI parser: {error}"),
     };
@@ -91,7 +102,7 @@ pub(crate) async fn load(
         opened => opened,
     };
     let opened = opened.map_err(|reason| format!("{error}\nMockoon parser: {reason}"))?;
-    Ok(opened.environment)
+    Ok((opened.environment, Some(text)))
 }
 
 fn write(file: &str, content: &str) -> Result<(), String> {
@@ -116,7 +127,16 @@ pub(crate) async fn run(command: &Command) -> Result<(), String> {
             } else {
                 serde_json::to_string(&environment)
             };
-            write(&args.output, &json.map_err(|error| error.to_string())?)
+            write(&args.output, &json.map_err(|error| error.to_string())?)?;
+            let routes = environment.routes.len();
+            let noun = if routes == 1 { "Route" } else { "Routes" };
+            let (output, prefix) = (&args.output, &environment.endpoint_prefix);
+            // Nothing is left to tell the user if stderr cannot be written.
+            drop(writeln!(
+                io::stderr(),
+                "Wrote {output}: {routes} {noun} under /{prefix}"
+            ));
+            Ok(())
         }
         Command::Export(args) => {
             let environment = load(&args.input, None, true, |_| Ok(false)).await?;

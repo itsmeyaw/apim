@@ -387,26 +387,42 @@ impl<'a> Lexer<'a> {
     }
 }
 
-/// A tag alone on its line, other than one that prints, takes the line with it.
-fn alone(pieces: &[Piece], index: usize) -> bool {
-    let before = match index.checked_sub(1).map(|before| &pieces[before]) {
+/// Whether only whitespace is before the tag at `index` on its line.
+fn blank_before(pieces: &[Piece], index: usize) -> bool {
+    match index.checked_sub(1).map(|before| &pieces[before]) {
         None => true,
         Some(Piece::Tag(_)) => false,
         Some(Piece::Text(text)) => {
             let indent = text.trim_end_matches([' ', '\t', '\r']);
-            let blank_so_far = text.trim_end().len();
-            text[blank_so_far..].contains('\n') || (index == 1 && indent.trim().is_empty())
+            ends_line(text) || (index == 1 && indent.trim().is_empty())
         }
-    };
-    let after = match pieces.get(index + 1) {
+    }
+}
+
+/// Whether the whitespace at the end of `text` holds a newline.
+fn ends_line(text: &str) -> bool {
+    text[text.trim_end().len()..].contains('\n')
+}
+
+/// Whether only whitespace is after the tag at `index` on its line.
+fn blank_after(pieces: &[Piece], index: usize) -> bool {
+    match pieces.get(index + 1) {
         None => true,
         Some(Piece::Tag(_)) => false,
         Some(Piece::Text(text)) => {
             let blank = text.len() - text.trim_start().len();
             text[..blank].contains('\n') || (index + 2 == pieces.len() && blank == text.len())
         }
-    };
-    before && after
+    }
+}
+
+/// A block that is open.
+#[derive(Default)]
+struct Opened {
+    /// It has an `{{else …}}` that opens another.
+    chained: bool,
+    /// Whether the first branch such an `{{else …}}` opened ended a line.
+    first_ended_line: Option<bool>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -420,19 +436,50 @@ struct Strip {
 /// What each piece loses at its (start, end) because of the tags around it.
 fn strips(pieces: &[Piece]) -> Vec<(Strip, Strip)> {
     let mut strips = vec![(Strip::default(), Strip::default()); pieces.len()];
+    let mut open: Vec<Opened> = Vec::new();
     for (index, piece) in pieces.iter().enumerate() {
         let Piece::Tag(tag) = piece else { continue };
-        let line = !matches!(tag.kind, Kind::Mustache { .. } | Kind::Raw) && alone(pieces, index);
+        let ended_line = || {
+            let before = index.checked_sub(1).map(|before| &pieces[before]);
+            matches!(before, Some(Piece::Text(text)) if ends_line(text))
+        };
+        let mut chain_end = None;
+        match tag.kind {
+            Kind::Open | Kind::OpenInverse => open.push(Opened::default()),
+            Kind::Else => {
+                if let Some(block) = open.last_mut() {
+                    if block.chained {
+                        block.first_ended_line.get_or_insert_with(ended_line);
+                    }
+                    block.chained |= !tag.tokens.is_empty();
+                }
+            }
+            Kind::Close => {
+                chain_end = open
+                    .pop()
+                    .filter(|block| block.chained)
+                    .map(|block| block.first_ended_line.unwrap_or_else(ended_line));
+            }
+            _ => {}
+        }
+        let prints = matches!(tag.kind, Kind::Mustache { .. } | Kind::Raw);
+        let alone = !prints && blank_before(pieces, index) && blank_after(pieces, index);
+        // As in Handlebars, the `{{/…}}` of an `{{else …}}` chain never takes its indentation,
+        // and takes the rest of its line if the chain's first branch ended one.
+        let (line_before, line_after) = match chain_end {
+            Some(ended) => (false, ended && blank_after(pieces, index)),
+            None => (alone, alone),
+        };
         if let Some(before) = index.checked_sub(1) {
             strips[before].1 = Strip {
                 all: tag.strip_left,
-                line,
+                line: line_before,
             };
         }
         if let Some(after) = strips.get_mut(index + 1) {
             after.0 = Strip {
                 all: tag.strip_right,
-                line,
+                line: line_after,
             };
         }
     }

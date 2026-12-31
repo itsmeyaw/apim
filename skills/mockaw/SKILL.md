@@ -12,12 +12,31 @@ on a Response choose it. A **Data Bucket** is data kept in memory while the serv
 This is the overview. `mockaw skill <topic>` prints the details; read the topic before you write
 what it covers. `mockaw <command> --help` lists every flag.
 
+## Over MCP
+
+With the tools of `mockaw mcp` you need no shell. `get_guide` with `topic` gives what
+`mockaw skill <topic>` prints. In place of the commands below:
+
+| To | Use the tool |
+|---|---|
+| make a mock file with the example of `init` | `create_mock` |
+| find a mock file, and read it | `list_mocks`, `get_mock` |
+| start it (an OpenAPI file too), see what runs, stop it | `start_mock`, `list_running_mocks`, `stop_mock` |
+| see what arrived | `get_requests` (these mocks have no Admin API) |
+| start over | `reset_mock` |
+| change a Response, or add a Route with `add: true` | `set_response` |
+
+`set_response` saves and the running mock answers that way at once. It refuses what
+`validate --strict` would newly report; `start_mock` lists what it reports of the file. No tool adds a
+Response to a Route, or changes Rules or Data Buckets: edit the file for that, or ask the user to.
+
 ## The loop
 
 1. Make: `mockaw init mock.json` writes a working example: a list, one item with a 404, a POST with
-   a 422 and a CRUD Route. Change it. Or start from a specification:
+   a 422 and a CRUD Route that refuses a wrong body. Change it. Or start from a specification:
    `mockaw import --input openapi.yaml --output mock.json`
-2. Check: `mockaw validate --strict --data mock.json` (exit 0 is good, 2 is not).
+2. Check: `mockaw validate --strict --data mock.json` (exit 0 is good, 2 is not). `start` does not
+   refuse a file with problems; it only says on stderr how many there are.
 3. Start, in the background, and wait until it is ready:
 
 ```sh
@@ -63,6 +82,7 @@ Every property below has to be there. `uuid` values are UUIDs, different from ea
 
 ## Mistakes to avoid
 
+- **A path parameter is `:id`, not `{id}`** as in OpenAPI.
 - **Storing data needs a CRUD Route**: `"type": "crud"`, `"method": ""`, and a Response with
   `"bodyType": "DATABUCKET"` and the Data Bucket's `id` in `databucketID`. A `post` Route of type
   `http` answers but stores nothing. See `mockaw skill data`.

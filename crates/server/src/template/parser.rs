@@ -85,6 +85,17 @@ impl Template {
         nodes_call(&self.nodes, names)
     }
 
+    /// The lone names called with arguments, which only a Helper can be.
+    pub(super) fn called(&self) -> Vec<&str> {
+        let mut names = Vec::new();
+        visit(&self.nodes, &mut |call| {
+            if !call.args.is_empty() || !call.hash.is_empty() {
+                names.extend(call.helper_name());
+            }
+        });
+        names
+    }
+
     /// The Data Buckets that `data`, `dataRaw` and `setData` name in writing.
     pub(super) fn data_buckets(&self) -> Vec<Arc<str>> {
         let mut named = Vec::new();
@@ -120,7 +131,7 @@ fn nodes_loop(nodes: &[Node]) -> bool {
 }
 
 /// Gives `seen` every call of these nodes, subexpressions included.
-fn visit(nodes: &[Node], seen: &mut dyn FnMut(&Call)) {
+fn visit<'a>(nodes: &'a [Node], seen: &mut dyn FnMut(&'a Call)) {
     for node in nodes {
         match node {
             Node::Text(_) => {}
@@ -139,7 +150,7 @@ fn visit(nodes: &[Node], seen: &mut dyn FnMut(&Call)) {
     }
 }
 
-fn visit_call(call: &Call, seen: &mut dyn FnMut(&Call)) {
+fn visit_call<'a>(call: &'a Call, seen: &mut dyn FnMut(&'a Call)) {
     seen(call);
     let values = call.hash.iter().map(|(_, value)| value);
     for value in call.args.iter().chain(values) {
@@ -198,7 +209,7 @@ impl Parser {
                     nodes.push(Node::Mustache { call, escaped });
                 }
                 Kind::Raw => nodes.push(self.raw(tag)?),
-                Kind::Open | Kind::OpenInverse => nodes.push(self.block(tag)?.0),
+                Kind::Open | Kind::OpenInverse => nodes.push(self.block(tag)?),
                 Kind::Else | Kind::Close => return Ok((nodes, Some(tag))),
             }
         }
@@ -215,8 +226,17 @@ impl Parser {
         })
     }
 
-    /// The block `tag` opens, and the name its `{{/…}}` gave.
-    fn block(&mut self, tag: Tag) -> Result<(Node, Box<str>), Error> {
+    /// The block `tag` opens, up to its `{{/…}}`.
+    fn block(&mut self, tag: Tag) -> Result<Node, Error> {
+        let line = tag.line;
+        let (node, name, end) = self.section(tag)?;
+        close_name(end, &name, line)?;
+        Ok(node)
+    }
+
+    /// The block that `tag` or a chained `{{else …}}` starts, with its name, and the tag after it,
+    /// which closes the whole chain.
+    fn section(&mut self, tag: Tag) -> Result<(Node, Box<str>, Option<Tag>), Error> {
         let line = tag.line;
         self.enter(line)?;
         let inverted = tag.kind == Kind::OpenInverse;
@@ -225,19 +245,17 @@ impl Parser {
         let params = block_params(&mut tokens, line)?;
         let name = call.path.original.clone();
         let (first, end) = self.program()?;
-        let (second, close) = match end {
+        let (second, end) = match end {
+            // `{{else if x}}` opens a block that shares this one's close.
             Some(tag) if tag.kind == Kind::Else && !tag.tokens.is_empty() => {
-                // `{{else if x}}` opens a block that shares this one's close.
-                let mut chained = tag;
-                chained.kind = Kind::Open;
-                let (node, close) = self.block(chained)?;
-                (vec![node], close)
+                if inverted {
+                    return Err(at(tag.line, "`{{else …}}` cannot follow `{{^…}}`"));
+                }
+                let (node, _, end) = self.section(tag)?;
+                (vec![node], end)
             }
-            Some(tag) if tag.kind == Kind::Else => {
-                let (second, end) = self.program()?;
-                (second, close_name(end, &name, line)?)
-            }
-            end => (Vec::new(), close_name(end, &name, line)?),
+            Some(tag) if tag.kind == Kind::Else => self.program()?,
+            end => (Vec::new(), end),
         };
         self.depth -= 1;
         let (program, inverse) = if inverted {
@@ -251,7 +269,7 @@ impl Parser {
             program,
             inverse,
         };
-        Ok((node, close))
+        Ok((node, name, end))
     }
 
     /// A call that must end its tag.
@@ -359,10 +377,10 @@ fn block_params(tokens: &mut Tokens, line: usize) -> Result<Vec<Arc<str>>, Error
     Err(at(line, "expected `as |name|`"))
 }
 
-fn close_name(end: Option<Tag>, open: &str, line: usize) -> Result<Box<str>, Error> {
+fn close_name(end: Option<Tag>, open: &str, line: usize) -> Result<(), Error> {
     match end {
         Some(tag) if tag.kind == Kind::Close => match tag.tokens.into_iter().next() {
-            Some(Token::Path(path)) if &*path.original == open => Ok(path.original),
+            Some(Token::Path(path)) if &*path.original == open => Ok(()),
             Some(Token::Path(path)) => {
                 Err(at(line, &format!("{open} doesn't match {}", path.original)))
             }

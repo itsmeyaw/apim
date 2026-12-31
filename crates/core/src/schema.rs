@@ -226,8 +226,7 @@ fn unknown(value: &Value, fields: Fields, path: &str, problems: &mut Vec<Problem
         let path = joined(path, key);
         let Some(&(_, kind)) = fields.iter().find(|(known, _)| known == key) else {
             if key != AS_WRITTEN {
-                let meant = likely(key, fields)
-                    .map_or_else(String::new, |name| format!("; did you mean \"{name}\"?"));
+                let meant = did_you_mean(key, fields.iter().map(|&(name, _)| name));
                 let message = format!("is not a known property{meant}");
                 problems.push(Problem { path, message });
             }
@@ -247,38 +246,52 @@ fn unknown(value: &Value, fields: Fields, path: &str, problems: &mut Vec<Problem
     }
 }
 
-/// The property `key` was most likely meant to be: two letters off at most, or one letter off the
-/// start of a longer name, as `staus` is of `statusCode`.
-fn likely(key: &str, fields: Fields) -> Option<&'static str> {
+/// The most letters that `did_you_mean` overlooks.
+const FAR: usize = 2;
+
+/// `; did you mean "…"?`, if one of `names` is close to `wrong`: two letters off at most, or one
+/// letter off the start of a longer name, as `staus` is of `statusCode`.
+pub fn did_you_mean<'a>(wrong: &str, names: impl IntoIterator<Item = &'a str>) -> String {
+    let likely = likely(wrong, names);
+    likely.map_or_else(String::new, |name| format!("; did you mean \"{name}\"?"))
+}
+
+fn likely<'a>(key: &str, names: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
     let key = key.to_lowercase();
     let length = key.chars().count();
     let near = |name: &str| {
         let name = name.to_lowercase();
         let start: String = name.chars().take(length + 1).collect();
         let whole = distance(&key, &name);
-        if whole <= (length / 2).min(2) {
+        if whole <= (length / 2).min(FAR) {
             Some(whole)
         } else {
             (length >= 4 && distance(&key, &start) <= 1).then_some(3)
         }
     };
-    let names = fields
-        .iter()
-        .filter_map(|&(name, _)| Some((near(name)?, name)));
+    let names = names
+        .into_iter()
+        .filter_map(|name| Some((near(name)?, name)));
     names.min_by_key(|&(far, _)| far).map(|(_, name)| name)
 }
 
-/// Levenshtein's: the letters to add, remove or change to get from `a` to `b`.
+/// Levenshtein's: the letters to add, remove or change to get from `a` to `b`. Gives up with a
+/// number above `FAR` once it cannot be less, as most of thousands of UUIDs are told apart early.
 fn distance(a: &str, b: &str) -> usize {
     let mut row: Vec<usize> = (0..=b.chars().count()).collect();
     for (i, a) in a.chars().enumerate() {
         let mut diagonal = i;
         let mut left = i + 1;
+        let mut least = left;
         for (b, cell) in b.chars().zip(row.iter_mut().skip(1)) {
             let changed = diagonal + usize::from(a != b);
             diagonal = *cell;
             left = changed.min(left + 1).min(*cell + 1);
             *cell = left;
+            least = least.min(left);
+        }
+        if least > FAR {
+            return least;
         }
         if let Some(first) = row.first_mut() {
             *first = i + 1;

@@ -56,7 +56,7 @@ const MIGRATIONS: [Migration; 33] = [
 ];
 
 /// The newest format: the number of the last migration.
-pub(crate) const NEWEST: u32 = 33;
+pub const NEWEST: u32 = 33;
 
 /// Upgrades an Environment last saved after migration `from`.
 pub(crate) fn migrate(environment: &mut Object, from: f64) -> Moved {

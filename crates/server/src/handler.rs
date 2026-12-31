@@ -12,7 +12,7 @@ use hyper::body::{Body, Bytes};
 use hyper::header::HeaderValue;
 use hyper::http::request::Parts;
 use hyper::{HeaderMap, Method, Request, StatusCode};
-use mockaw_core::{AS_WRITTEN, BodyType, Environment, RouteResponse};
+use mockaw_core::{BodyType, Environment, RouteResponse};
 use tokio::time::sleep;
 
 use crate::admin;
@@ -441,17 +441,14 @@ fn send_body(
     }
 }
 
-/// Adds the headers of a Response. Returns whether it is sent exactly as written: templating has to
-/// be off too, so that switching it on gives the usual Response again.
+/// Adds the headers of a Response. Returns whether it is sent exactly as written.
 fn add_response_headers(
     shared: &Shared,
     chosen: &RouteResponse,
     request: &RequestData,
     headers: &mut HeaderMap,
 ) -> bool {
-    let marked = chosen.extra.get(AS_WRITTEN);
-    let written =
-        chosen.disable_templating && marked.and_then(serde_json::Value::as_bool) == Some(true);
+    let written = response::is_as_written(chosen);
     if written {
         response::add_as_written(headers, &chosen.headers);
     } else {

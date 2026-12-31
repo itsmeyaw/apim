@@ -23,8 +23,10 @@ use crate::request::{BodyError, dedup_slashes};
 use crate::response::{self, BoxError, Response};
 
 pub(crate) struct Proxy {
-    /// As configured, for messages.
+    /// As configured but [without its credentials](without_credentials), for messages.
     host: String,
+    /// Whether `host` had credentials to leave out.
+    redacted: bool,
     scheme: Scheme,
     authority: Authority,
     /// The path of the target URL. Every forwarded path starts with it.
@@ -52,9 +54,10 @@ impl Proxy {
             let authority = url.authority().cloned()?;
             known.then(|| (scheme, authority, url.path().to_owned()))
         });
+        let shown = without_credentials(host);
         let Some((scheme, authority, base)) = target else {
             events(Event::Error {
-                message: format!("Proxy Mode is off: {host} is not an http or https URL"),
+                message: format!("Proxy Mode is off: {shown} is not an http or https URL"),
                 route: None,
             });
             return Ok(None);
@@ -62,7 +65,8 @@ impl Proxy {
         let prefix = environment.endpoint_prefix.trim_matches('/');
         let remove = environment.proxy_remove_prefix && !prefix.is_empty();
         Ok(Some(Self {
-            host: host.to_owned(),
+            redacted: matches!(shown, Cow::Owned(_)),
+            host: shown.into_owned(),
             scheme,
             authority,
             base,
@@ -108,10 +112,7 @@ impl Proxy {
         B::Error: Into<BoxError>,
     {
         let path = self.target_path(&head.uri);
-        let failure = format!(
-            "An error occurred while trying to proxy to {} {path}: ",
-            self.host
-        );
+        let failure = self.failure(&head.uri, &path);
         let mut headers = HeaderMap::new();
         response::add_headers(&mut headers, &environment.headers, &parse);
         let (body, unsent) = lend(body);
@@ -168,6 +169,21 @@ impl Proxy {
         response
     }
 
+    /// How the message about a request that could not be forwarded starts.
+    fn failure(&self, asked: &Uri, path: &str) -> String {
+        // The target's path starts with the URL's, which may hold the end of a password that is
+        // not escaped: a URL with credentials is followed by the path asked for.
+        let named = if self.redacted {
+            asked.path_and_query().map_or("", |asked| asked.as_str())
+        } else {
+            path
+        };
+        format!(
+            "An error occurred while trying to proxy to {} {named}: ",
+            self.host
+        )
+    }
+
     fn request<B>(
         &self,
         head: &Parts,
@@ -202,6 +218,18 @@ impl Proxy {
         *request.uri_mut() = url;
         *request.headers_mut() = headers;
         Ok(request)
+    }
+}
+
+/// A `proxyHost` as it may be shown: without the user name and password in it.
+///
+/// Everything up to the last `@` goes, and not only what a URL parser takes for them, as a password
+/// that is not escaped may hold `/`, `?`, `#` or `@`, and the scheme may be missing.
+pub fn without_credentials(url: &str) -> Cow<'_, str> {
+    let start = url.find("://").map_or(0, |at| at + 3);
+    match url.rfind('@').filter(|&at| at >= start) {
+        Some(at) => Cow::Owned(format!("{}[REDACTED]{}", &url[..start], &url[at..])),
+        None => Cow::Borrowed(url),
     }
 }
 

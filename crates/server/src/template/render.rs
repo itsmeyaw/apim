@@ -183,7 +183,14 @@ impl<'a> Render<'a> {
                 .helper_name()
                 .and_then(|name| helpers::find(self, name));
             if param.is_some() || helper.is_none() {
-                let value = param.unwrap_or_else(|| self.path(&call.path));
+                // Mockoon's `helperMissing` gives a lone name without a value an empty string,
+                // which is enough for the block to render.
+                let path = &call.path;
+                let lone = path.parts.len() == 1 && !path.scoped && path.up == 0;
+                let value = param.unwrap_or_else(|| match self.path(path) {
+                    Value::Undefined | Value::Null if lone => Value::string(""),
+                    value => value,
+                });
                 return helpers::block_helper_missing(self, value, block);
             }
         }

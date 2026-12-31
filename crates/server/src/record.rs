@@ -150,7 +150,10 @@ pub(crate) fn record(
         transaction.time = SystemTime::now();
         transaction.duration += answered.elapsed();
         let transaction = Arc::new(transaction);
-        live.transactions.push(Arc::clone(&transaction));
+        // A reset gives new global variables: what a request from before it did is not kept.
+        live.transactions.push_if(Arc::clone(&transaction), || {
+            Arc::ptr_eq(&shared.templates.globals, &live.current().templates.globals)
+        });
         shared.report(Event::Transaction(transaction));
     };
     if !streamed {

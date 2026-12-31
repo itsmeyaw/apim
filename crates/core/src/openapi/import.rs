@@ -73,6 +73,11 @@ fn version_of(specification: &Value) -> Option<Version> {
         .map(|_| Version::OpenApi)
 }
 
+/// Whether `text` is a Swagger 2 or `OpenAPI` 3 specification, as [`import`] tells.
+pub fn is_specification(text: &str) -> bool {
+    document::parse(text).is_ok_and(|parsed| version_of(&parsed).is_some())
+}
+
 fn convert(
     specification: &str,
     load: Option<&mut LoadReference<'_>>,
