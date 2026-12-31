@@ -1,10 +1,12 @@
 //! Messages that stay until dismissed.
 
-use rune::{El, Tx, col, row};
+use rune::{El, Tx, row};
 use rune_kit::{Button, ButtonVariant, Callout};
 
 use crate::Window;
-use crate::state::{Action, Disk, DiskAction, EnvironmentId, OpenEnvironment, Problem, Server};
+use crate::state::{
+    Action, Disk, DiskAction, EnvironmentId, OpenEnvironment, Problem, Server, View,
+};
 use crate::theme::Theme;
 use crate::views::widgets::{Confirm, confirm};
 use crate::views::{library, send};
@@ -69,19 +71,20 @@ fn not_saved(window: &Window, environment: &OpenEnvironment, theme: &Theme) -> O
 }
 
 fn notice(callout: Callout, actions: Vec<El>, theme: &Theme) -> El {
-    col()
-        .key("not-saved")
-        .w_full()
-        .child(callout.banner().build(&theme.kit))
-        .child(
-            row()
-                .w_full()
-                .px(16.0)
-                .py(6.0)
-                .gap(8.0)
-                .flex_wrap()
-                .children(actions),
-        )
+    let callout = actions.into_iter().fold(callout, Callout::action);
+    callout.banner().build(&theme.kit).key("not-saved")
+}
+
+/// Opens the settings of the Environment with the cursor where its port is typed.
+fn change_port(theme: &Theme) -> El {
+    Button::new("Change the port")
+        .variant(ButtonVariant::Neutral)
+        .on_press(|window: &mut Window, tx: &mut Tx| {
+            window.dispatch(Action::Show(View::Settings), tx);
+            tx.focus_when_shown("port", true);
+        })
+        .build(&theme.kit)
+        .key("change-port")
 }
 
 /// A button that decides what becomes of a file. With `twice`, something is lost, so it asks
@@ -171,10 +174,14 @@ pub(super) fn environment(
     let id = environment.id;
     let mut notices: Vec<El> = not_saved(window, environment, theme).into_iter().collect();
     if let Server::Failed(reason) = &environment.server {
-        let callout = Callout::danger()
+        let mut callout = Callout::danger()
             .title("The Mock Server did not start")
             .description(reason.clone())
             .banner();
+        // Both of the server's errors about the port begin like this.
+        if reason.starts_with("Port ") {
+            callout = callout.action(change_port(theme));
+        }
         notices.push(callout.build(&theme.kit).key("start-failed"));
     }
     if !environment.problems.is_empty() {
