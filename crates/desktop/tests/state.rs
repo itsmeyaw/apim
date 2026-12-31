@@ -314,6 +314,20 @@ fn a_restart_is_needed_only_while_the_server_listens_differently() {
 }
 
 #[test]
+fn what_asked_for_a_restart_stays_until_the_restart_is_over() {
+    let mut workspace = workspace(&["/a"]);
+    let id = workspace.environments[0].id;
+    workspace.apply(Action::Start(id));
+    workspace.apply(Action::Started(id, Ok(3000)));
+    set_port(&mut workspace, 3001);
+
+    workspace.apply(Action::Restart(id));
+    assert!(workspace.environments[0].needs_restart);
+    workspace.apply(Action::Started(id, Ok(3001)));
+    assert!(!workspace.environments[0].needs_restart);
+}
+
+#[test]
 fn a_file_changed_while_its_server_starts_asks_for_a_restart() {
     let mut workspace = workspace(&["/a"]);
     let id = workspace.environments[0].id;

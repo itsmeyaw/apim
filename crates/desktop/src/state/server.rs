@@ -21,7 +21,9 @@ impl OpenEnvironment {
         let current = self.started.as_ref().is_some_and(|started| {
             started.settings == *settings && self.listens_on().as_ref() == Some(&started.listening)
         });
-        self.needs_restart = self.serving() && !current;
+        // What asked for a restart stays until the restart is over, so that nothing moves.
+        let held = self.needs_restart && matches!(self.server, Server::Restarting { .. });
+        self.needs_restart = held || self.serving() && !current;
     }
 }
 

@@ -63,7 +63,7 @@ pub(super) fn status(
         (Content::Loading, _) => ("Loading", (&lucide::MONITOR, c.text_faint)),
         (_, Server::Stopped) => ("Stopped", (&lucide::MONITOR, c.text_faint)),
         (_, Server::Starting) => ("Starting", busy),
-        (_, Server::Running { .. }) if environment.needs_restart => ("Needs restart", busy),
+        (_, server) if server.is_up() && environment.needs_restart => ("Needs restart", busy),
         (_, Server::Running { .. } | Server::Restarting { .. }) => {
             ("Running", (&lucide::MONITOR_CHECK, c.success.fg))
         }
@@ -141,7 +141,7 @@ pub(super) fn failure(environment: &OpenEnvironment) -> Option<String> {
 
 /// What else about an Environment asks for a look.
 fn attention(environment: &OpenEnvironment, state: &'static str) -> Vec<&'static str> {
-    let restart = matches!(environment.server, Server::Running { .. }) && environment.needs_restart;
+    let restart = environment.server.is_up() && environment.needs_restart;
     let disk = environment.disk.as_ref().map(|disk| match disk {
         Disk::Gone => "File deleted or moved",
         Disk::Changed(..) | Disk::Invalid(..) => "Changed on disk",
