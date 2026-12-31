@@ -259,3 +259,34 @@ fn a_file_changed_while_its_server_starts_asks_for_a_restart() {
     workspace.apply(Action::Started(id, Ok(3000)));
     assert!(workspace.environments[0].needs_restart);
 }
+
+#[test]
+fn environments_with_the_same_uuid_are_remembered_apart() {
+    let json = r#"{"lastMigration":33,"name":"Shop","uuid":"22222222-2222-4222-8222-222222222222","port":3000,"routes":[
+        {"uuid":"r1","type":"http","method":"get","endpoint":"a","responses":[]}],
+        "rootChildren":[{"type":"route","uuid":"r1"}]}"#;
+    let mut workspace = workspace(&[]);
+    workspace.apply(Action::Open(paths(&["/a", "/b"])));
+    let ids: Vec<EnvironmentId> = workspace.environments.iter().map(|e| e.id).collect();
+    for &id in &ids {
+        let opened = Environment::parse_or_repair(json).expect("an Environment");
+        workspace.apply(Action::Loaded(id, Ok(Box::new(opened))));
+    }
+    workspace.apply(Action::Select(ids[0]));
+    let route = workspace.document().and_then(|d| d.route.clone());
+    let route = route.expect("a Route");
+
+    let effects = workspace.apply(Action::Edit(Edit::ToggleRoute(route.clone())));
+    let list = effects.iter().find_map(|e| match e {
+        Effect::SaveList(remembered) => Some(remembered),
+        _ => None,
+    });
+    let list = list.expect("the list is saved");
+    let same = workspace.environments.iter();
+    let uuids: Vec<&str> = same
+        .filter_map(|e| Some(e.document()?.environment.uuid.as_str()))
+        .collect();
+    assert_eq!(uuids[0], uuids[1], "the two files share their UUID");
+    let off = list.disabled_routes.values().flatten();
+    assert_eq!(off.collect::<Vec<_>>(), [&route]);
+}

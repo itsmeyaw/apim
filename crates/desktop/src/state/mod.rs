@@ -67,20 +67,21 @@ impl Default for Columns {
     }
 }
 
-/// What the app's own file remembers between runs.
+/// What the app's own file remembers between runs. What belongs to one Environment is kept by its
+/// file, as two files may hold the same UUID.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Remembered {
     /// The open Environment Files, in order.
     pub paths: Vec<PathBuf>,
-    /// UUIDs of switched off Routes, by Environment UUID.
-    pub disabled_routes: BTreeMap<String, Vec<String>>,
-    /// UUIDs of closed Folders, by Environment UUID.
-    pub collapsed_folders: BTreeMap<String, Vec<String>>,
+    /// UUIDs of switched off Routes, by Environment File.
+    pub disabled_routes: BTreeMap<PathBuf, Vec<String>>,
+    /// UUIDs of closed Folders, by Environment File.
+    pub collapsed_folders: BTreeMap<PathBuf, Vec<String>>,
     /// The file of the selected Environment.
     pub selected: Option<PathBuf>,
     pub view: View,
-    /// UUID of the selected Route, by Environment UUID.
-    pub selected_routes: BTreeMap<String, String>,
+    /// UUID of the selected Route, by Environment File.
+    pub selected_routes: BTreeMap<PathBuf, String>,
     pub columns: Columns,
 }
 
@@ -547,25 +548,21 @@ impl Workspace {
             let Some(document) = entry.document() else {
                 continue;
             };
-            let uuid = &document.environment.uuid;
             let lists = [
                 (&mut self.remembered.disabled_routes, &document.disabled),
                 (&mut self.remembered.collapsed_folders, &document.collapsed),
             ];
             for (remembered, current) in lists {
                 if current.is_empty() {
-                    remembered.remove(uuid);
+                    remembered.remove(&entry.path);
                 } else {
-                    remembered.insert(uuid.clone(), current.iter().cloned().collect());
+                    let current = current.iter().cloned().collect();
+                    remembered.insert(entry.path.clone(), current);
                 }
             }
-        }
-        for entry in &self.environments {
-            if let Some(document) = entry.document()
-                && let Some(route) = &document.route
-            {
-                let uuid = document.environment.uuid.clone();
-                self.remembered.selected_routes.insert(uuid, route.clone());
+            if let Some(route) = &document.route {
+                let selected = &mut self.remembered.selected_routes;
+                selected.insert(entry.path.clone(), route.clone());
             }
         }
         self.remembered.paths = self.environments.iter().map(|e| e.path.clone()).collect();
@@ -723,16 +720,14 @@ impl Workspace {
             Ok(mut opened) => {
                 entry.repairs = mem::take(&mut opened.repairs);
                 let mut document = Document::new(*opened);
-                let uuid = &document.environment.uuid;
-                if let Some(disabled) = self.remembered.disabled_routes.get(uuid) {
+                if let Some(disabled) = self.remembered.disabled_routes.get(&entry.path) {
                     document.disabled = disabled.iter().cloned().collect();
                 }
-                if let Some(collapsed) = self.remembered.collapsed_folders.get(uuid) {
+                if let Some(collapsed) = self.remembered.collapsed_folders.get(&entry.path) {
                     document.collapsed = collapsed.iter().cloned().collect();
                     document.refresh();
                 }
-                let uuid = &document.environment.uuid;
-                if let Some(route) = self.remembered.selected_routes.get(uuid)
+                if let Some(route) = self.remembered.selected_routes.get(&entry.path)
                     && document.environment.routes.iter().any(|r| &r.uuid == route)
                 {
                     document.select_route(route);

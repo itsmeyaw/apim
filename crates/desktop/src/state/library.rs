@@ -1,7 +1,7 @@
 //! Ways to get an Environment into the app, and out of it: copies of Mockoon's, the example,
 //! duplicates and `OpenAPI` specifications.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 use mockaw_core::openapi::Format;
@@ -282,16 +282,17 @@ impl Workspace {
             } => {
                 self.messages.extend(problems);
                 let count = paths.len();
-                let mut states = (BTreeMap::new(), BTreeMap::new());
-                for candidate in &copied {
-                    let uuid = candidate.uuid.clone();
-                    states
-                        .0
-                        .insert(uuid.clone(), candidate.disabled_routes.clone());
-                    states.1.insert(uuid, candidate.collapsed_folders.clone());
+                // `copied` names the files of `paths`, in the same order.
+                for (path, candidate) in paths.iter().zip(&copied) {
+                    let disabled = candidate.disabled_routes.clone();
+                    let collapsed = candidate.collapsed_folders.clone();
+                    self.remembered
+                        .disabled_routes
+                        .insert(path.clone(), disabled);
+                    self.remembered
+                        .collapsed_folders
+                        .insert(path.clone(), collapsed);
                 }
-                self.remembered.disabled_routes.extend(states.0);
-                self.remembered.collapsed_folders.extend(states.1);
                 let mut effects = self.open(paths);
                 if !copied.is_empty() && count > 0 {
                     let plural = if count == 1 { "" } else { "s" };

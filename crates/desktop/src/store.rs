@@ -1,6 +1,6 @@
 //! The app's own files. `environments.json` remembers the open Environments, what of them the
 //! files do not hold and what was shown: `{"environments": ["/path/to/file.json"],
-//! "disabledRoutes": {"<environment>": ["<route>"]}, "collapsedFolders": {..},
+//! "disabledRoutes": {"/path/to/file.json": ["<route>"]}, "collapsedFolders": {..},
 //! "selected": "/path/to/file.json", "view": "Routes", "selectedRoutes": {..},
 //! "columns": [0.22, 0.32]}`. `settings.json` holds the settings. Everything here blocks.
 
@@ -28,7 +28,7 @@ fn parse(text: &str) -> Option<Remembered> {
     // Lists written before these were remembered do not have them.
     let by_environment = |key| {
         let lists = value.get(key).cloned().unwrap_or_else(|| json!({}));
-        serde_json::from_value::<BTreeMap<String, Vec<String>>>(lists).ok()
+        serde_json::from_value::<BTreeMap<PathBuf, Vec<String>>>(lists).ok()
     };
     // What was shown is only a convenience: a value that cannot be used gets the default.
     let title = value.get("view").and_then(Value::as_str);
