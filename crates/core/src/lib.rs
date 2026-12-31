@@ -2,8 +2,10 @@
 
 mod file;
 mod model;
+mod refs;
+mod schema;
 
-pub use file::{Opened, OpenError};
+pub use file::{OpenError, Opened};
 pub use model::{
     BodyType, Callback, CallbackInvocation, ChildType, DataBucket, Environment, Extra, Folder,
     FolderChild, Header, KeyOrder, LogicalOperator, Method, ResponseMode, Route, RouteResponse,
