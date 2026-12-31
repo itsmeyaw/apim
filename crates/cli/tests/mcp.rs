@@ -1717,6 +1717,62 @@ fn only_problems_that_a_change_adds_are_refused() {
 }
 
 #[test]
+fn start_mock_and_set_response_give_what_strict_has_come_to_report() {
+    let home = Home::new("newer");
+    let mut mock = environment(FIRST, "First");
+    mock["routes"][0]["responses"][0]["body"] = "{{bodyy 'x'}}".into();
+    mock["data"] = json!([{
+        "uuid": THIRD, "id": "abcd", "name": "users", "documentation": "",
+        "value": "[{\"id\":1,}]",
+    }]);
+    add_route(&mut mock, SECOND, "get", "items/{id}");
+    add_route(&mut mock, FOURTH, "get", "typo");
+    mock["routes"][2]["responses"][0]["body"] = "{{data 'usres'}}".into();
+    let file = whole_environment(&home, "named/first.json", &mock);
+    let mut client = Client::new(home.command(&["--data-dir", "named"]));
+
+    let started = client.structured("start_mock", &json!({ "data": file, "port": 0 }));
+
+    let problems = started["problems"].to_string();
+    for told in [
+        "calls \\\"bodyy\\\", which is not a helper; did you mean \\\"body\\\"?",
+        "starts like JSON but does not parse",
+        "did you mean \\\":id\\\"?",
+        "\\\"usres\\\", which does not exist; did you mean \\\"users\\\"?",
+    ] {
+        assert!(problems.contains(told), "{told}: {problems}");
+    }
+    // The call that was wrong before is still there.
+    let kept = json!({ "data": file, "method": "get", "path": "/test", "body": "[{{bodyy 'x'}}]" });
+    client.structured("set_response", &kept);
+    let more = "{{bodyy 'x'}}{{lowercas 'a'}}";
+    let cases = [
+        (
+            "get",
+            "/test",
+            json!({ "body": more }),
+            "did you mean \"lowercase\"?",
+        ),
+        (
+            "get",
+            "/things/{id}",
+            json!({ "add": true }),
+            "did you mean \":id\"?",
+        ),
+    ];
+    refuses(&mut client, &file, &cases);
+    // Written after the file was opened, which would have replaced it.
+    let mut twice = json_in(&file);
+    twice["routes"][2]["uuid"] = twice["routes"][1]["uuid"].clone();
+    let twice = home.write("named/twice.json", &twice.to_string());
+    client.call("stop_mock", &json!({ "uuid": FIRST }));
+    let started = client.structured("start_mock", &json!({ "data": twice, "port": 0 }));
+    let problems = started["problems"].to_string();
+    assert!(problems.contains("which is used already"), "{problems}");
+    client.close();
+}
+
+#[test]
 fn a_file_that_changed_since_it_was_read_is_not_overwritten() {
     let home = Home::new("changed");
     let file = whole_environment(&home, "named/first.json", &environment(FIRST, "First"));

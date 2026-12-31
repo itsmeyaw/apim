@@ -318,7 +318,11 @@ fn problems(json: &str) -> Result<Vec<(Key, Problem)>, String> {
     let found = strict::report(json, true).map_err(|error| error.to_string())?;
     let found = found.into_iter().map(|(kind, problem)| {
         let pointer = problem.path.replace(['.', '['], "/").replace(']', "");
-        let text = (kind == "template")
+        // The message of a Template that cannot be read only gives its line; others name what is
+        // wrong.
+        let text = problem
+            .message
+            .starts_with("is not a Template")
             .then(|| file.pointer(&format!("/{pointer}")).cloned())
             .flatten();
         let place = any_header(&problem.path);
