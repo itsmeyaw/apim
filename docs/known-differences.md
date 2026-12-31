@@ -283,6 +283,10 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
 ## OpenAPI export
 
 - YAML is not folded: long lines stay long. The values are the same.
+- The `example` of a Response holds its body itself where that is what is sent: for a media type
+  that is not JSON, the text; with templating off, the JSON value, or the text if it is no JSON; and
+  the value of a JSON body without `{{` that is not an object or array. Mockoon writes the text of a
+  body that parses as JSON and `{}` for any other, so such bodies come back changed.
 
 ## OpenAPI reimport
 

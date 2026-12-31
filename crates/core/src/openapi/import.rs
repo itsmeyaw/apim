@@ -212,7 +212,7 @@ fn pretty(value: &Value) -> Result<String, ImportError> {
     serde_json::to_string_pretty(value).map_err(|error| ImportError::Syntax(error.to_string()))
 }
 
-fn is_json(content_type: &str) -> bool {
+pub(super) fn is_json(content_type: &str) -> bool {
     let lower = content_type.to_ascii_lowercase();
     let suffixed = lower.split_once("application/");
     lower.contains("application/json") || suffixed.is_some_and(|(_, rest)| rest.contains("+json"))
