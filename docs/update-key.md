@@ -10,26 +10,43 @@ sign one.** Keep it off shared machines, out of chats and out of the repository.
 
 ## Create it, once
 
-On your own computer, not in CI. Disconnect from the network if you can once the tool is installed.
+On your own computer, not in CI. This repository is public, so the key is made in a folder outside
+it that no cloud service syncs. Run these in your checkout, in one terminal:
 
 ```sh
 rev=$(sed -n 's/^rune-update = .*rev = "\([0-9a-f]*\)".*/\1/p' Cargo.toml)
 cargo install --locked --git https://github.com/anomalyco/rune --rev "$rev" rune-update \
     --features manifest-sign --bin rune-update-sign
-rune-update-sign keygen --out mockaw-update.key
+keys=~/mockaw-update-key
+mkdir -m 700 "$keys"
+rune-update-sign keygen --out "$keys/mockaw-update.key"
 ```
 
 `mockaw-update.key` is the private key: one line of base64, readable only by you. The command prints
-`public_key_hex`, which is not a secret.
+`public_key_hex`, which is not a secret. Note it down. Do not print the key file: it would stay on
+the screen and in the terminal's scrollback.
 
 ## Back it up, and test the backup
 
-1. Put the line in your password manager, and keep a second copy offline, such as on paper or on an
-   encrypted USB drive in another place.
-2. Restore it from a backup into a new file and check that it gives the same public key:
+1. Attach the file to an item in your password manager, and keep a second copy offline, such as the
+   file on an encrypted USB drive in another place.
+
+   If your password manager takes only text, `pbcopy < "$keys/mockaw-update.key"` copies the line.
+   It then stays on the clipboard, and clipboard histories and a shared clipboard between your
+   devices may keep it: switch those off first, and run `pbcopy </dev/null` after you have pasted.
+2. Restore the key from a backup to `$keys/restored.key`. Copy the file from the backup, or, for a
+   line of text, run this, paste the line and press Enter. It does not show what you paste, and
+   keeps it out of your shell history:
 
    ```sh
-   { printf 302e020100300506032b657004220420 | xxd -r -p; base64 -d < restored.key; } |
+   (umask 077; read -rs line; printf '%s\n' "$line" >"$keys/restored.key")
+   ```
+
+   Then clear the clipboard again.
+3. Check that the restored key gives the same public key:
+
+   ```sh
+   { printf 302e020100300506032b657004220420 | xxd -r -p; base64 -d <"$keys/restored.key"; } |
        openssl pkey -inform DER -pubout -outform DER | tail -c 32 | xxd -p -c 32
    ```
 
@@ -38,22 +55,26 @@ rune-update-sign keygen --out mockaw-update.key
 
 ## Give it to the release workflow
 
-In the repository on GitHub:
+1. On GitHub, **Settings > Environments**: create `release`, require your approval and limit it to
+   tags `v*`. The workflow stops a release if the environment asks for no approval.
+2. Store the two values. `gh` reads the key from the file, so it is neither copied nor typed:
 
-1. **Settings > Secrets and variables > Actions > Variables:** add `MOCKAW_UPDATE_PUBLIC_KEY` with
-   the value of `public_key_hex`.
-2. **Settings > Environments > `release`:** require your approval, limit it to tags `v*`, and add the
-   environment secret `MOCKAW_UPDATE_SIGNING_KEY` with the line of `mockaw-update.key`. An
-   environment secret reaches only the job that signs, and the workflow stops a release before it if
-   the environment asks for no approval.
-3. Delete `mockaw-update.key` and `restored.key`.
+   ```sh
+   gh variable set MOCKAW_UPDATE_PUBLIC_KEY --body PUBLIC_KEY_HEX
+   gh secret set MOCKAW_UPDATE_SIGNING_KEY --env release <"$keys/mockaw-update.key"
+   ```
+
+   The environment secret reaches only the job that signs.
+3. Once both backups are tested, delete the folder: `rm -r "$keys"`.
 
 ## Releasing
 
 - Write what is new in an annotated tag: `git tag -a v1.2.0`. The app shows that text before it
   updates.
 - The feed goes to the draft release as `latest.json`. Apps see it once you publish the draft as the
-  latest release. A prerelease reaches nobody.
+  latest release.
+- A feed is written only for versions `MAJOR.MINOR.PATCH` with minor and patch up to 999. A
+  prerelease gets none, so it reaches nobody.
 - Versions only go up. To take a bad release back, publish a higher version with the fix.
 
 ## Changing the key
@@ -61,6 +82,14 @@ In the repository on GitHub:
 An app trusts the one key it was built with. To change it, publish a version, signed with the old key,
 that is built with the new public key; sign the versions after it with the new key. Users who skip
 that version must install by hand.
+
+## What is signed
+
+Only the bytes to install, with their size, version, system and the feed's sequence number. **The
+release notes and the download address in `latest.json` are not signed.** Whoever can replace that
+file can change both without the key, but cannot make the app install other bytes. So the app takes
+downloads only from this repository's `releases/download/` over HTTPS, and shows the notes as plain
+text, cut at 4000 characters. Do not rely on the notes for anything.
 
 ## What the app does
 
