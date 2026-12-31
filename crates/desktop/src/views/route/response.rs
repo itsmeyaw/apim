@@ -9,12 +9,12 @@ use crate::Window;
 use crate::state::{Action, Document, Edit, HeaderList, ResponseField};
 use crate::theme::Theme;
 use crate::views::body::{self, Body, Changes, Keys, bucket_select};
-use crate::views::muted;
 use crate::views::status::CODES;
 use crate::views::widgets::{
     Combo, Confirm, Number, act, combo, confirm, headers, input, labelled, lens, number,
     number_lens, query,
 };
+use crate::views::{counted, muted};
 
 /// What is shown of the selected Response.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -230,10 +230,6 @@ pub(super) fn tabs_of(
     route: &Route,
     response: &RouteResponse,
 ) -> Vec<(Tab, String)> {
-    let counted = |name: &str, count: usize| match count {
-        0 => name.to_owned(),
-        count => format!("{name} ({count})"),
-    };
     let crud = document.is_crud_default(response);
     let ws = route.kind == RouteType::Ws;
     let mut tabs = vec![(Tab::Body, "Body".to_owned())];

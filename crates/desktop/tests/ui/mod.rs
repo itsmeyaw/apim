@@ -22,11 +22,11 @@ pub fn click(rt: &mut Runtime<Window>, role: &str, name: &str) {
 
 /// Shows a view of the Environment.
 pub fn view(rt: &mut Runtime<Window>, name: &str) {
-    rt.click_by_role_in("views", "tab", name);
-    step(rt);
+    tab(rt, "views", name);
 }
 
-/// Shows a part of the selected Response. Its name may be followed by a count.
+/// Picks a tab of `within`: a view, or a part of the selected Response. Its name may be followed
+/// by a count.
 #[expect(clippy::panic, reason = "a test helper fails the test")]
 pub fn tab(rt: &mut Runtime<Window>, within: &str, name: &str) {
     let full = rt

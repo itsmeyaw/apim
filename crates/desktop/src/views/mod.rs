@@ -179,6 +179,14 @@ fn content(
     }
 }
 
+/// The name of a tab with how much is in it.
+fn counted(name: &str, count: usize) -> String {
+    match count {
+        0 => name.to_owned(),
+        count => format!("{name} ({count})"),
+    }
+}
+
 /// A column that centres what it holds, both ways.
 fn centered() -> El {
     col().w_full().h_full().center().gap(10.0).padding(24.0)
