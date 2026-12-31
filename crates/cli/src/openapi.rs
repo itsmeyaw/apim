@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::path::Path;
+use std::time::Instant;
 
 use mockaw_core::openapi::{self, Format};
 use mockaw_core::{Environment, OpenError, replace_file};
@@ -62,10 +63,11 @@ pub(crate) async fn load(
     external_refs: bool,
     repair: impl FnOnce(&str) -> bool,
 ) -> Result<Environment, String> {
+    let started = Instant::now();
     let text = data::load(file, token).await?;
 
     // The import runs on a thread of its own, which may wait for the runtime.
-    let mut references = mockaw_server::reference_loader(file);
+    let mut references = mockaw_server::reference_loader(file, text.len(), started);
     let load: Option<&mut openapi::LoadReference<'_>> =
         external_refs.then_some(&mut references as _);
     let error = match openapi::import(&text, load) {

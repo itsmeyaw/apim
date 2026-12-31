@@ -246,6 +246,10 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
   that has them. Mockoon leaves them unresolved. Only files under the folder of the specification are
   read, and a file that cannot be read fails the import. `--disable-external-refs` turns this off
   too. Files loaded with an absolute path follow the same rules.
+- One import loads at most 100 MiB and 1000 documents, the specification included, and takes at
+  most 120 s to load them. A `$ref` past one of these limits fails the import. A specification
+  without such a `$ref` is not measured: a file has no size limit, a URL stays at 100 MiB and 60 s.
+  Mockoon has no limits.
 - A relative `$ref` in a specification read from a URL is fetched relative to that URL. No local
   file is read for it. Mockoon looks on disk.
 - `#/...` inside a referenced document points into that document. Mockoon looks in the

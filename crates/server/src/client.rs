@@ -164,12 +164,23 @@ pub(crate) fn causes(error: &(dyn Error + 'static)) -> String {
 /// Downloads a text file, sending `token` as a bearer token. A token is only sent encrypted or to
 /// this machine, and never on to a redirect.
 pub async fn fetch_text(url: &str, token: Option<&str>) -> Result<String, FetchError> {
-    timeout(TIMEOUT, fetch(url, token))
+    fetch_within(url, token, MAX_SIZE, TIMEOUT).await
+}
+
+/// [`fetch_text`] of at most `max_size` bytes in at most `time`, neither above what it allows.
+pub(crate) async fn fetch_within(
+    url: &str,
+    token: Option<&str>,
+    max_size: usize,
+    time: Duration,
+) -> Result<String, FetchError> {
+    let fetched = fetch(url, token, max_size.min(MAX_SIZE));
+    timeout(time.min(TIMEOUT), fetched)
         .await
         .map_err(|elapsed| FetchError::Failed(elapsed.into()))?
 }
 
-async fn fetch(url: &str, token: Option<&str>) -> Result<String, FetchError> {
+async fn fetch(url: &str, token: Option<&str>, max_size: usize) -> Result<String, FetchError> {
     let failed = |error: BoxError| FetchError::Failed(error);
     let mut uri: Uri = url.parse().map_err(|error| failed(Box::new(error)))?;
     if token.is_some() && uri.scheme_str() != Some("https") && !is_loopback(&uri) {
@@ -190,7 +201,7 @@ async fn fetch(url: &str, token: Option<&str>) -> Result<String, FetchError> {
             .map_err(|error| failed(error.into()))?;
         match response.status() {
             status if status.is_success() => {
-                let body = Limited::new(response.into_body(), MAX_SIZE)
+                let body = Limited::new(response.into_body(), max_size)
                     .collect()
                     .await
                     .map_err(failed)?;

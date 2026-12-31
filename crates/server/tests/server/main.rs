@@ -10,6 +10,7 @@ mod proxy;
 mod responses;
 mod routing;
 mod rules;
+mod specification;
 mod streaming;
 mod support;
 mod templates;

@@ -4,6 +4,7 @@
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use mockaw_core::openapi;
 use mockaw_core::{Environment, replace_file};
@@ -91,13 +92,14 @@ fn complete(example: &str) -> Result<Vec<u8>, String> {
 /// The Environment that the specification at a path or a URL describes. Waits, so it is called on
 /// a thread of the runtime that may.
 fn read_specification(from: &str) -> Result<Environment, String> {
+    let started = Instant::now();
     let text = if is_url(from) {
         let fetched = Handle::current().block_on(fetch_text(from, None));
         fetched.map_err(|error| error.to_string())?
     } else {
         fs::read_to_string(from).map_err(|error| error.to_string())?
     };
-    let mut load = reference_loader(from);
+    let mut load = reference_loader(from, text.len(), started);
     openapi::import(&text, Some(&mut load)).map_err(|error| error.to_string())
 }
 
