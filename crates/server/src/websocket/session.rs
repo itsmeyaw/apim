@@ -31,6 +31,9 @@ use crate::transaction::MAX_STORED_BODY;
 
 /// Replies waiting for their latency, at most. Nothing more is read until one is sent.
 const MAX_PENDING: usize = 64;
+/// Bytes of the messages that those replies answer. Past it, too, nothing more is read, so a
+/// connection holds at most this and one message.
+const MAX_PENDING_BYTES: usize = 16 << 20;
 /// How much is read at a time. It is kept for every connection.
 const READ_BUFFER: usize = 4 * 1024;
 /// How long a client has to answer a close.
@@ -323,6 +326,7 @@ impl Client {
         self.check_route()?;
         let mut source = self.source();
         let mut pending = FuturesUnordered::new();
+        let mut held = 0;
         // A zero interval would panic.
         let period = self.connected.live.options.web_socket_ping;
         let period = period.max(Duration::from_millis(1));
@@ -331,17 +335,21 @@ impl Client {
         let mut heard = true;
         let mut stopping = self.stopping.clone();
         loop {
-            let reading = pending.len() < MAX_PENDING;
+            let reading = pending.len() < MAX_PENDING && held < MAX_PENDING_BYTES;
             tokio::select! {
                 () = stopped(&mut stopping) => return Err(End::close(CloseCode::Away)),
                 Ok(()) = changed.changed() => self.check_route()?,
                 message = self.socket.next(), if reading => {
                     heard = true;
                     if let Some((wait, reply)) = self.message(message).await? {
+                        held += reply.message.len();
                         pending.push(later(wait, reply));
                     }
                 }
-                Some(reply) = pending.next() => self.reply(reply).await?,
+                Some(reply) = pending.next() => {
+                    held -= reply.message.len();
+                    self.reply(reply).await?;
+                }
                 unasked = source.next() => match unasked {
                     Unasked::Tick => self.tick().await?,
                     Unasked::Broadcast(push) => self.push(push).await?,
