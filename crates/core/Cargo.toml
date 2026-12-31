@@ -1,6 +1,6 @@
 [package]
 name = "mockaw-core"
-description = "Data model, environment files and migrations."
+description = "Data model, environment files, migrations and OpenAPI conversion."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,6 +11,8 @@ publish.workspace = true
 regress = "0.12"
 serde = { version = "1", features = ["derive"] }
 serde_json = { workspace = true }
+# Reads YAML specifications. Its budget stops YAML aliases from using all the memory.
+serde-saphyr = { version = "3.2", default-features = false, features = ["deserialize"] }
 thiserror = "2"
 uuid = { version = "1", features = ["v4"] }
 

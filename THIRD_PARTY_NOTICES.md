@@ -3,8 +3,9 @@
 ## Mockoon
 
 Parts of this repository are derived from [Mockoon](https://github.com/mockoon/mockoon): the file
-format's schema, its migrations, the faker rename table, test cases and test data. Files that are
-derived from it say so at the top; the test data is in `crates/core/tests/data/`.
+format's schema, its migrations, the faker rename table, the OpenAPI converter, test cases and test
+data. Files that are derived from it say so at the top; the test data is in `crates/core/tests/data/`
+and `crates/cli/tests/data/`.
 
 The MIT License (MIT)
 
