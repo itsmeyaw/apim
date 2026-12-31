@@ -1,21 +1,21 @@
 //! The Response picker with what can be done to the selected one, its status line and its tabs.
 
 use mockaw_core::{Route, RouteResponse, RouteType};
-use rune::{El, ScrollSpec, col, row};
+use rune::{El, col, row};
 use rune_kit::headless::filter_combobox_options;
 use rune_kit::{ComboboxOption, glyphs};
 
 use super::{callbacks, rules, settings};
 use crate::Window;
 use crate::state::{Action, Document, Edit, HeaderList, ResponseField};
-use crate::theme::Theme;
+use crate::theme::{Theme, space};
 use crate::views::body::{self, Body, Changes, Keys, bucket_select};
 use crate::views::status::CODES;
 use crate::views::widgets::{
     Combo, Confirm, Number, act, combo, confirm, headers, input, labelled, lens, number,
     number_lens, query,
 };
-use crate::views::{counted, muted};
+use crate::views::{counted, muted, scrolling};
 
 /// What is shown of the selected Response.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -141,7 +141,7 @@ pub(super) fn picker(
     row()
         .key("responses")
         .w_full()
-        .gap(4.0)
+        .gap(space::TIGHT)
         .items_center()
         .child(col().grow(1.0).min_w(0.0).child(list))
         .children(actions(window, document, route, theme))
@@ -238,7 +238,7 @@ pub(super) fn summary(
     row()
         .key("summary")
         .w_full()
-        .gap(8.0)
+        .gap(space::NEAR)
         .flex_wrap()
         .items_center()
         .children(status)
@@ -306,7 +306,7 @@ fn crud(
     .key("crud-key");
     col()
         .w_full()
-        .gap(12.0)
+        .gap(space::FIELD)
         .child(labelled("Data Bucket", bucket, k).max_w(360.0))
         .child(labelled("Id property", key, k).max_w(360.0))
 }
@@ -355,18 +355,10 @@ fn typed_body(
 
 /// A tab that scrolls on its own.
 fn scrolled(content: El) -> El {
-    col()
-        .key("tab-content")
-        // A field's edge is drawn just outside it, and the box clips at its own.
-        .padding(2.0)
-        .mx(-2.0)
-        .mt(-2.0)
+    scrolling(col().key("tab-content"))
         .h(0.0)
         .grow(1.0)
         .min_h(160.0)
-        .scroll(ScrollSpec {
-            stick_bottom: false,
-        })
         .child(content)
 }
 

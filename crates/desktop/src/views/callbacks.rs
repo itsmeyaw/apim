@@ -8,9 +8,9 @@ use super::body::{self, Body, Changes, Keys};
 use super::master::{self, Item, Master};
 use crate::Window;
 use crate::state::{Action, CallbackChange, Document, Edit, HeaderList};
-use crate::theme::Theme;
-use crate::views::muted;
+use crate::theme::{Theme, space};
 use crate::views::widgets::{Choice, headers, input, lens, select};
+use crate::views::{counted, muted, scrolling};
 
 /// The Environment and the size of the editor's box.
 type Shown<'a> = (&'a Document, Option<[f32; 2]>);
@@ -123,10 +123,7 @@ fn request_body(
 }
 
 fn tabs(callback: &Callback, headers_shown: bool, theme: &Theme) -> El {
-    let headers = match callback.headers.len() {
-        0 => "Headers".to_owned(),
-        count => format!("Headers ({count})"),
-    };
+    let headers = counted("Headers", callback.headers.len());
     SegmentedControl::new(
         &["Body", headers.as_str()],
         Some(usize::from(headers_shown)),
@@ -147,16 +144,13 @@ fn part(
     theme: &Theme,
     layer: &mut Vec<El>,
 ) -> El {
-    let column = col().key("callback-content").w_full().grow(1.0);
+    let column = col().key("callback-content").grow(1.0);
     if !window.callback_headers {
         return column.child(request_body(window, shown, callback, theme, layer));
     }
-    column
+    scrolling(column)
         .h(0.0)
         .min_h(160.0)
-        .scroll(ScrollSpec {
-            stick_bottom: false,
-        })
         .child(headers(window, HeaderList::Callback, &theme.kit))
 }
 
@@ -179,13 +173,13 @@ fn detail(
     let (name, documentation, uri) = fields(window, theme);
     let top = row()
         .w_full()
-        .gap(4.0)
+        .gap(space::TIGHT)
         .items_center()
         .child(col().grow(1.0).min_w(0.0).child(name))
         .children(actions);
     let request = row()
         .w_full()
-        .gap(8.0)
+        .gap(space::NEAR)
         .items_center()
         .child(method_select(window, callback, theme, layer))
         .child(col().grow(1.0).min_w(0.0).child(uri));
@@ -195,15 +189,16 @@ fn detail(
         .key("callback")
         .w_full()
         .h_full()
-        .padding(12.0)
-        .gap(8.0)
+        .px(space::EDGE)
+        .py(space::FIELD)
+        .gap(space::NEAR)
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
         .child(top)
         .child(documentation)
         .child(request)
-        .child(tabs(callback, shown, theme))
+        .child(row().child(tabs(callback, shown, theme)))
         .child(content)
 }
 

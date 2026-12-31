@@ -7,7 +7,7 @@ use super::response::response_edit;
 use super::streaming;
 use crate::Window;
 use crate::state::ResponseField;
-use crate::theme::Theme;
+use crate::theme::{Theme, space};
 use crate::views::widgets::{labelled, toggle};
 
 pub(super) fn view(
@@ -27,7 +27,7 @@ pub(super) fn view(
     );
     let fallback = (route.kind != RouteType::Ws).then(|| {
         toggle(
-            "Use the typed body with status 404 when the file is missing",
+            "Send the inline body with status 404 when the file is missing",
             "fallback-404",
             response.fallback_to_404,
             |on| response_edit(ResponseField::FallbackTo404(on)),
@@ -41,7 +41,7 @@ pub(super) fn view(
     col()
         .key("response-settings")
         .w_full()
-        .gap(12.0)
+        .gap(space::FIELD)
         .items_start()
         .child(templating)
         .children(fallback)

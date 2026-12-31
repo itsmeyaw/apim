@@ -5,10 +5,11 @@ use rune_kit::{Button, ButtonVariant, Callout, Dialog, Kit, Progress};
 
 use crate::Window;
 use crate::state::{Action, Install, Release, Server, Step, UpdateAction};
-use crate::theme::Theme;
+use crate::theme::{Theme, space};
 use crate::update::RELEASES;
-use crate::views::preferences::{explained, flag, section, titled};
-use crate::views::{send, title};
+use crate::views::preferences::set;
+use crate::views::widgets::explained;
+use crate::views::{section, send};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -47,7 +48,7 @@ pub(super) fn notice(window: &Window, theme: &Theme) -> Option<El> {
     };
     let k = &theme.kit;
     let show = button(
-        "Show Update",
+        "Show update",
         "update-show",
         ButtonVariant::Neutral,
         || UpdateAction::Show,
@@ -68,28 +69,28 @@ pub(super) fn notice(window: &Window, theme: &Theme) -> Option<El> {
 fn how(install: Install, version: &str) -> (String, String) {
     match install {
         Install::Homebrew => (
-            "Homebrew installed Mockaw, so Homebrew updates it. Quit Mockaw, then run:".to_owned(),
+            "Mockaw was installed with Homebrew. To update it, quit Mockaw and run:".to_owned(),
             "brew upgrade --cask mockaw".to_owned(),
         ),
         Install::Scoop => (
-            "Scoop installed Mockaw, so Scoop updates it. Quit Mockaw, then run:".to_owned(),
+            "Mockaw was installed with Scoop. To update it, quit Mockaw and run:".to_owned(),
             "scoop update mockaw".to_owned(),
         ),
         Install::Deb => (
             format!(
-                "A package installed Mockaw. Download the new .deb from {RELEASES}, then run this \
-                 in the folder it is in:"
+                "Mockaw was installed from a .deb package. Download the new one from {RELEASES}, \
+                 then run this in its folder:"
             ),
             format!("sudo apt install ./mockaw-desktop_{version}_amd64.deb"),
         ),
         Install::Unwritable => (
-            "Mockaw cannot replace itself where it is. Move it to a folder you can write to, such \
-             as Applications, and open it from there. Or download the new version from:"
+            "Mockaw cannot update itself in this folder. Move it to one you can write to, such as \
+             Applications, and open it from there. Or download the new version from:"
                 .to_owned(),
             RELEASES.to_owned(),
         ),
         Install::Manual | Install::Itself => (
-            "Download the new version and replace this one with it:".to_owned(),
+            "Download the new version and replace this one:".to_owned(),
             RELEASES.to_owned(),
         ),
     }
@@ -150,7 +151,7 @@ fn question(window: &Window, version: &str, k: &Kit) -> Vec<El> {
         .collect();
     if !running.is_empty() {
         let names = running.join(", ");
-        lines.push(words(format!("These Mock Servers stop: {names}."), k));
+        lines.push(words(format!("These Mock Servers will stop: {names}."), k));
     }
     if workspace.unsaved().next().is_some() {
         lines.push(words("Your unsaved changes are saved first.", k));
@@ -183,9 +184,9 @@ fn available(release: &Release, install: Install, k: &Kit) -> Content {
     let mut body = vec![words(news, k)];
     body.extend(notes(release, k));
     if install == Install::Itself {
-        body.push(words("Nothing restarts until you agree.", k));
+        body.push(words("Mockaw asks before it restarts.", k));
         let download = || UpdateAction::Download;
-        let download = main_button("Download Update", "update-download", download, k);
+        let download = main_button("Download update", "update-download", download, k);
         return (body, vec![close("Later", k), download]);
     }
     let (why, line) = how(install, version);
@@ -205,7 +206,7 @@ fn downloading(release: &Release, percent: Option<u8>, k: &Kit) -> Content {
         .key("update-progress");
     let variant = ButtonVariant::Neutral;
     let cancel = || UpdateAction::Cancel;
-    let cancel = button("Cancel Download", "update-cancel", variant, cancel, k);
+    let cancel = button("Cancel download", "update-cancel", variant, cancel, k);
     (vec![bar], vec![cancel, close("Hide", k)])
 }
 
@@ -233,7 +234,7 @@ fn content(window: &Window, k: &Kit) -> Content {
         Step::Downloading(release, percent) => downloading(release, *percent, k),
         Step::Ready(release) => {
             let install = || UpdateAction::Install;
-            let install = main_button("Install and Restart", "update-install", install, k);
+            let install = main_button("Install and restart", "update-install", install, k);
             let body = question(window, &release.version, k);
             (body, vec![close("Later", k), install])
         }
@@ -250,14 +251,24 @@ pub(super) fn dialog(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
     }
     let k = &theme.kit;
     let (body, buttons) = content(window, k);
-    let footer = row().w_full().gap(8.0).justify_end().children(buttons);
+    let footer = row()
+        .w_full()
+        .gap(space::NEAR)
+        .justify_end()
+        .children(buttons);
     Dialog::new("update", "Software Update")
         .width(480.0)
         .fit()
         .body_padded(true)
         .open(true)
         .on_close_tx(press(|| UpdateAction::Close))
-        .child(col().key("update-body").w_full().gap(10.0).children(body))
+        .child(
+            col()
+                .key("update-body")
+                .w_full()
+                .gap(space::FIELD)
+                .children(body),
+        )
         .footer(footer)
         .build(&theme.dialog(), layer);
 }
@@ -266,22 +277,19 @@ pub(super) fn setting(window: &Window, theme: &Theme) -> El {
     let settings = &window.workspace.settings;
     if window.workspace.update.install.is_none() {
         let about = "This build of Mockaw cannot check for updates.";
-        return section(titled("Updates", about, theme));
+        return section("Updates", Some(about), Vec::new(), theme);
     }
-    let check = flag(
-        settings,
-        (
-            "Check for updates automatically",
-            "check-updates",
-            settings.check_for_updates,
-        ),
-        |s, on| s.check_for_updates = on,
-        &theme.kit,
+    let words = (
+        "Check for updates automatically",
+        "Mockaw asks GitHub for the latest release when it starts and once a day. It sends nothing \
+         about you or your work.",
     );
-    section(title("Updates", theme)).child(explained(
-        check,
-        "At the start and once a day, Mockaw asks GitHub for the latest release. The request says \
-         nothing about you or your work.",
+    let check = explained(
+        words,
+        "check-updates",
+        settings.check_for_updates,
+        set(settings, |s, on| s.check_for_updates = on),
         theme,
-    ))
+    );
+    section("Updates", None, vec![check], theme)
 }

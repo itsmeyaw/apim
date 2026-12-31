@@ -4,9 +4,23 @@
 use mockaw_core::Method;
 use rune::{Color, TextStyle};
 use rune_kit::{
-    CheckboxColors, DialogMetrics, Kit, PaletteFocus, PaletteSeed, StateColors, SwitchLook,
-    legible_on_all,
+    ButtonMetrics, CalloutMetrics, CheckboxColors, ControlSize, DialogMetrics, FieldMetrics, Kit,
+    PaletteFocus, PaletteSeed, StateColors, SwitchLook, legible_on_all,
 };
+
+/// The distances between things, in points: the closer two belong, the smaller.
+pub(crate) mod space {
+    /// A name and its field, a field and its hint.
+    pub(crate) const TIGHT: f32 = 4.0;
+    /// Controls side by side, and a title and what is under it.
+    pub(crate) const NEAR: f32 = 8.0;
+    /// The fields of a form.
+    pub(crate) const FIELD: f32 = 12.0;
+    /// The edge of a pane and all it holds. Dialogs have the same from the kit.
+    pub(crate) const EDGE: f32 = 16.0;
+    /// Groups, each with a title or a meaning of its own.
+    pub(crate) const GROUP: f32 = 24.0;
+}
 
 struct Colors {
     background: u32,
@@ -145,6 +159,14 @@ fn visible(kit: &Kit) -> Kit {
         unchecked_border: Some(kit.c.border_base),
         ..CheckboxColors::kit(&kit)
     });
+    // A button is as high as the field it is beside.
+    let mut buttons = ButtonMetrics::kit(&kit);
+    buttons.regular.height = FieldMetrics::kit(&kit).height;
+    kit.metrics.button = Some(buttons);
+    kit.metrics.callout = Some(CalloutMetrics {
+        padding_x: space::EDGE,
+        ..CalloutMetrics::kit(&kit)
+    });
     kit.metrics.switch_look = Some(SwitchLook {
         track_border: 1.0,
         track_border_off: kit.c.text_muted,
@@ -155,7 +177,7 @@ fn visible(kit: &Kit) -> Kit {
 
 /// The name of what is in front: the Environment and a dialog.
 pub(crate) fn leading() -> TextStyle {
-    TextStyle::new(16.0, 600.0).lh(22.0)
+    TextStyle::new(18.0, 600.0).lh(24.0)
 }
 
 #[derive(Clone)]
@@ -188,6 +210,8 @@ impl Theme {
         kit.c.border_base = kit.c.border_muted;
         kit.metrics.dialog = Some(DialogMetrics {
             title: Some(leading()),
+            // As high as the line of the title, so that both are centred on it.
+            close_button_size: Some(ControlSize::Regular),
             ..DialogMetrics::kit(&kit)
         });
         kit

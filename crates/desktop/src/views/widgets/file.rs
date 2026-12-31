@@ -6,6 +6,7 @@ use rune_kit::{Button, ButtonVariant, Kit};
 use super::{Lens, input};
 use crate::Window;
 use crate::state::Action;
+use crate::theme::space;
 
 pub(crate) struct PathField<'a> {
     /// The key of the field; the button's is `browse-{key}`.
@@ -62,7 +63,7 @@ pub(crate) fn path_field(field: &PathField<'_>, lens: impl Lens, k: &Kit) -> El 
         .key(format!("browse-{key}"));
     row()
         .w_full()
-        .gap(8.0)
+        .gap(space::NEAR)
         .items_center()
         .child(col().grow(1.0).min_w(0.0).child(typed))
         .child(browse)

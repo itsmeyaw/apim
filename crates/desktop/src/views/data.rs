@@ -6,7 +6,7 @@ use rune::{El, col, el, row, text};
 use super::master::{self, Item, Master};
 use crate::Window;
 use crate::state::{Action, BucketChange, Document, Edit};
-use crate::theme::Theme;
+use crate::theme::{Theme, space};
 use crate::views::widgets::{Code, editor, format_json, input, lens};
 
 fn change(change: BucketChange) -> Action {
@@ -60,7 +60,7 @@ fn detail(
     let (name, documentation) = fields(window, theme);
     let top = row()
         .w_full()
-        .gap(4.0)
+        .gap(space::TIGHT)
         .items_center()
         .child(col().grow(1.0).min_w(0.0).child(name))
         .children(actions);
@@ -78,7 +78,7 @@ fn detail(
     );
     let bar = row()
         .w_full()
-        .gap(8.0)
+        .gap(space::NEAR)
         .items_center()
         .child(id)
         .child(el().grow(1.0))
@@ -95,8 +95,9 @@ fn detail(
         .key("bucket")
         .w_full()
         .h_full()
-        .padding(12.0)
-        .gap(8.0)
+        .px(space::EDGE)
+        .py(space::FIELD)
+        .gap(space::NEAR)
         .child(top)
         .child(documentation)
         .child(bar)

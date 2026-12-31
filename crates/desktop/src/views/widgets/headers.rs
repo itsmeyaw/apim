@@ -6,6 +6,7 @@ use rune_kit::{Button, ButtonVariant, Kit};
 use super::{Confirm, Lens, confirm, input, lens};
 use crate::Window;
 use crate::state::{Action, Edit, HeaderChange, HeaderList};
+use crate::theme::space;
 use crate::views::send;
 
 /// One of the two fields of a row.
@@ -71,10 +72,11 @@ fn line(
     let content = cell(&content, value, value_lens, k);
     row()
         .w_full()
-        .gap(8.0)
+        .gap(space::NEAR)
         .items_center()
-        .child(col().grow(1.0).min_w(0.0).child(name))
-        .child(col().grow(2.0).min_w(0.0).child(content))
+        // Shares of the width, whatever is in them, so that the values start in one line.
+        .child(col().w(0.0).grow(1.0).child(name))
+        .child(col().w(0.0).grow(2.0).child(content))
         .child(confirm(window, delete, remove, k))
 }
 
@@ -85,7 +87,7 @@ pub(crate) fn headers(window: &Window, list: HeaderList, k: &Kit) -> El {
     col()
         .key(format!("headers-{list:?}"))
         .w_full()
-        .gap(6.0)
+        .gap(space::NEAR)
         .items_start()
         .children(lines)
         .child(

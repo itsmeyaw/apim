@@ -176,7 +176,7 @@ fn edit_http_route(rt: &mut Runtime<Window>) {
     choose(rt, "rule-operator-0", "matches regex");
     retype(rt, "rule-value-0", "json");
     tap(rt, "rule-invert-0");
-    choose(rt, "rules-operator", "All Rules hold");
+    choose(rt, "rules-operator", "All Rules match");
 
     tab(rt, "response-tabs", "Callbacks");
     choose(rt, "send-0", "Audit");
@@ -372,9 +372,9 @@ fn the_proxy_view_edits_the_target_and_its_headers() {
     assert_eq!(written["proxyHost"], "http://other.test");
     assert_eq!(written["proxyRemovePrefix"], true);
     assert_eq!(written["proxyReqHeaders"][0]["key"], "X-New");
-    assert!(!shown(&rt).contains("nothing is proxied"));
+    assert!(!shown(&rt).contains("Nothing is proxied"));
     retype(&mut rt, "proxy-host", "");
-    assert!(shown(&rt).contains("nothing is proxied"));
+    assert!(shown(&rt).contains("Nothing is proxied"));
 }
 
 #[test]
@@ -391,7 +391,7 @@ fn the_data_view_adds_formats_copies_moves_and_deletes_buckets() {
     });
     retype(&mut rt, "bucket-value", "{");
     tap(&mut rt, "format-bucket");
-    assert!(shown(&rt).contains("Not formatted, the text is not JSON"));
+    assert!(shown(&rt).contains("not valid JSON"));
 
     tap(&mut rt, "duplicate");
     tap(&mut rt, "up");
@@ -490,11 +490,11 @@ fn a_path_that_cannot_be_served_is_pointed_out() {
     retype(&mut rt, "path", "a(");
     assert!(shown(&rt).contains("Invalid route path"));
     retype(&mut rt, "path", "live?a=1");
-    assert!(shown(&rt).contains("cannot hold query parameters"));
+    assert!(shown(&rt).contains("cannot contain query parameters"));
 
     click(&mut rt, "treeitem", "GET /live?a=1");
     tap(&mut rt, "duplicate");
-    assert!(shown(&rt).contains("cannot hold query parameters"));
+    assert!(shown(&rt).contains("cannot contain query parameters"));
     retype(&mut rt, "path", "twice");
     assert!(!shown(&rt).contains("An earlier Route"));
     tap(&mut rt, "duplicate");

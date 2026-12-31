@@ -6,7 +6,7 @@ use rune_kit::{Button, ButtonVariant, SegmentedControl, SegmentedLook};
 
 use crate::Window;
 use crate::state::{Action, OpenEnvironment, Problem, Server, View};
-use crate::theme::{Theme, leading};
+use crate::theme::{Theme, leading, space};
 use crate::views::{MAIN_MIN_WIDTH, counted, environments, send};
 
 fn server_buttons(environment: &OpenEnvironment, theme: &Theme) -> Vec<El> {
@@ -68,7 +68,7 @@ fn saving(environment: &OpenEnvironment, theme: &Theme) -> Option<(&'static str,
     }
 }
 
-const TABS_WIDTH: f32 = MAIN_MIN_WIDTH - 24.0;
+const TABS_WIDTH: f32 = MAIN_MIN_WIDTH - 2.0 * space::EDGE;
 
 /// The views, with how much each holds. Logs are not counted: that would change all the time.
 fn tabs(shown: View, environment: &Environment, theme: &Theme) -> El {
@@ -111,7 +111,7 @@ fn server_line(environment: &OpenEnvironment, theme: &Theme) -> El {
     let k = &theme.kit;
     let (state, color) = environments::status(environment, theme);
     let mut server = row()
-        .gap(6.0)
+        .gap(space::NEAR)
         .items_center()
         .child(environments::dot(color));
     server = server.child(
@@ -157,7 +157,11 @@ pub(super) fn view(environment: &OpenEnvironment, shown: View, theme: &Theme) ->
         )
         .child(server);
     let tabs = environment.document().map(|document| {
-        let bar = row().key("tab-bar").w_full().px(12.0).pb(8.0);
+        let bar = row()
+            .key("tab-bar")
+            .w_full()
+            .px(space::EDGE)
+            .pb(space::NEAR);
         bar.child(tabs(shown, &document.environment, theme))
     });
     col()
@@ -167,9 +171,9 @@ pub(super) fn view(environment: &OpenEnvironment, shown: View, theme: &Theme) ->
             row()
                 .key("title")
                 .w_full()
-                .px(16.0)
-                .py(10.0)
-                .gap(8.0)
+                .px(space::EDGE)
+                .py(space::NEAR)
+                .gap(space::NEAR)
                 .items_center()
                 .child(title)
                 .children(server_buttons(environment, theme)),

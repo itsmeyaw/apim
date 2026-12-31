@@ -30,13 +30,13 @@ pub(crate) use widgets::pretty;
 
 use std::path::Path;
 
-use rune::{Cx, El, KeyPlatform, TextStyle, Tx, col, el, row, text};
+use rune::{Cx, El, KeyPlatform, ScrollSpec, TextStyle, Tx, col, el, row, text};
 use rune_kit::shell::SplitPane;
 use rune_kit::{Button, ButtonVariant, Kit, native_menu_bar, root as with_overlays};
 
 use crate::Window;
 use crate::state::{Action, Columns, Content, OpenEnvironment, ThemeChoice, View};
-use crate::theme::Theme;
+use crate::theme::{Theme, space};
 
 pub(crate) use route::Tab;
 
@@ -84,7 +84,7 @@ pub(crate) fn root(window: &Window, cx: &mut Cx<Window>) -> El {
         main_area(window, room, &theme, &mut layer),
     )
     .key("columns")
-    .min_sizes(200.0, MAIN_MIN_WIDTH)
+    .min_sizes(ENVIRONMENTS_MIN_WIDTH, MAIN_MIN_WIDTH)
     .label("Resize the Environment column")
     .tab_stop(true)
     .divider_color(k.c.border_muted)
@@ -186,6 +186,8 @@ fn content(
     }
 }
 
+/// The width in which the buttons above the Environments fit.
+const ENVIRONMENTS_MIN_WIDTH: f32 = 216.0;
 /// The width the area right of the Environment column keeps.
 const MAIN_MIN_WIDTH: f32 = 660.0;
 
@@ -205,7 +207,7 @@ fn counted(name: &str, count: usize) -> String {
     }
 }
 
-/// The title of a column.
+/// The title of a column, or of a part of a detail.
 fn column_title(words: &str, theme: &Theme) -> El {
     let k = &theme.kit;
     let style = TextStyle {
@@ -213,6 +215,26 @@ fn column_title(words: &str, theme: &Theme) -> El {
         ..k.ty.ui
     };
     text(words.to_owned()).font(style).color(k.c.text_base)
+}
+
+/// What explains a title or a field, under it.
+fn hint(words: &str, theme: &Theme) -> El {
+    text(words.to_owned())
+        .font(theme.kit.ty.caption())
+        .color(theme.kit.c.text_muted)
+        .wrap()
+        .w_full()
+}
+
+/// A group of settings: its title, what it is `about`, and its fields.
+fn section(words: &str, about: Option<&str>, fields: Vec<El>, theme: &Theme) -> El {
+    let fields = (!fields.is_empty()).then(|| col().w_full().gap(space::FIELD).children(fields));
+    col()
+        .w_full()
+        .gap(space::NEAR)
+        .child(title(words, theme))
+        .children(about.map(|about| hint(about, theme)))
+        .children(fields)
 }
 
 /// The title of a group of settings, or of what an empty view says.
@@ -225,9 +247,77 @@ fn title(words: &str, theme: &Theme) -> El {
     text(words.to_owned()).font(style).color(k.c.text_strong)
 }
 
+/// Lets `column` scroll. A field's edge is drawn just outside it and the box clips at its own, so
+/// that is a little further out.
+fn scrolling(column: El) -> El {
+    column.padding(2.0).mx(-2.0).mt(-2.0).scroll(ScrollSpec {
+        stick_bottom: false,
+    })
+}
+
+/// The space inside a row of a list. The list is that much nearer to the edge of its column, which
+/// keeps its words in line with everything above it.
+const ROW_PADDING: f32 = 10.0;
+
+/// What stands in a row for a named thing: its `name`, with `lines` about it under it, which are
+/// read out as its description, `said`. None of them wraps.
+fn entry(
+    name: &str,
+    title: El,
+    (lines, said): (Vec<El>, String),
+    action: impl Fn() -> Action + 'static,
+    theme: &Theme,
+) -> El {
+    let k = &theme.kit;
+    let title = title
+        .font(k.ty.ui_medium)
+        .color(k.c.text_base)
+        .truncate()
+        .help_when_truncated(name.to_owned())
+        .w_full();
+    col()
+        .role("button")
+        .label(name.to_owned())
+        .description(said)
+        .w_full()
+        .px(ROW_PADDING)
+        .py(space::NEAR)
+        .gap(2.0)
+        .radius(k.radius.md)
+        .focusable(true)
+        .press_on_return()
+        .on_press(send(action))
+        .child(title)
+        .children(lines.into_iter().map(El::a11y_hidden))
+}
+
+/// A line under the name of an [`entry`].
+fn detail(words: String, theme: &Theme) -> El {
+    text(words)
+        .font(theme.kit.ty.caption())
+        .color(theme.kit.c.text_muted)
+        .truncate()
+}
+
+/// The fill of a row, the same in every list.
+fn marked(row: El, selected: bool, theme: &Theme) -> El {
+    let c = &theme.kit.c;
+    let row = row.radius(theme.kit.radius.md).focus_selected(selected);
+    if selected {
+        row.fill(c.surface_raised_hover)
+    } else {
+        row.hover(c.layer_02)
+    }
+}
+
 /// A column that centres what it holds, both ways.
 fn centered() -> El {
-    col().w_full().h_full().center().gap(10.0).padding(24.0)
+    col()
+        .w_full()
+        .h_full()
+        .center()
+        .gap(space::NEAR)
+        .padding(space::GROUP)
 }
 
 fn muted(words: impl Into<String>, theme: &Theme) -> El {
@@ -237,19 +327,22 @@ fn muted(words: impl Into<String>, theme: &Theme) -> El {
         .wrap()
 }
 
+/// A reason that follows a colon elsewhere, on its own.
+fn sentence(reason: &str) -> String {
+    let mut letters = reason.chars();
+    let first = letters.next().into_iter().flat_map(char::to_uppercase);
+    first.chain(letters).chain(['.']).collect()
+}
+
 fn failed(environment: &OpenEnvironment, reason: &str, theme: &Theme) -> El {
     let k = &theme.kit;
     let id = environment.id;
     centered()
         .key("failed")
-        .child(
-            text("This file cannot be opened")
-                .font(k.ty.body_medium)
-                .color(k.c.text_base),
-        )
+        .child(title("This file cannot be opened", theme))
         .child(muted(environment.path.display().to_string(), theme))
         .child(
-            text(reason.to_owned())
+            text(sentence(reason))
                 .font(k.ty.ui)
                 .color(k.c.danger.fg)
                 .wrap()
@@ -257,7 +350,8 @@ fn failed(environment: &OpenEnvironment, reason: &str, theme: &Theme) -> El {
         )
         .child(
             row()
-                .gap(8.0)
+                .pt(space::NEAR)
+                .gap(space::NEAR)
                 .child(
                     Button::new("Try again")
                         .variant(ButtonVariant::Neutral)

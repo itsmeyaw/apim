@@ -282,10 +282,10 @@ fn a_new_version_is_told_of_at_the_start_with_its_notes() {
     wait(&mut rt, "the check at start", available);
     assert!(shown(&rt).contains("Mockaw 999.0.0 is available."));
 
-    click(&mut rt, "button", "Show Update");
+    click(&mut rt, "button", "Show update");
     let dialog = shown(&rt);
     assert!(dialog.contains("Faster starts."), "{dialog}");
-    assert!(dialog.contains("Download Update"), "{dialog}");
+    assert!(dialog.contains("Download update"), "{dialog}");
     // The notice alone downloads nothing.
     assert_eq!(server.asked(), 1);
 }
@@ -351,11 +351,11 @@ fn an_install_of_another_tool_only_shows_how_to_update() {
         publish(&server, &key, NEWER, b"new");
         let mut rt = window(&folder, &server, &key, install, &[]);
         wait(&mut rt, "the check at start", available);
-        click(&mut rt, "button", "Show Update");
+        click(&mut rt, "button", "Show update");
         let dialog = shown(&rt);
         assert!(dialog.contains(command), "{install:?}: {dialog}");
-        assert!(!dialog.contains("Download Update"), "{install:?}");
-        assert!(!dialog.contains("Install and Restart"), "{install:?}");
+        assert!(!dialog.contains("Download update"), "{install:?}");
+        assert!(!dialog.contains("Install and restart"), "{install:?}");
         if install == Install::Deb {
             assert!(
                 dialog.contains(mockaw_desktop::update::RELEASES),
@@ -379,7 +379,7 @@ fn refusal(offer: Offer<'_>, signed_by_another: bool) -> String {
     let mut rt = window(&folder, &server, &trusted, Install::Itself, &[]);
     check_now(&mut rt);
     assert_eq!(bytes_of(&installed(&folder)), b"the installed version");
-    assert!(!shown(&rt).contains("Download Update"));
+    assert!(!shown(&rt).contains("Download update"));
     failure(&rt).to_owned()
 }
 
@@ -464,7 +464,7 @@ fn release_notes_are_shown_as_plain_text_and_cut_when_long() {
     );
     let mut rt = window(&folder, &server, &key, Install::Itself, &[]);
     wait(&mut rt, "the check at start", available);
-    click(&mut rt, "button", "Show Update");
+    click(&mut rt, "button", "Show update");
 
     assert!(shown(&rt).contains("[more](https://example.com) <a href="));
     assert!(!rt.elements().iter().any(|e| e.role == "link"));
@@ -486,11 +486,11 @@ fn refused_download(body: &[u8], send: usize) -> String {
     let before = bytes_of(&exe);
     let mut rt = window(&folder, &server, &key, Install::Itself, &[]);
     wait(&mut rt, "the check at start", available);
-    click(&mut rt, "button", "Show Update");
-    click(&mut rt, "button", "Download Update");
+    click(&mut rt, "button", "Show update");
+    click(&mut rt, "button", "Download update");
     wait(&mut rt, "the download", settled);
     assert_eq!(bytes_of(&exe), before);
-    assert!(!shown(&rt).contains("Install and Restart"));
+    assert!(!shown(&rt).contains("Install and restart"));
     failure(&rt).to_owned()
 }
 
@@ -551,10 +551,10 @@ fn the_question_before_the_restart_names_what_stops() {
     check_now(&mut rt);
     let dialog = shown(&rt);
     assert!(
-        dialog.contains("These Mock Servers stop: Shop."),
+        dialog.contains("These Mock Servers will stop: Shop."),
         "{dialog}"
     );
-    assert!(dialog.contains("Install and Restart"), "{dialog}");
+    assert!(dialog.contains("Install and restart"), "{dialog}");
 }
 
 #[test]

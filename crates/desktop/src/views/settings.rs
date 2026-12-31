@@ -6,13 +6,12 @@ use rune_kit::{Button, ButtonVariant};
 
 use crate::Window;
 use crate::state::{Action, Edit, Setting, TlsChange};
-use crate::theme::Theme;
-use crate::views::preferences::hint;
-use crate::views::title;
+use crate::theme::{Theme, space};
 use crate::views::widgets::{
-    Choice, Lens, Number, PathField, input, labelled, lens, number, number_lens, options,
+    Choice, Lens, Number, PathField, halves, input, labelled, lens, number, number_lens, options,
     path_field, select, toggle,
 };
+use crate::views::{hint, section};
 
 fn setting(setting: Setting) -> Action {
     Action::Edit(Edit::Setting(setting))
@@ -104,10 +103,10 @@ fn numbers(window: &Window, theme: &Theme) -> El {
         k,
     )
     .key("environment-latency");
-    row()
-        .gap(16.0)
-        .child(col().w(140.0).child(labelled("Port", port, k)))
-        .child(labelled("Latency of every response", latency, k))
+    halves(
+        labelled("Port", port, k),
+        labelled("Latency of every response", latency, k),
+    )
 }
 
 fn server(window: &Window, environment: &Environment, theme: &Theme) -> El {
@@ -132,16 +131,9 @@ fn server(window: &Window, environment: &Environment, theme: &Theme) -> El {
         |on| setting(Setting::Cors(on)),
         k,
     );
-    col()
-        .key("server")
-        .w_full()
-        .gap(14.0)
-        .items_start()
-        .child(title("Mock Server", theme))
-        .children(name_and_host(window, theme).map(|field| col().w_full().child(field)))
-        .child(numbers(window, theme))
-        .child(col().w_full().child(prefix))
-        .child(cors)
+    let [name, host] = name_and_host(window, theme);
+    let fields = vec![name, host, numbers(window, theme), prefix, cors];
+    section("Mock Server", None, fields, theme).key("server")
 }
 
 /// One TLS file, with its name above it.
@@ -159,9 +151,7 @@ fn file(
         change,
     };
     let k = &theme.kit;
-    col()
-        .w_full()
-        .child(labelled(label, path_field(&field, lens, k), k))
+    labelled(label, path_field(&field, lens, k), k)
 }
 
 fn certificate_files(window: &Window, kind: TlsType, theme: &Theme) -> Vec<El> {
@@ -234,11 +224,11 @@ fn passphrase(window: &Window, theme: &Theme) -> El {
         .key("passphrase-shown");
     let line = row()
         .w_full()
-        .gap(8.0)
+        .gap(space::NEAR)
         .items_center()
         .child(col().grow(1.0).min_w(0.0).child(field))
         .child(show);
-    col().w_full().child(labelled("Passphrase", line, k))
+    labelled("Passphrase", line, k)
 }
 
 /// Where the certificate made by the app is, when it is the one that will be served.
@@ -261,20 +251,20 @@ fn self_signed(environment: &Environment, theme: &Theme) -> Option<El> {
         .build(k)
         .label("Copy the certificate path")
         .key("copy-certificate");
-    let words = "Without files of your own, the app serves its self-signed certificate. To make \
-                 clients trust it, import this file. It is made at the first start with TLS.";
+    let words = "Without files of your own, Mockaw serves a self-signed certificate. Import this \
+                 file into clients to make them trust it. It is made at the first start with TLS.";
     Some(
         col()
             .key("self-signed")
             .w_full()
-            .gap(6.0)
+            .gap(space::NEAR)
             .items_start()
             .child(hint(words, theme))
             .child(
                 text(shown)
                     .key("certificate-path")
                     .font(k.ty.mono)
-                    .color(k.c.text_base)
+                    .color(k.c.text_muted)
                     .wrap()
                     .w_full()
                     .selectable(true),
@@ -293,15 +283,9 @@ fn security(window: &Window, environment: &Environment, theme: &Theme, layer: &m
         |on| tls(TlsChange::Enabled(on)),
         k,
     );
-    let column = col()
-        .key("tls-section")
-        .w_full()
-        .gap(14.0)
-        .items_start()
-        .child(title("TLS", theme))
-        .child(enabled);
+    let mut fields = vec![enabled];
     if !options_.enabled {
-        return column;
+        return section("TLS", None, fields, theme).key("tls-section");
     }
     let kinds = options(&[("CERT", "PEM certificate and key"), ("PFX", "PFX file")]);
     let choice = Choice {
@@ -315,15 +299,11 @@ fn security(window: &Window, environment: &Environment, theme: &Theme, layer: &m
         tls(TlsChange::Kind(kind))
     };
     let kind = select(window, &choice, choose, k, layer);
-    column
-        .child(
-            col()
-                .w(260.0)
-                .child(labelled("Certificate format", kind, k)),
-        )
-        .children(certificate_files(window, options_.kind, theme))
-        .child(passphrase(window, theme))
-        .children(self_signed(environment, theme))
+    fields.push(labelled("Certificate format", kind, k).max_w(260.0));
+    fields.extend(certificate_files(window, options_.kind, theme));
+    fields.push(passphrase(window, theme));
+    fields.extend(self_signed(environment, theme));
+    section("TLS", None, fields, theme).key("tls-section")
 }
 
 pub(super) fn view(
@@ -337,14 +317,14 @@ pub(super) fn view(
     let column = col()
         .w_full()
         .max_w(560.0)
-        .gap(26.0)
+        .gap(space::GROUP)
         .child(server)
         .child(security);
     col()
         .key("settings")
         .w_full()
         .h_full()
-        .padding(16.0)
+        .padding(space::EDGE)
         .scroll(ScrollSpec {
             stick_bottom: false,
         })

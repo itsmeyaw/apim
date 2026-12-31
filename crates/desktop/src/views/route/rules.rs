@@ -10,14 +10,13 @@ use rune_kit::{Button, ButtonVariant, Checkbox, SelectOption, glyphs};
 use super::response::response_edit;
 use crate::Window;
 use crate::state::{Action, Edit, ResponseField, RuleChange};
-use crate::theme::Theme;
+use crate::theme::{Theme, space};
 use crate::views::widgets::{Choice, Confirm, Lens, act, confirm, input, lens, options, select};
 use crate::views::{muted, send};
 
 /// The two lines of a Rule line up: what is looked at is as wide as "Not" and the operator.
 const TARGET_WIDTH: f32 = 220.0;
 const NOT_WIDTH: f32 = 54.0;
-const GAP: f32 = 6.0;
 
 const TARGETS: [(&str, &str); 11] = [
     ("body", "Body"),
@@ -40,7 +39,7 @@ const OPERATORS: [(&str, &str); 7] = [
     ("null", "is null"),
     ("empty_array", "is an empty array"),
     ("array_includes", "array includes"),
-    ("valid_json_schema", "fits JSON schema"),
+    ("valid_json_schema", "matches JSON schema"),
 ];
 
 fn change(change: RuleChange) -> Action {
@@ -176,7 +175,7 @@ fn operator(window: &Window, index: usize, rule: &Rule, theme: &Theme, layer: &m
         change(RuleChange::Operator(index, operator))
     };
     let built = select(window, &choice, choose, &theme.kit, layer);
-    col().w(TARGET_WIDTH - NOT_WIDTH - GAP).child(built)
+    col().w(TARGET_WIDTH - NOT_WIDTH - space::NEAR).child(built)
 }
 
 /// The Rule's place among the others and its removal.
@@ -223,14 +222,14 @@ fn rule(
         .key(format!("rule-invert-{index}"));
     let first = row()
         .w_full()
-        .gap(GAP)
+        .gap(space::NEAR)
         .items_center()
         .child(target(window, index, rule, theme, layer))
         .children(modifier(window, index, rule, theme))
         .children(actions(window, index, count, theme));
     let second = row()
         .w_full()
-        .gap(GAP)
+        .gap(space::NEAR)
         .items_center()
         .child(col().w(NOT_WIDTH).child(invert))
         .child(operator(window, index, rule, theme, layer))
@@ -238,8 +237,8 @@ fn rule(
     col()
         .key(format!("rule-{index}"))
         .w_full()
-        .padding(8.0)
-        .gap(6.0)
+        .padding(space::NEAR)
+        .gap(space::NEAR)
         .radius(k.radius.md)
         .border(1.0, k.c.border_muted)
         .child(first)
@@ -251,7 +250,7 @@ fn combine(window: &Window, response: &RouteResponse, theme: &Theme, layer: &mut
     let choice = Choice {
         key: "rules-operator",
         label: "Combine Rules",
-        options: &options(&[("OR", "Any Rule holds"), ("AND", "All Rules hold")]),
+        options: &options(&[("OR", "Any Rule matches"), ("AND", "All Rules match")]),
         current: response.rules_operator.as_str(),
     };
     let choose = |id: &str| {
@@ -277,7 +276,7 @@ pub(super) fn view(
         Some(ResponseMode::Random | ResponseMode::Sequential | ResponseMode::DisableRules)
     ) || route.streaming_mode == Some(StreamingMode::Broadcast);
     let ignored = ignored.then(|| {
-        text("Rules are not looked at in the response or streaming mode of this Route.")
+        text("Rules are ignored in the response or streaming mode of this Route.")
             .key("rules-ignored")
             .font(k.ty.small)
             .color(k.c.warning.fg)
@@ -286,7 +285,7 @@ pub(super) fn view(
     });
     let empty = (count == 0).then(|| {
         muted(
-            "Rules choose this Response for requests that fit them.",
+            "This Response answers the requests that match its Rules.",
             theme,
         )
         .key("no-rules")
@@ -305,7 +304,7 @@ pub(super) fn view(
     col()
         .key("rules")
         .w_full()
-        .gap(8.0)
+        .gap(space::NEAR)
         .items_start()
         .children(ignored)
         .children(combine)

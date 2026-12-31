@@ -6,7 +6,7 @@ use rune_kit::{Button, ButtonVariant, SelectOption, glyphs};
 
 use crate::Window;
 use crate::state::{Action, Document, Edit, SendChange};
-use crate::theme::Theme;
+use crate::theme::{Theme, space};
 use crate::views::widgets::{Choice, Confirm, Number, act, confirm, number, number_lens, select};
 use crate::views::{muted, send};
 
@@ -100,7 +100,7 @@ pub(super) fn view(
             row()
                 .key(format!("sent-{index}"))
                 .w_full()
-                .gap(6.0)
+                .gap(space::NEAR)
                 .items_center()
                 .child(choose(window, document, (index, sent), theme, layer))
                 .child(muted("after", theme).key("after"))
@@ -118,7 +118,7 @@ pub(super) fn view(
     col()
         .key("sends")
         .w_full()
-        .gap(8.0)
+        .gap(space::NEAR)
         .items_start()
         .children(words.map(|words| muted(words, theme).key("no-sends")))
         .children(lines)

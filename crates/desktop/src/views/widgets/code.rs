@@ -12,8 +12,6 @@ use crate::state::Action;
 pub(crate) const BOX: &str = "editor-box";
 /// An editor is not made lower than this; the view scrolls instead.
 const LEAST: f32 = 140.0;
-/// The frame around the editor: its padding and border.
-const FRAME: f32 = 10.0;
 
 pub(crate) struct Code<'a> {
     pub(crate) key: &'a str,
@@ -35,7 +33,7 @@ pub(crate) fn editor(code: &Code<'_>, lens: impl Lens, k: &Kit) -> El {
         change,
         room,
     } = code;
-    let height = room.map_or(LEAST, |[_, height]| height.max(LEAST)) - FRAME;
+    let height = room.map_or(LEAST, |[_, height]| height.max(LEAST));
     let read = lens.clone();
     let editor = CodeEditor::new(edit)
         .language(language)
@@ -44,6 +42,9 @@ pub(crate) fn editor(code: &Code<'_>, lens: impl Lens, k: &Kit) -> El {
         .wrap(true)
         .tab_width(2)
         .indent_with_tab(false)
+        // Where the cursor is matters only while it is typed at.
+        .highlight_active_line(edit.focused)
+        .highlight_matching_brackets(edit.focused)
         .height(height)
         .on_edit_opt(lens)
         .on_change(move |window: &mut Window, tx: &mut Tx| {
@@ -53,20 +54,20 @@ pub(crate) fn editor(code: &Code<'_>, lens: impl Lens, k: &Kit) -> El {
         })
         .build(k)
         .key(key);
-    let frame = col()
-        .w_full()
-        .padding(4.0)
-        .radius(k.radius.md)
-        .border(1.0, k.c.border_base)
-        .fill(k.c.layer_01)
-        .child(editor);
     col()
         .key(BOX)
         .w_full()
         .h(0.0)
         .grow(1.0)
         .min_h(LEAST)
-        .child(frame)
+        .child(framed(editor, k))
+}
+
+/// Gives an editor the edge that fields have; its own is under its gutter.
+pub(crate) fn framed(editor: El, k: &Kit) -> El {
+    let inside = col().w_full().clip_rounded(k.radius.md).child(editor);
+    let frame = col().w_full().radius(k.radius.md);
+    k.elevate(frame, k.elevation.input()).child(inside)
 }
 
 fn new_line(out: &mut String, depth: usize) {
@@ -120,7 +121,11 @@ pub(crate) fn format_json(key: &str, lens: impl Lens, change: fn(String) -> Acti
                 return;
             };
             let action = formatted.map_or_else(
-                |error| Action::Failed(format!("Not formatted, the text is not JSON: {error}")),
+                |error| {
+                    Action::Failed(format!(
+                        "Cannot format this, as it is not valid JSON: {error}"
+                    ))
+                },
                 change,
             );
             window.dispatch(action, tx);

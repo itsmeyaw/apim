@@ -6,7 +6,7 @@ mod common;
 mod ui;
 
 use std::net::TcpListener;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use common::{Folder, get, named, port, shown, wait, window};
 use mockaw_desktop::state::{Install, Release, Server, Step, View};
@@ -63,6 +63,35 @@ fn open_files(folder: &Folder, files: &[&Path]) -> Runtime<Window> {
 fn open(folder: &Folder) -> Runtime<Window> {
     let shop = folder.environment("shop.json", &environment("Shop"));
     open_files(folder, &[&shop])
+}
+
+const SMALLEST: (f32, f32) = (900.0, 560.0);
+
+/// A window of `size` that shows `files`.
+fn sized(folder: &Folder, files: Vec<PathBuf>, size: (f32, f32)) -> Runtime<Window> {
+    let places = Places {
+        data: Some(folder.0.clone()),
+        mockoon: Vec::new(),
+        update: None,
+    };
+    let launch = Launch {
+        files,
+        start: false,
+    };
+    let app = mockaw_desktop::app(places, move || launch);
+    let mut rt = app.headless_runtime(size, Env::new(true, 1.0));
+    wait(&mut rt, "the files", loaded);
+    settle(&mut rt);
+    rt
+}
+
+fn open_settings(rt: &mut Runtime<Window>) {
+    let cmd = Mods {
+        cmd: true,
+        ..Mods::default()
+    };
+    press(rt, Key::Command(','), cmd);
+    settle(rt);
 }
 
 fn settle(rt: &mut Runtime<Window>) {
@@ -168,16 +197,11 @@ fn every_list_marks_its_selection_with_the_same_fill_and_no_line() {
 fn settings_titles_stand_out_and_groups_are_apart() {
     let folder = Folder::new();
     let mut rt = open(&folder);
-    let cmd = Mods {
-        cmd: true,
-        ..Mods::default()
-    };
-    press(&mut rt, Key::Command(','), cmd);
-    settle(&mut rt);
+    open_settings(&mut rt);
     for title in ["Appearance", "Updates", "Files", "Mock Servers"] {
         assert_eq!(font(&worded(&rt, title)), (14.0, 600.0, 21.0), "{title}");
     }
-    let hint = worded(&rt, "Templates read only");
+    let hint = worded(&rt, "Templates can read only");
     assert_eq!(font(&hint), (11.0, 400.0, 16.0));
     assert_eq!(gap(&keyed(&rt, "prefix"), &hint), 4.0);
     // A label, its field, the next label, the next group.
@@ -186,25 +210,25 @@ fn settings_titles_stand_out_and_groups_are_apart() {
     assert_eq!(gap(&label, &field), 4.0);
     assert_eq!(
         gap(&field, &worded(&rt, "Folder for new Environments")),
-        14.0
+        12.0
     );
-    assert_eq!(gap(&keyed(&rt, "theme"), &worded(&rt, "Updates")), 26.0);
-    // The note about restarting is under its title.
-    let restart = worded(&rt, "A running Mock Server takes changes");
-    assert_eq!(gap(&worded(&rt, "Mock Servers"), &restart), 4.0);
-    // Two numbers share a line, and the button is beside the folder.
+    assert_eq!(gap(&keyed(&rt, "theme"), &worded(&rt, "Updates")), 24.0);
+    // The same space under a title, whatever is under it.
+    let restart = worded(&rt, "Restart a running Mock Server");
+    assert_eq!(gap(&worded(&rt, "Appearance"), &keyed(&rt, "theme")), 8.0);
+    assert_eq!(gap(&worded(&rt, "Files"), &label), 8.0);
+    assert_eq!(gap(&worded(&rt, "Mock Servers"), &restart), 8.0);
+    // Two numbers share a line.
     assert_eq!(keyed(&rt, "limit").rect[1], keyed(&rt, "seed").rect[1]);
-    // And so do their names, without running into each other.
-    let kept = worded(&rt, "Transactions kept");
-    let words = kept.text_size.map_or(f32::MAX, |[width, _]| width);
-    let next = worded(&rt, "Seed for fake data").rect[0];
-    assert!(kept.rect[0] + words < next, "{words} {next}");
+    // What explains a switch is in line with its name.
+    let explained = worded(&rt, "Clients with the token can read");
+    assert_eq!(explained.rect[0], worded(&rt, "Admin API").rect[0]);
     let folder_path = keyed(&rt, "storage-folder");
-    assert!(keyed(&rt, "storage-choose").rect[0] > folder_path.rect[0] + folder_path.rect[2]);
+    assert!(folder_path.rect[3] < 20.0, "the path wraps");
     let heading = found(&rt, "the title of the dialog", |e| {
         e.text.as_deref() == Some("Settings") && e.path.contains("preferences-dialog")
     });
-    assert_eq!(font(&heading).0, 16.0);
+    assert_eq!(font(&heading).0, 18.0);
 }
 
 #[test]
@@ -213,9 +237,9 @@ fn the_route_and_its_response_are_two_groups() {
     let rt = open(&folder);
     let [address, about, responses, summary] =
         ["address", "about", "responses", "summary"].map(|key| keyed_in(&rt, "route/", key));
-    assert_eq!(gap(&address, &about), 6.0);
-    assert_eq!(gap(&about, &responses), 20.0);
-    assert_eq!(gap(&responses, &summary), 6.0);
+    assert_eq!(gap(&address, &about), 8.0);
+    assert_eq!(gap(&about, &responses), 24.0);
+    assert_eq!(gap(&responses, &summary), 8.0);
     let picked = found(&rt, "the picked Response", |e| {
         e.path.contains("responses") && e.text.as_deref().is_some_and(|t| t.starts_with("1. 200"))
     });
@@ -227,7 +251,7 @@ fn the_name_leads_the_header_and_the_view_tabs_have_no_frame() {
     let folder = Folder::new();
     let mut rt = open(&folder);
     let name = keyed(&rt, "environment-name");
-    assert_eq!(font(&name), (16.0, 600.0, 22.0));
+    assert_eq!(font(&name), (18.0, 600.0, 24.0));
     for (within, title) in [("environments-title", "Environments"), ("routes", "Routes")] {
         let title = found(&rt, title, |e| {
             e.text.as_deref() == Some(title) && e.path.contains(within) && e.role != "tab"
@@ -522,19 +546,7 @@ fn the_smallest_window_keeps_the_path_usable_and_the_status_on_one_line() {
     let mut shop = environment("Shop");
     shop["port"] = 65535.into();
     let file = folder.environment("shop.json", &shop);
-    let places = Places {
-        data: Some(folder.0.clone()),
-        mockoon: Vec::new(),
-        update: None,
-    };
-    let launch = Launch {
-        files: vec![file],
-        start: false,
-    };
-    let app = mockaw_desktop::app(places, move || launch);
-    let mut rt = app.headless_runtime((900.0, 560.0), Env::new(true, 1.0));
-    wait(&mut rt, "the file", loaded);
-    settle(&mut rt);
+    let rt = sized(&folder, vec![file], SMALLEST);
     let path = keyed(&rt, "path");
     assert!(path.rect[2] >= 180.0, "path: {}", path.rect[2]);
     let status = worded(&rt, "Stopped · :65535");

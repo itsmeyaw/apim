@@ -1,7 +1,7 @@
 //! The dialog of the app's own settings. Every change applies at once, as in Mockoon.
 
 use mockaw_server::MAX_TRANSACTIONS;
-use rune::{El, FileDialogOptions, TextEdit, Tx, col, row, text};
+use rune::{El, FileDialogOptions, TextEdit, Tx, col, el, row, text};
 use rune_kit::Kit;
 use rune_kit::{
     Button, ButtonVariant, Dialog, Field, NumberField, NumberFieldState, SegmentedControl,
@@ -10,9 +10,9 @@ use rune_kit::{
 
 use crate::Window;
 use crate::state::{Action, Settings, ThemeChoice, WatchMode};
-use crate::theme::Theme;
-use crate::views::widgets::{Choice, labelled, select, toggle};
-use crate::views::{title, update};
+use crate::theme::{Theme, space};
+use crate::views::widgets::{Choice, explained, halves, labelled, select, toggle};
+use crate::views::{hint, section, update};
 
 /// What is in the fields of the dialog.
 pub(crate) struct PreferenceFields {
@@ -57,39 +57,6 @@ fn seed_in(text: &str) -> Result<Option<u64>, ()> {
     text.parse().or_else(|_| signed()).map(Some).map_err(drop)
 }
 
-/// A group of settings under `head`. Its parts are further from each other than a name is from its
-/// field, and groups are further still.
-pub(super) fn section(head: El) -> El {
-    col().w_full().gap(14.0).child(head)
-}
-
-/// A title with what it is about under it.
-pub(super) fn titled(words: &str, about: &str, theme: &Theme) -> El {
-    col()
-        .w_full()
-        .gap(4.0)
-        .child(title(words, theme))
-        .child(hint(about, theme))
-}
-
-/// A switch with what it does under its name.
-pub(super) fn explained(switch: El, words: &str, theme: &Theme) -> El {
-    col()
-        .w_full()
-        .gap(4.0)
-        .child(switch)
-        // In line with the name, past the switch.
-        .child(col().w_full().pl(40.0).child(hint(words, theme)))
-}
-
-pub(super) fn hint(words: &str, theme: &Theme) -> El {
-    text(words.to_owned())
-        .font(theme.kit.ty.caption())
-        .color(theme.kit.c.text_muted)
-        .wrap()
-        .w_full()
-}
-
 fn appearance(window: &Window, theme: &Theme) -> El {
     let chosen = window.workspace.settings.theme;
     let index = ThemeChoice::ALL.iter().position(|&t| t == chosen);
@@ -103,14 +70,14 @@ fn appearance(window: &Window, theme: &Theme) -> El {
         })
         .build(&theme.kit)
         .key("theme");
-    section(title("Appearance", theme)).child(control)
+    section("Appearance", None, vec![control], theme)
 }
 
 fn watch_mode(window: &Window, theme: &Theme, layer: &mut Vec<El>) -> El {
     let options = [
-        SelectOption::new("auto", "Reload, ask if there are unsaved edits"),
+        SelectOption::new("auto", "Reload, or ask if there are unsaved changes"),
         SelectOption::new("ask", "Always ask"),
-        SelectOption::new("off", "Do not watch"),
+        SelectOption::new("off", "Do nothing"),
     ];
     let choice = Choice {
         key: "watch",
@@ -150,49 +117,44 @@ fn storage_folder(window: &Window, theme: &Theme) -> El {
     let k = &theme.kit;
     let folder = window.workspace.storage_folder();
     let shown = folder.map_or_else(|| "None".to_owned(), |f| f.display().to_string());
-    let path = text(shown)
+    // A path has no good place to wrap, so it has a line of its own and loses its middle.
+    let path = text(shown.clone())
         .key("storage-folder")
         .font(k.ty.mono)
         .color(k.c.text_muted)
         .selectable(true)
-        .wrap()
+        .truncate_middle()
+        .help_when_truncated(shown)
         .w_full();
-    let mut line = row()
-        .w_full()
-        .gap(8.0)
-        .items_center()
-        .child(col().grow(1.0).min_w(0.0).child(path))
-        .child(
-            Button::new("Choose…")
-                .variant(ButtonVariant::Neutral)
-                .on_press(choose_folder)
-                .build(k)
-                .label("Choose the folder for new Environments")
-                .key("storage-choose"),
-        );
-    if window.workspace.settings.storage_folder.is_some() {
-        line = line.child(
-            Button::new("Use the app's folder")
-                .variant(ButtonVariant::Ghost)
-                .on_press(|window: &mut Window, tx: &mut Tx| {
-                    change(window, tx, |s| s.storage_folder = None);
-                })
-                .build(k)
-                .key("storage-default"),
-        );
-    }
-    labelled("Folder for new Environments", line, k)
+    let choose = Button::new("Choose…")
+        .variant(ButtonVariant::Neutral)
+        .on_press(choose_folder)
+        .build(k)
+        .label("Choose the folder for new Environments")
+        .key("storage-choose");
+    let own = window.workspace.settings.storage_folder.is_some().then(|| {
+        Button::new("Use the default")
+            .variant(ButtonVariant::Ghost)
+            .on_press(|window: &mut Window, tx: &mut Tx| {
+                change(window, tx, |s| s.storage_folder = None);
+            })
+            .build(k)
+            .key("storage-default")
+    });
+    let buttons = row().gap(space::NEAR).child(choose).children(own);
+    let lines = col().w_full().gap(space::NEAR).child(path).child(buttons);
+    labelled("Folder for new Environments", lines, k)
 }
 
 fn limit_field(fields: &PreferenceFields, k: &Kit) -> El {
     let most = u32::try_from(MAX_TRANSACTIONS).unwrap_or(u32::MAX);
     let limit = NumberField::new(&fields.limit)
-        .label("Transactions kept for each Environment")
+        .label("Transactions per Environment")
         .min(1.0)
         .max(f64::from(most))
         .decimals(0)
         .allow_empty(false)
-        .width(Some(120.0))
+        .width(None)
         .on_edit_opt(|window: &mut Window| window.preferences.as_mut().map(|p| &mut p.limit))
         .on_change_text_tx(|window: &mut Window, text, tx: &mut Tx| {
             let number = text.and_then(|text| text.parse::<usize>().ok());
@@ -202,7 +164,7 @@ fn limit_field(fields: &PreferenceFields, k: &Kit) -> El {
         })
         .build(k)
         .key("limit");
-    labelled("Transactions kept for each Environment", limit, k)
+    labelled("Transactions per Environment", limit, k)
 }
 
 fn seed_field(fields: &PreferenceFields, k: &Kit) -> El {
@@ -221,14 +183,14 @@ fn seed_field(fields: &PreferenceFields, k: &Kit) -> El {
                 change(window, tx, |s| s.faker_seed = seed);
             }
         })
-        .width(Some(200.0))
+        .width(None)
         .build(k)
         .key("seed");
     let mut field = Field::new().label("Seed for fake data").control(seed);
     if fields.seed_invalid {
-        field = field.error("Enter a whole number, or nothing");
+        field = field.error("Enter a whole number or leave it empty");
     }
-    field.build(k).gap(4.0)
+    field.build(k).gap(space::TIGHT)
 }
 
 fn prefix_field(fields: &PreferenceFields, k: &Kit) -> El {
@@ -241,40 +203,29 @@ fn prefix_field(fields: &PreferenceFields, k: &Kit) -> El {
                 change(window, tx, |s| s.env_vars_prefix = prefix);
             }
         })
-        .width(Some(200.0))
+        .width(None)
         .build(k)
         .key("prefix");
     labelled("Environment variable prefix", prefix, k)
 }
 
-fn numbers(fields: &PreferenceFields, theme: &Theme) -> El {
-    let k = &theme.kit;
-    let pair = row()
+fn prefix(fields: &PreferenceFields, theme: &Theme) -> El {
+    let about = "Templates can read only the environment variables that start with this. Leave it \
+                 empty to allow all.";
+    col()
         .w_full()
-        .gap(14.0)
-        .items_start()
-        // The longer name is never cut: its column is as wide as it needs.
-        .child(col().child(limit_field(fields, k)))
-        .child(col().grow(1.0).min_w(0.0).child(seed_field(fields, k)));
-    let prefix = col()
-        .w_full()
-        .gap(4.0)
-        .child(prefix_field(fields, k))
-        .child(hint(
-            "Templates read only environment variables whose name starts with this. Empty allows \
-             every variable.",
-            theme,
-        ));
-    col().w_full().gap(14.0).child(pair).child(prefix)
+        .gap(space::TIGHT)
+        .child(halves(prefix_field(fields, &theme.kit), el()))
+        .child(hint(about, theme))
 }
 
 /// The token of the Admin API, to copy into a client.
-fn token_rows(token: &str, k: &Kit) -> [El; 2] {
+fn token(token: &str, k: &Kit) -> El {
     let copied = token.to_owned();
     let shown = text(token.to_owned())
         .key("admin-token")
         .font(k.ty.mono)
-        .color(k.c.text_base)
+        .color(k.c.text_muted)
         .selectable(true)
         .wrap()
         .w_full();
@@ -283,58 +234,71 @@ fn token_rows(token: &str, k: &Kit) -> [El; 2] {
         .on_press(move |_: &mut Window, tx: &mut Tx| tx.copy(copied.clone()))
         .build(k)
         .key("copy-token");
-    [shown, row().child(copy)]
+    let lines = col()
+        .w_full()
+        .gap(space::NEAR)
+        .child(shown)
+        .child(row().child(copy));
+    labelled("Admin API token", lines, k)
 }
 
-/// A setting that is on or off.
-pub(super) fn flag(
+/// What sets one switch of the settings.
+pub(super) fn set(
     settings: &Settings,
-    (label, key, on): (&str, &str, bool),
     set: fn(&mut Settings, bool),
-    k: &Kit,
-) -> El {
+) -> impl Fn(bool) -> Action + 'static {
     let settings = settings.clone();
-    let change = move |on| {
+    move |on| {
         let mut settings = settings.clone();
         set(&mut settings, on);
         Action::Prefer(Box::new(settings))
-    };
-    toggle(label, key, on, change, k)
+    }
 }
 
-fn switches(window: &Window, theme: &Theme) -> El {
+fn servers(window: &Window, fields: &PreferenceFields, theme: &Theme) -> El {
     let k = &theme.kit;
     let settings = &window.workspace.settings;
-    let flag = |label, key, on, set| flag(settings, (label, key, on), set, k);
-    let admin = flag("Admin API", "admin-api", settings.admin_api, |s, on| {
-        s.admin_api = on;
-    });
-    let column = col()
-        .w_full()
-        .gap(14.0)
-        .child(flag(
-            "Check the certificate of an HTTPS proxy target",
-            "proxy-verify",
-            settings.proxy_verify_tls,
-            |s, on| s.proxy_verify_tls = on,
-        ))
-        .child(flag(
-            "Random latency, up to the latency that is set",
-            "random-latency",
-            settings.random_latency,
-            |s, on| s.random_latency = on,
-        ))
-        .child(explained(
-            admin,
-            "Lets a client that has the token read environment variables and Transactions, and \
-             change what is served.",
-            theme,
-        ));
-    let token = window.workspace.admin_token.as_ref();
-    match token.filter(|_| settings.admin_api) {
-        Some(token) => column.children(token_rows(token, k)),
-        None => column,
-    }
+    let verify = toggle(
+        "Check the TLS certificate of the proxy target",
+        "proxy-verify",
+        settings.proxy_verify_tls,
+        set(settings, |s, on| s.proxy_verify_tls = on),
+        k,
+    );
+    let random = toggle(
+        "Random latency, up to the one that is set",
+        "random-latency",
+        settings.random_latency,
+        set(settings, |s, on| s.random_latency = on),
+        k,
+    );
+    let admin = (
+        "Admin API",
+        "Clients with the token can read environment variables and Transactions, and change what \
+         is served.",
+    );
+    let admin = explained(
+        admin,
+        "admin-api",
+        settings.admin_api,
+        set(settings, |s, on| s.admin_api = on),
+        theme,
+    );
+    let mut rows = vec![
+        halves(limit_field(fields, k), seed_field(fields, k)),
+        prefix(fields, theme),
+        verify,
+        random,
+        admin,
+    ];
+    let shown = window.workspace.admin_token.as_ref();
+    rows.extend(
+        shown
+            .filter(|_| settings.admin_api)
+            .map(|shown| token(shown, k)),
+    );
+    let about = "Restart a running Mock Server to apply changes made here.";
+    section("Mock Servers", Some(about), rows, theme)
 }
 
 pub(super) fn view(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
@@ -350,27 +314,15 @@ pub(super) fn view(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
             .build(k)
             .key("preferences-done"),
     );
-    let servers = titled(
-        "Mock Servers",
-        "A running Mock Server takes changes here when it is restarted.",
-        theme,
-    );
+    let files = vec![watch, storage_folder(window, theme)];
     let body = col()
         .key("preferences")
         .w_full()
-        .gap(26.0)
+        .gap(space::GROUP)
         .child(appearance(window, theme))
         .child(update::setting(window, theme))
-        .child(
-            section(title("Files", theme))
-                .child(watch)
-                .child(storage_folder(window, theme)),
-        )
-        .child(
-            section(servers)
-                .child(numbers(fields, theme))
-                .child(switches(window, theme)),
-        );
+        .child(section("Files", None, files, theme))
+        .child(servers(window, fields, theme));
     Dialog::new("preferences-dialog", "Settings")
         .width(520.0)
         .fit()

@@ -2,13 +2,14 @@
 
 use rune::{Color, El, FileDialogOptions, PointerPress, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::{
-    Button, ButtonVariant, IconButton, IconButtonVariant, ListRow, Menu, MenuItem, context_menu,
+    Button, ButtonVariant, IconButton, IconButtonVariant, Menu, MenuItem, context_menu,
 };
 
 use crate::Window;
 use crate::state::{Action, Content, EnvironmentId, Listed, OpenEnvironment, Server};
-use crate::theme::Theme;
-use crate::views::{column_title, library, reveal, send};
+use crate::theme::{Theme, space};
+use crate::views::widgets::more;
+use crate::views::{self, ROW_PADDING, column_title, detail, library, marked, reveal, send};
 
 pub(super) fn choose_files(_: &mut Window, tx: &mut Tx) {
     let options = FileDialogOptions {
@@ -61,12 +62,14 @@ pub(super) fn status(environment: &OpenEnvironment, theme: &Theme) -> (&'static 
     }
 }
 
-pub(super) fn dot(color: Color) -> El {
-    el().size(8.0, 8.0).radius(4.0).fill(color)
-}
-
 /// The width of an entry's menu and close buttons.
-const BUTTONS: f32 = 60.0;
+const BUTTONS: f32 = 48.0;
+
+const DOT: f32 = 8.0;
+
+pub(super) fn dot(color: Color) -> El {
+    el().size(DOT, DOT).radius(DOT / 2.0).fill(color)
+}
 
 /// An entry's menu and close buttons. Away from the selected row they show on hover and on focus;
 /// they are always there for the keyboard and for assistive technology.
@@ -78,14 +81,10 @@ fn buttons(id: EnvironmentId, name: &str, selected: bool, theme: &Theme) -> El {
         .on_press(send(move || Action::Close(id)))
         .build(k)
         .key("close");
-    let actions = Button::new("⋯")
-        .variant(ButtonVariant::GhostMuted)
-        .on_press(move |window: &mut Window, tx: &mut Tx| {
-            window.environment_menu = Some((id, pressed_at(tx)));
-        })
-        .build(k)
-        .label(format!("Actions for {name}"))
-        .key("actions");
+    let open = move |window: &mut Window, tx: &mut Tx| {
+        window.environment_menu = Some((id, pressed_at(tx)));
+    };
+    let actions = more(format!("Actions for {name}"), open, k).key("actions");
     let shown = |button: El| {
         if selected {
             button
@@ -93,64 +92,68 @@ fn buttons(id: EnvironmentId, name: &str, selected: bool, theme: &Theme) -> El {
             button.group_opacity(0.0, 1.0)
         }
     };
-    // On the line of the name, taking no width from the status under it, which must not wrap.
-    row()
-        .ml(-BUTTONS)
-        .self_start()
-        .items_center()
-        .child(shown(actions))
-        .child(shown(close))
+    row().child(shown(actions)).child(shown(close))
+}
+
+/// The state of an entry with its port, then what its server does besides, then its file.
+fn about(environment: &OpenEnvironment, state: &str) -> (String, Option<String>) {
+    let Some(document) = environment.document() else {
+        return (state.to_owned(), None);
+    };
+    let shown = &document.environment;
+    let marks = [
+        (shown.tls_options.enabled, "TLS"),
+        (shown.proxy_mode, "Proxy"),
+        (environment.disk.is_some(), "Changed on disk"),
+    ];
+    let marks: Vec<&str> = marks
+        .iter()
+        .filter_map(|&(on, mark)| on.then_some(mark))
+        .collect();
+    let state = format!("{state} · :{}", port(environment, shown.port));
+    // On a line of their own: the column is too narrow for one.
+    (state, (!marks.is_empty()).then(|| marks.join(" · ")))
 }
 
 fn entry(environment: &OpenEnvironment, selected: bool, theme: &Theme) -> El {
-    let k = &theme.kit;
     let id = environment.id;
     let name = environment.name();
     let (state, color) = status(environment, theme);
-    let mut detail = match environment.document() {
-        Some(document) => format!(
-            "{state} · :{}",
-            port(environment, document.environment.port)
-        ),
-        None => state.to_owned(),
+    let (state, marks) = about(environment, state);
+    let said = match &marks {
+        Some(marks) => format!("{state} · {marks}"),
+        None => state.clone(),
     };
-    if let Some(document) = environment.document() {
-        let environment = &document.environment;
-        let marks = [
-            (environment.tls_options.enabled, "TLS"),
-            (environment.proxy_mode, "Proxy"),
-        ];
-        let marks: Vec<&str> = marks
-            .iter()
-            .filter_map(|&(on, m)| on.then_some(m))
-            .collect();
-        // On a line of their own: the column is too narrow for one.
-        if !marks.is_empty() {
-            detail.push('\n');
-            detail.push_str(&marks.join(" · "));
-        }
-    }
-    if environment.disk.is_some() {
-        detail.push_str(" · Changed on disk");
-    }
-    let buttons = buttons(id, &name, selected, theme);
-    let title = name.clone();
-    ListRow::new(name)
-        .title_with(move |font, color| {
-            let title = text(title).font(font).color(color).truncate();
-            title.w_full().pr(BUTTONS - 16.0)
-        })
-        .description(detail)
-        .leading(dot(color))
-        .trailing(buttons)
-        .selected(selected)
-        .on_press(send(move || Action::Select(id)))
-        .build(k)
+    let state = row()
+        .w_full()
+        .gap(space::NEAR)
+        .items_center()
+        .child(dot(color))
+        .child(detail(state, theme));
+    // In line with the state, past the dot.
+    let marks = marks.map(|marks| detail(marks, theme).pl(DOT + space::NEAR));
+    let lines = std::iter::once(state).chain(marks).collect();
+    // The buttons stand over the end of the name, and leave the lines under it whole.
+    let title = text(name.clone()).pr(BUTTONS);
+    let select = move || Action::Select(id);
+    let trigger = views::entry(&name, title, (lines, said), select, theme).key("trigger");
+    let buttons = buttons(id, &name, selected, theme)
+        .ml(-BUTTONS - ROW_PADDING)
+        .mr(ROW_PADDING)
+        .mt(6.0);
+    let entry = row()
+        .role("listitem")
+        .label(name)
         .hover_group()
+        .w_full()
+        .items_start()
+        .child(trigger)
+        .child(buttons)
         .on_secondary_press(move |window: &mut Window, at, _| {
             window.environment_menu = Some((id, at));
         })
-        .key(format!("{id:?}"))
+        .key(format!("{id:?}"));
+    marked(entry, selected, theme)
 }
 
 fn port(environment: &OpenEnvironment, configured: u16) -> u16 {
@@ -226,15 +229,9 @@ fn actions(window: &Window, id: EnvironmentId) -> Vec<Vec<MenuItem>> {
 fn title(window: &Window, theme: &Theme, layer: &mut Vec<El>) -> El {
     let k = &theme.kit;
     let heading = column_title("Environments", theme).truncate();
-    let more = Button::new("⋯")
-        .variant(ButtonVariant::GhostMuted)
-        .on_press(open_menu)
-        .build(k)
-        .label("Import, export and settings")
-        .key("more");
+    let menu = more("Import, export and settings".to_owned(), open_menu, k).key("more");
     let files = row()
-        .w_full()
-        .gap(8.0)
+        .gap(space::NEAR)
         .child(
             Button::new("New…")
                 .variant(ButtonVariant::Neutral)
@@ -250,15 +247,19 @@ fn title(window: &Window, theme: &Theme, layer: &mut Vec<El>) -> El {
                 .on_press(choose_files)
                 .build(k)
                 .key("open"),
-        )
-        .child(col().grow(1.0))
-        .child(library::menu(window, more, theme, layer));
+        );
+    let files = row()
+        .w_full()
+        .items_center()
+        .justify_between()
+        .child(files)
+        .child(library::menu(window, menu, theme, layer));
     col()
         .key("environments-title")
         .w_full()
-        .px(12.0)
-        .py(10.0)
-        .gap(8.0)
+        .px(space::EDGE)
+        .py(space::FIELD)
+        .gap(space::NEAR)
         .child(heading)
         .child(files)
 }
@@ -284,7 +285,7 @@ pub(super) fn view(window: &Window, theme: &Theme, layer: &mut Vec<El>) -> El {
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
-                .px(6.0)
+                .px(space::EDGE - ROW_PADDING)
                 .gap(2.0)
                 .scroll(ScrollSpec {
                     stick_bottom: false,

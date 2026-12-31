@@ -179,7 +179,7 @@ fn open_environments_are_remembered_and_unreadable_ones_stay_listed() {
     assert_eq!(named(&rt.state, "Shop").path, file);
     click(&mut rt, "button", "broken.json");
     assert!(shown(&rt).contains("This file cannot be opened"));
-    assert!(shown(&rt).contains("not valid JSON"));
+    assert!(shown(&rt).contains("Not valid JSON"));
 
     folder.environment("broken.json", &shop("Bank", 0));
     click(&mut rt, "button", "Try again");

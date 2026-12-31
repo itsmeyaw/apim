@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use crate::Window;
 use crate::state::Action;
-use crate::theme::Theme;
+use crate::theme::{Theme, space};
 use crate::views::reveal;
 use crate::views::widgets::{
     Choice, Code, Lens, PathField, editor, format_json, labelled, options, path_field, select,
@@ -162,9 +162,9 @@ fn file(body: &Body<'_>, edit: impl Lens, theme: &Theme) -> El {
     col()
         .key("file")
         .w_full()
-        .gap(8.0)
+        .gap(space::NEAR)
         .items_start()
-        .child(labelled("File", path_field(&field, edit, k), k))
+        .child(labelled("File path", path_field(&field, edit, k), k))
         .children(show_button(&body.file.text, k))
         .children(send_as_body)
 }
@@ -182,7 +182,7 @@ pub(super) fn view(
     let mut bar = row()
         .key("body-bar")
         .w_full()
-        .gap(8.0)
+        .gap(space::NEAR)
         .items_center()
         .child(
             col()
@@ -217,7 +217,7 @@ pub(super) fn view(
         .key("body-column")
         .w_full()
         .grow(1.0)
-        .gap(8.0)
+        .gap(space::NEAR)
         .child(bar)
         .child(content)
         .children(

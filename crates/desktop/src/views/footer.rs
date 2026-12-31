@@ -3,7 +3,7 @@
 use rune::{El, LiveRegion, col, el, row, text};
 
 use crate::state::{Server, Workspace};
-use crate::theme::Theme;
+use crate::theme::{Theme, space};
 
 pub(super) fn view(workspace: &Workspace, theme: &Theme) -> El {
     let k = &theme.kit;
@@ -25,7 +25,7 @@ pub(super) fn view(workspace: &Workspace, theme: &Theme) -> El {
                 .key("footer")
                 .w_full()
                 .h(26.0)
-                .px(12.0)
+                .px(space::EDGE)
                 .items_center()
                 .justify_between()
                 .fill(k.c.layer_01)

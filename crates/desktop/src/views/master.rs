@@ -1,13 +1,13 @@
 //! A list of named things with the selected one beside it, as the Data and Callbacks views are.
 
-use rune::{El, ScrollSpec, col, el, row};
-use rune_kit::{Button, ButtonVariant, ListRow, glyphs};
+use rune::{El, ScrollSpec, col, el, row, text};
+use rune_kit::{Button, ButtonVariant, glyphs};
 
 use crate::Window;
 use crate::state::{Action, Edit};
-use crate::theme::Theme;
+use crate::theme::{Theme, space};
 use crate::views::widgets::{Confirm, act, confirm};
-use crate::views::{centered, column_title, muted, send};
+use crate::views::{ROW_PADDING, centered, column_title, detail, entry, marked, muted, send};
 
 pub(super) struct Item<'a> {
     pub(super) uuid: &'a str,
@@ -31,8 +31,7 @@ fn list(master: &Master<'_>, theme: &Theme) -> El {
     let add = master.add;
     let title = row()
         .w_full()
-        .px(14.0)
-        .py(8.0)
+        .px(space::EDGE)
         .items_center()
         .justify_between()
         .child(column_title(master.title, theme))
@@ -47,18 +46,26 @@ fn list(master: &Master<'_>, theme: &Theme) -> El {
     let select = master.select;
     let rows = master.items.iter().map(|item| {
         let uuid = item.uuid.to_owned();
-        ListRow::new(item.name.to_owned())
-            .description(item.detail.clone())
-            .selected(master.selected == Some(item.uuid))
-            .on_press(send(move || select(uuid.clone())))
-            .build(k)
-            .key(format!("{}-{}", master.key, item.uuid))
+        let title = text(item.name.to_owned());
+        let lines = vec![detail(item.detail.clone(), theme).w_full()];
+        let select = move || select(uuid.clone());
+        let row = entry(
+            item.name,
+            title,
+            (lines, item.detail.clone()),
+            select,
+            theme,
+        )
+        .role("listitem")
+        .key(format!("{}-{}", master.key, item.uuid));
+        marked(row, master.selected == Some(item.uuid), theme)
     });
     col()
         .key(master.key)
         .w(240.0)
         .h_full()
-        .gap(4.0)
+        .pt(space::FIELD)
+        .gap(space::NEAR)
         .child(title)
         .child(
             col()
@@ -68,7 +75,7 @@ fn list(master: &Master<'_>, theme: &Theme) -> El {
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
-                .px(6.0)
+                .px(space::EDGE - ROW_PADDING)
                 .gap(2.0)
                 .scroll(ScrollSpec {
                     stick_bottom: false,
@@ -77,16 +84,16 @@ fn list(master: &Master<'_>, theme: &Theme) -> El {
         )
 }
 
-/// The list, then `detail` of the selected one, or what to do when there is none.
-pub(super) fn view(master: &Master<'_>, detail: Option<El>, empty: &str, theme: &Theme) -> El {
+/// The list, then what is `shown` of the selected one, or what to do when there is none.
+pub(super) fn view(master: &Master<'_>, shown: Option<El>, empty: &str, theme: &Theme) -> El {
     let k = &theme.kit;
-    let detail = detail.unwrap_or_else(|| centered().child(muted(empty, theme)));
+    let shown = shown.unwrap_or_else(|| centered().child(muted(empty, theme)));
     row()
         .w_full()
         .h_full()
         .child(list(master, theme))
         .child(el().w(1.0).h_full().fill(k.c.border_muted))
-        .child(col().grow(1.0).min_w(0.0).h_full().child(detail))
+        .child(col().grow(1.0).min_w(0.0).h_full().child(shown))
 }
 
 /// Move, copy and delete the selected thing.

@@ -4,39 +4,35 @@ use rune::{El, ScrollSpec, col};
 
 use crate::Window;
 use crate::state::HeaderList;
-use crate::theme::Theme;
-use crate::views::preferences::titled;
+use crate::theme::{Theme, space};
+use crate::views::section;
 use crate::views::widgets::headers;
 
 /// A titled list of headers, with what it is for.
-pub(super) fn section(
+pub(super) fn listed(
     window: &Window,
     list: HeaderList,
     (title, about): (&str, &str),
     theme: &Theme,
 ) -> El {
-    let k = &theme.kit;
-    col()
+    let rows = vec![headers(window, list, &theme.kit)];
+    section(title, Some(about), rows, theme)
         .key(format!("section-{list:?}"))
-        .w_full()
         .max_w(720.0)
-        .gap(14.0)
-        .child(titled(title, about, theme))
-        .child(headers(window, list, k))
 }
 
 pub(super) fn view(window: &Window, theme: &Theme) -> El {
     let words = (
         "Environment headers",
-        "Added to every response. A Response's own header of the same name wins.",
+        "Added to every response, unless the Response has a header of the same name.",
     );
     col()
         .key("environment-headers")
         .w_full()
         .h_full()
-        .padding(16.0)
+        .padding(space::EDGE)
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
-        .child(section(window, HeaderList::Environment, words, theme))
+        .child(listed(window, HeaderList::Environment, words, theme))
 }

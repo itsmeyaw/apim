@@ -34,7 +34,7 @@ pub(crate) fn confirm(
             .label(format!("Confirm: {name}"))
     } else if let Some(label) = label {
         Button::new(label)
-            .variant(ButtonVariant::Ghost)
+            .variant(ButtonVariant::Neutral)
             .on_press(send(arm))
             .build(k)
             .label(name.to_owned())

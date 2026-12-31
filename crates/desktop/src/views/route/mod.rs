@@ -12,7 +12,7 @@ use rune_kit::{Button, ButtonVariant, SegmentedControl, SelectOption, glyphs};
 
 use crate::Window;
 use crate::state::{Action, Document, Edit, RouteField, clean_path};
-use crate::theme::Theme;
+use crate::theme::{Theme, space};
 use crate::views::widgets::{
     Choice, Confirm, Number, act, confirm, input, number, number_lens, options, select, toggle,
 };
@@ -20,13 +20,8 @@ use crate::views::{Room, centered, muted};
 
 pub(crate) use response::Tab;
 
-const PADDING: f32 = 12.0;
 /// The narrowest the path field is made.
 const LEAST_PATH: f32 = 150.0;
-/// Between the rows of the Route, and of its Response.
-const WITHIN: f32 = 6.0;
-/// Between those two.
-const BETWEEN: f32 = 20.0;
 
 fn route_edit(field: RouteField) -> Action {
     Action::Edit(Edit::Route(field))
@@ -51,18 +46,19 @@ fn method_select(window: &Window, route: &Route, theme: &Theme, layer: &mut Vec<
     select(window, &choice, change, &theme.kit, layer)
 }
 
+/// Why the path of a Route cannot be served.
+fn path_problem(route: &Route) -> Option<String> {
+    (route.kind == RouteType::Http)
+        .then(|| mockaw_server::path_problem(&route.endpoint))
+        .flatten()
+}
+
 /// Why requests for the Route do not reach it, if the Route itself shows that.
 fn path_warning(document: &Document, route: &Route) -> Option<String> {
     let path = &route.endpoint;
-    let problem = (route.kind == RouteType::Http)
-        .then(|| mockaw_server::path_problem(path))
-        .flatten();
-    if problem.is_some() {
-        return problem;
-    }
     let query = path.find('?').map(|start| &path[start..]);
     if query.is_some_and(|query| query.contains('=')) {
-        return Some("A path cannot hold query parameters. Add them when you call it.".to_owned());
+        return Some("A path cannot contain query parameters. Add them to the request.".to_owned());
     }
     let duplicate = if route.kind == RouteType::Http {
         "An earlier Route has the same method and path, so requests go to that one."
@@ -70,6 +66,21 @@ fn path_warning(document: &Document, route: &Route) -> Option<String> {
         "An earlier Route has the same path, so requests go to that one."
     };
     document.is_duplicate_route().then(|| duplicate.to_owned())
+}
+
+/// Under the path, what keeps requests from it: an error of its own or another Route.
+fn path_note(document: &Document, route: &Route, theme: &Theme) -> Option<El> {
+    let c = &theme.kit.c;
+    let problem = path_problem(route).map(|words| (words, c.danger.fg));
+    let warning = || path_warning(document, route).map(|words| (words, c.warning.fg));
+    let (words, color) = problem.or_else(warning)?;
+    let note = text(words)
+        .key("warning")
+        .font(theme.kit.ty.caption())
+        .color(color)
+        .wrap()
+        .w_full();
+    Some(note)
 }
 
 fn path_field(window: &Window, invalid: bool, theme: &Theme) -> El {
@@ -147,13 +158,12 @@ fn address(
         name: "Delete Route",
     };
     let remove = move || Action::Edit(Edit::Delete(uuid.clone()));
-    let invalid =
-        route.kind == RouteType::Http && mockaw_server::path_problem(&route.endpoint).is_some();
+    let invalid = path_problem(route).is_some();
     // They go to a line of their own together when the path would get too narrow.
     let actions = row()
         .key("route-actions")
         .grow(1.0)
-        .gap(8.0)
+        .gap(space::NEAR)
         .justify_end()
         .items_center()
         .child(enabled)
@@ -163,7 +173,7 @@ fn address(
     row()
         .key("address")
         .w_full()
-        .gap(8.0)
+        .gap(space::NEAR)
         .flex_wrap()
         .items_center()
         .child(col().key("kind").child(method))
@@ -220,7 +230,7 @@ fn about(window: &Window, route: &Route, theme: &Theme, layer: &mut Vec<El>) -> 
     row()
         .key("about")
         .w_full()
-        .gap(8.0)
+        .gap(space::NEAR)
         .items_center()
         .child(col().grow(1.0).min_w(0.0).child(documentation))
         .child(response_mode(window, route, theme, layer))
@@ -269,7 +279,7 @@ fn streaming(window: &Window, route: &Route, theme: &Theme, layer: &mut Vec<El>)
     row()
         .key("streaming")
         .w_full()
-        .gap(8.0)
+        .gap(space::NEAR)
         .items_center()
         .child(mode)
         .children(every)
@@ -302,18 +312,14 @@ pub(super) fn view(
     theme: &Theme,
     layer: &mut Vec<El>,
 ) -> El {
-    let k = &theme.kit;
     let Some(route) = document.selected_route() else {
         return centered().child(muted("No Route is selected.", theme));
     };
-    let warning = path_warning(document, route).map(|words| {
-        text(words)
-            .key("warning")
-            .font(k.ty.small)
-            .color(k.c.warning.fg)
-            .wrap()
-            .w_full()
-    });
+    let address = col()
+        .w_full()
+        .gap(space::TIGHT)
+        .child(address(window, document, route, theme, layer))
+        .children(path_note(document, route, theme));
     // An HTTP Route seldom streams, so its setting is in the Settings tab.
     let streaming = (route.kind == RouteType::Ws).then(|| streaming(window, route, theme, layer));
     let mut column = col()
@@ -321,16 +327,18 @@ pub(super) fn view(
         .w_full()
         .h_full()
         .min_w(0.0)
-        .padding(PADDING)
-        .gap(WITHIN)
+        .px(space::EDGE)
+        .py(space::FIELD)
+        .gap(space::NEAR)
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
-        .child(address(window, document, route, theme, layer))
-        .children(warning)
+        .child(address)
         .child(about(window, route, theme, layer))
         .children(streaming)
-        .child(response::picker(window, document, route, theme, layer).mt(BETWEEN - WITHIN));
+        .child(
+            response::picker(window, document, route, theme, layer).mt(space::GROUP - space::NEAR),
+        );
     if let Some(response) = document.selected_response() {
         let shown = response::tabs_of(document, route, response);
         let tab = window.response_tab;
@@ -345,7 +353,7 @@ pub(super) fn view(
             .child(tabs(
                 &shown,
                 tab,
-                size.map(|[width, _]| width - 2.0 * PADDING),
+                size.map(|[width, _]| width - 2.0 * space::EDGE),
                 theme,
             ))
             .child(response::content(

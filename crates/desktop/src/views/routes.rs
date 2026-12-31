@@ -7,21 +7,23 @@ use mockaw_core::{Environment, Place, ResponseMode, Route, RouteType};
 use rune::{El, Key, KeyEvent, PointerPress, TextEdit, Tx, col, el, icon, row, text};
 use rune_kit::{
     Badge, Button, ButtonVariant, Menu, MenuItem, SortableDropOnto, SortableItem,
-    SortableKeyboardMode, SortableList, SortableMove, context_menu,
+    SortableKeyboardMode, SortableList, SortableMove, context_menu, glyphs,
 };
 
 use crate::state::{Action, Document, Edit, Row, RowItem};
-use crate::theme::Theme;
-use crate::views::widgets::{input, lens};
-use crate::views::{column_title, muted, send};
+use crate::theme::{Theme, space};
+use crate::views::widgets::{input, lens, more};
+use crate::views::{ROW_PADDING, column_title, muted, send};
 use crate::{MenuTarget, Renaming, RowMenu, Window};
 
 /// Points a Route moves to the right for each Folder around it.
-const INDENT: f32 = 14.0;
-const ROUTE_HEIGHT: f32 = 30.0;
+const INDENT: f32 = 16.0;
+const ROUTE_HEIGHT: f32 = 28.0;
 /// Of a Route with a second line: its documentation, or that it is switched off.
-const NOTED_HEIGHT: f32 = 42.0;
+const NOTED_HEIGHT: f32 = 44.0;
 const FOLDER_HEIGHT: f32 = 28.0;
+/// The width of a method, so that the paths of a list start in one line.
+pub(super) const METHOD_WIDTH: f32 = 52.0;
 /// The key of the list; the runtime keys each row `{LIST}-item-{uuid}`.
 const LIST: &str = "route-list";
 
@@ -59,13 +61,12 @@ fn pressed_at(tx: &Tx) -> PointerPress {
 fn actions_button(uuid: &str, name: &str, selected: bool, theme: &Theme) -> El {
     let k = &theme.kit;
     let target = uuid.to_owned();
-    let button = Button::new("⋯")
-        .variant(ButtonVariant::GhostMuted)
-        .on_press(move |window: &mut Window, tx: &mut Tx| {
-            open_menu(window, MenuTarget::Row(target.clone()), pressed_at(tx));
-        })
-        .build(k)
-        .label(format!("Actions for {name}"))
+    let open = move |window: &mut Window, tx: &mut Tx| {
+        open_menu(window, MenuTarget::Row(target.clone()), pressed_at(tx));
+    };
+    // Higher than the line it is in, which it must not push apart.
+    let button = more(format!("Actions for {name}"), open, k)
+        .my(-4.0)
         .key(format!("actions-{uuid}"));
     if selected {
         return button;
@@ -109,9 +110,9 @@ fn name_field(renaming: &Renaming, theme: &Theme) -> El {
 fn folder_item(window: &Window, row_: &Row, name: &str, open: bool, theme: &Theme) -> El {
     let k = &theme.kit;
     let caret = if open {
-        k.glyph.chevron_down
+        &glyphs::CHEVRON_DOWN
     } else {
-        k.glyph.triangle_right
+        &glyphs::CHEVRON_RIGHT
     };
     let title = match window.renaming.as_ref().filter(|r| r.uuid == row_.uuid) {
         Some(renaming) => name_field(renaming, theme),
@@ -123,7 +124,8 @@ fn folder_item(window: &Window, row_: &Row, name: &str, open: bool, theme: &Them
     row()
         .w_full()
         .h(FOLDER_HEIGHT)
-        .gap(8.0)
+        // With the caret as wide as an indent, so that the name starts where its Routes do.
+        .gap(INDENT - 12.0)
         .items_center()
         .child(icon(caret, 12.0).color(k.c.icon_muted))
         .child(col().grow(1.0).min_w(0.0).child(title))
@@ -192,13 +194,13 @@ fn route_item(document: &Document, route: &Route, selected: bool, theme: &Theme)
     let note = note(document, route);
     let title = row()
         .w_full()
-        .gap(8.0)
+        .gap(space::NEAR)
         .items_center()
         .child(
             text(method_label(route))
                 .font(k.ty.small_medium)
                 .color(theme.method(route.method))
-                .w(52.0),
+                .w(METHOD_WIDTH),
         )
         .child(
             text(path.clone())
@@ -212,32 +214,26 @@ fn route_item(document: &Document, route: &Route, selected: bool, theme: &Theme)
                 .grow(1.0),
         )
         // Read out as the row's description, not as part of its name.
-        .children(mark(route).map(|(shown, _)| Badge::new(shown).build(k).a11y_hidden()));
+        .children(mark(route).map(|(shown, _)| Badge::new(shown).build(k).a11y_hidden()))
+        .child(actions_button(
+            &route.uuid,
+            &format!("{} {path}", method_label(route)),
+            selected,
+            theme,
+        ));
     let height = if note.is_some() {
         NOTED_HEIGHT
     } else {
         ROUTE_HEIGHT
     };
     let note = note.map(|note| note_line(note, theme));
-    row()
+    col()
         .w_full()
         .h(height)
-        .gap(4.0)
-        .items_center()
-        .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .gap(2.0)
-                .child(title)
-                .children(note),
-        )
-        .child(actions_button(
-            &route.uuid,
-            &format!("{} {path}", method_label(route)),
-            selected,
-            theme,
-        ))
+        .justify_center()
+        .gap(2.0)
+        .child(title)
+        .children(note)
 }
 
 /// The row at `index` of the list.
@@ -269,8 +265,7 @@ fn item(window: &Window, index: usize, theme: &Theme) -> SortableItem {
     let content = row()
         .w_full()
         .hover_group()
-        // In line with the heading and the filter above.
-        .px(8.0)
+        .px(ROW_PADDING)
         .child(el().w(f32::from(row_.depth) * INDENT))
         .child(col().grow(1.0).min_w(0.0).child(content))
         .on_secondary_press(move |window: &mut Window, at, _| {
@@ -372,7 +367,8 @@ fn list(window: &Window, document: &Document, theme: &Theme) -> El {
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .px(6.0)
+        // In line with the heading and the filter above.
+        .px(space::EDGE - ROW_PADDING)
         .on_key(move_keys)
         .child(list.h_full())
 }
@@ -500,8 +496,7 @@ pub(super) fn view(window: &Window, document: &Document, theme: &Theme, layer: &
     let k = &theme.kit;
     let title = row()
         .w_full()
-        .px(14.0)
-        .py(6.0)
+        .px(space::EDGE)
         .items_center()
         .justify_between()
         .child(column_title("Routes", theme))
@@ -528,17 +523,22 @@ pub(super) fn view(window: &Window, document: &Document, theme: &Theme, layer: &
     .width(None)
     .build(k)
     .key("filter");
-    let empty = document
-        .rows
-        .is_empty()
-        .then(|| muted("No Routes", theme).px(14.0).py(4.0));
+    let empty = document.rows.is_empty().then(|| {
+        let words = if document.filter.trim().is_empty() {
+            "No Routes"
+        } else {
+            "No Route matches the filter"
+        };
+        muted(words, theme).px(space::EDGE)
+    });
     let column = col()
         .key("routes")
         .w_full()
         .h_full()
-        .gap(4.0)
+        .pt(space::FIELD)
+        .gap(space::NEAR)
         .child(title)
-        .child(col().w_full().px(8.0).child(filter))
+        .child(col().w_full().px(space::EDGE).child(filter))
         .children(empty)
         .child(list(window, document, theme));
     let menu = window.menu.as_ref();
