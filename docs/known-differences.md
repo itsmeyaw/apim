@@ -37,13 +37,16 @@
   the Response.
 - A `Content-Type` without a slash, such as `json`, is sent as written. Mockoon expands it.
 - A stopped server gives requests in progress up to a second to finish. Mockoon cuts them off.
+- A Mock Server holds at most 1,024 connections open at once, WebSocket ones included. Further
+  clients wait until one closes. Mockoon has no limit.
 
 ## Rules and response modes
 
 - Regular expressions, in Rules, `jsonPath` and JSON Schemas, are limited: a pattern of 2,000
   characters, a text of 1 MiB (64 KiB for a pattern with a lookaround or backreference), a million
   backtracks and half a second. A Rule past a limit is not fulfilled, inverted or not, and an error
-  is reported. Mockoon has no limits and can stall.
+  is reported. The time is checked between searches: one with a lookaround or backreference can
+  take about 2 s, while other requests go on. Mockoon has no limits and can stall.
 - `valid_json_schema` is checked by our own draft-07 validator, which follows the Ajv setup of
   Mockoon. A `$ref` must point inside the schema with `#/...`; `$id`, anchors and other files are not
   followed, and such a schema is never valid. A schema may nest 64 deep, and one check applies at
@@ -165,8 +168,6 @@ Mockoon has none: it ignores `streamingMode` on an HTTP Route. Mockaw streams it
   Mockoon reports it for every Response.
 - Callbacks without a `User-Agent` are sent as `mockaw`, and no `Accept-Encoding` is sent, so
   targets answer uncompressed unless they compress anyway.
-- `Accept-Language`, `Sec-Fetch-Mode` and `Connection: keep-alive`, which Node's `fetch` adds, are
-  not sent.
 - A header that HTTP cannot carry is left out; in Mockoon the whole Callback fails.
 - A host name with characters that are not ASCII is not converted, so the Callback fails.
 - A user name or password in a URL is replaced by `[REDACTED]` in the record.
@@ -216,7 +217,9 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
   read flags, groups or `|`.
 - One `faker` call may ask for up to 1,000,000 items.
 - A Template is limited: 100 blocks and subexpressions inside each other, values 200 levels deep,
-  2,000,000 steps, 32 MiB of output and 256 MiB of work. Mockoon has no limits.
+  2,000,000 steps, 32 MiB of output and 256 MiB of work. Within them the slowest Template found,
+  one that shuffles a long list again and again, takes about 20 s; other requests go on meanwhile.
+  Mockoon has no limits.
 - A Mock Server holds up to 10,000 global variables, 16 MiB altogether.
 - Data Buckets that read the request can read each other 4 deep.
 - `jsonPath` and `jmesPath` take up to 1,000 characters and look at up to 1,000,000 values. A

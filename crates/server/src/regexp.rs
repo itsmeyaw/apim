@@ -10,7 +10,7 @@ const MAX_PATTERN: usize = 2000;
 /// Without it, a greedy loop would keep one entry for every character it passes.
 const MAX_INPUT: usize = 1024 * 1024;
 /// A lookaround or backreference can read the text again and again without backtracking, which
-/// no other limit sees until the search ends. At this size that is about a second.
+/// no other limit sees until the search ends. At this size that takes up to about 2 s.
 const MAX_REREAD_INPUT: usize = 64 * 1024;
 /// A text this short is read again and again within milliseconds.
 const QUICK_REREAD_INPUT: usize = 4 * 1024;
