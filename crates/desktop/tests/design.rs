@@ -548,7 +548,7 @@ fn the_smallest_window_keeps_the_path_usable_and_the_status_on_one_line() {
     let rt = sized(&folder, vec![file], SMALLEST);
     let path = keyed(&rt, "path");
     assert!(path.rect[2] >= 180.0, "path: {}", path.rect[2]);
-    let status = worded(&rt, "Stopped · :65535");
+    let status = worded(&rt, "127.0.0.1:65535");
     assert!(status.rect[3] <= 17.0, "status: {:?}", status.rect);
     assert!(keyed(&rt, "response-label").rect[2] >= 140.0);
     assert!(keyed(&rt, "route").rect[2] >= 360.0);
@@ -757,5 +757,263 @@ fn the_settings_share_one_left_edge() {
         ];
         settings.extend(keys(&rt, "preferences-dialog", &fields));
         assert_in_line(&settings, "the settings");
+    }
+}
+
+/// The middle of `element`, from the top.
+fn middle(element: &ElementInfo) -> f32 {
+    element.rect[1] + element.rect[3] / 2.0
+}
+
+/// Fails unless all of `elements` are centred on one line and follow each other.
+fn assert_on_one_line(elements: &[ElementInfo], what: &str) {
+    for pair in elements.windows(2) {
+        let [left, right] = pair else { continue };
+        let (a, b) = (left.rect, right.rect);
+        assert!(a[0] + a[2] <= b[0], "{what}: {a:?} runs into {b:?}");
+        let off = (middle(left) - middle(right)).abs();
+        assert!(off <= 0.5, "{what}: {a:?} and {b:?} are {off} apart");
+    }
+}
+
+/// Whether `element` is an icon beside words, by its size.
+fn is_icon(element: &ElementInfo) -> bool {
+    element.text.is_none()
+        && element.rect[2..]
+            .iter()
+            .all(|side| (side - 14.0).abs() < 0.1)
+}
+
+fn trigger(rt: &Runtime<Window>, name: &str) -> ElementInfo {
+    found(rt, name, |e| {
+        e.path.ends_with("/trigger") && e.accessible_name.as_deref() == Some(name)
+    })
+}
+
+#[test]
+fn an_environments_row_says_with_icons_what_is_on() {
+    let folder = Folder::new();
+    let mut shop = environment("Shop");
+    shop["hostname"] = "".into();
+    shop["port"] = 3000.into();
+    shop["proxyMode"] = true.into();
+    shop["proxyHost"] = "http://a.test".into();
+    shop["tlsOptions"] = json!({ "enabled": true });
+    let shop = folder.environment("shop.json", &shop);
+    let bank = folder.environment("bank.json", &environment("Bank"));
+    for size in [(1400.0, 900.0), SMALLEST] {
+        let mut rt = sized(&folder, vec![shop.clone(), bank.clone()], size);
+        click(&mut rt, "button", "Shop");
+        let row = format!("{:?}", named(&rt.state, "Shop").id);
+        let icon = |rt: &Runtime<Window>, name: &str| {
+            let icon = keyed_in(rt, &row, name);
+            assert_eq!(icon.help.as_deref(), Some(name));
+            assert_eq!([icon.rect[2], icon.rect[3]], [14.0, 14.0], "{name}");
+            icon
+        };
+        let host = keyed_in(&rt, &row, "host");
+        assert_eq!(host.text.as_deref(), Some("localhost:3000"));
+        let line = [
+            icon(&rt, "Stopped"),
+            icon(&rt, "TLS"),
+            icon(&rt, "Proxy Mode"),
+            host,
+        ];
+        assert_on_one_line(&line, "the row");
+        assert_eq!(
+            trigger(&rt, "Shop").description.as_deref(),
+            Some("Stopped · localhost:3000 · TLS · Proxy Mode")
+        );
+        assert!(!shown(&rt).contains("TLS · Proxy\""), "{}", shown(&rt));
+
+        view(&mut rt, "Logs");
+        tap(&mut rt, "record");
+        settle(&mut rt);
+        let recording = icon(&rt, "Recording requests as Routes");
+        assert_on_one_line(&[recording, keyed_in(&rt, &row, "host")], "recording");
+        // Bank has nothing on.
+        let bank = trigger(&rt, "Bank").description;
+        assert_eq!(bank.as_deref(), Some("Stopped · 127.0.0.1:0"));
+    }
+}
+
+#[test]
+fn a_long_host_is_cut_and_the_icons_stay() {
+    let folder = Folder::new();
+    let mut shop = environment("Shop");
+    shop["hostname"] = "a-long-name.of-a-machine.in-the-warehouse.example.test".into();
+    shop["tlsOptions"] = json!({ "enabled": true });
+    let file = folder.environment("shop.json", &shop);
+    let rt = sized(&folder, vec![file], SMALLEST);
+    let host = keyed(&rt, "host");
+    assert!(host.text_cut && host.help.is_some(), "{:?}", host.rect);
+    let column = keyed(&rt, "environment-list").rect;
+    assert!(host.rect[0] + host.rect[2] <= column[0] + column[2]);
+    for icon in ["Stopped", "TLS"] {
+        assert_eq!(keyed(&rt, icon).rect[2], 14.0, "{icon}");
+    }
+}
+
+#[test]
+fn what_asks_for_a_look_is_said_in_words_in_the_row() {
+    let folder = Folder::new();
+    let taken = TcpListener::bind("127.0.0.1:0").expect("a port");
+    let mut shop = environment("Shop");
+    shop["port"] = taken.local_addr().expect("an address").port().into();
+    let file = folder.environment("shop.json", &shop);
+    let mut rt = open_files(&folder, &[&file]);
+    assert!(
+        rt.elements()
+            .iter()
+            .all(|e| e.key.as_deref() != Some("attention"))
+    );
+    click(&mut rt, "button", "Start");
+    wait(&mut rt, "the failure", |w| {
+        matches!(named(w, "Shop").server, Server::Failed(_))
+    });
+    std::fs::remove_file(&file).expect("removed");
+    wait(&mut rt, "the notice", |w| named(w, "Shop").disk.is_some());
+    settle(&mut rt);
+    let words = keyed(&rt, "attention");
+    assert_eq!(
+        words.text.as_deref(),
+        Some("Did not start · Changed on disk")
+    );
+    assert!(gap(&keyed(&rt, "host"), &words) >= 0.0);
+}
+
+#[test]
+fn a_routes_row_says_with_an_icon_how_it_picks_a_response() {
+    let folder = Folder::new();
+    let mut shop = environment("Shop");
+    let modes = [
+        ("RANDOM", "Random Responses"),
+        ("SEQUENTIAL", "Sequential Responses"),
+        ("DISABLE_RULES", "Rules off"),
+        ("FALLBACK", "Fallback mode"),
+    ];
+    let routes: Vec<Value> = modes
+        .iter()
+        .enumerate()
+        .map(|(number, (mode, _))| {
+            json!({
+                "uuid": format!("77777777-7777-4777-8777-77777777777{number}"),
+                "type": "http", "method": "get", "endpoint": mode.to_lowercase(),
+                "responseMode": mode, "responses": [{ "default": true }],
+            })
+        })
+        .chain([shop["routes"][0].clone(), {
+            let mut twin = shop["routes"][0].clone();
+            twin["uuid"] = OTHER.into();
+            twin
+        }])
+        .collect();
+    shop["rootChildren"] = routes
+        .iter()
+        .map(|route| json!({ "type": "route", "uuid": route["uuid"] }))
+        .collect();
+    shop["routes"] = routes.into();
+    let file = folder.environment("shop.json", &shop);
+    let mut rt = open_files(&folder, &[&file]);
+    settle(&mut rt);
+    for (mode, said) in modes {
+        let icon = keyed_in(&rt, "route-list", said);
+        assert_eq!(icon.help.as_deref(), Some(said));
+        assert_eq!(icon.rect[2], 14.0);
+        let path = found(&rt, mode, |e| {
+            e.path.contains("route-list")
+                && e.text.as_deref() == Some(&format!("/{}", mode.to_lowercase()))
+        });
+        assert_on_one_line(&[path, icon], mode);
+        let name = format!("GET /{}", mode.to_lowercase());
+        let row = control(&rt, "treeitem", &name);
+        assert_eq!(row.description.as_deref(), Some(said));
+    }
+    let twin = [
+        keyed_in(&rt, "route-list", "duplicate"),
+        worded(&rt, "Duplicate of an earlier Route"),
+    ];
+    assert_on_one_line(&twin, "the duplicate");
+}
+
+/// Whether `element` holds one icon and no words.
+fn only_an_icon(elements: &[ElementInfo], element: &ElementInfo) -> bool {
+    let within = format!("{}/", element.path);
+    let mut inside = elements.iter().filter(|e| e.path.starts_with(&within));
+    element.role == "button"
+        && element.text.is_none()
+        && inside.all(|e| e.text.as_deref().is_none_or(str::is_empty))
+}
+
+#[test]
+fn a_button_that_is_only_an_icon_has_a_name_and_a_tooltip() {
+    let folder = Folder::new();
+    let mut rt = open(&folder);
+    let mut seen = 0;
+    for name in [
+        "Routes",
+        "Data",
+        "Headers",
+        "Callbacks",
+        "Proxy",
+        "Settings",
+    ] {
+        view(&mut rt, name);
+        settle(&mut rt);
+        let elements = rt.elements();
+        let buttons = elements.iter().filter(|e| only_an_icon(&elements, e));
+        // The kit's own arrows at the ends of tabs that scroll.
+        for button in buttons.filter(|e| !e.path.contains("/overflow-")) {
+            seen += 1;
+            let named = button
+                .accessible_name
+                .as_deref()
+                .is_some_and(|n| !n.is_empty());
+            assert!(named && button.help.is_some(), "{name}: {}", button.path);
+        }
+    }
+    assert!(seen > 20, "{seen}");
+}
+
+#[test]
+fn the_icons_of_buttons_and_tabs_are_centred_on_their_words() {
+    let folder = Folder::new();
+    let file = folder.environment("shop.json", &environment("Shop"));
+    for size in [(1400.0, 900.0), SMALLEST] {
+        let mut rt = sized(&folder, vec![file.clone()], size);
+        view(&mut rt, "Routes");
+        settle(&mut rt);
+        for button in ["new", "open", "start", "add-route"] {
+            let elements = rt.elements();
+            let inside = |e: &&ElementInfo| e.path.contains(&format!("/{button}/"));
+            let icon = elements.iter().filter(inside).find(|e| is_icon(e));
+            let words = elements.iter().filter(inside).find(|e| e.text.is_some());
+            let line: Vec<ElementInfo> = icon.into_iter().chain(words).cloned().collect();
+            assert_eq!(line.len(), 2, "{button}");
+            assert_on_one_line(&line, button);
+        }
+        let titles = keyed(&rt, "environments-title").rect;
+        let more = keyed(&rt, "more").rect;
+        assert!(
+            more[0] + more[2] <= titles[0] + titles[2] - 15.0,
+            "{more:?}"
+        );
+
+        let elements = rt.elements();
+        let tabs = elements.iter().filter(|e| e.path.contains("/views/"));
+        let (icons, words): (Vec<&ElementInfo>, Vec<&ElementInfo>) = tabs
+            .filter(|e| e.text.is_some() || is_icon(e))
+            .partition(|e| e.text.is_none());
+        assert_eq!(words.len(), View::ALL.len());
+        assert!(
+            words.iter().all(|e| !e.text_cut),
+            "a tab is cut at {size:?}"
+        );
+        if size.0 > 900.0 {
+            assert_eq!(icons.len(), View::ALL.len());
+        }
+        for (icon, words) in icons.into_iter().zip(words) {
+            assert_on_one_line(&[icon.clone(), words.clone()], "a tab");
+        }
     }
 }

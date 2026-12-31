@@ -185,7 +185,7 @@ impl OpenEnvironment {
     }
 
     /// The scheme, host and port of the Mock Server.
-    pub(super) fn origin(&self) -> Option<String> {
+    pub fn origin(&self) -> Option<String> {
         let environment = &self.document()?.environment;
         // A running Mock Server listens where it was started, whatever the settings now say.
         let (hostname, tls, port) = match (&self.server, &self.started) {

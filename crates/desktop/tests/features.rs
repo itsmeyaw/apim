@@ -126,7 +126,6 @@ fn an_environments_menu_copies_shows_moves_and_closes_it() {
     let mut rt = window(&data, &[&shop_file, &bank_file]);
     wait(&mut rt, "the files", loaded);
     step(&mut rt);
-    assert!(shown(&rt).contains("TLS · Proxy"), "{}", shown(&rt));
 
     choose_for(&mut rt, "Shop", "Copy address");
     assert_eq!(

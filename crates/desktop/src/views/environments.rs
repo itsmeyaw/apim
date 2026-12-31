@@ -1,14 +1,14 @@
 //! The column of open Environments.
 
-use rune::{Color, El, FileDialogOptions, PointerPress, ScrollSpec, Tx, col, el, row, text};
+use rune::{Color, El, FileDialogOptions, Icon, PointerPress, ScrollSpec, Tx, col, row, text};
 use rune_kit::{
-    Button, ButtonVariant, IconButton, IconButtonVariant, Menu, MenuItem, context_menu,
+    Button, ButtonVariant, IconButton, IconButtonVariant, Menu, MenuItem, context_menu, glyphs,
 };
 
 use crate::Window;
 use crate::state::{Action, Content, EnvironmentId, Listed, OpenEnvironment, Server};
 use crate::theme::{Theme, space};
-use crate::views::widgets::more;
+use crate::views::widgets::{lucide, mark, more};
 use crate::views::{self, ROW_PADDING, column_title, detail, library, marked, reveal, send};
 
 pub(super) fn choose_files(_: &mut Window, tx: &mut Tx) {
@@ -47,29 +47,31 @@ pub(super) fn choose_new_file(window: &mut Window, tx: &mut Tx) {
     });
 }
 
-/// The state of an entry, in words and as the colour of its dot.
-pub(super) fn status(environment: &OpenEnvironment, theme: &Theme) -> (&'static str, Color) {
+/// The state of an entry in words, and the icon and colour that stand for it.
+pub(super) fn status(
+    environment: &OpenEnvironment,
+    theme: &Theme,
+) -> (&'static str, &'static Icon, Color) {
     let c = &theme.kit.c;
-    match (&environment.content, &environment.server) {
-        (Content::Failed(_), _) => ("Cannot open", c.danger.fg),
-        (Content::Loading, _) => ("Loading", c.text_faint),
-        (_, Server::Stopped) => ("Stopped", c.text_faint),
-        (_, Server::Starting) => ("Starting", c.warning.fg),
-        (_, Server::Running { .. }) if environment.needs_restart => ("Needs restart", c.warning.fg),
-        (_, Server::Running { .. }) => ("Running", c.success.fg),
-        (_, Server::Stopping) => ("Stopping", c.warning.fg),
-        (_, Server::Failed(_)) => ("Did not start", c.danger.fg),
-    }
+    let (danger, busy) = (
+        (&lucide::MONITOR_X, c.danger.fg),
+        (&lucide::MONITOR_DOT, c.warning.fg),
+    );
+    let (words, (icon, color)) = match (&environment.content, &environment.server) {
+        (Content::Failed(_), _) => ("Cannot open", danger),
+        (Content::Loading, _) => ("Loading", (&lucide::MONITOR, c.text_faint)),
+        (_, Server::Stopped) => ("Stopped", (&lucide::MONITOR, c.text_faint)),
+        (_, Server::Starting) => ("Starting", busy),
+        (_, Server::Running { .. }) if environment.needs_restart => ("Needs restart", busy),
+        (_, Server::Running { .. }) => ("Running", (&lucide::MONITOR_CHECK, c.success.fg)),
+        (_, Server::Stopping) => ("Stopping", busy),
+        (_, Server::Failed(_)) => ("Did not start", danger),
+    };
+    (words, icon, color)
 }
 
 /// The width of an entry's menu and close buttons.
 const BUTTONS: f32 = 48.0;
-
-const DOT: f32 = 8.0;
-
-pub(super) fn dot(color: Color) -> El {
-    el().size(DOT, DOT).radius(DOT / 2.0).fill(color)
-}
 
 /// An entry's menu and close buttons. Away from the selected row they show on hover and on focus;
 /// they are always there for the keyboard and for assistive technology.
@@ -77,7 +79,7 @@ fn buttons(id: EnvironmentId, name: &str, selected: bool, theme: &Theme) -> El {
     let k = &theme.kit;
     let close = IconButton::new(k.glyph.close)
         .variant(IconButtonVariant::GhostMuted)
-        .label(format!("Close {name}"))
+        .help(format!("Close {name}"))
         .on_press(send(move || Action::Close(id)))
         .build(k)
         .key("close");
@@ -95,44 +97,87 @@ fn buttons(id: EnvironmentId, name: &str, selected: bool, theme: &Theme) -> El {
     row().child(shown(actions)).child(shown(close))
 }
 
-/// The state of an entry with its port, then what its server does besides, then its file.
-fn about(environment: &OpenEnvironment, state: &str) -> (String, Option<String>) {
-    let Some(document) = environment.document() else {
-        return (state.to_owned(), None);
-    };
-    let shown = &document.environment;
+/// What is on for an Environment, each with the icon and colour that stand for it.
+fn marks(
+    environment: &OpenEnvironment,
+    theme: &Theme,
+) -> Vec<(&'static str, &'static Icon, Color)> {
+    let c = &theme.kit.c;
+    let on = environment.document().map(|d| &d.environment);
     let marks = [
-        (shown.tls_options.enabled, "TLS"),
-        (shown.proxy_mode, "Proxy"),
-        (environment.disk.is_some(), "Changed on disk"),
+        (
+            on.is_some_and(|e| e.tls_options.enabled),
+            ("TLS", &glyphs::LOCK, c.warning.fg),
+        ),
+        (
+            on.is_some_and(|e| e.proxy_mode),
+            ("Proxy Mode", &lucide::SHIELD, c.info.fg),
+        ),
+        (
+            environment.logs.recording,
+            (
+                "Recording requests as Routes",
+                &lucide::CIRCLE_DOT,
+                c.danger.fg,
+            ),
+        ),
     ];
-    let marks: Vec<&str> = marks
-        .iter()
-        .filter_map(|&(on, mark)| on.then_some(mark))
-        .collect();
-    let state = format!("{state} · :{}", port(environment, shown.port));
-    // On a line of their own: the column is too narrow for one.
-    (state, (!marks.is_empty()).then(|| marks.join(" · ")))
+    let marks = marks.into_iter();
+    marks.filter_map(|(on, mark)| on.then_some(mark)).collect()
+}
+
+/// What about an Environment asks for a look, in words on a line of its own.
+fn attention(environment: &OpenEnvironment, state: &'static str) -> Vec<&'static str> {
+    let stuck = matches!(environment.server, Server::Failed(_)) || environment.needs_restart;
+    let changed = environment.disk.is_some();
+    let words = [
+        (stuck && environment.document().is_some(), state),
+        (changed, "Changed on disk"),
+    ];
+    let words = words.into_iter();
+    words.filter_map(|(on, word)| on.then_some(word)).collect()
 }
 
 fn entry(environment: &OpenEnvironment, selected: bool, theme: &Theme) -> El {
+    let c = &theme.kit.c;
     let id = environment.id;
     let name = environment.name();
-    let (state, color) = status(environment, theme);
-    let (state, marks) = about(environment, state);
-    let said = match &marks {
-        Some(marks) => format!("{state} · {marks}"),
-        None => state.clone(),
-    };
-    let state = row()
+    let (state, glyph, color) = status(environment, theme);
+    let marks = marks(environment, theme);
+    let attention = attention(environment, state);
+    let host = environment.origin();
+    // The scheme is what the lock says.
+    let host = host.as_deref().and_then(|origin| origin.split_once("://"));
+    let host = host.map_or(state, |(_, host)| host).to_owned();
+    let said: Vec<&str> = std::iter::once(state)
+        .chain((host != state).then_some(host.as_str()))
+        .chain(marks.iter().map(|(name, ..)| *name))
+        .chain(attention.iter().copied().filter(|&words| words != state))
+        .collect();
+    let said = said.join(" · ");
+    let icons = std::iter::once((state, glyph, color)).chain(marks);
+    let line = row()
         .w_full()
-        .gap(space::NEAR)
+        .gap(space::TIGHT)
         .items_center()
-        .child(dot(color))
-        .child(detail(state, theme));
-    // In line with the state, past the dot.
-    let marks = marks.map(|marks| detail(marks, theme).pl(DOT + space::NEAR));
-    let lines = std::iter::once(state).chain(marks).collect();
+        .children(icons.map(|(name, glyph, color)| mark(glyph, name, color)))
+        .child(
+            detail(host.clone(), theme)
+                .key("host")
+                .min_w(0.0)
+                .help_when_truncated(host),
+        );
+    let color = if matches!(environment.server, Server::Failed(_)) {
+        c.danger.fg
+    } else {
+        c.warning.fg
+    };
+    let attention = (!attention.is_empty()).then(|| {
+        detail(attention.join(" · "), theme)
+            .color(color)
+            .key("attention")
+    });
+    let lines = std::iter::once(line).chain(attention).collect();
     // The buttons stand over the end of the name, and leave the lines under it whole.
     let title = text(name.clone()).pr(BUTTONS);
     let select = move || Action::Select(id);
@@ -156,13 +201,6 @@ fn entry(environment: &OpenEnvironment, selected: bool, theme: &Theme) -> El {
     marked(entry, selected, theme)
 }
 
-fn port(environment: &OpenEnvironment, configured: u16) -> u16 {
-    match environment.server {
-        Server::Running { port } => port,
-        _ => configured,
-    }
-}
-
 /// Where a menu opens: at the pointer, or near the top of the column for a press from the
 /// keyboard, which has no point.
 fn pressed_at(tx: &Tx) -> PointerPress {
@@ -178,11 +216,17 @@ fn open_menu(window: &mut Window, tx: &mut Tx) {
 }
 
 /// An item of an Environment's menu, which closes it.
-fn item(label: &str, run: impl Fn(&mut Window, &mut Tx) + 'static) -> MenuItem {
-    MenuItem::new(label).on_select_tx(move |window: &mut Window, tx: &mut Tx| {
-        window.environment_menu = None;
-        run(window, tx);
-    })
+fn item(
+    label: &str,
+    icon: &'static Icon,
+    run: impl Fn(&mut Window, &mut Tx) + 'static,
+) -> MenuItem {
+    MenuItem::new(label)
+        .icon(icon)
+        .on_select_tx(move |window: &mut Window, tx: &mut Tx| {
+            window.environment_menu = None;
+            run(window, tx);
+        })
 }
 
 /// What can be done with one Environment of the list.
@@ -192,28 +236,36 @@ fn actions(window: &Window, id: EnvironmentId) -> Vec<Vec<MenuItem>> {
         return Vec::new();
     };
     let loaded = environments[position].document().is_some();
-    let listed = |label: &str, change: Listed| {
-        item(label, move |window, tx| {
+    let listed = |label: &str, icon, change: Listed| {
+        item(label, icon, move |window, tx| {
             window.dispatch(Action::Listed(id, change), tx);
         })
     };
-    let duplicate = item("Duplicate…", move |window, tx| {
+    let duplicate = item("Duplicate…", &lucide::COPY_PLUS, move |window, tx| {
         library::choose_copy(window, id, false, tx);
     });
-    let show = item("Show in file manager", move |window, tx| {
-        let path = window.workspace.environment(id).map(|e| e.path.clone());
-        if let Some(path) = path {
-            reveal(window, &path, tx);
-        }
-    });
-    let up = listed("Move up", Listed::Move { down: false });
-    let down = listed("Move down", Listed::Move { down: true });
-    let close = item("Close", move |window, tx| {
+    let show = item(
+        "Show in file manager",
+        &glyphs::FOLDER_OPEN,
+        move |window, tx| {
+            let path = window.workspace.environment(id).map(|e| e.path.clone());
+            if let Some(path) = path {
+                reveal(window, &path, tx);
+            }
+        },
+    );
+    let up = listed("Move up", &glyphs::CHEVRON_UP, Listed::Move { down: false });
+    let down = listed(
+        "Move down",
+        &glyphs::CHEVRON_DOWN,
+        Listed::Move { down: true },
+    );
+    let close = item("Close", &glyphs::CLOSE, move |window, tx| {
         window.dispatch(Action::Close(id), tx);
     });
     vec![
         vec![
-            listed("Copy address", Listed::CopyAddress).disabled(!loaded),
+            listed("Copy address", &glyphs::COPY, Listed::CopyAddress).disabled(!loaded),
             duplicate.disabled(!loaded),
             show,
         ],
@@ -234,6 +286,7 @@ fn title(window: &Window, theme: &Theme, layer: &mut Vec<El>) -> El {
         .gap(space::NEAR)
         .child(
             Button::new("New…")
+                .icon(&glyphs::PLUS)
                 .variant(ButtonVariant::Neutral)
                 .help("Create an Environment File")
                 .on_press(choose_new_file)
@@ -242,17 +295,18 @@ fn title(window: &Window, theme: &Theme, layer: &mut Vec<El>) -> El {
         )
         .child(
             Button::new("Open…")
+                .icon(&glyphs::FOLDER_OPEN)
                 .variant(ButtonVariant::Neutral)
                 .help("Open Environment Files")
                 .on_press(choose_files)
                 .build(k)
                 .key("open"),
         );
-    let files = row()
+    let heading = row()
         .w_full()
         .items_center()
         .justify_between()
-        .child(files)
+        .child(heading)
         .child(library::menu(window, menu, theme, layer));
     col()
         .key("environments-title")

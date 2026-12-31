@@ -1,19 +1,21 @@
 //! The selected Environment's name, address and server controls, and the view tabs.
 
 use mockaw_core::Environment;
-use rune::{Color, El, col, el, row, text};
+use rune::{Color, El, Icon, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, SegmentedControl, SegmentedLook};
 
 use crate::Window;
 use crate::state::{Action, OpenEnvironment, Problem, Server, View};
 use crate::theme::{Theme, leading, space};
+use crate::views::widgets::{beside, lucide};
 use crate::views::{MAIN_MIN_WIDTH, counted, environments, send};
 
 fn server_buttons(environment: &OpenEnvironment, theme: &Theme) -> Vec<El> {
     let k = &theme.kit;
     let id = environment.id;
-    let button = |label: &str, key: &str, variant, action: fn(_) -> Action| {
+    let button = |label: &str, key: &str, icon, variant, action: fn(_) -> Action| {
         Button::new(label)
+            .icon(icon)
             .variant(variant)
             .on_press(send(move || action(id)))
             .build(k)
@@ -34,6 +36,7 @@ fn server_buttons(environment: &OpenEnvironment, theme: &Theme) -> Vec<El> {
             vec![button(
                 "Start",
                 "start",
+                &lucide::PLAY,
                 ButtonVariant::Contrast,
                 Action::Start,
             )]
@@ -42,6 +45,7 @@ fn server_buttons(environment: &OpenEnvironment, theme: &Theme) -> Vec<El> {
             button(
                 "Restart",
                 "restart",
+                &lucide::ROTATE_CW,
                 if environment.needs_restart {
                     ButtonVariant::Warning
                 } else {
@@ -49,7 +53,13 @@ fn server_buttons(environment: &OpenEnvironment, theme: &Theme) -> Vec<El> {
                 },
                 Action::Restart,
             ),
-            button("Stop", "stop", ButtonVariant::Neutral, Action::Stop),
+            button(
+                "Stop",
+                "stop",
+                &lucide::SQUARE,
+                ButtonVariant::Neutral,
+                Action::Stop,
+            ),
         ],
         Server::Starting => vec![busy("Starting…")],
         Server::Stopping => vec![busy("Stopping…")],
@@ -68,10 +78,25 @@ fn saving(environment: &OpenEnvironment, theme: &Theme) -> Option<(&'static str,
     }
 }
 
+/// The width of the tabs when the main area is narrowest, in which all labels fit.
 const TABS_WIDTH: f32 = MAIN_MIN_WIDTH - 2.0 * space::EDGE;
+/// The width of the tabs where there is room for their icons too.
+const TABS_WITH_ICONS: f32 = 740.0;
+
+fn view_icon(view: View) -> &'static Icon {
+    match view {
+        View::Routes => &lucide::ROUTE,
+        View::Data => &lucide::DATABASE,
+        View::Headers => &lucide::LIST,
+        View::Callbacks => &lucide::ARROW_UP_RIGHT,
+        View::Logs => &lucide::HISTORY,
+        View::Proxy => &lucide::SHIELD,
+        View::Settings => &lucide::SETTINGS,
+    }
+}
 
 /// The views, with how much each holds. Logs are not counted: that would change all the time.
-fn tabs(shown: View, environment: &Environment, theme: &Theme) -> El {
+fn tabs(shown: View, environment: &Environment, room: f32, theme: &Theme) -> El {
     let titles = View::ALL.map(|view| {
         let count = match view {
             View::Routes => environment.routes.len(),
@@ -91,11 +116,18 @@ fn tabs(shown: View, environment: &Environment, theme: &Theme) -> El {
         indicator_fill: k.c.surface_raised_hover,
         ..SegmentedLook::flat(k)
     };
-    SegmentedControl::new(&titles, selected)
-        .look(look)
+    let icons = View::ALL.map(|view| Some(view_icon(view)));
+    let with_icons = SegmentedControl::new(&titles, selected)
+        .icons(&icons)
+        .width(Some(room.clamp(TABS_WIDTH, TABS_WITH_ICONS)));
+    // The icons go before a label is cut.
+    let tabs = if with_icons.labels_fit(k) {
+        with_icons
+    } else {
+        SegmentedControl::new(&titles, selected).width(Some(TABS_WIDTH))
+    };
+    tabs.look(look)
         .as_tabs()
-        // Each as wide as its label needs, and all in sight when the main area is narrowest.
-        .width(Some(TABS_WIDTH))
         .label("Views of the Environment")
         .on_pick(|window: &mut Window, index, tx| {
             if let Some(&view) = View::ALL.get(index) {
@@ -109,11 +141,11 @@ fn tabs(shown: View, environment: &Environment, theme: &Theme) -> El {
 /// The state of the Mock Server, its address and what is not yet saved.
 fn server_line(environment: &OpenEnvironment, theme: &Theme) -> El {
     let k = &theme.kit;
-    let (state, color) = environments::status(environment, theme);
+    let (state, glyph, color) = environments::status(environment, theme);
     let mut server = row()
         .gap(space::NEAR)
         .items_center()
-        .child(environments::dot(color));
+        .child(beside(glyph, color).key("state-icon"));
     server = server.child(
         text(state)
             .key("server-state")
@@ -141,7 +173,13 @@ fn server_line(environment: &OpenEnvironment, theme: &Theme) -> El {
     server
 }
 
-pub(super) fn view(environment: &OpenEnvironment, shown: View, theme: &Theme) -> El {
+/// The header, `width` points wide in the last frame.
+pub(super) fn view(
+    environment: &OpenEnvironment,
+    shown: View,
+    width: Option<f32>,
+    theme: &Theme,
+) -> El {
     let k = &theme.kit;
     let server = server_line(environment, theme);
     let title = col()
@@ -163,7 +201,8 @@ pub(super) fn view(environment: &OpenEnvironment, shown: View, theme: &Theme) ->
             .w_full()
             .px(space::EDGE)
             .pb(space::NEAR);
-        bar.child(tabs(shown, &document.environment, theme))
+        let room = width.map_or(TABS_WIDTH, |width| width - 2.0 * space::EDGE);
+        bar.child(tabs(shown, &document.environment, room, theme))
     });
     col()
         .key("header")

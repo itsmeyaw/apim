@@ -40,8 +40,8 @@ use crate::theme::{Theme, space};
 
 pub(crate) use route::Tab;
 
-/// The sizes of the last frame's editor box and Route editor.
-type Room = (Option<[f32; 2]>, Option<[f32; 2]>);
+/// The sizes of the last frame's editor box, Route editor and header.
+type Room = (Option<[f32; 2]>, Option<[f32; 2]>, Option<[f32; 2]>);
 
 /// A handler that sends an [`Action`] to the state.
 fn send(action: impl Fn() -> Action + 'static) -> impl Fn(&mut Window, &mut Tx) + 'static {
@@ -76,8 +76,12 @@ pub(crate) fn root(window: &Window, cx: &mut Cx<Window>) -> El {
     let k = &theme.kit;
     // Menus, open selects, dialogs and notices above the window.
     let mut layer = Vec::new();
-    // The code editors need their height in points, and the Response tabs their width.
-    let room = (cx.layout_size(widgets::BOX), cx.layout_size("route"));
+    // The code editors need their height in points, and both kinds of tabs their width.
+    let room = (
+        cx.layout_size(widgets::BOX),
+        cx.layout_size("route"),
+        cx.layout_size("header"),
+    );
     let columns = SplitPane::horizontal(
         window.workspace.columns.environments,
         environments::view(window, &theme, &mut layer),
@@ -134,15 +138,21 @@ fn main_area(window: &Window, room: Room, theme: &Theme, layer: &mut Vec<El>) ->
     let Some(environment) = window.workspace.selected_environment() else {
         return area.child(library::welcome(theme));
     };
-    area.child(header::view(environment, window.workspace.view, theme))
-        .children(notices::environment(window, environment, theme))
-        .child(col().w_full().grow(1.0).min_h(0.0).child(content(
-            window,
-            environment,
-            room,
-            theme,
-            layer,
-        )))
+    let width = room.2.map(|[width, _]| width);
+    area.child(header::view(
+        environment,
+        window.workspace.view,
+        width,
+        theme,
+    ))
+    .children(notices::environment(window, environment, theme))
+    .child(col().w_full().grow(1.0).min_h(0.0).child(content(
+        window,
+        environment,
+        room,
+        theme,
+        layer,
+    )))
 }
 
 fn content(
@@ -187,7 +197,7 @@ fn content(
 }
 
 /// The width in which the buttons above the Environments fit.
-const ENVIRONMENTS_MIN_WIDTH: f32 = 216.0;
+const ENVIRONMENTS_MIN_WIDTH: f32 = 224.0;
 /// The width the area right of the Environment column keeps.
 const MAIN_MIN_WIDTH: f32 = 660.0;
 

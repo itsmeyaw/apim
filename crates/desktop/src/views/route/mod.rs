@@ -8,13 +8,14 @@ mod settings;
 
 use mockaw_core::{Method, ResponseMode, Route, RouteType, StreamingMode};
 use rune::{El, ScrollSpec, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, SegmentedControl, SelectOption, glyphs};
+use rune_kit::{Button, ButtonVariant, SegmentedControl, SelectOption};
 
 use crate::Window;
 use crate::state::{Action, Document, Edit, RouteField, clean_path};
 use crate::theme::{Theme, space};
 use crate::views::widgets::{
-    Choice, Confirm, Number, act, confirm, input, number, number_lens, options, select, toggle,
+    Choice, Confirm, Number, act, confirm, input, lucide, number, number_lens, options, select,
+    toggle,
 };
 use crate::views::{Room, centered, muted};
 
@@ -111,6 +112,7 @@ fn path_field(window: &Window, invalid: bool, theme: &Theme) -> El {
 fn open_button(window: &Window, theme: &Theme) -> Option<El> {
     let url = window.workspace.route_url()?;
     let button = Button::new("Open")
+        .icon(&lucide::EXTERNAL_LINK)
         .variant(ButtonVariant::Ghost)
         .help("Open in browser")
         .on_press(move |window: &mut Window, tx: &mut Tx| {
@@ -168,7 +170,7 @@ fn address(
         .items_center()
         .child(enabled)
         .children(open_button(window, theme))
-        .child(act(&glyphs::COPY, "Duplicate Route", true, copy, k).key("duplicate"))
+        .child(act(&lucide::COPY_PLUS, "Duplicate Route", true, copy, k).key("duplicate"))
         .child(confirm(window, delete, remove, k));
     row()
         .key("address")
@@ -308,7 +310,7 @@ fn tabs(tabs: &[(Tab, String)], shown: Tab, width: Option<f32>, theme: &Theme) -
 pub(super) fn view(
     window: &Window,
     document: &Document,
-    (room, size): Room,
+    (room, size, _): Room,
     theme: &Theme,
     layer: &mut Vec<El>,
 ) -> El {
