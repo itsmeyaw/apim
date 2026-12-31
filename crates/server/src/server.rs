@@ -103,11 +103,15 @@ impl Live {
     }
 
     /// Serves `environment` from the next request on, on the same port.
-    pub(crate) fn update(&self, mut environment: Environment) -> io::Result<()> {
+    pub(crate) fn update(&self, environment: Environment) -> io::Result<()> {
+        self.replace(environment, &self.options)
+    }
+
+    fn replace(&self, mut environment: Environment, options: &Options) -> io::Result<()> {
         // The listener stays as it is.
         environment.tls_options.enabled = self.tls;
-        let proxy = Proxy::new(&environment, self.options.proxy_verify_tls, &self.events)?;
-        let shared = Shared::new(environment, &self.options, proxy, Arc::clone(&self.events));
+        let proxy = Proxy::new(&environment, options.proxy_verify_tls, &self.events)?;
+        let shared = Shared::new(environment, options, proxy, Arc::clone(&self.events));
         *self.current.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(shared);
         Ok(())
     }
@@ -190,6 +194,16 @@ impl MockServer {
     /// Where it listens.
     pub fn address(&self) -> SocketAddr {
         self.address
+    }
+
+    /// Serves an edited Environment from the next request on, without restarting. The address and
+    /// TLS stay as they were at the start, whatever the Environment now says.
+    pub fn update(&self, environment: Environment, disabled_routes: Vec<String>) -> io::Result<()> {
+        let options = Options {
+            disabled_routes,
+            ..self.live.options.clone()
+        };
+        self.live.replace(environment, &options)
     }
 
     /// The bearer token of the Admin API, given or generated. `None` if the API is disabled.
