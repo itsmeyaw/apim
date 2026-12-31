@@ -205,6 +205,16 @@ fn counted(name: &str, count: usize) -> String {
     }
 }
 
+/// The title of a column.
+fn column_title(words: &str, theme: &Theme) -> El {
+    let k = &theme.kit;
+    let style = TextStyle {
+        weight: 600.0,
+        ..k.ty.ui
+    };
+    text(words.to_owned()).font(style).color(k.c.text_base)
+}
+
 /// The title of a group of settings, or of what an empty view says.
 fn title(words: &str, theme: &Theme) -> El {
     let k = &theme.kit;

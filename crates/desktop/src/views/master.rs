@@ -1,13 +1,13 @@
 //! A list of named things with the selected one beside it, as the Data and Callbacks views are.
 
-use rune::{El, ScrollSpec, col, el, row, text};
+use rune::{El, ScrollSpec, col, el, row};
 use rune_kit::{Button, ButtonVariant, ListRow, glyphs};
 
 use crate::Window;
 use crate::state::{Action, Edit};
 use crate::theme::Theme;
 use crate::views::widgets::{Confirm, act, confirm};
-use crate::views::{centered, muted, send};
+use crate::views::{centered, column_title, muted, send};
 
 pub(super) struct Item<'a> {
     pub(super) uuid: &'a str,
@@ -35,11 +35,7 @@ fn list(master: &Master<'_>, theme: &Theme) -> El {
         .py(8.0)
         .items_center()
         .justify_between()
-        .child(
-            text(master.title)
-                .font(k.ty.small_medium)
-                .color(k.c.text_muted),
-        )
+        .child(column_title(master.title, theme))
         .child(
             Button::new("Add")
                 .variant(ButtonVariant::Neutral)

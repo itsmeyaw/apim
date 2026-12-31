@@ -13,7 +13,7 @@ use rune_kit::{
 use crate::state::{Action, Document, Edit, Row, RowItem};
 use crate::theme::Theme;
 use crate::views::widgets::{input, lens};
-use crate::views::{muted, send};
+use crate::views::{column_title, muted, send};
 use crate::{MenuTarget, Renaming, RowMenu, Window};
 
 /// Points a Route moves to the right for each Folder around it.
@@ -493,7 +493,7 @@ pub(super) fn view(window: &Window, document: &Document, theme: &Theme, layer: &
         .py(6.0)
         .items_center()
         .justify_between()
-        .child(text("Routes").font(k.ty.small_medium).color(k.c.text_muted))
+        .child(column_title("Routes", theme))
         .child(
             Button::new("Add")
                 .variant(ButtonVariant::Neutral)

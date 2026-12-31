@@ -2,11 +2,11 @@
 
 use mockaw_core::Environment;
 use rune::{Color, El, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, SegmentedControl};
+use rune_kit::{Button, ButtonVariant, SegmentedControl, SegmentedLook};
 
 use crate::Window;
 use crate::state::{Action, OpenEnvironment, Problem, Server, View};
-use crate::theme::Theme;
+use crate::theme::{Theme, leading};
 use crate::views::{MAIN_MIN_WIDTH, counted, environments, send};
 
 fn server_buttons(environment: &OpenEnvironment, theme: &Theme) -> Vec<El> {
@@ -84,7 +84,15 @@ fn tabs(shown: View, environment: &Environment, theme: &Theme) -> El {
     });
     let titles: Vec<&str> = titles.iter().map(String::as_str).collect();
     let selected = View::ALL.iter().position(|&view| view == shown);
+    let k = &theme.kit;
+    // Without the frame of the tabs of a Response, which these are above.
+    let look = SegmentedLook {
+        track_fill: k.c.bg_base.alpha(0.0),
+        indicator_fill: k.c.surface_raised_hover,
+        ..SegmentedLook::flat(k)
+    };
     SegmentedControl::new(&titles, selected)
+        .look(look)
         .as_tabs()
         // Each as wide as its label needs, and all in sight when the main area is narrowest.
         .width(Some(TABS_WIDTH))
@@ -143,8 +151,8 @@ pub(super) fn view(environment: &OpenEnvironment, shown: View, theme: &Theme) ->
         .child(
             text(environment.name())
                 .key("environment-name")
-                .font(k.ty.body_medium)
-                .color(k.c.text_base)
+                .font(leading())
+                .color(k.c.text_strong)
                 .truncate(),
         )
         .child(server);

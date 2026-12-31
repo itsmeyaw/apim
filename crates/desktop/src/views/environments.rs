@@ -1,6 +1,6 @@
 //! The column of open Environments.
 
-use rune::{Color, El, FileDialogOptions, PointerPress, ScrollSpec, Tx, col, el, row, text};
+use rune::{Color, El, FileDialogOptions, PointerPress, ScrollSpec, Tx, col, el, row};
 use rune_kit::{
     Button, ButtonVariant, IconButton, IconButtonVariant, ListRow, Menu, MenuItem, context_menu,
 };
@@ -8,7 +8,7 @@ use rune_kit::{
 use crate::Window;
 use crate::state::{Action, Content, EnvironmentId, Listed, OpenEnvironment, Server};
 use crate::theme::Theme;
-use crate::views::{library, reveal, send};
+use crate::views::{column_title, library, reveal, send};
 
 pub(super) fn choose_files(_: &mut Window, tx: &mut Tx) {
     let options = FileDialogOptions {
@@ -195,10 +195,7 @@ fn actions(window: &Window, id: EnvironmentId) -> Vec<Vec<MenuItem>> {
 /// The heading of the column and what adds Environments to it.
 fn title(window: &Window, theme: &Theme, layer: &mut Vec<El>) -> El {
     let k = &theme.kit;
-    let heading = text("Environments")
-        .font(k.ty.ui_medium)
-        .color(k.c.text_base)
-        .truncate();
+    let heading = column_title("Environments", theme).truncate();
     let more = Button::new("⋯")
         .variant(ButtonVariant::GhostMuted)
         .on_press(open_menu)
