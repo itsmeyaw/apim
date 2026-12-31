@@ -8,7 +8,7 @@ use crate::Window;
 use crate::state::{Action, OpenEnvironment};
 use crate::theme::{Theme, space};
 use crate::views::routes::method_label;
-use crate::views::{commands, scrolling, send};
+use crate::views::{commands, logs, scrolling, send};
 
 /// Two choices at the foot of a dialog; the first is the safe one and has the focus.
 fn choices(
@@ -175,6 +175,7 @@ fn duplicate_to(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
 fn note(window: &Window, k: &Kit) -> Option<El> {
     let note = window.workspace.note.as_ref()?;
     let toast = Toast::new(format!("note-{}", note.number), note.words.clone())
+        .wrap_title(true)
         .closable()
         .on_close(|window: &mut Window| window.workspace.note = None);
     Some(toast.build(k))
@@ -211,10 +212,56 @@ fn undo(window: &Window, theme: &Theme) -> Option<El> {
     Some(toast)
 }
 
+/// Asked before secrets go into a file.
+fn exporting(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
+    let export = window.confirm_export.as_ref();
+    let what = export.map_or_else(String::new, |export| {
+        let count = export.transactions.len();
+        let requests = match count {
+            1 => "1 request".to_owned(),
+            _ => format!("all {count} requests"),
+        };
+        let hidden = if export.filtered {
+            ", including any the filter hides"
+        } else {
+            ""
+        };
+        let left = match export.sockets {
+            0 => String::new(),
+            1 => " 1 WebSocket connection is left out.".to_owned(),
+            count => format!(" {count} WebSocket connections are left out."),
+        };
+        format!("This exports {requests}{hidden}.{left}")
+    });
+    let words = format!(
+        "{what} The file contains tokens, cookies, query strings and bodies as they were sent. \
+         Anyone who has the file can use them."
+    );
+    let cancel = |window: &mut Window, _: &mut rune::Tx| window.confirm_export = None;
+    let go = |window: &mut Window, tx: &mut rune::Tx| {
+        if let Some(export) = window.confirm_export.take() {
+            logs::choose_har(export, tx);
+        }
+    };
+    Dialog::new("export-sensitive", "Export with sensitive data?")
+        .description(words)
+        .width(420.0)
+        .fit()
+        .open(export.is_some())
+        .on_close_tx(cancel)
+        .footer(choices(
+            ("Cancel", cancel),
+            ("Export with sensitive data", go),
+            theme,
+        ))
+        .build(&theme.dialog(), layer);
+}
+
 pub(super) fn views(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
     toasts(window, theme, layer);
     repairs(window, theme, layer);
     duplicate_to(window, theme, layer);
     closing(window, theme, layer);
     quitting(window, theme, layer);
+    exporting(window, theme, layer);
 }

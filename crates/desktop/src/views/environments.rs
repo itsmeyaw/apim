@@ -229,7 +229,7 @@ fn entry(environment: &OpenEnvironment, selected: bool, theme: &Theme) -> El {
 
 /// Where a menu opens: at the pointer, or near the top of the column for a press from the
 /// keyboard, which has no point.
-fn pressed_at(tx: &Tx) -> PointerPress {
+pub(super) fn pressed_at(tx: &Tx) -> PointerPress {
     let point = tx.press_point();
     PointerPress {
         x: point.map_or(12.0, |p| p.window_x),

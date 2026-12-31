@@ -33,7 +33,8 @@ pub use edit::{Edit, HeaderChange, HeaderList, ResponseField, RouteField, Settin
 pub use environment::{Content, OpenEnvironment, Server, View};
 pub use imports::ImportStep;
 pub use library::{Candidate, Found, Job, LibraryAction, Note, Offer, Reimporting, Report};
-pub use logs::{Entry, LogRow, Logs, LogsAction, Notice, local_time, readable};
+pub use logs::{Entry, HarExport, LogRow, Logs, LogsAction, Notice, local_time};
+pub use mockaw_server::readable;
 pub use parts::{BucketChange, CallbackChange, RuleChange, SendChange, TlsChange};
 pub use preferences::{Settings, ThemeChoice, WatchMode};
 pub use save::{Problem, Save};

@@ -18,7 +18,7 @@ use tokio::sync::broadcast;
 use uuid::Uuid;
 
 use crate::query;
-use crate::response::{Logged, Response};
+use crate::response::{BINARY_BODY, Logged, Response};
 
 /// How many Transactions a Mock Server keeps unless told otherwise.
 pub const MAX_TRANSACTIONS: usize = 1000;
@@ -148,24 +148,38 @@ fn separator(name: &str) -> Option<&'static str> {
 #[derive(Clone, Debug)]
 pub struct Body {
     bytes: Bytes,
-    cut: bool,
+    /// How long all of it was, if that is known.
+    length: Option<usize>,
     /// Its `Content-Encoding`.
     encoding: Option<HeaderValue>,
 }
 
 impl Body {
-    /// `cut` when `bytes` are already only the start.
-    pub(crate) fn new(mut bytes: Bytes, cut: bool, encoding: Option<HeaderValue>) -> Self {
-        let long = bytes.len() > MAX_STORED_BODY;
-        if long {
+    /// `bytes` may be only the start of a body that was `length` long, `None` if it was not read
+    /// to its end.
+    pub(crate) fn new(
+        mut bytes: Bytes,
+        length: Option<usize>,
+        encoding: Option<HeaderValue>,
+    ) -> Self {
+        if bytes.len() > MAX_STORED_BODY {
             // A copy, so that the rest is freed.
             bytes = Bytes::copy_from_slice(&bytes[..MAX_STORED_BODY]);
         }
         Self {
             bytes,
-            cut: cut || long,
+            length,
             encoding,
         }
+    }
+
+    /// How long the body was before any decompression, if that is known.
+    pub(crate) fn length(&self) -> Option<usize> {
+        self.length
+    }
+
+    fn cut(&self) -> bool {
+        self.length != Some(self.bytes.len())
     }
 
     /// The body as Mockoon shows it, decompressed and read as UTF-8, and whether it was cut to
@@ -186,12 +200,12 @@ impl Body {
         match encoding.and_then(|encoding| decompress(encoding, &self.bytes, limit)) {
             Some((bytes, cut)) => Decoded {
                 bytes: bytes.into(),
-                cut: cut || self.cut,
+                cut: cut || self.cut(),
                 decompressed: true,
             },
             None => Decoded {
                 bytes: self.bytes.as_ref().into(),
-                cut: self.cut,
+                cut: self.cut(),
                 decompressed: false,
             },
         }
@@ -242,7 +256,8 @@ impl Transaction {
         let logged = response.extensions_mut().remove::<Logged>();
         let route = response.extensions_mut().remove::<Matched>();
         let encoding = response.headers().get(header::CONTENT_ENCODING);
-        let response_body = logged.map(|Logged(bytes)| Body::new(bytes, false, encoding.cloned()));
+        let response_body = logged
+            .map(|Logged(bytes)| Body::new(bytes.clone(), Some(bytes.len()), encoding.cloned()));
         let transaction = Self {
             uuid: new_uuid(),
             time: SystemTime::now(),
@@ -347,22 +362,40 @@ fn add_body(target: &mut Map<String, Value>, body: Option<&Body>) {
     }
 }
 
-/// Mockoon's list of headers that hold secrets.
+/// Mockoon's list of headers that hold secrets: a value as it may be shown.
+pub(crate) fn redact_header(name: &str, value: String) -> String {
+    match name {
+        "authorization" | "proxy-authorization" => match value.split_once(' ') {
+            Some((scheme, _)) => format!("{scheme} [REDACTED]"),
+            None => "[REDACTED]".to_owned(),
+        },
+        "cookie" | "set-cookie" | "x-api-key" | "api-key" | "x-auth-token" => {
+            "[REDACTED]".to_owned()
+        }
+        _ => value,
+    }
+}
+
+/// The headers as Mockoon writes them in its logs, secrets redacted.
 pub(crate) fn redacted(headers: &Headers) -> Value {
     let headers = headers.list().into_iter().map(|(key, value)| {
-        let value = match key.as_str() {
-            "authorization" | "proxy-authorization" => match value.split_once(' ') {
-                Some((scheme, _)) => format!("{scheme} [REDACTED]"),
-                None => "[REDACTED]".to_owned(),
-            },
-            "cookie" | "set-cookie" | "x-api-key" | "api-key" | "x-auth-token" => {
-                "[REDACTED]".to_owned()
-            }
-            _ => value,
-        };
+        let value = redact_header(&key, value);
         json!({ "key": key, "value": value })
     });
     headers.collect()
+}
+
+/// The bytes of a body as text. `None` for a binary one. A body that was `cut` may end inside a
+/// character.
+pub fn readable(bytes: &[u8], cut: bool) -> Option<&str> {
+    let text = match std::str::from_utf8(bytes) {
+        Ok(text) => text,
+        Err(error) if cut && error.error_len().is_none() => {
+            std::str::from_utf8(&bytes[..error.valid_up_to()]).ok()?
+        }
+        Err(_) => return None,
+    };
+    (text != BINARY_BODY && !text.contains('\0')).then_some(text)
 }
 
 /// The newest Transactions of one Mock Server, oldest first.

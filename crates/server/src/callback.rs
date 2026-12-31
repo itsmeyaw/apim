@@ -119,6 +119,8 @@ struct Answer {
     headers: HeaderMap,
     /// The start of the body, and one byte more than is kept.
     body: Bytes,
+    /// How long all of it was.
+    length: usize,
 }
 
 /// Starts the Callbacks of a Response. Nothing here waits for them.
@@ -393,11 +395,15 @@ impl Job {
     fn record(&self, call: Call, duration: Duration, answered: Result<Answer, String>) {
         let callback = self.callback();
         let url = redacted(&call.url);
-        let (status, headers, body) = match answered {
-            Ok(answer) => (answer.status.as_u16(), answer.headers, answer.body),
+        let (status, headers, body, length) = match answered {
+            Ok(answer) => {
+                let status = answer.status.as_u16();
+                (status, answer.headers, answer.body, answer.length)
+            }
             Err(error) => {
                 report(&self.shared, self.failure(&error));
-                (0, HeaderMap::new(), Bytes::from(error))
+                let length = error.len();
+                (0, HeaderMap::new(), Bytes::from(error), length)
             }
         };
         let encoding = headers.get(header::CONTENT_ENCODING).cloned();
@@ -412,10 +418,13 @@ impl Job {
             path: url.into_owned(),
             query,
             request_headers: Headers::new(&call.headers),
-            request_body: shown.map(|shown| transaction::Body::new(shown, false, None)),
+            request_body: shown.map(|shown| {
+                let length = shown.len();
+                transaction::Body::new(shown, Some(length), None)
+            }),
             status,
             response_headers: Headers::new(&headers),
-            response_body: Some(transaction::Body::new(body, false, encoding)),
+            response_body: Some(transaction::Body::new(body, Some(length), encoding)),
             route: None,
             proxied: false,
             callback: Some(callback.name.clone()),
@@ -547,9 +556,11 @@ async fn answer(
     (parts, mut incoming): (hyper::http::response::Parts, Incoming),
 ) -> Result<Answer, String> {
     let mut body = Vec::new();
+    let mut length = 0;
     while let Some(frame) = incoming.frame().await {
         let frame = frame.map_err(|error| causes(&error))?;
         if let Some(data) = frame.data_ref() {
+            length += data.len();
             let room = (MAX_STORED_BODY + 1).saturating_sub(body.len());
             body.extend_from_slice(&data[..data.len().min(room)]);
         }
@@ -558,5 +569,6 @@ async fn answer(
         status,
         headers: parts.headers,
         body: body.into(),
+        length,
     })
 }

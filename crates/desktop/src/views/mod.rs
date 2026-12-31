@@ -212,7 +212,7 @@ fn content(
             View::Callbacks => callbacks::view(window, document, room.0, theme, layer),
             View::Proxy => proxy::view(window, document, theme),
             View::Settings => settings::view(window, &document.environment, theme, layer),
-            View::Logs => logs::view(window, environment, theme),
+            View::Logs => logs::view(window, environment, theme, layer),
         },
     }
 }

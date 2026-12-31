@@ -5,9 +5,7 @@
 //! Environment File.
 
 use mockaw_core::{BodyType, Environment, Header, Method, Place, Route, RouteType};
-use mockaw_server::{AS_WRITTEN, Transaction, not_found_page};
-
-use super::logs::readable;
+use mockaw_server::{AS_WRITTEN, Transaction, not_found_page, readable};
 
 /// The most a compressed body may hold once decompressed.
 const MAX_BODY: usize = 16 << 20;

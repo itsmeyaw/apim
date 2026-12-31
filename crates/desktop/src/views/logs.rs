@@ -2,24 +2,29 @@
 //! detail. Only the rows in sight are built.
 
 use std::borrow::Cow;
+use std::f32::consts::FRAC_PI_2;
 
 use mockaw_core::Method;
 use mockaw_server::{Headers, Transaction};
-use rune::{Color, El, Key, KeyEvent, LiveRegion, ScrollSpec, TextStyle, Tx, col, row, text};
+use rune::{Color, El, Key, KeyEvent, LiveRegion, ScrollSpec, TextStyle, Tx, col, icon, row, text};
 use rune_kit::code_editor::CodeEditor;
 use rune_kit::shell::SplitPane;
-use rune_kit::{Button, ButtonVariant};
+use rune_kit::{Button, ButtonVariant, MenuItem, context_menu};
 use serde_json::Value;
 
 use crate::Window;
 use crate::form::BodyField;
 use crate::state::{
-    Action, Document, Entry, LogRow, Logs, LogsAction, Notice, OpenEnvironment, Server, local_time,
+    Action, Document, Entry, HarExport, LogRow, Logs, LogsAction, Notice, OpenEnvironment, Server,
+    local_time,
 };
 use crate::theme::{Theme, space};
+use crate::views::environments::pressed_at;
 use crate::views::routes::METHOD_WIDTH;
 use crate::views::widgets::{Confirm, confirm, framed, input, toggle};
-use crate::views::{ROW_PADDING, centered, column_title, marked, muted, send, socket_log, title};
+use crate::views::{
+    ROW_PADDING, centered, column_title, library, marked, muted, send, socket_log, title,
+};
 
 const LIST: &str = "log-list";
 const ROW_HEIGHT: f32 = 44.0;
@@ -125,6 +130,61 @@ fn second_line(transaction: &Transaction, theme: &Theme) -> El {
     }
 }
 
+/// Asks where to write a HAR file.
+pub(super) fn choose_har(export: HarExport, tx: &mut Tx) {
+    let name = export.file_name();
+    library::save_to(tx, "Export Logs as HAR", None, name, move |path| {
+        logs_action(LogsAction::Export(Box::new(export), path))
+    });
+}
+
+/// Exports every kept request, or the one in the row `only`.
+fn export(window: &mut Window, only: Option<&str>, sensitive: bool, tx: &mut Tx) {
+    let Some(export) = window.workspace.har_export(only, sensitive) else {
+        return;
+    };
+    if export.transactions.is_empty() {
+        let message = "There are no HTTP requests to export. A HAR file cannot hold WebSocket \
+                       connections.";
+        window.dispatch(Action::Failed(message.to_owned()), tx);
+    } else if sensitive {
+        window.confirm_export = Some(export);
+    } else {
+        choose_har(export, tx);
+    }
+}
+
+/// The menu at `window.export_menu`, over `view`.
+fn export_menu(window: &Window, view: El, theme: &Theme, layer: &mut Vec<El>) -> El {
+    let (only, at) = match &window.export_menu {
+        Some((only, at)) => (only.clone(), Some(*at)),
+        None => (None, None),
+    };
+    let item = |label: &str, sensitive: bool| {
+        let only = only.clone();
+        MenuItem::new(label).on_select_tx(move |window: &mut Window, tx: &mut Tx| {
+            window.export_menu = None;
+            export(window, only.as_deref(), sensitive, tx);
+        })
+    };
+    context_menu("export-menu", view, at)
+        .item(item("Export as HAR…", false))
+        .item(item("Export HAR with sensitive data…", true))
+        .on_close(|window: &mut Window| window.export_menu = None)
+        .build(&theme.kit, layer)
+}
+
+/// A button that opens the menu that exports, for all requests or the one in the row `only`.
+fn export_button(label: &str, name: &str, only: Option<String>, theme: &Theme) -> El {
+    Button::new(label)
+        .variant(ButtonVariant::Neutral)
+        .on_press(move |window: &mut Window, tx: &mut Tx| {
+            window.export_menu = Some((only.clone(), pressed_at(tx)));
+        })
+        .build(&theme.kit)
+        .label(name.to_owned())
+}
+
 /// The row at `index` of the list.
 fn item(window: &Window, index: usize, theme: &Theme) -> El {
     let logs = window.workspace.selected_environment().map(|e| &e.logs);
@@ -153,6 +213,15 @@ fn item(window: &Window, index: usize, theme: &Theme) -> El {
         .on_press(send(move || logs_action(LogsAction::Select(id.clone()))))
         .child(first)
         .child(second);
+    let content = match listed.entry {
+        Entry::Http(_) => {
+            let id = listed.id.clone();
+            content.on_secondary_press(move |window: &mut Window, at, _| {
+                window.export_menu = Some((Some(id.clone()), at));
+            })
+        }
+        Entry::Socket(_) => content,
+    };
     marked(content, selected, theme)
 }
 
@@ -241,6 +310,8 @@ fn toolbar(window: &Window, logs: &Logs, theme: &Theme) -> El {
         };
         confirm(window, button, || logs_action(LogsAction::Clear), k)
     });
+    let export = some
+        .then(|| export_button("Export all", "Export all requests", None, theme).key("export-all"));
     row()
         .w_full()
         .px(space::EDGE)
@@ -251,15 +322,52 @@ fn toolbar(window: &Window, logs: &Logs, theme: &Theme) -> El {
         .child(muted(count, theme).font(k.ty.small).key("log-count"))
         .child(record)
         .children(clear)
+        .children(export)
 }
 
 /// Where the field of a body lives.
 type Edit = fn(&mut Window) -> Option<&mut BodyField>;
 
+/// The heading of a part of a request or an answer, which folds it. Also says whether it is open.
+fn heading(window: &Window, title: &str, key: &'static str, theme: &Theme) -> (El, bool) {
+    let k = &theme.kit;
+    let open = !window.folded.contains(key);
+    // Down while open, to the side while folded.
+    let chevron = icon(k.glyph.chevron_down, 12.0)
+        .color(k.c.icon_muted)
+        .icon_rotation(if open { 0.0 } else { -FRAC_PI_2 })
+        .a11y_hidden();
+    let heading = row()
+        .key(format!("fold-{key}"))
+        .role("button")
+        .label(title.to_owned())
+        .expanded(open)
+        .grow(1.0)
+        .min_h(24.0)
+        // Reaches past its words, which stay in line with what is under them.
+        .px(space::TIGHT)
+        .mx(-space::TIGHT)
+        .gap(space::TIGHT)
+        .items_center()
+        .radius(k.radius.md)
+        .hover(k.c.layer_02)
+        .focusable(true)
+        .press_on_return()
+        .on_press(move |window: &mut Window| {
+            if !window.folded.remove(key) {
+                window.folded.insert(key);
+            }
+        })
+        .child(column_title(title, theme))
+        .child(chevron);
+    (heading, open)
+}
+
 /// Names and their values, which can be selected and copied.
 pub(super) fn pairs(
+    window: &Window,
     title: &str,
-    key: &str,
+    key: &'static str,
     pairs: Vec<(String, String)>,
     theme: &Theme,
 ) -> Option<El> {
@@ -268,6 +376,8 @@ pub(super) fn pairs(
         return None;
     }
     let title = format!("{title} ({})", pairs.len());
+    let (heading, open) = heading(window, &title, key, theme);
+    let pairs = if open { pairs } else { Vec::new() };
     let lines = pairs.into_iter().map(|(name, value)| {
         row()
             .w_full()
@@ -290,20 +400,47 @@ pub(super) fn pairs(
             )
     });
     let block = col().key(key).w_full().gap(space::TIGHT);
-    Some(block.child(column_title(&title, theme)).children(lines))
+    Some(block.child(row().w_full().child(heading)).children(lines))
 }
 
-pub(super) fn headers(title: &str, key: &str, headers: &Headers, theme: &Theme) -> Option<El> {
-    pairs(title, key, headers.pairs().collect(), theme)
+pub(super) fn headers(
+    window: &Window,
+    title: &str,
+    key: &'static str,
+    headers: &Headers,
+    theme: &Theme,
+) -> Option<El> {
+    pairs(window, title, key, headers.pairs().collect(), theme)
 }
 
-/// The title of a body, with what was done to it and a way to copy it.
-fn body_head(title: &'static str, key: &str, field: &BodyField, edit: Edit, theme: &Theme) -> El {
+/// How long a body is, in words.
+fn size(bytes: usize) -> String {
+    match bytes {
+        1 => "1 byte".to_owned(),
+        0..1024 => format!("{bytes} bytes"),
+        _ => format!("{} KiB", bytes.div_ceil(1024)),
+    }
+}
+
+/// The title of a part and its key.
+type Part = (&'static str, &'static str);
+
+/// The heading of a body, with what was done to it and a way to copy it. Also says whether the body
+/// is open.
+fn body_head(
+    window: &Window,
+    (title, key): Part,
+    field: &BodyField,
+    edit: Edit,
+    theme: &Theme,
+) -> (El, bool) {
+    let words = format!("{title} ({})", size(field.bytes));
+    let (heading, open) = heading(window, &words, key, theme);
     let mut head = row()
         .w_full()
         .gap(space::NEAR)
         .items_center()
-        .child(col().grow(1.0).child(column_title(title, theme)));
+        .child(heading);
     if field.decompressed {
         head = head.child(muted("Decompressed", theme));
     }
@@ -322,26 +459,27 @@ fn body_head(title: &'static str, key: &str, field: &BodyField, edit: Edit, them
             .key(format!("copy-{key}"));
         head = head.child(copy);
     }
-    head
+    (head, open)
 }
 
 pub(super) fn body(
-    title: &'static str,
-    key: &'static str,
+    window: &Window,
+    (title, key): Part,
     field: Option<&BodyField>,
     edit: Edit,
     theme: &Theme,
 ) -> Option<El> {
     let k = &theme.kit;
     let field = field?;
-    let head = body_head(title, key, field, edit, theme);
+    let (head, open) = body_head(window, (title, key), field, edit, theme);
+    // Said while folded too, as the size in the heading is not the body's.
     let cut = field.cut.then(|| {
         text("Only the first 64 KiB are kept")
             .font(k.ty.small_medium)
             .color(k.c.warning.fg)
             .wrap()
     });
-    let content = match &field.edit {
+    let content = open.then(|| match &field.edit {
         None => muted(format!("Binary content, {} bytes", field.bytes), theme),
         Some(shown) => {
             let editor = CodeEditor::new(shown)
@@ -361,9 +499,9 @@ pub(super) fn body(
                 .key(format!("editor-{key}"));
             framed(editor, k)
         }
-    };
+    });
     let block = col().key(key).w_full().gap(space::TIGHT);
-    Some(block.child(head).children(cut).child(content))
+    Some(block.child(head).children(cut).children(content))
 }
 
 /// What answered, and a way to its Route while that is there.
@@ -470,7 +608,11 @@ fn notice_line(notice: &Notice, theme: &Theme) -> El {
 }
 
 /// The parameters of the path and of the query.
-fn parameters(transaction: &Transaction, theme: &Theme) -> impl Iterator<Item = El> {
+fn parameters(
+    window: &Window,
+    transaction: &Transaction,
+    theme: &Theme,
+) -> impl Iterator<Item = El> {
     let route = transaction.route.as_ref();
     let params = route.map_or_else(Vec::new, |route| route.params.clone());
     let query = match transaction.query_params() {
@@ -484,8 +626,8 @@ fn parameters(transaction: &Transaction, theme: &Theme) -> impl Iterator<Item = 
         _ => Vec::new(),
     };
     [
-        pairs("Route parameters", "route-params", params, theme),
-        pairs("Query parameters", "query-params", query, theme),
+        pairs(window, "Route parameters", "route-params", params, theme),
+        pairs(window, "Query parameters", "query-params", query, theme),
     ]
     .into_iter()
     .flatten()
@@ -495,34 +637,36 @@ fn parameters(transaction: &Transaction, theme: &Theme) -> impl Iterator<Item = 
 fn exchange(window: &Window, transaction: &Transaction, theme: &Theme) -> Vec<El> {
     let form = &window.form.logs;
     let request_headers = headers(
+        window,
         "Request headers",
         "request-headers",
         &transaction.request_headers,
         theme,
     );
     let request_body = body(
-        "Request body",
-        "request-body",
+        window,
+        ("Request body", "request-body"),
         form.request_body.as_ref(),
         |window| window.form.logs.request_body.as_mut(),
         theme,
     );
     let response_headers = headers(
+        window,
         "Response headers",
         "response-headers",
         &transaction.response_headers,
         theme,
     );
     let response_body = body(
-        "Response body",
-        "response-body",
+        window,
+        ("Response body", "response-body"),
         form.response_body.as_ref(),
         |window| window.form.logs.response_body.as_mut(),
         theme,
     );
     request_headers
         .into_iter()
-        .chain(parameters(transaction, theme))
+        .chain(parameters(window, transaction, theme))
         .chain(request_body)
         .chain(response_headers)
         .chain(response_body)
@@ -591,10 +735,16 @@ fn transaction_detail(
         || LogsAction::CopyAsCurl,
         theme,
     );
+    let logs = &environment.logs;
+    let selected = logs.selected().map(|row| row.id.clone());
+    let export = export_button("Export…", "Export this request as HAR", selected, theme);
     let request = format!("{} {}", transaction.method, target(transaction));
     let lines = [summary(transaction, theme), answered];
-    let actions = go.into_iter().chain(create).chain([curl]).collect();
-    let logs = &environment.logs;
+    let actions = go
+        .into_iter()
+        .chain(create)
+        .chain([curl, export.key("export-one")])
+        .collect();
     std::iter::once(head(request, lines, actions, theme))
         .chain(logs.notice.as_ref().map(|n| notice_line(n, theme)))
         .chain(exchange(window, transaction, theme))
@@ -671,7 +821,12 @@ fn first_step(environment: &OpenEnvironment, theme: &Theme) -> Option<El> {
     }
 }
 
-pub(super) fn view(window: &Window, environment: &OpenEnvironment, theme: &Theme) -> El {
+pub(super) fn view(
+    window: &Window,
+    environment: &OpenEnvironment,
+    theme: &Theme,
+    layer: &mut Vec<El>,
+) -> El {
     let k = &theme.kit;
     let logs = &environment.logs;
     let content = if logs.rows.is_empty() && logs.filter.is_empty() && logs.selected().is_none() {
@@ -710,10 +865,11 @@ pub(super) fn view(window: &Window, environment: &OpenEnvironment, theme: &Theme
             .on_change(|window: &mut Window, ratio| window.logs_width = ratio)
             .build(k)
     };
-    col()
+    let view = col()
         .key("logs")
         .w_full()
         .h_full()
         .child(toolbar(window, logs, theme))
-        .child(col().w_full().grow(1.0).min_h(0.0).child(content))
+        .child(col().w_full().grow(1.0).min_h(0.0).child(content));
+    export_menu(window, view, theme, layer)
 }

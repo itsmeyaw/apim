@@ -17,7 +17,7 @@ mod theme;
 mod views;
 mod watch;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 pub use background::Places;
@@ -33,7 +33,8 @@ use rune_kit::{ComboboxState, MenubarState, SelectState, SortableState};
 use crate::background::Background;
 use crate::form::Form;
 use crate::state::{
-    Action, Effect, EnvironmentId, LibraryAction, ThemeChoice, UpdateAction, WatchMode, Workspace,
+    Action, Effect, EnvironmentId, HarExport, LibraryAction, ThemeChoice, UpdateAction, WatchMode,
+    Workspace,
 };
 use crate::views::Tab;
 use crate::views::commands::{self, COMMANDS};
@@ -105,6 +106,12 @@ pub struct Window {
     preferences: Option<PreferenceFields>,
     /// Width of the list of requests, as a share of the Logs view.
     logs_width: f32,
+    /// The menu that exports: the row it is about, or all requests, and where it opened.
+    export_menu: Option<(Option<String>, PointerPress)>,
+    /// An export with sensitive data that still waits to be confirmed.
+    confirm_export: Option<HarExport>,
+    /// The parts of a request and its answer that are folded, whichever request is shown.
+    folded: HashSet<&'static str>,
     /// The menu bar in the window, where the system shows none.
     menubar: MenubarState,
     /// The command palette, while it is open.
@@ -136,6 +143,9 @@ impl Window {
             specification: None,
             preferences: None,
             logs_width: 0.4,
+            export_menu: None,
+            confirm_export: None,
+            folded: HashSet::new(),
             menubar: MenubarState::default(),
             palette: None,
             duplicating: false,
