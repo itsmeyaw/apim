@@ -1,6 +1,6 @@
 //! Messages that stay until dismissed.
 
-use rune::{El, Tx, row};
+use rune::{El, Tx};
 use rune_kit::{Button, ButtonVariant, Callout};
 
 use crate::Window;
@@ -73,6 +73,14 @@ fn not_saved(window: &Window, environment: &OpenEnvironment, theme: &Theme) -> O
 fn notice(callout: Callout, actions: Vec<El>, theme: &Theme) -> El {
     let callout = actions.into_iter().fold(callout, Callout::action);
     callout.banner().build(&theme.kit).key("not-saved")
+}
+
+fn show_repairs(theme: &Theme) -> El {
+    Button::new("Show all repairs")
+        .variant(ButtonVariant::Neutral)
+        .on_press(|window: &mut Window| window.repairs_open = true)
+        .build(&theme.kit)
+        .key("show-repairs")
 }
 
 /// Opens the settings of the Environment with the cursor where its port is typed.
@@ -192,19 +200,14 @@ pub(super) fn environment(
         notices.push(dismissable(callout, "problems", dismiss, theme));
     }
     if !environment.repairs.is_empty() {
-        let callout = Callout::warning()
+        let mut callout = Callout::warning()
             .title("Invalid values were replaced on open. The file has not been changed.")
             .description(lines(&environment.repairs));
+        if environment.repairs.len() > SHOWN {
+            callout = callout.action(show_repairs(theme));
+        }
         let dismiss = move || Action::DismissRepairs(id);
         notices.push(dismissable(callout, "repairs", dismiss, theme));
-        if environment.repairs.len() > SHOWN {
-            let show = Button::new("Show all repairs")
-                .variant(ButtonVariant::Neutral)
-                .on_press(|window: &mut Window| window.repairs_open = true)
-                .build(&theme.kit)
-                .key("show-repairs");
-            notices.push(row().w_full().px(16.0).py(6.0).child(show));
-        }
     }
     notices
 }

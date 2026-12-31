@@ -339,6 +339,21 @@ fn the_buttons_of_a_file_notice_are_inside_it() {
 }
 
 #[test]
+fn the_button_for_all_repairs_is_inside_their_notice() {
+    let folder = Folder::new();
+    let file = folder.environment("shop.json", &environment("Shop"));
+    let text = std::fs::read_to_string(&file).expect("the file");
+    let mut damaged: Value = serde_json::from_str(&text).expect("JSON");
+    let fields = damaged.as_object_mut().expect("an object");
+    for field in ["latency", "hostname", "cors", "proxyMode", "proxyHost"] {
+        fields.remove(field);
+    }
+    std::fs::write(&file, damaged.to_string()).expect("written");
+    let rt = open_files(&folder, &[&file]);
+    assert!(keyed(&rt, "show-repairs").path.contains("/repairs/"));
+}
+
+#[test]
 fn empty_logs_show_a_request_to_copy_or_the_start_button() {
     let folder = Folder::new();
     let mut rt = open(&folder);
