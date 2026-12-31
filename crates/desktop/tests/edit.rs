@@ -601,3 +601,16 @@ fn only_the_rows_in_sight_of_2000_routes_are_built() {
     }
     assert!(rt.find_by_role("treeitem", "GET /r1999").is_ok());
 }
+
+#[test]
+fn the_notice_says_the_same_thing_once() {
+    let folder = Folder::new();
+    let (mut rt, _) = shop_window(&folder);
+    for said in ["Twice", "Twice", "Once"] {
+        let failed = Action::Failed(said.to_owned());
+        rt.update(move |window, tx| window.dispatch(failed, tx));
+    }
+    rt.frame(1.0 / 60.0);
+    assert_eq!(shown(&rt).matches("Twice").count(), 1);
+    assert_eq!(shown(&rt).matches("Once").count(), 1);
+}
