@@ -72,6 +72,7 @@ fn detail(
     let value = lens(|window: &mut Window| Some(&mut window.form.bucket.value));
     let format = format_json(
         "format-bucket",
+        &window.form.bucket.value.text,
         value,
         |text| change(BucketChange::Value(text)),
         k,

@@ -192,7 +192,13 @@ pub(super) fn view(
         );
     let content = match body.kind {
         BodyType::Inline => {
-            let format = format_json(body.keys.format, text_lens.clone(), body.changes.text, k);
+            let format = format_json(
+                body.keys.format,
+                &body.text.text,
+                text_lens.clone(),
+                body.changes.text,
+                k,
+            );
             let language = text(body.language)
                 .key("language")
                 .font(k.ty.small)

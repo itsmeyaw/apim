@@ -1,10 +1,12 @@
 //! The code editor for bodies. Tab moves focus, so that the keyboard is never trapped in it.
 
+use std::cell::RefCell;
+
 use rune::{El, TextEdit, Tx, col};
 use rune_kit::code_editor::CodeEditor;
 use rune_kit::{Button, ButtonVariant, Kit};
 
-use super::Lens;
+use super::{Lens, pretty};
 use crate::Window;
 use crate::state::Action;
 
@@ -70,87 +72,41 @@ pub(crate) fn framed(editor: El, k: &Kit) -> El {
     k.elevate(frame, k.elevation.input()).child(inside)
 }
 
-fn new_line(out: &mut String, depth: usize) {
-    out.push('\n');
-    out.extend(std::iter::repeat_n("  ", depth));
-}
-
-/// Lays out JSON with two spaces a level. Only whitespace changes: writing the parsed value again
-/// would round large numbers.
-pub(crate) fn pretty(text: &str) -> Result<String, serde_json::Error> {
-    serde_json::from_str::<serde_json::Value>(text)?;
-    let mut out = String::with_capacity(text.len());
-    let (mut depth, mut quoted, mut escaped, mut opened) = (0_usize, false, false, false);
-    for c in text.chars() {
-        if quoted {
-            out.push(c);
-            quoted = escaped || c != '"';
-            escaped = !escaped && c == '\\';
-            continue;
-        }
-        if c.is_ascii_whitespace() {
-            continue;
-        }
-        let closes = matches!(c, '}' | ']');
-        if closes {
-            depth = depth.saturating_sub(1);
-        }
-        // An empty object or array stays on one line.
-        if opened != closes {
-            new_line(&mut out, depth);
-        }
-        out.push(c);
-        opened = matches!(c, '{' | '[');
-        quoted = c == '"';
-        match c {
-            '{' | '[' => depth += 1,
-            ',' => new_line(&mut out, depth),
-            ':' => out.push(' '),
-            _ => {}
-        }
+/// Why `text` cannot be laid out. It is asked at every frame, so the last answer is kept.
+fn why_not(text: &str) -> Option<String> {
+    thread_local! {
+        static LAST: RefCell<Option<(String, Option<String>)>> = const { RefCell::new(None) };
     }
-    Ok(out)
+    LAST.with_borrow_mut(|last| match last {
+        Some((asked, answer)) if asked == text => answer.clone(),
+        _ => {
+            let answer = pretty(text).err();
+            *last = Some((text.to_owned(), answer.clone()));
+            answer
+        }
+    })
 }
 
-/// A button that lays out the JSON in the text `lens` gets.
-pub(crate) fn format_json(key: &str, lens: impl Lens, change: fn(String) -> Action, k: &Kit) -> El {
-    Button::new("Format JSON")
+/// A button that lays out the JSON in the text `lens` gets, which `text` is now. It is off where
+/// that cannot be done, and its tooltip says why.
+pub(crate) fn format_json(
+    key: &str,
+    text: &str,
+    lens: impl Lens,
+    change: fn(String) -> Action,
+    k: &Kit,
+) -> El {
+    let button = Button::new("Format JSON")
         .variant(ButtonVariant::Neutral)
         .on_press(move |window: &mut Window, tx: &mut Tx| {
-            let Some(formatted) = lens(window).map(|edit| pretty(&edit.text)) else {
-                return;
-            };
-            let action = formatted.map_or_else(
-                |error| {
-                    Action::Failed(format!(
-                        "Cannot format this, as it is not valid JSON: {error}"
-                    ))
-                },
-                change,
-            );
-            window.dispatch(action, tx);
-        })
-        .build(k)
-        .key(key)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::pretty;
-
-    #[test]
-    fn formatting_changes_only_whitespace() {
-        let text = r#" {"b":12345678901234567890123,"a":[],"c":{ },"d":["x, \"{ \\",1.50]} "#;
-        let laid_out = r#"{
-  "b": 12345678901234567890123,
-  "a": [],
-  "c": {},
-  "d": [
-    "x, \"{ \\",
-    1.50
-  ]
-}"#;
-        assert_eq!(pretty(text).ok().as_deref(), Some(laid_out));
-        assert!(pretty("{{ now }}").is_err());
-    }
+            let formatted = lens(window).and_then(|edit| pretty(&edit.text).ok());
+            if let Some(formatted) = formatted {
+                window.dispatch(change(formatted), tx);
+            }
+        });
+    let button = match why_not(text) {
+        Some(why) => button.aria_disabled(true).help(why),
+        None => button,
+    };
+    button.build(k).key(key)
 }

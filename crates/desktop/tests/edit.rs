@@ -603,6 +603,43 @@ fn only_the_rows_in_sight_of_2000_routes_are_built() {
 }
 
 #[test]
+fn format_json_lays_out_a_template_and_is_off_where_it_cannot() {
+    let folder = Folder::new();
+    let (mut rt, _) = shop_window(&folder);
+    let template = r#"{"n":[{{#repeat 2}}{"i":{{@index}} }{{/repeat}}],"tags":[{{#each (array 'a  b' 'c')}}"{{this}}"{{#unless @last}},{{/unless}}{{/each}}]}"#;
+    retype(&mut rt, "body", template);
+    click(&mut rt, "button", "Format JSON");
+    let laid_out = named(&rt.state, "Shop")
+        .document()
+        .and_then(|d| d.environment.routes.first())
+        .and_then(|route| route.responses.first())
+        .map(|response| response.body.clone())
+        .unwrap_or_default();
+    assert_eq!(laid_out.lines().count(), 12, "{laid_out}");
+
+    click(&mut rt, "button", "Start");
+    wait(&mut rt, "the start", |w| {
+        matches!(named(w, "Shop").server, Server::Running { .. })
+    });
+    let answer = get(port(&rt.state, "Shop"), "/hello").unwrap_or_default();
+    let body = answer.split_once("\r\n\r\n").map_or("", |(_, body)| body);
+    let sent: Value = serde_json::from_str(body).unwrap_or_default();
+    assert_eq!(
+        sent,
+        json!({ "n": [{ "i": 0 }, { "i": 1 }], "tags": ["a  b", "c"] }),
+        "{body}"
+    );
+
+    retype(&mut rt, "body", "<a>\n{{x}}</a>");
+    let button = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.role == "button" && e.accessible_name.as_deref() == Some("Format JSON"));
+    let off = button.filter(|b| b.disabled).and_then(|b| b.help);
+    assert_eq!(off.as_deref(), Some("`<a>` is not JSON at line 1"));
+}
+
+#[test]
 fn the_notice_says_the_same_thing_once() {
     let folder = Folder::new();
     let (mut rt, _) = shop_window(&folder);
