@@ -257,6 +257,7 @@ pub struct Workspace {
     pub offer: Option<Offer>,
     pub columns: Columns,
     resizes: u64,
+    searches: u64,
     notes: u64,
     /// The key of what was pressed once and asks for a second press, and which press that was.
     armed: Option<(String, u64)>,
@@ -672,14 +673,8 @@ impl Workspace {
             return Vec::new();
         }
         self.settings.mockoon_offered = true;
-        let job = Job::FindMockoon {
-            folder: None,
-            asked: false,
-        };
-        vec![
-            Effect::SaveSettings(Box::new(self.settings.clone())),
-            Effect::Job(job),
-        ]
+        let save = Effect::SaveSettings(Box::new(self.settings.clone()));
+        vec![save, self.find_mockoon(None, false)]
     }
 
     fn retry(&mut self, id: EnvironmentId) -> Vec<Effect> {

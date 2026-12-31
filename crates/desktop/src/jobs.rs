@@ -97,12 +97,20 @@ fn import(specification: &Path, into: &Path) -> Result<(), String> {
 /// `mockoon` are the folders searched when the job names none.
 pub(crate) fn run(job: Job, mockoon: &[PathBuf]) -> Report {
     match job {
-        Job::FindMockoon { folder, asked } => {
+        Job::FindMockoon {
+            folder,
+            asked,
+            search,
+        } => {
             let candidates = match folder {
                 Some(folder) => mockoon::find(&[folder]),
                 None => mockoon::find(mockoon),
             };
-            Report::Mockoon { candidates, asked }
+            Report::Mockoon {
+                candidates,
+                asked,
+                search,
+            }
         }
         Job::CopyMockoon { candidates, into } => copy(candidates, &into),
         Job::Example { into } => example(&into),

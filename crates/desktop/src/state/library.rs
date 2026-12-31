@@ -41,6 +41,8 @@ pub enum Job {
     FindMockoon {
         folder: Option<PathBuf>,
         asked: bool,
+        /// Counts the searches, so that only the newest one's result is taken.
+        search: u64,
     },
     CopyMockoon {
         candidates: Vec<Candidate>,
@@ -66,6 +68,7 @@ pub enum Report {
     Mockoon {
         candidates: Vec<Candidate>,
         asked: bool,
+        search: u64,
     },
     /// Files that are now to be opened.
     Added {
@@ -125,11 +128,7 @@ impl Workspace {
                     searching: true,
                     candidates: Vec::new(),
                 });
-                let job = Job::FindMockoon {
-                    folder,
-                    asked: true,
-                };
-                vec![Effect::Job(job)]
+                vec![self.find_mockoon(folder, true)]
             }
             LibraryAction::Choose(index) => {
                 let offer = self.offer.as_mut();
@@ -161,6 +160,16 @@ impl Workspace {
             LibraryAction::Export(id, to, format) => self.export(id, to, format),
             LibraryAction::Done(report) => self.done(report),
         }
+    }
+
+    /// Starts a search for Mockoon's Environments, which replaces any that still runs.
+    pub(super) fn find_mockoon(&mut self, folder: Option<PathBuf>, asked: bool) -> Effect {
+        self.searches += 1;
+        Effect::Job(Job::FindMockoon {
+            folder,
+            asked,
+            search: self.searches,
+        })
     }
 
     fn job_in_storage(&mut self, job: impl FnOnce(PathBuf) -> Job) -> Vec<Effect> {
@@ -256,8 +265,14 @@ impl Workspace {
 
     fn done(&mut self, report: Report) -> Vec<Effect> {
         match report {
-            Report::Mockoon { candidates, asked } => {
-                self.offered(candidates, asked);
+            Report::Mockoon {
+                candidates,
+                asked,
+                search,
+            } => {
+                if search == self.searches {
+                    self.offered(candidates, asked);
+                }
                 Vec::new()
             }
             Report::Added {

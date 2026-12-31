@@ -4,7 +4,8 @@ use std::path::PathBuf;
 
 use mockaw_core::Environment;
 use mockaw_desktop::state::{
-    Action, Effect, EnvironmentId, MAX_PROBLEMS, Remembered, Server, Workspace,
+    Action, Effect, EnvironmentId, Job, LibraryAction, MAX_PROBLEMS, Remembered, Report, Server,
+    Workspace,
 };
 
 fn paths(names: &[&str]) -> Vec<PathBuf> {
@@ -151,4 +152,58 @@ fn server_problems_are_kept_up_to_a_limit_and_cleared_by_a_new_start() {
     workspace.apply(Action::Started(id, Err("no".to_owned())));
     workspace.apply(Action::Start(id));
     assert_eq!(workspace.environments[0].problems, [] as [String; 0]);
+}
+
+fn search_of(effects: &[Effect]) -> Job {
+    let search = effects.iter().find_map(|e| match e {
+        Effect::Job(Job::FindMockoon {
+            folder,
+            asked,
+            search,
+        }) => Some(Job::FindMockoon {
+            folder: folder.clone(),
+            asked: *asked,
+            search: *search,
+        }),
+        _ => None,
+    });
+    search.expect("a search")
+}
+
+/// What `search` finds: nothing.
+fn nothing_found(search: &Job) -> Action {
+    let &Job::FindMockoon { asked, search, .. } = search else {
+        panic!("not a search");
+    };
+    let report = Report::Mockoon {
+        candidates: Vec::new(),
+        asked,
+        search,
+    };
+    Action::Library(LibraryAction::Done(report))
+}
+
+#[test]
+fn a_late_search_for_mockoon_does_not_touch_a_newer_one() {
+    let mut workspace = Workspace::default();
+    workspace.apply(Action::Launch(Vec::new()));
+    let effects = workspace.apply(Action::ListRead {
+        remembered: remembered(Vec::new()),
+        problem: None,
+        writable: true,
+    });
+    let first_start = search_of(&effects);
+    let find = || Action::Library(LibraryAction::FindMockoon(None));
+    let asked = search_of(&workspace.apply(find()));
+
+    workspace.apply(nothing_found(&first_start));
+    assert!(workspace.offer.as_ref().is_some_and(|o| o.searching));
+
+    // As after "Choose folder…" while a search runs.
+    let chosen = search_of(&workspace.apply(find()));
+    workspace.apply(nothing_found(&asked));
+    assert!(workspace.offer.as_ref().is_some_and(|o| o.searching));
+
+    workspace.apply(nothing_found(&chosen));
+    assert!(workspace.offer.as_ref().is_some_and(|o| !o.searching));
 }
