@@ -1,4 +1,5 @@
-//! WebSocket Routes: the upgrade, and then one task for each connection.
+//! WebSocket Routes: the upgrade, and then one task for each connection. HTTP streaming Routes
+//! share their streaming.
 //!
 //! Replies, streaming and broadcast follow Mockoon's `ws.ts` and the WebSocket parts of its
 //! `server.ts`, MIT licence, see `THIRD_PARTY_NOTICES.md`.
@@ -7,6 +8,7 @@ mod broadcast;
 mod handshake;
 mod push;
 mod session;
+mod stream;
 
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -21,6 +23,7 @@ use uuid::Uuid;
 use self::broadcast::Broadcasts;
 pub(crate) use self::handshake::requested;
 use self::session::Session;
+pub(crate) use self::stream::body as streaming_body;
 use crate::handler::Shared;
 use crate::query;
 use crate::response::Response;

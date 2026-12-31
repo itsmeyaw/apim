@@ -11,7 +11,6 @@ use mockaw_server::{Event, Options};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
-use tokio::runtime::Handle;
 use tokio::task::yield_now;
 use tokio::time::timeout;
 use tokio_tungstenite::tungstenite::Message;
@@ -20,7 +19,9 @@ use tokio_tungstenite::tungstenite::http::{HeaderName, HeaderValue};
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::{WebSocketStream, client_async};
 
-use crate::support::{Server, environment, response, route, send, start, start_with, uuid};
+use crate::support::{
+    Server, environment, response, route, send, start, start_with, tasks, until_tasks, uuid,
+};
 
 /// How long anything may take before the test fails.
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -457,21 +458,6 @@ async fn a_broadcast_waits_for_clients_and_then_goes_on() {
     // Nothing was rendered while nobody listened, and the new first client's request counts.
     assert!(number.parse::<u32>().expect("a number") >= 2, "{message}");
     assert_eq!(x, "B");
-}
-
-/// The tasks of the runtime, which the Mock Server shares with the test.
-fn tasks() -> usize {
-    Handle::current().metrics().num_alive_tasks()
-}
-
-#[expect(clippy::expect_used, reason = "a test helper fails the test")]
-async fn until_tasks(count: usize) {
-    let reached = async {
-        while tasks() > count {
-            yield_now().await;
-        }
-    };
-    timeout(PATIENCE, reached).await.expect("tasks end");
 }
 
 /// Waits until the Mock Server has told of `count` closed connections.

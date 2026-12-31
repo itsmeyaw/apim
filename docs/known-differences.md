@@ -101,6 +101,21 @@
 - A WebSocket upgrade on a server without a WebSocket Route is answered as an ordinary request.
   Mockoon closes the connection without an answer.
 
+## HTTP streaming Routes
+
+Mockoon has none: it ignores `streamingMode` on an HTTP Route. Mockaw streams it.
+
+- The request picks a Response as on any HTTP Route. That gives the status, the headers and the
+  latency. The head is sent without `Content-Length`.
+- Then every `streamingInterval` (at least 10 ms) a Response is picked as for a streaming WebSocket
+  Route, and its body is sent as one chunk, exactly as written. Server-sent events need
+  `Content-Type: text/event-stream` and bodies such as `data: x` followed by an empty line.
+- `UNICAST` gives each client its own chunks, `BROADCAST` sends all clients the same ones.
+- The stream ends when the client leaves, the Mock Server stops or the Route changes.
+- The Transaction is kept when the stream ends, with the first 1 MiB that was sent.
+- A client that reads nothing stays connected; no more chunks are made for it meanwhile.
+- A file is sent as text. A CRUD Route does not stream.
+
 ## TLS
 
 - Without a certificate of its own, an Environment gets a self-signed certificate made on this

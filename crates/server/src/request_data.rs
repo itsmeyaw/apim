@@ -61,6 +61,14 @@ impl RequestData {
         }
     }
 
+    /// This request once more, for what outlives its answer.
+    pub(crate) fn again(&self) -> Self {
+        Self {
+            params: self.params.clone(),
+            ..Self::new(self.head.clone(), self.raw.clone(), self.peer)
+        }
+    }
+
     pub(crate) fn socket_path(&self) -> Option<&str> {
         self.socket.as_deref()
     }

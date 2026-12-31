@@ -222,9 +222,15 @@ impl Routes {
         routes.find(|compiled| compiled.pattern.matches(path))
     }
 
-    pub(crate) fn web_socket(&self, uuid: &str) -> Option<&Compiled> {
-        let mut routes = self.web_sockets.iter();
+    pub(crate) fn find(&self, uuid: &str) -> Option<&Compiled> {
+        let mut routes = self.web_sockets.iter().chain(&self.http);
         routes.find(|compiled| compiled.route.uuid == uuid)
+    }
+
+    /// The Route that `route` was, if it is still there as it was.
+    pub(crate) fn unchanged(&self, route: &Arc<Route>) -> Option<&Compiled> {
+        self.find(&route.uuid)
+            .filter(|compiled| compiled.route == *route)
     }
 }
 

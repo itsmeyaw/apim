@@ -251,7 +251,7 @@ async fn serve(
     let proxy = shared.proxy.as_ref().filter(|_| forwards);
     let answered = match admin::answer(live, request) {
         Some(response) => Some(response),
-        None => answer(shared, proxy.is_some(), request).await,
+        None => answer(live, shared, proxy.is_some(), request).await,
     };
     if let Some(error) = request.body_error() {
         shared.report(Event::Error {
@@ -287,7 +287,12 @@ where
 }
 
 /// The answer of this Mock Server. `None` if it has none and Proxy Mode takes the request.
-async fn answer(shared: &Shared, forwards: bool, request: &mut RequestData) -> Option<Response> {
+async fn answer(
+    live: &Arc<Live>,
+    shared: &Shared,
+    forwards: bool,
+    request: &mut RequestData,
+) -> Option<Response> {
     let environment = &shared.environment;
     shared.wait(environment.latency).await;
     let (method, uri) = (request.head.method.clone(), request.head.uri.clone());
@@ -306,7 +311,7 @@ async fn answer(shared: &Shared, forwards: bool, request: &mut RequestData) -> O
         request.set_params(hit.template_params(&path));
         match choose(shared, hit.route, request) {
             Ok(Some(chosen)) => {
-                return Some(serve_route(shared, hit, chosen, headers, request).await);
+                return Some(serve_route((live, shared), hit, chosen, headers, request).await);
             }
             Ok(None) => {}
             Err(message) => {
@@ -345,7 +350,7 @@ fn choose<'a>(
 }
 
 async fn serve_route(
-    shared: &Shared,
+    (live, shared): (&Arc<Live>, &Shared),
     hit: Hit<'_>,
     (number, chosen): (usize, &RouteResponse),
     mut headers: HeaderMap,
@@ -373,6 +378,15 @@ async fn serve_route(
             StatusCode::INTERNAL_SERVER_ERROR,
             unservable(&format!("status {} cannot be sent", chosen.status_code)),
         )),
+        // The Response of a streaming Route gives the head; its body follows in chunks.
+        Some(status) if hit.operation.is_none() && route.route().streaming_mode.is_some() => {
+            let body = websocket::streaming_body(live, route, request);
+            Ok(response::streamed(
+                status,
+                std::mem::take(&mut headers),
+                body,
+            ))
+        }
         // A file Response without a path gives its inline body, as in Mockoon.
         Some(status) if chosen.body_type == BodyType::File && !chosen.file_path.is_empty() => {
             file::respond(shared, chosen, request, status, &mut headers).await

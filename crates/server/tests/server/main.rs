@@ -9,6 +9,7 @@ mod proxy;
 mod responses;
 mod routing;
 mod rules;
+mod streaming;
 mod support;
 mod templates;
 mod tls;

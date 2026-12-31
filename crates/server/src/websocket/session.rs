@@ -119,21 +119,36 @@ async fn later(wait: Duration, reply: Reply) -> Reply {
 }
 
 /// What a connection sends without being asked.
-enum Source {
+pub(super) enum Source {
     /// Nothing: it replies to messages.
     Replies,
     Own(Interval),
     Shared(broadcast::Receiver<Push>),
 }
 
-enum Unasked {
+pub(super) enum Unasked {
     Tick,
     Broadcast(Push),
 }
 
 impl Source {
+    /// `request` is what a new `BROADCAST` ticker makes its messages for.
+    pub(super) fn new(
+        live: &Arc<Live>,
+        route: &Arc<Route>,
+        request: impl FnOnce() -> RequestData,
+    ) -> Self {
+        match route.streaming_mode {
+            None => Source::Replies,
+            Some(StreamingMode::Unicast) => Source::Own(ticks(route)),
+            Some(StreamingMode::Broadcast) => {
+                Source::Shared(live.sockets.broadcasts.join(live, route, request))
+            }
+        }
+    }
+
     /// Waits for ever when there is nothing.
-    async fn next(&mut self) -> Unasked {
+    pub(super) async fn next(&mut self) -> Unasked {
         match self {
             Source::Own(ticks) => {
                 ticks.tick().await;
@@ -163,7 +178,7 @@ pub(super) fn ticks(route: &Route) -> Interval {
 }
 
 /// Over when the Mock Server stops, or is dropped.
-async fn stopped(stopping: &mut watch::Receiver<bool>) {
+pub(super) async fn stopped(stopping: &mut watch::Receiver<bool>) {
     // An error means that it is gone, which is stopped too.
     drop(stopping.wait_for(|&stop| stop).await);
 }
@@ -242,8 +257,7 @@ impl Connected {
     /// Whether the Route is still there, as it was.
     fn unchanged(&self) -> bool {
         let shared = self.live.current();
-        let route = shared.routes.web_socket(&self.route.uuid);
-        route.is_some_and(|route| *route.route() == self.route)
+        shared.routes.unchanged(&self.route).is_some()
     }
 
     /// The upgrade request with `message` as its body, as Rules and Templates see it.
@@ -254,16 +268,15 @@ impl Connected {
         request
     }
 
-    /// The Response for a message, or for a tick, and the request it was chosen for.
-    fn choose(&self, shared: &Shared, message: Bytes, number: u64) -> Option<(usize, RequestData)> {
-        let route = shared.routes.web_socket(&self.route.uuid)?;
+    /// The Response for a message.
+    fn choose(&self, shared: &Shared, message: Bytes, number: u64) -> Option<usize> {
+        let route = shared.routes.find(&self.route.uuid)?;
         let request = self.request(route, message);
-        let chosen = push::choose(shared, route, &request, number)?;
-        Some((chosen, request))
+        push::choose(shared, route, &request, number)
     }
 
     async fn render(&self, shared: &Shared, chosen: usize, request: &RequestData) -> Option<Push> {
-        let route = shared.routes.web_socket(&self.route.uuid)?;
+        let route = shared.routes.find(&self.route.uuid)?;
         push::render(shared, route, route.response(chosen)?, request).await
     }
 }
@@ -347,18 +360,13 @@ impl Client {
 
     fn source(&self) -> Source {
         let connected = &self.connected;
-        match connected.route.streaming_mode {
-            None => Source::Replies,
-            Some(StreamingMode::Unicast) => Source::Own(ticks(&connected.route)),
-            Some(StreamingMode::Broadcast) => {
-                Source::Shared(connected.live.sockets.broadcasts.join(
-                    &connected.live,
-                    &connected.route,
-                    &connected.head,
-                    connected.peer,
-                ))
-            }
-        }
+        let shared = connected.live.current();
+        // A Route that is gone by now closes the connection next.
+        let route = shared.routes.unchanged(&connected.route);
+        route.map_or(Source::Replies, |route| {
+            let request = || connected.request(route, Bytes::new());
+            Source::new(&connected.live, &connected.route, request)
+        })
     }
 
     /// The text of a message, if that is what came.
@@ -390,7 +398,7 @@ impl Client {
 
     fn error(&self, message: String) {
         let shared = self.connected.live.current();
-        match shared.routes.web_socket(&self.connected.route.uuid) {
+        match shared.routes.find(&self.connected.route.uuid) {
             Some(route) => shared.report_route(route, message),
             None => shared.report(Event::Error {
                 message,
@@ -410,9 +418,9 @@ impl Client {
         });
         let shared = self.connected.live.current();
         let bytes = Bytes::from(message.clone());
-        let (chosen, _) = self.connected.choose(&shared, bytes, self.number)?;
+        let chosen = self.connected.choose(&shared, bytes, self.number)?;
         self.number += 1;
-        let route = shared.routes.web_socket(&self.connected.route.uuid)?;
+        let route = shared.routes.find(&self.connected.route.uuid)?;
         let wait = Duration::from_millis(route.response(chosen)?.latency);
         let reply = Reply {
             shared,
@@ -423,7 +431,7 @@ impl Client {
     }
 
     async fn reply(&mut self, reply: Reply) -> Result<(), End> {
-        let Some(route) = reply.shared.routes.web_socket(&self.connected.route.uuid) else {
+        let Some(route) = reply.shared.routes.find(&self.connected.route.uuid) else {
             return Ok(());
         };
         let request = self.connected.request(route, reply.message.into());
@@ -440,12 +448,11 @@ impl Client {
     /// One message of a `UNICAST` Route.
     async fn tick(&mut self) -> Result<(), End> {
         let shared = self.connected.live.current();
-        let Some((chosen, request)) = self.connected.choose(&shared, Bytes::new(), self.number)
-        else {
+        let Some(route) = shared.routes.unchanged(&self.connected.route) else {
             return Ok(());
         };
-        self.number += 1;
-        match self.connected.render(&shared, chosen, &request).await {
+        let request = self.connected.request(route, Bytes::new());
+        match push::next(&shared, route, &request, &mut self.number).await {
             Some(push) => self.push(push).await,
             None => Ok(()),
         }

@@ -1,6 +1,6 @@
-//! Which Response of a WebSocket Route is next, and what it sends: one text message.
+//! Which Response of a WebSocket or streaming Route is next, and what it sends: one text.
 
-use mockaw_core::{BodyType, RouteResponse};
+use mockaw_core::{BodyType, RouteResponse, RouteType};
 use tokio_tungstenite::tungstenite::Utf8Bytes;
 
 use crate::data_bucket::body_text;
@@ -16,6 +16,18 @@ pub(super) enum Push {
     Message(Utf8Bytes),
     /// The connection is closed after it.
     Last(Utf8Bytes),
+}
+
+/// What the `number`th request gets, counting it if the Route has a Response for it.
+pub(super) async fn next(
+    shared: &Shared,
+    route: &Compiled,
+    request: &RequestData,
+    number: &mut u64,
+) -> Option<Push> {
+    let chosen = choose(shared, route, request, *number)?;
+    *number += 1;
+    render(shared, route, route.response(chosen)?, request).await
 }
 
 /// The place of the Response for the `number`th request, if the Route has one for it.
@@ -63,7 +75,10 @@ pub(super) async fn render(
     } else {
         content(shared, route, chosen, request)?
     };
-    let content = if chosen.disable_templating {
+    // An HTTP Route does not template a Data Bucket a second time.
+    let bucket = chosen.body_type == BodyType::DataBucket && !chosen.data_bucket_id.is_empty();
+    let as_is = bucket && route.route().kind == RouteType::Http;
+    let content = if chosen.disable_templating || as_is {
         content
     } else {
         let scope = Scope {
@@ -84,8 +99,8 @@ pub(super) async fn render(
     (file || !content.is_empty()).then(|| Push::Message(content.into()))
 }
 
-/// The body before its Template. Mockoon renders that of a Data Bucket once more here, unlike on
-/// an HTTP Route.
+/// The body before its Template. Mockoon renders that of a Data Bucket once more on a WebSocket
+/// Route.
 fn content(
     shared: &Shared,
     route: &Compiled,

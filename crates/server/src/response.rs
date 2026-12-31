@@ -33,6 +33,23 @@ fn boxed(status: StatusCode, headers: HeaderMap, body: BoxBody<Bytes, BoxError>)
     response
 }
 
+/// Marks a body that is made while it is sent.
+#[derive(Clone)]
+pub(crate) struct Streamed;
+
+/// The answer of a streaming Route, sent in chunks as they are made.
+pub(crate) fn streamed(
+    status: StatusCode,
+    mut headers: HeaderMap,
+    body: BoxBody<Bytes, BoxError>,
+) -> Response {
+    headers.remove(header::CONTENT_LENGTH);
+    headers.remove(header::TRANSFER_ENCODING);
+    let mut response = boxed(status, headers, body);
+    response.extensions_mut().insert(Streamed);
+    response
+}
+
 /// A file sent as it is, which a Transaction only marks.
 pub(crate) fn binary(
     status: StatusCode,

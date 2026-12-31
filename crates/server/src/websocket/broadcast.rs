@@ -1,12 +1,10 @@
-//! `BROADCAST` Routes: one ticker for each Route, whose message every client of it gets.
+//! `BROADCAST` Routes, WebSocket or HTTP: one ticker for each Route, whose message every client
+//! of it gets.
 
 use std::collections::HashMap;
-use std::net::IpAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use hyper::body::Bytes;
-use hyper::http::request::Parts;
 use mockaw_core::Route;
 use tokio::sync::broadcast::{Receiver, Sender};
 
@@ -43,8 +41,7 @@ impl Broadcasts {
         &self,
         live: &Arc<Live>,
         route: &Arc<Route>,
-        head: &Parts,
-        peer: IpAddr,
+        request: impl FnOnce() -> RequestData,
     ) -> Receiver<Push> {
         let mut channels = self.lock();
         let new = || Channel {
@@ -69,8 +66,7 @@ impl Broadcasts {
             route: Arc::clone(route),
             number: Arc::clone(&channel.number),
             sender: channel.sender.clone(),
-            head: head.clone(),
-            peer,
+            request: request(),
         };
         tokio::spawn(ticker.run());
         receiver
@@ -82,8 +78,7 @@ struct Ticker {
     route: Arc<Route>,
     number: Arc<AtomicU64>,
     sender: Sender<Push>,
-    head: Parts,
-    peer: IpAddr,
+    request: RequestData,
 }
 
 impl Ticker {
@@ -128,19 +123,11 @@ impl Ticker {
     /// Rendered once, for all clients.
     async fn message(&self) -> Result<Option<Push>, RouteChanged> {
         let shared = self.live.current();
-        let route = shared.routes.web_socket(&self.route.uuid);
-        let route = route.filter(|route| *route.route() == self.route);
-        let route = route.ok_or(RouteChanged)?;
-        let endpoint = &self.route.endpoint;
-        let mut request = RequestData::socket(self.head.clone(), Bytes::new(), self.peer, endpoint);
-        request.set_params(route.template_params(self.head.uri.path()));
-        let number = self.number.load(Ordering::Relaxed);
-        let chosen = push::choose(&shared, route, &request, number);
-        let Some(chosen) = chosen.and_then(|index| route.response(index)) else {
-            return Ok(None);
-        };
-        self.number.fetch_add(1, Ordering::Relaxed);
-        Ok(push::render(&shared, route, chosen, &request).await)
+        let route = shared.routes.unchanged(&self.route).ok_or(RouteChanged)?;
+        let mut number = self.number.load(Ordering::Relaxed);
+        let push = push::next(&shared, route, &self.request, &mut number).await;
+        self.number.store(number, Ordering::Relaxed);
+        Ok(push)
     }
 }
 
