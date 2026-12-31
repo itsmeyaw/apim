@@ -38,6 +38,39 @@
 - A `Content-Type` without a slash, such as `json`, is sent as written. Mockoon expands it.
 - A stopped server gives requests in progress up to a second to finish. Mockoon cuts them off.
 
+## TLS
+
+- Without a certificate of its own, an Environment gets a self-signed certificate made on this
+  computer for `localhost`, `127.0.0.1` and `::1`. Mockoon ships one certificate and private key that
+  every installation shares. Ours is kept in `~/.mockaw/tls/`: trust `certificate.pem` there once. It
+  is made again after 825 days, or at each start when the folder cannot be written.
+- TLS 1.2 and 1.3 are offered with forward secrecy and AEAD ciphers only. Node also offers older
+  cipher suites.
+- A private key must be RSA of 2048 to 4096 bits, ECDSA P-256 or P-384, or Ed25519.
+- PFX files with the old RC2 or 3DES encryption are opened. Node needs an OpenSSL option for RC2.
+  Other old algorithms, such as RC4, are refused.
+
+## Proxy Mode
+
+- Headers that belong to one connection are not passed on, in either direction: `Connection` and
+  those it names, `Keep-Alive`, `Proxy-Authenticate`, `Proxy-Authorization`, `Proxy-Connection`,
+  `TE`, `Trailer`, `Transfer-Encoding` and `Upgrade`. Mockoon passes most of them on. A WebSocket
+  upgrade that no Route takes reaches the proxy host as a plain request; Mockoon does not forward it.
+- A `Set-Cookie` proxy response header is added to the target's cookies. Mockoon replaces them with
+  it, unless its name is written in lower case.
+- `Content-Length` and `Transfer-Encoding` proxy headers are ignored.
+- The Environment's prefix is removed only as whole path segments, and is not read as a pattern:
+  with the prefix `api`, `/apiary` is forwarded unchanged. Mockoon forwards `ary`.
+- `//` in a query is forwarded as it is. Mockoon makes it `/`.
+- A query in the proxy host's URL is ignored. Mockoon mangles the forwarded path with it.
+- A proxy host that is not an `http` or `https` URL is reported when the server starts.
+- Bodies are streamed. The target may see the start of a chunked body that then turns out to be
+  over the size limit.
+- Connections to the proxy host are reused for up to 4 idle seconds. Mockoon closes each one.
+- Certificates, when checked, are checked against the system's (or `SSL_CERT_FILE`), not Node's
+  list, and `NODE_EXTRA_CA_CERTS` is not read. TLS 1.0 and 1.1 are not supported.
+- The text after `An error occurred while trying to proxy to …:` is our own.
+
 ## `start`
 
 - Logs name the app `mockaw-server`, and log files are in `~/.mockaw/logs/`.
@@ -79,6 +112,22 @@
 - An Environment File without `lastMigration` is refused. Mockoon asks whether to repair it.
 - The output file is replaced only once it is completely written, and a read-only file is refused.
 - Help and error texts are our own.
+
+## Docker image
+
+- The image is `ghcr.io/itsmeyaw/mockaw`, tagged with the version. It is not published yet.
+- It holds `mockaw`, CA certificates and time zone data. There is no shell, `curl` or `npm`, so a
+  health check or a script that needs one of them does not work.
+- It runs as user 65532. Mockoon's runs as a user named `mockoon`.
+
+## `dockerize`
+
+- A space or another special character in a file name becomes `-`. Mockoon writes a Dockerfile that
+  does not build, or means something else.
+- Two data files with the same name get `-1`, `-2` and so on. Mockoon writes one over the other.
+- A `--data` file is never overwritten with other content; the command fails instead.
+- A URL that answers with an error status fails the command. Mockoon saves the error page.
+- `COPY` sets the owner of the files, so they can be read whatever their permissions were.
 
 ## Desktop app
 
