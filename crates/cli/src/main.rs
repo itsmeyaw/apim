@@ -34,6 +34,14 @@ enum Command {
 /// Mockoon's CLI exits with 2 for every failure, and so does a usage error.
 const FAILURE: u8 = 2;
 
+/// A reader such as `head` closes the pipe once it has what it wants. That is no failure.
+fn unless_closed(written: io::Result<()>) -> io::Result<()> {
+    written.or_else(|error| match error.kind() {
+        io::ErrorKind::BrokenPipe => Ok(()),
+        _ => Err(error),
+    })
+}
+
 fn main() -> ExitCode {
     let command = Cli::parse().command;
     mockaw_server::raise_open_file_limit();

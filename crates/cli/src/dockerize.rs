@@ -6,7 +6,7 @@ use std::path::{self, Path, PathBuf};
 
 use mockaw_core::replace_file;
 
-use crate::data;
+use crate::{data, unless_closed};
 
 /// The image `Dockerfile` at the repository root builds. It is not published yet.
 const IMAGE: &str = concat!("ghcr.io/itsmeyaw/mockaw:", env!("CARGO_PKG_VERSION"));
@@ -167,5 +167,5 @@ pub(crate) async fn run(args: &Args) -> Result<(), String> {
         folder.display(),
         publish.join(" ")
     );
-    told.map_err(|error| format!("cannot write to stdout: {error}"))
+    unless_closed(told).map_err(|error| format!("cannot write to stdout: {error}"))
 }
