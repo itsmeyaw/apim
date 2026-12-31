@@ -142,6 +142,17 @@ impl Document {
         self.filter.clone_from(&old.filter);
         self.version = old.version;
         self.refresh();
+        let buckets = &self.environment.data;
+        if buckets.iter().any(|b| Some(&b.uuid) == old.bucket.as_ref()) {
+            self.bucket.clone_from(&old.bucket);
+        }
+        let callbacks = &self.environment.callbacks;
+        if callbacks
+            .iter()
+            .any(|c| Some(&c.uuid) == old.callback.as_ref())
+        {
+            self.callback.clone_from(&old.callback);
+        }
         let known = |uuid: &&str| self.environment.routes.iter().any(|r| r.uuid == *uuid);
         let Some(route) = old.route.as_deref().filter(known) else {
             return;

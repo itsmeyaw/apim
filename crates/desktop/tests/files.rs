@@ -618,3 +618,23 @@ fn a_settings_file_broken_while_the_app_runs_is_not_written_over() {
     wait(&mut rt, "the message", |w| !w.workspace.messages.is_empty());
     assert_eq!(fs::read_to_string(&settings).expect("the file"), "{ half");
 }
+
+#[test]
+fn a_reload_keeps_the_shown_data_bucket() {
+    let folder = Folder::new();
+    let mut properties = shop("Shop", 0);
+    let second = "dddddddd-0000-4000-8000-000000000002";
+    properties["data"] = json!([
+        { "uuid": "dddddddd-0000-4000-8000-000000000001", "id": "one1", "name": "one" },
+        { "uuid": second, "id": "two2", "name": "two" },
+    ]);
+    let file = folder.environment("shop.json", &properties);
+    let mut rt = window(&folder, &[&file]);
+    wait(&mut rt, "the file", loaded);
+    send(&mut rt, Action::SelectBucket(second.to_owned()));
+
+    change(&file, "theirs");
+    wait(&mut rt, "the reload", has_body("Shop", "theirs"));
+    let document = named(&rt.state, "Shop").document().expect("loaded");
+    assert_eq!(document.bucket.as_deref(), Some(second));
+}
