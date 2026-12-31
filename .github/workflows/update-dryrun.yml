@@ -1,0 +1,50 @@
+# TEMPORARY (#28): removed before this branch is merged.
+name: Update dry run
+
+on:
+  push:
+    branches: ["ticket/28"]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  dry-run:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2025, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-on-failure: true
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libxkbcommon-dev libwayland-dev libxkbcommon-x11-0
+      - name: appimagetool and the AppImage runtime
+        if: runner.os == 'Linux'
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSLO https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+          curl -fsSLO https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
+          chmod +x appimagetool-x86_64.AppImage
+          echo "APPIMAGETOOL_REAL=$RUNNER_TEMP/appimagetool-x86_64.AppImage" >>"$GITHUB_ENV"
+          echo "APPIMAGE_RUNTIME_FILE=$RUNNER_TEMP/runtime-x86_64" >>"$GITHUB_ENV"
+      - name: rune-cli and the update tools
+        run: |
+          rev=$(sed -n 's/^rune = .*rev = "\([0-9a-f]*\)".*/\1/p' Cargo.toml)
+          cargo install --locked --git https://github.com/anomalyco/rune --rev "$rev" rune-cli
+          cargo install --locked --git https://github.com/anomalyco/rune --rev "$rev" rune-update \
+            --features packaging --bin rune-update-pack --bin rune-update-sign
+      - run: scripts/update-dryrun.sh
