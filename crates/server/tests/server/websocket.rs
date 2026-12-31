@@ -518,6 +518,8 @@ async fn closed_and_vanished_clients_leave_nothing_behind() {
     for (index, mut client) in clients.into_iter().enumerate() {
         if index % 2 == 0 {
             client.close(None).await.expect("closes");
+            // Dropping it with messages unread could reset the connection.
+            while let Some(Ok(_)) = client.next().await {}
         }
     }
     until_tasks(idle).await;
@@ -538,7 +540,7 @@ async fn closed_and_vanished_clients_leave_nothing_behind() {
 async fn a_client_that_answers_no_ping_is_dropped() {
     let routes = [socket("echo", &[response("e")], json!({}))];
     let options = Options {
-        web_socket_ping: Duration::from_millis(50),
+        web_socket_ping: Duration::from_millis(200),
         ..Options::default()
     };
     let server = start_with(environment(&routes, json!({})), options).await;

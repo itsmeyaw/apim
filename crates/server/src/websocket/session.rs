@@ -310,7 +310,9 @@ impl Client {
         self.check_route()?;
         let mut source = self.source();
         let mut pending = FuturesUnordered::new();
+        // A zero interval would panic.
         let period = self.connected.live.options.web_socket_ping;
+        let period = period.max(Duration::from_millis(1));
         let mut ping = interval_at(Instant::now() + period, period);
         ping.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let mut heard = true;
