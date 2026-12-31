@@ -88,6 +88,20 @@ async fn check(file: &str, stricter: bool) -> Result<Vec<Entry>, Entry> {
     Ok(found)
 }
 
+/// `message`, with the hint where there is a file to correct: not one that cannot be read at all.
+fn hinted(message: String, checked: &[Checked<'_>]) -> String {
+    let there = |checked: &Checked<'_>| {
+        let mut problems = checked.problems.iter();
+        // Bytes that can be read but are not text are the file's fault, not the path's.
+        problems.any(|entry| entry.kind != "unreadable" || std::fs::read(checked.file).is_ok())
+    };
+    if checked.iter().any(there) {
+        format!("{message}\n{HINT}")
+    } else {
+        message
+    }
+}
+
 /// A tick or a cross, in Mockoon's colours on a terminal.
 fn mark(valid: bool, colour: bool) -> &'static str {
     match (valid, colour) {
@@ -129,11 +143,10 @@ pub(crate) async fn run(args: &Args) -> Result<(), String> {
             Err(unchecked) if args.json => vec![unchecked],
             // As in Mockoon, one file that cannot be loaded stops the command before anything is
             // reported.
-            Err(Entry {
-                kind: "syntax",
-                problem,
-            }) => return Err(format!("{}\n{HINT}", problem.message)),
-            Err(unchecked) => return Err(unchecked.problem.message),
+            Err(unchecked) => {
+                let message = unchecked.problem.message.clone();
+                return Err(hinted(message, &[Checked::new(file, vec![unchecked])]));
+            }
         };
         checked.push(Checked::new(file, problems));
     }
@@ -150,6 +163,6 @@ pub(crate) async fn run(args: &Args) -> Result<(), String> {
     if valid {
         Ok(())
     } else {
-        Err(format!("{FAILED}\n{HINT}"))
+        Err(hinted(FAILED.to_owned(), &checked))
     }
 }

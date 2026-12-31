@@ -249,3 +249,30 @@ fn json_output_is_one_document_for_all_files() {
     assert_eq!(parse(&run.stdout)["valid"], true);
     assert_eq!((run.stderr.as_str(), run.code), ("", Some(0)));
 }
+
+/// A file that is there but is no mock can be corrected with the format at hand; one that is not
+/// there cannot.
+#[test]
+fn the_hint_is_for_a_file_that_is_there() {
+    let binary = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("binary.json");
+    std::fs::write(&binary, [0xff, 0xfe, 0x00]).expect("write");
+    let binary = binary.to_str().expect("utf-8");
+
+    for json in [&[][..], &["--json"]] {
+        for (file, hinted) in [
+            (binary, true),
+            ("missing.json", false),
+            ("http://127.0.0.1:1/env.json", false),
+        ] {
+            let run = mockaw(&[&["validate", "--data", file][..], json].concat());
+
+            assert_eq!(
+                run.stderr.contains("Hint: "),
+                hinted,
+                "{file} {}",
+                run.stderr
+            );
+            assert_eq!(run.code, Some(2), "{file}");
+        }
+    }
+}
