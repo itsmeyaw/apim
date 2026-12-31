@@ -1,11 +1,20 @@
 //! Files of other programs, the settings, what is remembered, and getting Environments in and out.
 
-#![expect(clippy::expect_used, reason = "the helpers here fail the test")]
+#![expect(
+    clippy::expect_used,
+    clippy::panic,
+    reason = "the helpers here fail the test"
+)]
 
 mod common;
+#[expect(dead_code, reason = "shared with the other tests")]
+mod ui;
 
 use std::fs;
+use std::io::{Read as _, Write as _};
+use std::net::TcpListener;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Sender, channel};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
@@ -14,11 +23,12 @@ use mockaw_core::Environment;
 use mockaw_core::openapi::Format;
 use mockaw_desktop::Window;
 use mockaw_desktop::state::{
-    Action, Columns, Content, Disk, DiskAction, Edit, EnvironmentId, LibraryAction, Server,
-    Setting, Settings, ThemeChoice, View, WatchMode,
+    Action, Columns, Content, Disk, DiskAction, Edit, EnvironmentId, LibraryAction,
+    OpenEnvironment, Server, Setting, Settings, ThemeChoice, View, WatchMode,
 };
 use rune::Runtime;
 use serde_json::{Value, json};
+use ui::type_text;
 
 const HELLO: &str = "11111111-1111-4111-8111-111111111111";
 
@@ -547,6 +557,350 @@ fn dropped_files_are_opened() {
     rt.drop_files(vec![file], Some((600.0, 300.0)));
     wait(&mut rt, "the file", loaded);
     assert_eq!(named(&rt.state, "Shop").name(), "Shop");
+}
+
+const PETS: &str = "openapi: 3.0.0\n\
+    info: { title: Pets, version: '1' }\n\
+    paths:\n  /pets:\n    get:\n      responses:\n        '200': { description: fine }\n";
+
+fn drop_on(rt: &mut Runtime<Window>, files: Vec<PathBuf>) {
+    rt.drop_files(files, Some((600.0, 300.0)));
+    step(rt);
+}
+
+fn specification(folder: &Folder, name: &str, title: &str) -> PathBuf {
+    let path = folder.0.join(name);
+    fs::write(&path, PETS.replace("Pets", title)).expect("a specification");
+    path
+}
+
+/// Waits for a file dialog and returns its title and the name it suggests.
+fn asked(rt: &mut Runtime<Window>) -> (String, String) {
+    for _ in 0..1000 {
+        rt.frame(1.0 / 60.0);
+        if let Some((_, options)) = rt.file_dialog() {
+            let name = options.file_name.clone().unwrap_or_default();
+            return (options.title.clone(), name);
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    panic!("no file dialog: {:#?}", rt.state.workspace);
+}
+
+fn asked_to_save(rt: &mut Runtime<Window>, name: &str) {
+    let expected = ("Save the New Environment".to_owned(), name.to_owned());
+    assert_eq!(asked(rt), expected);
+}
+
+fn answer(rt: &mut Runtime<Window>, path: Option<PathBuf>) {
+    rt.resolve_file_dialog(path).expect("an open dialog");
+    step(rt);
+}
+
+fn names(window: &Window) -> Vec<String> {
+    let entries = window.workspace.environments.iter();
+    entries.map(OpenEnvironment::name).collect()
+}
+
+#[test]
+fn a_dropped_specification_is_imported_and_is_not_listed() {
+    let folder = Folder::new();
+    let pets = specification(&folder, "pets.yaml", "Pets");
+    let data = Folder::new();
+    let mut rt = window(&data, &[]);
+    pause(&mut rt);
+    let words = "drop files on this window: Environment Files and OpenAPI specifications.";
+    assert!(shown(&rt).contains(words));
+
+    drop_on(&mut rt, vec![pets.clone()]);
+    asked_to_save(&mut rt, "pets.json");
+    assert!(rt.state.workspace.environments.is_empty());
+    let list = data.0.join("environments.json");
+    wait(&mut rt, "the list without it", |_| {
+        fs::read_to_string(&list).is_ok_and(|list| !list.contains("pets.yaml"))
+    });
+
+    let into = folder.0.join("pets.json");
+    answer(&mut rt, Some(into.clone()));
+    wait(&mut rt, "the import", loaded);
+    assert_eq!(names(&rt.state), ["Pets"]);
+    assert_eq!(named(&rt.state, "Pets").path, into);
+    assert_eq!(fs::read_to_string(&pets).expect("the file"), PETS);
+}
+
+#[test]
+fn of_several_files_environments_open_and_specifications_are_asked_about_in_turn() {
+    let folder = Folder::new();
+    let shop_file = folder.environment("shop.json", &shop("Shop", 0));
+    // Told apart by content: neither name says what is in the file.
+    let first = specification(&folder, "first.json", "First");
+    let second = specification(&folder, "second.txt", "Second");
+    let notes = folder.0.join("notes.yaml");
+    fs::write(&notes, "just: notes").expect("a file");
+    let image = folder.0.join("image.json");
+    fs::write(&image, [0xff, 0xfe, 0x00]).expect("a file");
+    let data = Folder::new();
+    let mut rt = window(&data, &[]);
+    pause(&mut rt);
+
+    drop_on(&mut rt, vec![first, shop_file, second, notes, image]);
+    let (_, one) = asked(&mut rt);
+    wait(&mut rt, "the files", |w| {
+        w.workspace.environments.len() == 3 && loaded(w)
+    });
+    let said = "it is neither an Environment File nor an OpenAPI specification";
+    for reason in [format!("{said}. Details: not valid JSON"), said.to_owned()] {
+        let failed = rt.state.workspace.environments.iter();
+        let mut failed = failed.map(|e| &e.content);
+        assert!(
+            failed.any(|c| matches!(c, Content::Failed(why) if why.starts_with(&reason))),
+            "{reason}"
+        );
+    }
+    click(&mut rt, "notes.yaml");
+    let text = shown(&rt);
+    assert!(text.contains("It is neither an Environment File"), "{text}");
+
+    // Cancelling one leaves the other.
+    answer(&mut rt, None);
+    let (_, two) = asked(&mut rt);
+    let mut both = [one, two.clone()];
+    both.sort();
+    assert_eq!(both, ["first.json", "second.json"]);
+    answer(&mut rt, Some(folder.0.join("imported.json")));
+    wait(&mut rt, "the import", |w| {
+        w.workspace.environments.len() == 4 && loaded(w)
+    });
+    let title = if two == "first.json" {
+        "First"
+    } else {
+        "Second"
+    };
+    assert!(names(&rt.state).contains(&title.to_owned()));
+    pause(&mut rt);
+    assert!(rt.file_dialog().is_none());
+}
+
+#[test]
+fn a_cancelled_import_leaves_the_selection_as_it_was() {
+    let folder = Folder::new();
+    let shop_file = folder.environment("shop.json", &shop("Shop", 0));
+    let bank_file = folder.environment("bank.json", &shop("Bank", 0));
+    let pets = specification(&folder, "pets.yaml", "Pets");
+    let data = Folder::new();
+    let mut rt = window(&data, &[&shop_file, &bank_file]);
+    wait(&mut rt, "the files", loaded);
+    let shop_id = id(&rt.state, "Shop");
+    send(&mut rt, Action::Select(shop_id));
+
+    drop_on(&mut rt, vec![pets.clone()]);
+    asked(&mut rt);
+    // Dropped again while it is asked about: it is asked about once.
+    drop_on(&mut rt, vec![pets.clone()]);
+    pause(&mut rt);
+    answer(&mut rt, None);
+    pause(&mut rt);
+    assert!(rt.file_dialog().is_none());
+    assert_eq!(rt.state.workspace.selected, Some(shop_id));
+    assert_eq!(names(&rt.state), ["Shop", "Bank"]);
+    drop(rt);
+
+    // The same when it is named on the command line.
+    let mut rt = window(&data, &[&pets]);
+    asked_to_save(&mut rt, "pets.json");
+    answer(&mut rt, None);
+    wait(&mut rt, "the files", loaded);
+    assert_eq!(rt.state.workspace.selected, Some(id(&rt.state, "Shop")));
+    assert_eq!(names(&rt.state), ["Shop", "Bank"]);
+}
+
+#[test]
+fn open_takes_a_specification_too() {
+    let folder = Folder::new();
+    let pets = specification(&folder, "pets.yml", "Pets");
+    let data = Folder::new();
+    let mut rt = window(&data, &[]);
+    pause(&mut rt);
+
+    click(&mut rt, "Open a file…");
+    let (_, options) = rt.file_dialog().expect("the Open dialog");
+    let extensions = &options.filters[0].1;
+    for extension in ["json", "yaml", "yml"] {
+        assert!(extensions.iter().any(|e| e == extension), "{extension}");
+    }
+    rt.resolve_file_dialog_files(Some(vec![pets]))
+        .expect("open");
+    step(&mut rt);
+    asked_to_save(&mut rt, "pets.json");
+    assert!(rt.state.workspace.environments.is_empty());
+}
+
+#[test]
+fn a_specification_waits_for_an_open_file_dialog() {
+    let folder = Folder::new();
+    let pets = specification(&folder, "pets.yaml", "Pets");
+    let data = Folder::new();
+    let mut rt = window(&data, &[]);
+    pause(&mut rt);
+
+    click(&mut rt, "Open a file…");
+    drop_on(&mut rt, vec![pets]);
+    wait(&mut rt, "the word", |w| w.workspace.note.is_some());
+    let note = rt.state.workspace.note.as_ref().expect("a note");
+    assert_eq!(
+        note.words,
+        "pets.yaml waits until the open file dialog is closed"
+    );
+    assert_eq!(asked(&mut rt).0, "Open Environment Files");
+    rt.resolve_file_dialog_files(None).expect("closed");
+    step(&mut rt);
+    asked_to_save(&mut rt, "pets.json");
+}
+
+#[test]
+fn a_drag_over_a_dialog_of_the_app_is_told_that_it_has_to_wait() {
+    let folder = Folder::new();
+    let pets = specification(&folder, "pets.yaml", "Pets");
+    let data = Folder::new();
+    let mut rt = window(&data, &[]);
+    pause(&mut rt);
+    rt.drag_files(vec![pets.clone()], Some((600.0, 300.0)));
+    step(&mut rt);
+    assert!(rt.state.workspace.note.is_none());
+    rt.drag_files_leave();
+    step(&mut rt);
+
+    click(&mut rt, "Import, export and settings");
+    rt.click_by_role("menuitem", "Settings…");
+    step(&mut rt);
+    rt.drag_files(vec![pets], Some((600.0, 300.0)));
+    step(&mut rt);
+    assert!(shown(&rt).contains("Close the dialog before you drop files"));
+}
+
+/// Answers one request with `status` and `body` once the sender is told to.
+fn held(status: &'static str, body: &'static str) -> (String, Sender<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+    let address = listener.local_addr().expect("an address");
+    let (release, released) = channel();
+    thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("a connection");
+        let mut request = [0; 1024];
+        drop(stream.read(&mut request));
+        released.recv().expect("the release");
+        let head = format!(
+            "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        drop(stream.write_all(format!("{head}{body}").as_bytes()));
+    });
+    (format!("http://{address}/pets.yaml"), release)
+}
+
+/// A specification whose import takes until the sender is told to answer what it refers to.
+fn slow_specification(folder: &Folder, status: &'static str) -> (PathBuf, Sender<()>) {
+    let (url, release) = held(status, "type: string");
+    let content =
+        format!("content: {{ application/json: {{ schema: {{ $ref: '{url}' }} }} }}, description");
+    let path = folder.0.join("openapi.yaml");
+    let text = PETS
+        .replace("Pets", "Slow")
+        .replace("description", &content);
+    fs::write(&path, text).expect("a specification");
+    (path, release)
+}
+
+fn noted(words: &'static str) -> impl Fn(&Window) -> bool {
+    move |window| {
+        let note = window.workspace.note.as_ref();
+        note.is_some_and(|note| note.words == words)
+    }
+}
+
+#[test]
+fn the_next_question_waits_until_the_running_import_is_done() {
+    let folder = Folder::new();
+    let (slow, release) = slow_specification(&folder, "200 OK");
+    // Both suggest `openapi.json`.
+    let other = Folder::new();
+    let fast = specification(&other, "openapi.yaml", "Fast");
+    let data = Folder::new();
+    let mut rt = window(&data, &[]);
+    pause(&mut rt);
+    drop_on(&mut rt, vec![slow]);
+    asked(&mut rt);
+    drop_on(&mut rt, vec![fast]);
+    pause(&mut rt);
+
+    let into = folder.0.join("openapi.json");
+    answer(&mut rt, Some(into.clone()));
+    pause(&mut rt);
+    assert!(rt.file_dialog().is_none(), "asked while the import runs");
+    wait(
+        &mut rt,
+        "the word",
+        noted("openapi.yaml waits until the running import is done"),
+    );
+
+    release.send(()).expect("a waiting server");
+    asked_to_save(&mut rt, "openapi.json");
+    // The first file is there now, so the system asks before replacing it, and Mockaw refuses a
+    // file that is open.
+    answer(&mut rt, Some(into.clone()));
+    wait(&mut rt, "the refusal", |w| !w.workspace.messages.is_empty());
+    assert!(shown(&rt).contains("is already open"));
+    wait(&mut rt, "the first", loaded);
+    assert_eq!(names(&rt.state), ["Slow"]);
+    let saved = Environment::open(&into).expect("the file").environment;
+    assert_eq!(saved.name, "Slow");
+}
+
+#[test]
+fn an_import_from_the_menu_waits_for_a_running_one_that_may_fail() {
+    let folder = Folder::new();
+    let (slow, release) = slow_specification(&folder, "500 Internal Server Error");
+    let data = Folder::new();
+    let mut rt = window(&data, &[]);
+    pause(&mut rt);
+    drop_on(&mut rt, vec![slow]);
+    asked(&mut rt);
+    answer(&mut rt, Some(folder.0.join("openapi.json")));
+
+    let (url, serve) = held("200 OK", PETS);
+    serve.send(()).expect("a waiting server");
+    click(&mut rt, "Import, export and settings");
+    rt.click_by_role("menuitem", "Import OpenAPI from a URL…");
+    step(&mut rt);
+    type_text(&mut rt, &url);
+    click(&mut rt, "Import…");
+    pause(&mut rt);
+    assert!(rt.file_dialog().is_none(), "asked while the import runs");
+
+    release.send(()).expect("a waiting server");
+    asked_to_save(&mut rt, "pets.json");
+    assert!(shown(&rt).contains("Cannot import"));
+    answer(&mut rt, Some(folder.0.join("pets.json")));
+    wait(&mut rt, "the import", |w| {
+        !w.workspace.environments.is_empty() && loaded(w)
+    });
+    assert_eq!(names(&rt.state), ["Pets"]);
+}
+
+#[test]
+fn a_specification_is_not_written_over_by_its_own_import() {
+    let folder = Folder::new();
+    let pets = specification(&folder, "pets.json", "Pets");
+    let data = Folder::new();
+    let mut rt = window(&data, &[]);
+    pause(&mut rt);
+
+    drop_on(&mut rt, vec![pets.clone()]);
+    asked(&mut rt);
+    answer(&mut rt, Some(pets.clone()));
+    wait(&mut rt, "the refusal", |w| !w.workspace.messages.is_empty());
+    assert!(shown(&rt).contains("would replace the specification"));
+    assert_eq!(fs::read_to_string(&pets).expect("the file"), PETS);
+    assert!(rt.state.workspace.environments.is_empty());
 }
 
 #[test]

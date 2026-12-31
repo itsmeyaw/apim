@@ -16,7 +16,10 @@ pub(super) fn choose_files(_: &mut Window, tx: &mut Tx) {
         title: "Open Environment Files".into(),
         ..FileDialogOptions::default()
     }
-    .filter("Environment Files", &["json"]);
+    .filter(
+        "Environment Files and OpenAPI specifications",
+        &["json", "yaml", "yml"],
+    );
     tx.open_files(options, |window: &mut Window, answer, tx| {
         let action = match answer {
             Ok(Some(paths)) => Action::Open(paths),

@@ -6,9 +6,8 @@ use std::path::PathBuf;
 
 use mockaw_core::openapi::Format;
 use mockaw_core::{Environment, Opened, Route, RouteType};
-use mockaw_server::is_url;
 
-use super::{Content, Document, Effect, EnvironmentId, HarExport, View, Workspace};
+use super::{Content, Document, Effect, EnvironmentId, HarExport, ImportStep, View, Workspace};
 
 /// An Environment of Mockoon's that can be copied.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -81,6 +80,11 @@ pub enum Report {
         asked: bool,
         search: u64,
     },
+    /// An import is over. `into` is now to be opened, or there is a problem.
+    Imported {
+        into: PathBuf,
+        result: Result<(), String>,
+    },
     /// Files that are now to be opened.
     Added {
         paths: Vec<PathBuf>,
@@ -117,6 +121,12 @@ pub enum LibraryAction {
     ApplyReimport,
     DismissReimport,
     Export(EnvironmentId, PathBuf, Format),
+    /// The file of this entry is an `OpenAPI` specification, which is imported and not opened.
+    Specification(EnvironmentId),
+    /// Asking where to save what specifications describe.
+    Queue(ImportStep),
+    /// Says something for a moment about files that wait.
+    Tell(String),
     Done(Report),
 }
 
@@ -211,22 +221,11 @@ impl Workspace {
                 Vec::new()
             }
             LibraryAction::Export(id, to, format) => self.export(id, to, format),
+            LibraryAction::Specification(id) => self.specification(id),
+            LibraryAction::Queue(step) => self.queue(step),
+            LibraryAction::Tell(words) => self.tell(words),
             LibraryAction::Done(report) => self.done(report),
         }
-    }
-
-    fn import(&mut self, specification: String, into: PathBuf) -> Vec<Effect> {
-        if self.refuse_open(&into) {
-            return Vec::new();
-        }
-        // A URL can take a while, during which nothing else would say that something happens.
-        let reading = is_url(&specification).then(|| format!("Reading {specification}…"));
-        let mut effects = reading.map_or_else(Vec::new, |words| self.tell(words));
-        effects.push(Effect::Job(Job::Import {
-            specification,
-            into,
-        }));
-        effects
     }
 
     fn reimport(&mut self, id: EnvironmentId, specification: String) -> Vec<Effect> {
@@ -430,6 +429,7 @@ impl Workspace {
                 }
                 Vec::new()
             }
+            Report::Imported { into, result } => self.imported(into, result),
             Report::Added {
                 paths,
                 copied,

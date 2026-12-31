@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::{fs, io};
 
+use mockaw_core::openapi::is_specification;
 use mockaw_core::{Environment, Opened, replace_file_if};
 
 use crate::state::{EnvironmentId, MISSING, OnDisk, Problem, Stamp};
@@ -78,10 +79,21 @@ impl Files {
         Some(OnDisk::Changed(stamp, read.map(Box::new)))
     }
 
-    pub(crate) fn load(&self, path: &Path) -> Result<Opened, String> {
-        let text = fs::read_to_string(path).map_err(|e| format!("cannot read the file: {e}"))?;
-        self.remember(path, text.as_bytes());
-        Environment::parse(&text).map_err(|error| error.to_string())
+    /// `None` for an `OpenAPI` specification, which its content tells.
+    pub(crate) fn load(&self, path: &Path) -> Result<Option<Opened>, String> {
+        let content = fs::read(path).map_err(|e| format!("cannot read the file: {e}"))?;
+        let neither = "it is neither an Environment File nor an OpenAPI specification";
+        let Ok(text) = str::from_utf8(&content) else {
+            return Err(neither.to_owned());
+        };
+        self.remember(path, &content);
+        match Environment::parse(text) {
+            Ok(opened) => Ok(Some(opened)),
+            Err(_) if is_specification(text) => Ok(None),
+            // It may be a damaged Environment File, whose error says enough.
+            Err(error) if text.trim_start().starts_with('{') => Err(error.to_string()),
+            Err(error) => Err(format!("{neither}. Details: {error}")),
+        }
     }
 
     /// Writes an Environment File. Without `force`, only over what was last read or written.
