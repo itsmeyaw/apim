@@ -24,6 +24,8 @@ pub struct OpenEnvironment {
     pub(super) stale: bool,
     /// The user asked to close it, and it has edits that are not in its file.
     pub closing: bool,
+    /// What was selected when this was opened.
+    pub(super) before: Option<EnvironmentId>,
     /// What was replaced by a default when the file was opened.
     pub repairs: Vec<String>,
     /// What the Mock Server reported since it was last started.
@@ -110,6 +112,7 @@ impl OpenEnvironment {
             started: None,
             stale: false,
             closing: false,
+            before: None,
             repairs: Vec::new(),
             problems: Vec::new(),
             logs: Logs::default(),

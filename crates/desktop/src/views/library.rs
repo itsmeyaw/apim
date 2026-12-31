@@ -4,17 +4,20 @@
 use std::path::{Path, PathBuf};
 
 use mockaw_core::openapi::Format;
+use mockaw_server::is_url;
 use rune::{El, FileDialogOptions, Icon, ScrollSpec, Tx, col, row, text};
 use rune_kit::{
     Button, ButtonVariant, Checkbox, CheckboxColors, Dialog, Menu, MenuItem, context_menu, glyphs,
 };
 
 use crate::Window;
-use crate::state::{Action, Candidate, DiskAction, EnvironmentId, LibraryAction, Offer};
+use crate::state::{
+    Action, Candidate, DiskAction, EnvironmentId, ImportStep, LibraryAction, Offer,
+};
 use crate::theme::{Theme, space};
 use crate::views::commands::{self, Command};
 use crate::views::widgets::lucide;
-use crate::views::{centered, environments, hint, muted, send, title};
+use crate::views::{centered, environments, hint, muted, openapi, send, title};
 
 fn library(
     action: impl Fn() -> LibraryAction + 'static,
@@ -26,6 +29,9 @@ pub(super) fn dialog_failed(window: &mut Window, error: &dyn std::fmt::Display, 
     let message = format!("Cannot show the file dialog: {error}.");
     window.dispatch(Action::Failed(message), tx);
 }
+
+/// How Rune refuses a file dialog while one is open.
+const DIALOG_IS_OPEN: &str = "a file dialog is already open";
 
 /// Asks where to write a file, then sends what `chosen` makes of the answer.
 pub(super) fn save_to(
@@ -95,19 +101,42 @@ pub(super) fn choose_specification(_: &mut Window, tx: &mut Tx) {
     }
     .filter("OpenAPI", &["json", "yaml", "yml"]);
     tx.open_file(options, |window: &mut Window, answer, tx| match answer {
-        Ok(Some(specification)) => {
-            let stem = specification.file_stem().unwrap_or_default();
-            let name = format!("{}.json", stem.to_string_lossy());
-            let folder = window.workspace.storage_folder();
-            save_to(tx, "Save the New Environment", folder, name, move |into| {
-                Action::Library(LibraryAction::Import {
-                    specification: specification.display().to_string(),
-                    into,
-                })
-            });
-        }
+        Ok(Some(specification)) => import(window, specification.display().to_string(), tx),
         Ok(None) => {}
         Err(error) => dialog_failed(window, &error, tx),
+    });
+}
+
+/// Asks where to save the Environment made from a specification, after those that wait.
+pub(super) fn import(window: &mut Window, specification: String, tx: &mut Tx) {
+    let step = ImportStep::Ask(specification);
+    window.dispatch(Action::Library(LibraryAction::Queue(step)), tx);
+}
+
+/// Asks where to save the Environment that `specification`, a path or a URL, describes.
+pub(crate) fn ask_destination(window: &mut Window, specification: &str, tx: &mut Tx) {
+    let name = if is_url(specification) {
+        openapi::file_name(specification)
+    } else {
+        let stem = Path::new(specification).file_stem().unwrap_or_default();
+        format!("{}.json", stem.to_string_lossy())
+    };
+    let options = FileDialogOptions {
+        title: "Save the New Environment".into(),
+        directory: window.workspace.storage_folder(),
+        file_name: Some(name),
+        ..FileDialogOptions::default()
+    };
+    tx.save_file(options, |window: &mut Window, answer, tx| {
+        let step = match answer {
+            Err(error) if error.0 == DIALOG_IS_OPEN => ImportStep::Busy,
+            Ok(into) => ImportStep::Answered(into),
+            Err(error) => {
+                dialog_failed(window, &error, tx);
+                ImportStep::Answered(None)
+            }
+        };
+        window.dispatch(Action::Library(LibraryAction::Queue(step)), tx);
     });
 }
 
@@ -349,5 +378,8 @@ pub(super) fn welcome(theme: &Theme) -> El {
             theme,
         ))
         .child(buttons.py(space::NEAR))
-        .child(muted("You can also drop files on this window.", theme))
+        .child(muted(
+            "You can also drop files on this window: Environment Files and OpenAPI specifications.",
+            theme,
+        ))
 }
