@@ -24,6 +24,19 @@
 - Colours are only used on a terminal.
 - Help and usage error texts are our own.
 
+## Extensions of the command line
+
+Mockoon has none of these. Without the new flags, `validate` writes what it did to stdout and exits
+as it did; a failure adds one line to stderr that names `mockaw skill format`.
+
+- `mockaw skill` prints a guide for coding agents, and `mockaw skill schema` a JSON Schema of the
+  Environment File.
+- `mockaw init` writes a small Environment File to start from.
+- `validate --strict` also reports unknown properties, Route paths that cannot be served, Templates
+  that do not parse, and references to Data Buckets, Callbacks, Routes and Folders that are not
+  there. `validate --json` prints the result as one JSON document, and goes on to the next file
+  when one cannot be read.
+
 ## Serving
 
 - An invalid Route path is reported once, when the server starts. Mockoon reports it at each request

@@ -36,6 +36,15 @@ mockaw dockerize --data ./environment.json --port 3000 --output ./build/Dockerfi
 mockaw --help                                   # everything, including `export` and `mcp`
 ```
 
+## Use with a coding agent
+
+`mockaw skill` prints a guide to making and testing a mock. To install it as an
+[Agent Skill](https://agentskills.io) (Claude Code reads `~/.claude/skills/` instead):
+
+```sh
+mkdir -p .agents/skills/mockaw && mockaw skill > .agents/skills/mockaw/SKILL.md
+```
+
 ## Docker
 
 ```sh
