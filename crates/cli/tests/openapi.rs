@@ -42,14 +42,14 @@ fn mockaw(args: &[&str]) -> Output {
         .expect("runs")
 }
 
-fn succeeds(args: &[&str]) {
+fn succeeds(args: &[&str], stderr: &str) {
     let run = mockaw(args);
     assert_eq!(
         (
             run.status.code(),
             String::from_utf8_lossy(&run.stderr).as_ref()
         ),
-        (Some(0), ""),
+        (Some(0), stderr),
         "{args:?}"
     );
     assert_eq!(String::from_utf8_lossy(&run.stdout), "");
@@ -83,7 +83,8 @@ fn assert_imports_petstore(input: &str, flags: &[&str], name: &str) -> String {
     let output = folder.file("out.json");
     let mut args = vec!["import", "--input", input, "--output", &output];
     args.extend(flags);
-    succeeds(&args);
+    let routes = "3 Routes under /v1";
+    succeeds(&args, &format!("Wrote {output}: {routes}\n"));
 
     let imported = fs::read_to_string(&output).expect("written");
     let expected = fs::read_to_string(format!("{DATA}/petstore-imported.json")).expect("reads");
@@ -120,7 +121,7 @@ fn import_takes_short_flags_and_disables_external_references() {
     )
     .expect("writes");
 
-    succeeds(&[
+    let args = [
         "import",
         "-i",
         &input,
@@ -128,7 +129,8 @@ fn import_takes_short_flags_and_disables_external_references() {
         &output,
         "-p",
         "--disable-external-refs",
-    ]);
+    ];
+    succeeds(&args, &format!("Wrote {output}: 1 Route under /\n"));
 
     let run = mockaw(&["import", "-i", &input, "-o", &output]);
     assert_eq!(run.status.code(), Some(2));
@@ -194,7 +196,7 @@ fn assert_exports(flags: &[&str], expected: &str, name: &str) -> String {
     let output = folder.file("out");
     let mut args = vec!["export", "--input", "mock-export.json", "--output", &output];
     args.extend(flags);
-    succeeds(&args);
+    succeeds(&args, "");
 
     let exported = fs::read_to_string(&output).expect("written");
     let expected = fs::read_to_string(format!("{DATA}/{expected}")).expect("reads");
@@ -271,9 +273,12 @@ fn import_says_on_stderr_what_it_left_out() {
     assert_eq!(String::from_utf8_lossy(&run.stdout), "");
     assert_eq!(
         String::from_utf8_lossy(&run.stderr),
-        "Warning: 1 Response(s) with an empty body although the specification describes one: \
-         GET /a 404\n\
-         Warning: 1 example(s) with externalValue not fetched: GET /a 200 far\n"
+        format!(
+            "Warning: 1 Response(s) with an empty body although the specification describes one: \
+             GET /a 404\n\
+             Warning: 1 example(s) with externalValue not fetched: GET /a 200 far\n\
+             Wrote {output}: 1 Route under /\n"
+        )
     );
     let imported = without_ids(&fs::read_to_string(&output).expect("written"));
     assert_eq!(

@@ -116,7 +116,16 @@ pub(crate) async fn run(command: &Command) -> Result<(), String> {
             } else {
                 serde_json::to_string(&environment)
             };
-            write(&args.output, &json.map_err(|error| error.to_string())?)
+            write(&args.output, &json.map_err(|error| error.to_string())?)?;
+            let routes = environment.routes.len();
+            let noun = if routes == 1 { "Route" } else { "Routes" };
+            let (output, prefix) = (&args.output, &environment.endpoint_prefix);
+            // Nothing is left to tell the user if stderr cannot be written.
+            drop(writeln!(
+                io::stderr(),
+                "Wrote {output}: {routes} {noun} under /{prefix}"
+            ));
+            Ok(())
         }
         Command::Export(args) => {
             let environment = load(&args.input, None, true, |_| Ok(false)).await?;
