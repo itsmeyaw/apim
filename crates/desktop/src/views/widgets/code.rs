@@ -69,9 +69,46 @@ pub(crate) fn editor(code: &Code<'_>, lens: impl Lens, k: &Kit) -> El {
         .child(frame)
 }
 
+fn new_line(out: &mut String, depth: usize) {
+    out.push('\n');
+    out.extend(std::iter::repeat_n("  ", depth));
+}
+
+/// Lays out JSON with two spaces a level. Only whitespace changes: writing the parsed value again
+/// would round large numbers.
 fn pretty(text: &str) -> Result<String, serde_json::Error> {
-    let value: serde_json::Value = serde_json::from_str(text)?;
-    serde_json::to_string_pretty(&value)
+    serde_json::from_str::<serde_json::Value>(text)?;
+    let mut out = String::with_capacity(text.len());
+    let (mut depth, mut quoted, mut escaped, mut opened) = (0_usize, false, false, false);
+    for c in text.chars() {
+        if quoted {
+            out.push(c);
+            quoted = escaped || c != '"';
+            escaped = !escaped && c == '\\';
+            continue;
+        }
+        if c.is_ascii_whitespace() {
+            continue;
+        }
+        let closes = matches!(c, '}' | ']');
+        if closes {
+            depth = depth.saturating_sub(1);
+        }
+        // An empty object or array stays on one line.
+        if opened != closes {
+            new_line(&mut out, depth);
+        }
+        out.push(c);
+        opened = matches!(c, '{' | '[');
+        quoted = c == '"';
+        match c {
+            '{' | '[' => depth += 1,
+            ',' => new_line(&mut out, depth),
+            ':' => out.push(' '),
+            _ => {}
+        }
+    }
+    Ok(out)
 }
 
 /// A button that lays out the JSON in the text `lens` gets.
@@ -90,4 +127,25 @@ pub(crate) fn format_json(key: &str, lens: impl Lens, change: fn(String) -> Acti
         })
         .build(k)
         .key(key)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pretty;
+
+    #[test]
+    fn formatting_changes_only_whitespace() {
+        let text = r#" {"b":12345678901234567890123,"a":[],"c":{ },"d":["x, \"{ \\",1.50]} "#;
+        let laid_out = r#"{
+  "b": 12345678901234567890123,
+  "a": [],
+  "c": {},
+  "d": [
+    "x, \"{ \\",
+    1.50
+  ]
+}"#;
+        assert_eq!(pretty(text).ok().as_deref(), Some(laid_out));
+        assert!(pretty("{{ now }}").is_err());
+    }
 }
