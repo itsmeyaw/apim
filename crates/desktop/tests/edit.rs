@@ -174,6 +174,9 @@ fn a_failed_save_is_shown_keeps_the_edits_and_can_be_tried_again() {
     fs::write(&file, original).expect("the old file");
     click(&mut rt, "button", "Try saving again");
     saved(&mut rt, &file, |f| f["routes"][0]["endpoint"] == "kept");
+    // The file is there before the window has heard of it.
+    wait(&mut rt, "the indicator", |w| !named(w, "Shop").save.dirty());
+    step(&mut rt);
     assert!(!shown(&rt).contains("Not saved"));
 }
 
