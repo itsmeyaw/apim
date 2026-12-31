@@ -14,7 +14,7 @@ on:
       - scripts/deb-test.sh
       - scripts/notices.sh
       - scripts/package*
-      - scripts/update-feed.sh
+      - scripts/update-feed*
       - rune.toml
       - Dockerfile
       - Cargo.toml
@@ -76,6 +76,7 @@ jobs:
       - run: scripts/notices.sh
       # The check of the `gate` job, which runs only on a tag.
       - run: scripts/release-gate-test.sh
+      - run: scripts/update-feed-test.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: notices
@@ -299,33 +300,41 @@ jobs:
         with:
           name: update-tools
           path: tools
-      # First, so that nothing is published if the feed cannot be signed. The secret is in this
-      # step only.
-      - name: Signed update feed
+      # The token is in this step only, and the signing key in the next one only.
+      - name: What is new, as written in the tag
+        if: env.MOCKAW_UPDATE_PUBLIC_KEY != ''
         env:
-          MOCKAW_UPDATE_SIGNING_KEY: ${{ secrets.MOCKAW_UPDATE_SIGNING_KEY }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if [[ -z $MOCKAW_UPDATE_PUBLIC_KEY ]]; then
-            echo "**No update feed:** \`MOCKAW_UPDATE_PUBLIC_KEY\` is not set, so this release cannot update itself (docs/update-key.md)." >>"$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          if [[ -z $MOCKAW_UPDATE_SIGNING_KEY ]]; then
-            echo "::error::The apps look for updates, but the secret MOCKAW_UPDATE_SIGNING_KEY is not set in the release environment"
-            exit 1
-          fi
-          # What is new, as written in the tag. The app shows it before it updates.
-          page=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases
           read -r kind sha < <(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME" \
             --jq '"\(.object.type) \(.object.sha)"')
           : >notes.txt
           if [[ $kind == tag ]]; then
             gh api "repos/$GITHUB_REPOSITORY/git/tags/$sha" --jq .message >notes.txt
           fi
+          page=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases
           [[ -s notes.txt ]] || echo "What is new: $page/tag/$GITHUB_REF_NAME" >notes.txt
+      # Before anything is published, so that nothing is if the feed cannot be signed.
+      - name: Signed update feed
+        env:
+          MOCKAW_UPDATE_SIGNING_KEY: ${{ secrets.MOCKAW_UPDATE_SIGNING_KEY }}
+        run: |
+          if [[ -z $MOCKAW_UPDATE_PUBLIC_KEY ]]; then
+            echo "**No update feed:** \`MOCKAW_UPDATE_PUBLIC_KEY\` is not set, so this release cannot update itself (docs/update-key.md)." >>"$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [[ $VERSION == *-* ]]; then
+            echo "**No update feed:** $VERSION is a prerelease, which no app is offered." >>"$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [[ -z $MOCKAW_UPDATE_SIGNING_KEY ]]; then
+            echo "::error::The apps look for updates, but the secret MOCKAW_UPDATE_SIGNING_KEY is not set in the release environment"
+            exit 1
+          fi
           chmod +x tools/rune-update-sign
           PATH=$PWD/tools:$PATH scripts/update-feed.sh release/assets \
-            "$page/download/$GITHUB_REF_NAME" "$VERSION" notes.txt
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME" \
+            "$VERSION" notes.txt
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: image-*

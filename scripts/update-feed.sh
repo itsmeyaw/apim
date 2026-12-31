@@ -9,6 +9,19 @@
 set -eu
 dir=$1 url=$2 version=$3 notes=$4
 
+# Apps refuse a feed with a lower number than one they have seen, or with the same number for
+# other files. The number below holds that only for plain versions with minor and patch under 1000,
+# and a prerelease would take the number of its final version.
+part='(0|[1-9][0-9]{0,2})'
+case $version in
+*[!0-9.]*) plain=false ;;
+*) printf '%s\n' "$version" | grep -qxE "(0|[1-9][0-9]*)\.$part\.$part" && plain=true || plain=false ;;
+esac
+if ! "$plain"; then
+    echo "$version: a feed is only written for MAJOR.MINOR.PATCH with minor and patch up to 999" >&2
+    exit 1
+fi
+
 # A secret that does not match would give a release that every installed app refuses. The fixed
 # bytes are the header of an Ed25519 private key in DER.
 public=$({
@@ -20,9 +33,8 @@ if [ "$public" != "$(printf '%s' "$MOCKAW_UPDATE_PUBLIC_KEY" | tr 'A-F' 'a-f')" 
     exit 1
 fi
 
-# Apps refuse a feed with a lower number than one they have seen.
 IFS=. read -r major minor patch <<VERSION
-${version%%-*}
+$version
 VERSION
 sequence=$((major * 1000000 + minor * 1000 + patch))
 
