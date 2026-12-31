@@ -5,7 +5,7 @@ use mockaw_core::{
     StreamingMode,
 };
 use rune::{El, TextEdit, col, row, text};
-use rune_kit::{Button, ButtonVariant, Checkbox, SelectOption, glyphs};
+use rune_kit::{Button, ButtonVariant, Checkbox, SelectOption, SelectState, glyphs};
 
 use super::response::response_edit;
 use crate::Window;
@@ -166,14 +166,18 @@ fn target(window: &Window, index: usize, rule: &Rule, theme: &Theme, layer: &mut
 fn operator(window: &Window, index: usize, rule: &Rule, theme: &Theme, layer: &mut Vec<El>) -> El {
     let key = format!("rule-operator-{index}");
     let label = format!("Rule {} operator", index + 1);
+    // The reason is an owned text for every switched-off choice of every Rule.
+    let open = window.selects.get(&key).is_some_and(SelectState::is_open);
     let choices: Vec<SelectOption> = OPERATORS
         .iter()
         .map(|&(id, words)| {
             let option = SelectOption::new(id, words);
             if allowed(rule.target, id) {
                 option
-            } else {
+            } else if open {
                 option.detail("not for this target").disabled(true)
+            } else {
+                option.disabled(true)
             }
         })
         .collect();
