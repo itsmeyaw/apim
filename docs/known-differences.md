@@ -277,6 +277,8 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
   and in a header it is written `\{{`. Mockoon runs it as a Template.
 - A Swagger 2 response's `examples` are sent with their media type as `Content-Type`, and are read
   whatever `produces` says. A specification without `produces` or `consumes` is read as JSON.
+- One response of a specification gives at most 100 of its `examples`; the rest are left out and
+  counted in a warning. Mockoon takes them all.
 - `import` and `start` say on stderr which Responses have an empty body although the specification
   describes one, and which examples and status codes were left out.
 

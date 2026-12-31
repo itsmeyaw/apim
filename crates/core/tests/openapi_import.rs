@@ -397,6 +397,41 @@ fn what_is_left_out_is_told_in_one_line_for_each_kind() {
 }
 
 #[test]
+fn a_response_takes_at_most_a_hundred_examples() {
+    let examples: serde_json::Map<_, _> = (0..103)
+        .map(|n| (format!("e{n}"), json!({ "value": n })))
+        .collect();
+    let response = json!({ "content": { "application/json": { "examples": examples } } });
+    let specification = json!({
+        "openapi": "3.0.0",
+        "paths": { "/a": { "get": { "responses": { "200": response, "404": response } } } },
+    });
+    let imported = openapi::import(&specification.to_string(), None).expect("imports");
+
+    assert_eq!(imported.environment.routes[0].responses.len(), 200);
+    assert_eq!(
+        imported.warnings,
+        ["6 example(s) over the limit of 100 for one response left out: GET /a 200, GET /a 404"]
+    );
+}
+
+#[test]
+fn swagger_examples_have_the_same_limit() {
+    let examples: serde_json::Map<_, _> = (0..101).map(|n| (format!("e{n}"), json!(n))).collect();
+    let specification = json!({
+        "swagger": "2.0",
+        "paths": { "/a": { "get": { "responses": { "200": { "examples": examples } } } } },
+    });
+    let imported = openapi::import(&specification.to_string(), None).expect("imports");
+
+    assert_eq!(imported.environment.routes[0].responses.len(), 100);
+    assert_eq!(
+        imported.warnings,
+        ["1 example(s) over the limit of 100 for one response left out: GET /a 200"]
+    );
+}
+
+#[test]
 fn a_body_that_is_not_described_is_no_warning() {
     let specification = json!({
         "openapi": "3.0.0",

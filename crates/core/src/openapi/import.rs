@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use super::deref::{self, LoadReference, Node, Tree};
 use super::document;
-use super::left_out::LeftOut;
+use super::left_out::{LeftOut, MAX_EXAMPLES};
 use super::template::{Generator, escape_literals, mark_literals, text_of};
 use crate::model::{ChildType, Environment, FolderChild, Header, Method, Route, RouteResponse};
 
@@ -450,8 +450,12 @@ impl<'a> Importer<'a> {
         if let Some(example) = described.example {
             responses.push(self.example_response(&status, label.clone(), example, &described)?);
         }
-        let examples = described.examples.into_iter().flat_map(|e| e.entries());
-        for (name, entry) in examples {
+        let examples = described.examples.map(|e| e.entries());
+        let examples = examples.unwrap_or_default();
+        if let Some(over @ 1..) = examples.len().checked_sub(MAX_EXAMPLES) {
+            self.left_out.over_limit(&place, over);
+        }
+        for (name, entry) in examples.into_iter().take(MAX_EXAMPLES) {
             match self.version {
                 Version::Swagger => {
                     let mut own = status.clone();
