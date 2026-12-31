@@ -181,11 +181,14 @@ const MENU: [&[(&str, &Icon, Command)]; 3] = {
 /// The menu at `window.files_menu`.
 pub(super) fn menu(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
     let item = |&(label, icon, command): &(&str, &'static Icon, Command)| {
-        let item = MenuItem::new(label).icon(icon).on_select_tx(
+        let mut item = MenuItem::new(label).icon(icon).on_select_tx(
             move |window: &mut Window, tx: &mut Tx| {
                 commands::run(window, command, tx);
             },
         );
+        if let Some(keys) = commands::menu_keys(command) {
+            item = item.shortcut(keys);
+        }
         if commands::available(&window.workspace, command) {
             item
         } else {

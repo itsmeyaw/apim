@@ -198,6 +198,13 @@ pub(crate) const COMMANDS: &[Entry] = {
     ]
 };
 
+/// The shortcut of `command`, as a menu shows it.
+pub(crate) fn menu_keys(command: Command) -> Option<String> {
+    let entry = COMMANDS.iter().find(|entry| entry.command == command)?;
+    let keys = entry.keys?.parse::<Shortcut>().ok()?;
+    Some(keys.menu_display())
+}
+
 /// The keys of `command` on `platform`, one for each keycap of a tooltip.
 pub(crate) fn keycaps(platform: KeyPlatform, command: Command) -> Vec<String> {
     let entry = COMMANDS.iter().find(|entry| entry.command == command);

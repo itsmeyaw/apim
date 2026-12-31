@@ -7,7 +7,7 @@ mod ui;
 
 use common::{Folder, shown, wait};
 use mockaw_desktop::{Launch, Places, Window};
-use rune::{ElementInfo, Env, Key, Mods, Runtime};
+use rune::{ElementInfo, Env, Key, Mods, Runtime, Shortcut};
 use serde_json::{Value, json};
 use ui::{click, loaded, press, step, tab, tap, view};
 
@@ -240,6 +240,16 @@ fn the_tooltips_of_buttons_with_shortcuts_show_the_keys() {
     }
     // Once by its name, not again as its description.
     assert_eq!(shown(&rt).matches("\"Duplicate Route\"").count(), 1);
+}
+
+#[test]
+fn the_menu_of_the_window_shows_the_keys() {
+    let folder = Folder::new();
+    let mut rt = open(&folder);
+    click(&mut rt, "button", "Import, export and settings");
+    settle(&mut rt);
+    let keys = "mod+comma".parse::<Shortcut>().expect("a shortcut");
+    assert!(shown(&rt).contains(&keys.menu_display()));
 }
 
 #[test]
