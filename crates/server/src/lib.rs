@@ -43,3 +43,11 @@ pub use transaction::{
     Body, Decoded, Headers, MAX_STORED_BODY, MAX_TRANSACTIONS, Matched, Transaction, Transactions,
 };
 pub use websocket::WebSocketConnection;
+
+/// Lets the process hold up to 10,240 files and connections open, if the system allows that many.
+/// macOS starts an app with 256.
+pub fn raise_open_file_limit() {
+    // Without it, the limit the process started with stays.
+    #[cfg(unix)]
+    drop(rlimit::increase_nofile_limit(10_240));
+}

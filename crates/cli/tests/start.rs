@@ -293,6 +293,32 @@ fn a_port_in_use_is_a_clear_error() {
     assert_eq!(logged["message"], message.as_str());
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn the_limit_of_open_files_is_raised() {
+    let folder = folder("open-files");
+    write(&folder, "env.json", &environment("many", "x"));
+    let mut shell = Command::new("sh");
+    let script = r#"ulimit -S -n 64 && exec "$0" start -d env.json -p 0 -X"#;
+    shell
+        .args(["-c", script, env!("CARGO_BIN_EXE_mockaw")])
+        .current_dir(&folder)
+        .env("HOME", &folder)
+        .stdout(Stdio::piped());
+    let server = Running::spawn(shell);
+    server.started();
+
+    let limits = format!("/proc/{}/limits", server.child.id());
+    let limits = std::fs::read_to_string(limits).expect("limits");
+    let line = limits
+        .lines()
+        .find_map(|line| line.strip_prefix("Max open files"));
+    let mut numbers = line.expect("a line").split_whitespace();
+    let mut number = || numbers.next().and_then(|text| text.parse::<u64>().ok());
+    let (soft, hard) = (number().expect("soft"), number().expect("hard"));
+    assert_eq!(soft, hard.min(10_240));
+}
+
 #[test]
 fn route_flags_are_applied() {
     let folder = folder("flags");

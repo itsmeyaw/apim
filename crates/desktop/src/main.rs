@@ -15,6 +15,7 @@ fn files() -> Vec<PathBuf> {
 }
 
 fn main() {
+    mockaw_server::raise_open_file_limit();
     let places = Places {
         data: AppDirs::new(mockaw_desktop::APP_ID).map(|dirs| dirs.data().to_path_buf()),
         mockoon: mockoon_folders(std::env::consts::OS, |name| std::env::var_os(name)),

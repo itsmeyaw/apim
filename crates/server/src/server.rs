@@ -45,6 +45,9 @@ pub struct Options {
     pub max_request_body_size: u64,
     /// `None` disables the Admin API.
     pub admin_api: Option<AdminApi>,
+    /// Connections open at once, so that other Mock Servers, and the app that runs them, keep file
+    /// handles. Further clients wait until one closes. At least one is taken.
+    pub max_connections: usize,
     /// How many Transactions are kept. 0 keeps none.
     pub max_transactions: usize,
     /// Serves plain HTTP even when the Environment enables TLS.
@@ -82,6 +85,7 @@ impl Default for Options {
             route_metadata_headers: false,
             max_request_body_size: 100 * 1024 * 1024,
             admin_api: Some(AdminApi::default()),
+            max_connections: 1024,
             max_transactions: MAX_TRANSACTIONS,
             disable_tls: false,
             certificate_folder: std::env::home_dir().map(|home| home.join(".mockaw").join("tls")),

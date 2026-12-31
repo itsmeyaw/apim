@@ -3,11 +3,12 @@
 use std::net::TcpListener;
 use std::time::{Duration, Instant};
 
-use crate::support::{environment, route, send, start};
+use crate::support::{environment, route, send, start, start_with};
 use mockaw_server::{MockServer, Options, StartError, fetch_text};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
+use tokio::time::timeout;
 
 const SOON: Duration = Duration::from_secs(5);
 
@@ -204,4 +205,39 @@ async fn an_edited_environment_is_served_without_a_restart() {
 
     assert_eq!(server.get("/x").await.text(), "new");
     assert_eq!(server.get("/off").await.status, 404);
+}
+
+/// A connection that stays open after its answer, or waits for one.
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+async fn asking(address: std::net::SocketAddr) -> TcpStream {
+    let mut stream = TcpStream::connect(address).await.expect("connects");
+    let request = b"GET /a HTTP/1.1\r\nHost: t\r\n\r\n";
+    stream.write_all(request).await.expect("sends");
+    stream
+}
+
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+async fn answered(stream: &mut TcpStream, within: Duration) -> bool {
+    let mut start = [0; 15];
+    let read = timeout(within, stream.read_exact(&mut start)).await;
+    read.is_ok_and(|read| read.expect("reads") > 0 && start == *b"HTTP/1.1 200 OK")
+}
+
+#[tokio::test]
+async fn no_more_connections_are_open_than_the_limit() {
+    let options = Options {
+        max_connections: 2,
+        ..Options::default()
+    };
+    let routes = [route("get", "a", "here")];
+    let server = start_with(environment(&routes, json!({})), options).await;
+    let mut first = asking(server.address()).await;
+    let mut second = asking(server.address()).await;
+    assert!(answered(&mut first, SOON).await);
+    assert!(answered(&mut second, SOON).await);
+
+    let mut third = asking(server.address()).await;
+    assert!(!answered(&mut third, Duration::from_millis(300)).await);
+    drop(first);
+    assert!(answered(&mut third, SOON).await);
 }
