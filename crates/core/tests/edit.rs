@@ -1,8 +1,14 @@
 //! Editing an Environment, as the Mockoon app does. Checked through the file it writes.
 
+#![expect(
+    clippy::many_single_char_names,
+    reason = "the Routes and Folders of the sample are named by one letter"
+)]
+
 use mockaw_core::{ChildType, Environment, Place, RouteType};
 use serde_json::{Value, json};
 
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
 /// Writes and reads it again, so that an edit that leaves a broken file is caught.
 fn saved(environment: &Environment) -> Value {
     let text = environment.to_json().expect("JSON");
@@ -12,6 +18,7 @@ fn saved(environment: &Environment) -> Value {
     serde_json::from_str(&text).expect("JSON")
 }
 
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
 /// The list as it is shown: names of Folders and paths of Routes, children in brackets.
 fn tree(environment: &Environment) -> String {
     fn level(environment: &Environment, children: &[mockaw_core::FolderChild]) -> String {
@@ -34,16 +41,18 @@ fn tree(environment: &Environment) -> String {
     level(environment, &environment.root_children)
 }
 
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
 fn route(environment: &mut Environment, folder: Option<&str>, path: &str) -> String {
     let uuid = environment.add_route(RouteType::Http, folder);
-    environment.route_mut(&uuid).expect("it").endpoint = path.to_owned();
+    path.clone_into(&mut environment.route_mut(&uuid).expect("it").endpoint);
     uuid
 }
 
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
 fn folder(environment: &mut Environment, parent: Option<&str>, name: &str) -> String {
     let uuid = environment.add_folder(parent);
     let folder = environment.folders.iter_mut().find(|f| f.uuid == uuid);
-    folder.expect("it").name = name.to_owned();
+    name.clone_into(&mut folder.expect("it").name);
     uuid
 }
 
@@ -126,6 +135,17 @@ fn routes_and_folders_move_but_never_into_themselves() {
     assert_eq!(tree(&e), "F[d b G[a]] c");
     saved(&e);
 
+    assert!(e.move_child(&c, &Place::After(d.clone())));
+    assert_eq!(tree(&e), "F[d c b G[a]]");
+    assert!(e.move_child(&c, &Place::After(f.clone())));
+    assert_eq!(tree(&e), "F[d b G[a]] c");
+    // Where it already is: nothing changes.
+    assert!(!e.move_child(&c, &Place::End(None)));
+    assert!(!e.move_child(&c, &Place::After(f.clone())));
+    assert!(!e.move_child(&d, &Place::Before(b)));
+    assert_eq!(e.sibling_before(&c), Some(f.as_str()));
+    assert_eq!(e.sibling_before(&d), None);
+
     assert!(!e.move_child(&f, &Place::End(Some(f.clone()))));
     assert!(!e.move_child(&f, &Place::End(Some(g.clone()))));
     assert!(!e.move_child(&f, &Place::Before(a)));
@@ -181,6 +201,7 @@ fn what_lost_its_folder_comes_back_at_the_root() {
     saved(&e);
 }
 
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
 fn statuses(e: &Environment, route: &str) -> Vec<(u16, bool, String)> {
     let route = e.routes.iter().find(|r| r.uuid == route).expect("it");
     route

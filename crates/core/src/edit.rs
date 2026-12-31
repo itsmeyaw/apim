@@ -12,6 +12,8 @@ use crate::schema::new_uuid;
 pub enum Place {
     /// In front of the item with this UUID, in the Folder that one is in.
     Before(String),
+    /// Behind the item with this UUID, in the Folder that one is in.
+    After(String),
     /// At the end of this Folder, or of the root with `None`.
     End(Option<String>),
 }
@@ -139,24 +141,46 @@ impl Environment {
         false
     }
 
-    /// Moves a Route or Folder. A Folder cannot go into itself.
+    /// The children of a Folder, or of the root.
+    fn children(&self, folder: Option<&str>) -> &[FolderChild] {
+        let found = folder.and_then(|uuid| self.folder(uuid));
+        found.map_or(&self.root_children, |f| &f.children)
+    }
+
+    /// UUID of what is right before a Route or Folder among its siblings.
+    pub fn sibling_before(&self, uuid: &str) -> Option<&str> {
+        let children = self.children(self.folder_of(uuid));
+        let index = children.iter().position(|c| c.uuid == uuid)?;
+        let before = children.get(index.checked_sub(1)?)?;
+        Some(&before.uuid)
+    }
+
+    /// Moves a Route or Folder. A Folder cannot go into itself. Says whether the order changed.
     pub fn move_child(&mut self, uuid: &str, place: &Place) -> bool {
-        let (target, before) = match place {
-            Place::Before(before) => (self.folder_of(before).map(str::to_owned), Some(before)),
+        let (target, next_to) = match place {
+            Place::Before(other) | Place::After(other) => {
+                (self.folder_of(other).map(str::to_owned), Some(other))
+            }
             Place::End(folder) => (folder.clone(), None),
         };
         let into_itself = target.as_deref().is_some_and(|t| self.is_within(t, uuid));
-        let onto_itself = before.is_some_and(|before| before == uuid);
+        let onto_itself = next_to.is_some_and(|other| other == uuid);
         if into_itself || onto_itself {
             return false;
         }
+        let old = (
+            self.folder_of(uuid).map(str::to_owned),
+            self.sibling_before(uuid).map(str::to_owned),
+        );
         let Some((child, ..)) = self.unlink(uuid) else {
             return false;
         };
+        let after = usize::from(matches!(place, Place::After(_)));
         let children = self.children_mut(target.as_deref());
-        let position = before.and_then(|before| children.iter().position(|c| &c.uuid == before));
-        children.insert(position.unwrap_or(children.len()), child);
-        true
+        let other = next_to.and_then(|other| children.iter().position(|c| &c.uuid == other));
+        children.insert(other.map_or(children.len(), |i| i + after), child);
+        let new = (target, self.sibling_before(uuid).map(str::to_owned));
+        old != new
     }
 
     /// Moves a Route or Folder one place up or down among its siblings.
