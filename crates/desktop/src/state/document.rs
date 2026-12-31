@@ -126,6 +126,27 @@ impl Document {
         document
     }
 
+    /// Keeps from `old`, the same Environment before its file was read again, what the file does
+    /// not hold.
+    pub(super) fn carry_over(&mut self, old: &Self) {
+        self.collapsed.clone_from(&old.collapsed);
+        self.disabled.clone_from(&old.disabled);
+        self.filter.clone_from(&old.filter);
+        self.version = old.version;
+        self.refresh();
+        let known = |uuid: &&str| self.environment.routes.iter().any(|r| r.uuid == *uuid);
+        let Some(route) = old.route.as_deref().filter(known) else {
+            return;
+        };
+        self.select_route(route);
+        let responses = self.selected_route().map(|r| &r.responses);
+        let held =
+            responses.is_some_and(|all| all.iter().any(|r| Some(&r.uuid) == old.response.as_ref()));
+        if held {
+            self.response.clone_from(&old.response);
+        }
+    }
+
     /// Builds the rows again after a change.
     pub(super) fn refresh(&mut self) {
         self.rows = rows(&self.environment, &self.collapsed, &self.filter);

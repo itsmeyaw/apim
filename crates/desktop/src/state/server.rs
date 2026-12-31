@@ -24,7 +24,7 @@ impl Workspace {
         }
     }
 
-    fn start(&mut self, id: EnvironmentId, restart: bool) -> Vec<Effect> {
+    pub(super) fn start(&mut self, id: EnvironmentId, restart: bool) -> Vec<Effect> {
         let Some(entry) = self.environment_mut(id) else {
             return Vec::new();
         };
@@ -43,12 +43,8 @@ impl Workspace {
             .path
             .parent()
             .map_or_else(PathBuf::new, Path::to_path_buf);
-        let start = Effect::Start {
-            id,
-            environment: Box::new(document.environment.clone()),
-            folder,
-            disabled_routes: document.disabled.iter().cloned().collect(),
-        };
+        let environment = Box::new(document.environment.clone());
+        let disabled: Vec<String> = document.disabled.iter().cloned().collect();
         entry.started_on = (
             document.environment.hostname.clone(),
             document.environment.tls_options.enabled,
@@ -57,7 +53,12 @@ impl Workspace {
         entry.needs_restart = false;
         entry.stale = false;
         entry.problems.clear();
-        vec![start]
+        let options = Box::new(self.server_options(folder, disabled));
+        vec![Effect::Start {
+            id,
+            environment,
+            options,
+        }]
     }
 
     fn stop(&mut self, id: EnvironmentId) -> Vec<Effect> {

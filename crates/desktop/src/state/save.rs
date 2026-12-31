@@ -14,15 +14,17 @@ pub enum Problem {
 #[derive(Debug, Default)]
 pub struct Save {
     /// Counts the edits.
-    revision: u64,
+    pub(super) revision: u64,
     /// The last edit that is in the file.
-    saved: u64,
+    pub(super) saved: u64,
     /// The last edit nothing followed for a while.
     due: u64,
     /// The last edit sent to be written.
     writing: Option<u64>,
     /// Writes without looking at what the file holds.
-    force: bool,
+    pub(super) force: bool,
+    /// The file has never been written.
+    pub(super) new: bool,
     pub problem: Option<Problem>,
 }
 
@@ -81,11 +83,12 @@ impl Workspace {
         let entry = self.environment_mut(id)?;
         entry.save.revision += 1;
         entry.save.force = true;
+        entry.save.new = true;
         self.write(id)
     }
 
     /// Writes what is unsaved, unless a write is on its way already.
-    fn write_when_free(&mut self, id: EnvironmentId) -> Option<Effect> {
+    pub(super) fn write_when_free(&mut self, id: EnvironmentId) -> Option<Effect> {
         let busy = self.environment(id)?.save.writing.is_some();
         (!busy).then(|| self.write(id)).flatten()
     }
@@ -134,13 +137,20 @@ impl Workspace {
                 Problem::Failed(reason) => reason.clone(),
                 Problem::Changed => "the file was changed by another program".to_owned(),
             };
+            let changed = problem == Problem::Changed;
             save.problem = Some(problem);
             let said = format!("{} is not saved: {reason}", entry.name());
-            return vec![Effect::Announce(said)];
+            let mut effects = vec![Effect::Announce(said)];
+            // To show the user what the file holds now.
+            if changed {
+                effects.push(Effect::Check(id, entry.path.clone()));
+            }
+            return effects;
         }
         save.saved = save.saved.max(revision);
         save.problem = None;
         save.force = false;
+        save.new = false;
         let mut effects = Vec::new();
         if save.due > save.saved || closing || self.quitting {
             effects.extend(self.write_when_free(id));
@@ -165,18 +175,6 @@ impl Workspace {
         self.write_when_free(id).into_iter().collect()
     }
 
-    /// Writes again after a failure, or writes over a file another program changed.
-    fn write_again(&mut self, id: EnvironmentId, force: bool) -> Vec<Effect> {
-        let Some(entry) = self.environment_mut(id) else {
-            return Vec::new();
-        };
-        if force {
-            entry.save.force = true;
-            entry.save.problem = None;
-        }
-        self.write_when_free(id).into_iter().collect()
-    }
-
     fn quit_without_saving(&mut self) -> Vec<Effect> {
         for entry in &mut self.environments {
             entry.save.saved = entry.save.revision;
@@ -196,10 +194,13 @@ impl Workspace {
                 }
                 Vec::new()
             }
-            Action::RetrySave(id) => self.write_again(id, false),
-            Action::Overwrite(id) => self.write_again(id, true),
+            Action::RetrySave(id) => self.write_when_free(id).into_iter().collect(),
             // The last chance: also send what a write on its way does not hold.
-            Action::Flush => self.write_everything(false),
+            Action::Flush => {
+                let mut effects = self.remember();
+                effects.extend(self.write_everything(false));
+                effects
+            }
             Action::Quit => {
                 let pending = self.unsaved().next().is_some();
                 self.quitting = pending;

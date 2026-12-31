@@ -1,0 +1,109 @@
+{
+  "uuid": "7d0f4c5e-2b1a-4f7e-9c1d-0a5b8c3e9f10",
+  "lastMigration": 33,
+  "name": "Example",
+  "port": 3000,
+  "hostname": "127.0.0.1",
+  "folders": [
+    {
+      "uuid": "b1c2d3e4-0001-4a5b-8c7d-9e0f1a2b3c4d",
+      "name": "Books",
+      "children": [
+        {
+          "type": "route",
+          "uuid": "a1a2a3a4-0003-4b5c-8d9e-0f1a2b3c4d5e"
+        }
+      ]
+    }
+  ],
+  "rootChildren": [
+    {
+      "type": "route",
+      "uuid": "a1a2a3a4-0001-4b5c-8d9e-0f1a2b3c4d5e"
+    },
+    {
+      "type": "route",
+      "uuid": "a1a2a3a4-0002-4b5c-8d9e-0f1a2b3c4d5e"
+    },
+    {
+      "type": "folder",
+      "uuid": "b1c2d3e4-0001-4a5b-8c7d-9e0f1a2b3c4d"
+    }
+  ],
+  "routes": [
+    {
+      "uuid": "a1a2a3a4-0001-4b5c-8d9e-0f1a2b3c4d5e",
+      "type": "http",
+      "method": "get",
+      "endpoint": "hello/:name",
+      "documentation": "A Template that uses the request",
+      "responses": [
+        {
+          "uuid": "c1c2c3c4-0001-4d5e-8f9a-0b1c2d3e4f5a",
+          "body": "{\n  \"hello\": \"{{urlParam 'name'}}\",\n  \"at\": \"{{now}}\"\n}",
+          "default": true
+        }
+      ]
+    },
+    {
+      "uuid": "a1a2a3a4-0002-4b5c-8d9e-0f1a2b3c4d5e",
+      "type": "http",
+      "method": "get",
+      "endpoint": "status",
+      "documentation": "A Rule picks the Response: try ?fail=yes",
+      "responses": [
+        {
+          "uuid": "c1c2c3c4-0002-4d5e-8f9a-0b1c2d3e4f5a",
+          "body": "{ \"status\": \"fine\" }",
+          "default": true
+        },
+        {
+          "uuid": "c1c2c3c4-0003-4d5e-8f9a-0b1c2d3e4f5a",
+          "label": "Failure",
+          "statusCode": 503,
+          "body": "{ \"status\": \"down\" }",
+          "rules": [
+            {
+              "target": "query",
+              "modifier": "fail",
+              "operator": "equals",
+              "value": "yes"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "uuid": "a1a2a3a4-0003-4b5c-8d9e-0f1a2b3c4d5e",
+      "type": "http",
+      "method": "get",
+      "endpoint": "books",
+      "documentation": "Fake data from a Template, made up anew for each request",
+      "responses": [
+        {
+          "uuid": "c1c2c3c4-0004-4d5e-8f9a-0b1c2d3e4f5a",
+          "default": true,
+          "body": "[\n  {{#repeat 3}}\n  { \"id\": {{@index}}, \"title\": \"{{faker 'word.words' 3}}\" }\n  {{/repeat}}\n]"
+        }
+      ]
+    }
+  ],
+  "headers": [
+    {
+      "key": "Content-Type",
+      "value": "application/json"
+    },
+    {
+      "key": "Access-Control-Allow-Origin",
+      "value": "*"
+    },
+    {
+      "key": "Access-Control-Allow-Methods",
+      "value": "GET,POST,PUT,PATCH,DELETE,HEAD,OPTIONS"
+    },
+    {
+      "key": "Access-Control-Allow-Headers",
+      "value": "Content-Type, Origin, Accept, Authorization, Content-Length, X-Requested-With"
+    }
+  ]
+}

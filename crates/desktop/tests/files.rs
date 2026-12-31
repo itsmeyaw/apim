@@ -1,0 +1,577 @@
+//! Files of other programs, the settings, what is remembered, and getting Environments in and out.
+
+#![expect(clippy::expect_used, reason = "the helpers here fail the test")]
+
+mod common;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::{Duration, SystemTime};
+
+use common::{Folder, get, named, port, shop, shown, wait, window, window_beside};
+use mockaw_core::Environment;
+use mockaw_core::openapi::Format;
+use mockaw_desktop::Window;
+use mockaw_desktop::state::{
+    Action, Columns, Content, Disk, DiskAction, Edit, EnvironmentId, LibraryAction, Server,
+    Setting, Settings, ThemeChoice, View, WatchMode,
+};
+use rune::Runtime;
+use serde_json::{Value, json};
+
+const HELLO: &str = "11111111-1111-4111-8111-111111111111";
+
+fn step(rt: &mut Runtime<Window>) {
+    for _ in 0..3 {
+        rt.frame(1.0 / 60.0);
+    }
+}
+
+fn send(rt: &mut Runtime<Window>, action: Action) {
+    rt.update(move |window, tx| window.dispatch(action, tx));
+    step(rt);
+}
+
+fn click(rt: &mut Runtime<Window>, name: &str) {
+    rt.click_by_role("button", name);
+    step(rt);
+}
+
+/// Lets the watcher and the writer run for a while.
+fn pause(rt: &mut Runtime<Window>) {
+    for _ in 0..60 {
+        rt.frame(1.0 / 60.0);
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn loaded(window: &Window) -> bool {
+    let entries = &window.workspace.environments;
+    !entries.is_empty()
+        && entries
+            .iter()
+            .all(|e| !matches!(e.content, Content::Loading))
+}
+
+fn shop_window(folder: &Folder) -> (Runtime<Window>, PathBuf) {
+    let file = folder.environment("shop.json", &shop("Shop", 0));
+    let mut rt = window(folder, &[&file]);
+    wait(&mut rt, "the file", loaded);
+    (rt, file)
+}
+
+fn id(window: &Window, name: &str) -> EnvironmentId {
+    named(window, name).id
+}
+
+fn body(window: &Window, name: &str) -> String {
+    let document = named(window, name).document().expect("an Environment");
+    document.environment.routes[0].responses[0].body.clone()
+}
+
+fn has_body(name: &'static str, expected: &'static str) -> impl Fn(&Window) -> bool {
+    move |window| body(window, name) == expected
+}
+
+/// The content of `file` with the body of its first Response replaced.
+fn with_body(file: &Path, body: &str) -> String {
+    let text = fs::read_to_string(file).expect("the file");
+    let mut environment: Value = serde_json::from_str(&text).expect("JSON");
+    environment["routes"][0]["responses"][0]["body"] = json!(body);
+    environment.to_string()
+}
+
+fn change(file: &Path, body: &str) {
+    fs::write(file, with_body(file, body)).expect("their change");
+}
+
+fn edit_name(rt: &mut Runtime<Window>, name: &str) {
+    let edit = Edit::Setting(Setting::Name(name.to_owned()));
+    send(rt, Action::Edit(edit));
+}
+
+/// Lets the selected Environment listen on a free port.
+fn on_a_free_port(rt: &mut Runtime<Window>) {
+    send(rt, Action::Edit(Edit::Setting(Setting::Port(0))));
+}
+
+#[test]
+fn a_change_by_another_program_is_taken_and_the_server_follows() {
+    let folder = Folder::new();
+    let (mut rt, file) = shop_window(&folder);
+    let shop_id = id(&rt.state, "Shop");
+    send(&mut rt, Action::Start(shop_id));
+    wait(&mut rt, "the start", |w| {
+        matches!(named(w, "Shop").server, Server::Running { .. })
+    });
+
+    change(&file, "theirs");
+    wait(&mut rt, "the reload", has_body("Shop", "theirs"));
+    assert!(shown(&rt).contains("Reloaded Shop from disk"));
+    let document = named(&rt.state, "Shop").document().expect("loaded");
+    assert_eq!(document.route.as_deref(), Some(HELLO));
+    wait(&mut rt, "the server", |w| {
+        matches!(named(w, "Shop").server, Server::Running { port }
+            if get(port, "/hello").is_ok_and(|a| a.ends_with("theirs")))
+    });
+}
+
+#[test]
+fn files_replaced_by_renaming_or_deleted_and_made_again_are_still_watched() {
+    let folder = Folder::new();
+    let (mut rt, file) = shop_window(&folder);
+
+    let beside = folder.0.join("shop.json.tmp");
+    fs::write(&beside, with_body(&file, "renamed")).expect("a new file");
+    fs::rename(&beside, &file).expect("renamed over");
+    wait(&mut rt, "the renamed file", has_body("Shop", "renamed"));
+
+    let content = with_body(&file, "made again");
+    fs::remove_file(&file).expect("deleted");
+    wait(&mut rt, "the notice", |w| {
+        matches!(named(w, "Shop").disk, Some(Disk::Gone))
+    });
+    assert!(shown(&rt).contains("The file was deleted or moved"));
+    assert!(!file.exists(), "nothing writes it again by itself");
+    fs::write(&file, content).expect("made again");
+    wait(&mut rt, "the new file", has_body("Shop", "made again"));
+    assert!(named(&rt.state, "Shop").disk.is_none());
+
+    change(&file, "once more");
+    wait(&mut rt, "the next change", has_body("Shop", "once more"));
+}
+
+#[test]
+fn many_files_changed_at_once_are_all_taken() {
+    let folder = Folder::new();
+    let names = ["a", "b", "c", "d", "e"];
+    let files: Vec<PathBuf> = names
+        .iter()
+        .map(|name| folder.environment(&format!("{name}.json"), &shop(name, 0)))
+        .collect();
+    let paths: Vec<&Path> = files.iter().map(PathBuf::as_path).collect();
+    let mut rt = window(&folder, &paths);
+    wait(&mut rt, "the files", loaded);
+
+    for file in &files {
+        change(file, "checked out");
+    }
+    wait(&mut rt, "all of them", |w| {
+        names.iter().all(|name| body(w, name) == "checked out")
+    });
+}
+
+#[test]
+fn a_file_that_can_no_longer_be_read_keeps_what_is_shown() {
+    let folder = Folder::new();
+    let (mut rt, file) = shop_window(&folder);
+    let good = with_body(&file, "fixed");
+
+    fs::write(&file, "<<<<<<< conflict").expect("a broken file");
+    wait(&mut rt, "the notice", |w| named(w, "Shop").disk.is_some());
+    assert!(shown(&rt).contains("The file can no longer be read"));
+    assert_eq!(body(&rt.state, "Shop"), "Shop");
+    edit_name(&mut rt, "Mine");
+    pause(&mut rt);
+    pause(&mut rt);
+    assert_eq!(
+        fs::read_to_string(&file).expect("the file"),
+        "<<<<<<< conflict"
+    );
+
+    // With edits that are not saved, the fixed file is a question, not a reload.
+    fs::write(&file, good).expect("fixed");
+    wait(&mut rt, "the question", |w| {
+        matches!(named(w, "Mine").disk, Some(Disk::Changed(..)))
+    });
+    assert!(shown(&rt).contains("The file was changed by another program"));
+}
+
+#[test]
+fn unsaved_edits_are_kept_until_the_user_chooses() {
+    let folder = Folder::new();
+    let (mut rt, file) = shop_window(&folder);
+    let shop_id = id(&rt.state, "Shop");
+
+    edit_name(&mut rt, "Mine");
+    change(&file, "theirs");
+    wait(&mut rt, "the question", |w| named(w, "Mine").disk.is_some());
+    let theirs = fs::read_to_string(&file).expect("the file");
+    pause(&mut rt);
+    pause(&mut rt);
+    assert_eq!(fs::read_to_string(&file).expect("the file"), theirs);
+    assert_eq!(body(&rt.state, "Mine"), "Shop");
+
+    click(&mut rt, "Take theirs, drop my changes");
+    click(&mut rt, "Confirm: Take theirs, drop my changes");
+    assert_eq!(body(&rt.state, "Shop"), "theirs");
+    assert!(named(&rt.state, "Shop").disk.is_none());
+    assert!(!named(&rt.state, "Shop").save.dirty());
+
+    // Or theirs is taken and mine is kept in a file of its own.
+    edit_name(&mut rt, "Mine");
+    change(&file, "theirs again");
+    wait(&mut rt, "the question", |w| named(w, "Mine").disk.is_some());
+    let copy = folder.0.join("mine.json");
+    send(
+        &mut rt,
+        Action::Disk(shop_id, DiskAction::SaveCopy(copy.clone())),
+    );
+    wait(&mut rt, "the copy", |_| copy.exists());
+    assert_eq!(body(&rt.state, "Shop"), "theirs again");
+    let saved = Environment::open(&copy).expect("the copy").environment;
+    assert_eq!(saved.name, "Mine (copy)");
+    assert_eq!(saved.routes[0].responses[0].body, "theirs");
+}
+
+#[test]
+fn own_saves_are_not_taken_for_changes() {
+    let folder = Folder::new();
+    let (mut rt, file) = shop_window(&folder);
+    edit_name(&mut rt, "Store");
+    wait(&mut rt, "the save", |w| !named(w, "Store").save.dirty());
+    pause(&mut rt);
+    assert!(rt.state.workspace.note.is_none());
+    assert!(named(&rt.state, "Store").disk.is_none());
+    let saved = Environment::open(&file).expect("the file").environment;
+    assert_eq!(saved.name, "Store");
+}
+
+#[test]
+fn watching_can_ask_or_be_off() {
+    let folder = Folder::new();
+    let (mut rt, file) = shop_window(&folder);
+    let prefer = |watch| {
+        Action::Prefer(Box::new(Settings {
+            watch,
+            mockoon_offered: true,
+            ..Settings::default()
+        }))
+    };
+
+    send(&mut rt, prefer(WatchMode::Ask));
+    change(&file, "asked");
+    wait(&mut rt, "the question", |w| named(w, "Shop").disk.is_some());
+    assert_eq!(body(&rt.state, "Shop"), "Shop");
+    click(&mut rt, "Reload");
+    assert_eq!(body(&rt.state, "Shop"), "asked");
+
+    send(&mut rt, prefer(WatchMode::Off));
+    change(&file, "unseen");
+    pause(&mut rt);
+    assert_eq!(body(&rt.state, "Shop"), "asked");
+    // The next save still does not write over it.
+    edit_name(&mut rt, "Mine");
+    wait(&mut rt, "the question", |w| named(w, "Mine").disk.is_some());
+    let kept = Environment::open(&file).expect("the file").environment;
+    assert_eq!(kept.routes[0].responses[0].body, "unseen");
+}
+
+#[test]
+fn settings_are_kept_and_a_broken_settings_file_does_not_stop_the_start() {
+    let data = Folder::new();
+    let settings = data.0.join("settings.json");
+    fs::write(&settings, "{ broken").expect("a broken file");
+    let mut rt = window(&data, &[]);
+    step(&mut rt);
+    assert_eq!(rt.state.workspace.settings.theme, ThemeChoice::System);
+    assert!(shown(&rt).contains("The default settings are used"));
+    drop(rt);
+
+    fs::write(
+        &settings,
+        r#"{ "theme": "purple", "fromTheFuture": 7, "maxTransactions": 0, "mockoonOffered": true }"#,
+    )
+    .expect("written");
+    let mut rt = window(&data, &[]);
+    step(&mut rt);
+    assert_eq!(rt.state.workspace.settings.theme, ThemeChoice::System);
+    assert_eq!(rt.state.workspace.settings.max_transactions, 1);
+    let changed = Settings {
+        theme: ThemeChoice::Light,
+        faker_seed: Some(7),
+        ..rt.state.workspace.settings.clone()
+    };
+    send(&mut rt, Action::Prefer(Box::new(changed.clone())));
+    wait(&mut rt, "the file", |_| {
+        fs::read_to_string(&settings).is_ok_and(|text| text.contains("light"))
+    });
+    let text = fs::read_to_string(&settings).expect("the file");
+    assert!(text.contains("\"fromTheFuture\": 7"), "{text}");
+    drop(rt);
+
+    let mut rt = window(&data, &[]);
+    step(&mut rt);
+    assert_eq!(rt.state.workspace.settings, changed);
+}
+
+#[test]
+fn server_settings_take_effect_at_the_next_start() {
+    let folder = Folder::new();
+    let file = folder.environment("fake.json", &shop("Fake", 0));
+    change(
+        &file,
+        "{{faker 'number.int'}} {{getEnvVar 'MOCKAW_TEST_SEEN' 'hidden'}}",
+    );
+    let mut rt = window(&folder, &[&file]);
+    wait(&mut rt, "the file", loaded);
+    let fake = id(&rt.state, "Fake");
+    let running = |w: &Window| matches!(named(w, "Fake").server, Server::Running { .. });
+    let state = "/mockoon-admin/state";
+
+    send(&mut rt, Action::Start(fake));
+    wait(&mut rt, "the start", running);
+    let off = get(port(&rt.state, "Fake"), state).expect("an answer");
+    assert!(off.starts_with("HTTP/1.1 404"), "{off}");
+
+    let settings = Settings {
+        admin_api: true,
+        faker_seed: Some(1),
+        env_vars_prefix: "OTHER_".to_owned(),
+        ..rt.state.workspace.settings.clone()
+    };
+    send(&mut rt, Action::Prefer(Box::new(settings)));
+    assert!(named(&rt.state, "Fake").needs_restart);
+    let mut answers = Vec::new();
+    for _ in 0..2 {
+        send(&mut rt, Action::Restart(fake));
+        wait(&mut rt, "the restart", running);
+        let port = port(&rt.state, "Fake");
+        let guarded = get(port, state).expect("an answer");
+        assert!(guarded.starts_with("HTTP/1.1 401"), "{guarded}");
+        let answer = get(port, "/hello").expect("an answer");
+        answers.push(answer.rsplit("\r\n\r\n").next().map(str::to_owned));
+    }
+    assert_eq!(answers[0], answers[1], "the same seed gives the same data");
+}
+
+/// Every file under `folder` with its content and time of change.
+fn snapshot(folder: &Path) -> Vec<(PathBuf, Vec<u8>, SystemTime)> {
+    let mut files = Vec::new();
+    for entry in fs::read_dir(folder).expect("a folder") {
+        let path = entry.expect("an entry").path();
+        if path.is_dir() {
+            files.extend(snapshot(&path));
+        } else {
+            let modified = path.metadata().and_then(|m| m.modified()).expect("a time");
+            files.push((path.clone(), fs::read(&path).expect("a file"), modified));
+        }
+    }
+    files.sort();
+    files
+}
+
+/// A folder as Mockoon keeps it, with two Environments and one that is missing.
+fn mockoon(folder: &Folder) -> PathBuf {
+    let root = folder.0.join("mockoon");
+    let storage = root.join("storage");
+    fs::create_dir_all(&storage).expect("folders");
+    let environment = |file: &str, name: &str, uuid: &str| {
+        let mut properties = shop(name, 3000);
+        properties["uuid"] = json!(uuid);
+        properties["routes"][0]["responses"][0]["bodyType"] = json!("FILE");
+        properties["routes"][0]["responses"][0]["filePath"] = json!("body.txt");
+        let opened = Environment::parse_or_repair(&properties.to_string()).expect("valid");
+        let path = storage.join(file);
+        opened.environment.save(&path).expect("saved");
+        path
+    };
+    let first = environment("one.json", "One", "aaaaaaaa-0000-4000-8000-000000000001");
+    let second = environment("two.json", "Two", "aaaaaaaa-0000-4000-8000-000000000002");
+    fs::write(storage.join("body.txt"), "from a file").expect("written");
+    let settings = json!({
+        "environments": [
+            { "uuid": "aaaaaaaa-0000-4000-8000-000000000001", "path": first },
+            { "uuid": "aaaaaaaa-0000-4000-8000-000000000002", "path": second },
+            { "uuid": "aaaaaaaa-0000-4000-8000-000000000003", "path": storage.join("gone.json") },
+        ],
+        "disabledRoutes": { "aaaaaaaa-0000-4000-8000-000000000002": [HELLO] },
+    });
+    fs::write(storage.join("settings.json"), settings.to_string()).expect("written");
+    root
+}
+
+#[test]
+fn the_first_start_offers_copies_of_mockoons_environments_and_leaves_them_alone() {
+    let folder = Folder::new();
+    let theirs = mockoon(&folder);
+    let before = snapshot(&theirs);
+    let data = Folder::new();
+    let mut rt = window_beside(&data, &[&theirs], &[]);
+    wait(&mut rt, "the offer", |w| {
+        w.workspace.offer.as_ref().is_some_and(|o| !o.searching)
+    });
+    let text = shown(&rt);
+    assert!(text.contains("Copy from Mockoon"));
+    assert!(text.contains("its file is missing"), "{text}");
+
+    click(&mut rt, "Copy 2 Environments");
+    wait(&mut rt, "the copies", |w| {
+        w.workspace.environments.len() == 2 && loaded(w)
+    });
+    let storage = data.0.join("environments");
+    for name in ["one.json", "two.json"] {
+        assert!(storage.join(name).exists(), "{name}");
+    }
+    assert!(
+        named(&rt.state, "Two")
+            .document()
+            .expect("loaded")
+            .disabled
+            .contains(HELLO)
+    );
+    // The copy still serves the file that stayed with Mockoon.
+    let one = id(&rt.state, "One");
+    send(&mut rt, Action::Select(one));
+    on_a_free_port(&mut rt);
+    send(&mut rt, Action::Start(one));
+    wait(&mut rt, "the start", |w| {
+        matches!(named(w, "One").server, Server::Running { .. })
+    });
+    let answer = get(port(&rt.state, "One"), "/hello").expect("an answer");
+    assert!(answer.ends_with("from a file"), "{answer}");
+    pause(&mut rt);
+    assert_eq!(snapshot(&theirs), before);
+    drop(rt);
+
+    // It is asked once, and can be asked for again.
+    let mut rt = window_beside(&data, &[&theirs], &[]);
+    wait(&mut rt, "the files", loaded);
+    pause(&mut rt);
+    assert!(rt.state.workspace.offer.is_none());
+    send(&mut rt, Action::Library(LibraryAction::FindMockoon(None)));
+    wait(&mut rt, "the offer", |w| {
+        w.workspace.offer.as_ref().is_some_and(|o| !o.searching)
+    });
+    // What is open already is not picked again.
+    let offer = rt.state.workspace.offer.as_ref().expect("an offer");
+    assert!(offer.candidates.iter().all(|c| !c.chosen));
+}
+
+#[test]
+fn without_mockoon_the_first_screen_offers_a_way_to_begin() {
+    let data = Folder::new();
+    let mut rt = window(&data, &[]);
+    pause(&mut rt);
+    assert!(rt.state.workspace.offer.is_none());
+    let text = shown(&rt);
+    for way in [
+        "New Environment…",
+        "Open a file…",
+        "Try the example",
+        "Copy from Mockoon…",
+    ] {
+        assert!(text.contains(way), "{way}");
+    }
+
+    click(&mut rt, "Try the example");
+    wait(&mut rt, "the example", loaded);
+    let example = named(&rt.state, "Example");
+    assert!(example.repairs.is_empty(), "{:?}", example.repairs);
+    let example = example.id;
+    on_a_free_port(&mut rt);
+    send(&mut rt, Action::Start(example));
+    wait(&mut rt, "the start", |w| {
+        matches!(named(w, "Example").server, Server::Running { .. })
+    });
+    let port = port(&rt.state, "Example");
+    let answer = get(port, "/hello/you").expect("an answer");
+    assert!(answer.contains("\"hello\": \"you\""), "{answer}");
+    let books = get(port, "/books").expect("an answer");
+    assert!(books.contains("\"title\""), "{books}");
+}
+
+#[test]
+fn an_environment_is_duplicated_exported_and_imported() {
+    let folder = Folder::new();
+    let (mut rt, file) = shop_window(&folder);
+    let original = fs::read(&file).expect("the file");
+    let shop_id = id(&rt.state, "Shop");
+
+    let copy = folder.0.join("copy.json");
+    send(
+        &mut rt,
+        Action::Library(LibraryAction::Duplicate(shop_id, copy.clone())),
+    );
+    wait(&mut rt, "the copy", |_| copy.exists());
+    let copied = Environment::open(&copy).expect("the copy").environment;
+    assert_eq!(copied.name, "Shop (copy)");
+    assert_ne!(copied.routes[0].uuid, HELLO);
+    assert_eq!(fs::read(&file).expect("the file"), original);
+
+    let specification = folder.0.join("shop.openapi.yaml");
+    send(
+        &mut rt,
+        Action::Library(LibraryAction::Export(
+            shop_id,
+            specification.clone(),
+            Format::Yaml,
+        )),
+    );
+    wait(&mut rt, "the export", |_| specification.exists());
+    wait(&mut rt, "the note", |w| {
+        w.workspace
+            .note
+            .as_ref()
+            .is_some_and(|n| n.words.starts_with("Exported"))
+    });
+
+    let into = folder.0.join("imported.json");
+    send(
+        &mut rt,
+        Action::Library(LibraryAction::Import {
+            specification,
+            into: into.clone(),
+        }),
+    );
+    wait(&mut rt, "the import", |w| {
+        w.workspace.environments.len() == 3 && loaded(w)
+    });
+    let imported = Environment::open(&into).expect("imported").environment;
+    assert_eq!(imported.routes[0].endpoint, "hello");
+}
+
+#[test]
+fn dropped_files_are_opened() {
+    let folder = Folder::new();
+    let file = folder.environment("shop.json", &shop("Shop", 0));
+    let data = Folder::new();
+    let mut rt = window(&data, &[]);
+    pause(&mut rt);
+    rt.drop_files(vec![file], Some((600.0, 300.0)));
+    wait(&mut rt, "the file", loaded);
+    assert_eq!(named(&rt.state, "Shop").name(), "Shop");
+}
+
+#[test]
+fn the_selection_the_view_and_the_column_widths_are_remembered() {
+    let folder = Folder::new();
+    let shop_file = folder.environment("shop.json", &shop("Shop", 0));
+    let mut bank = shop("Bank", 0);
+    bank["uuid"] = json!("bbbbbbbb-0000-4000-8000-000000000001");
+    let bank_file = folder.environment("bank.json", &bank);
+    let data = Folder::new();
+    let mut rt = window(&data, &[&shop_file, &bank_file]);
+    wait(&mut rt, "the files", loaded);
+    let bank_id = id(&rt.state, "Bank");
+    send(&mut rt, Action::Select(bank_id));
+    send(&mut rt, Action::Show(View::Data));
+    let columns = Columns {
+        environments: 0.3,
+        routes: 0.4,
+    };
+    send(&mut rt, Action::Resize(columns));
+    let list = data.0.join("environments.json");
+    wait(&mut rt, "the list", |_| {
+        fs::read_to_string(&list).is_ok_and(|text| text.contains("0.4"))
+    });
+    drop(rt);
+
+    let mut rt = window(&data, &[]);
+    wait(&mut rt, "the files", loaded);
+    let workspace = &rt.state.workspace;
+    assert_eq!(workspace.selected, Some(id(&rt.state, "Bank")));
+    assert_eq!(workspace.view, View::Data);
+    assert_eq!(workspace.columns, columns);
+}

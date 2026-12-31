@@ -2,7 +2,7 @@
 //! notice that undoes a deletion.
 
 use rune::{El, ScrollSpec, col, row, text};
-use rune_kit::{Button, ButtonVariant, Dialog, Toast, ToastRegion};
+use rune_kit::{Button, ButtonVariant, Dialog, Kit, Toast, ToastRegion};
 
 use crate::Window;
 use crate::state::{Action, OpenEnvironment};
@@ -132,10 +132,26 @@ fn repairs(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
         .build(k, layer);
 }
 
-fn undo(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
-    let Some(undo) = &window.workspace.undo else {
-        return;
-    };
+fn note(window: &Window, k: &Kit) -> Option<El> {
+    let note = window.workspace.note.as_ref()?;
+    let toast = Toast::new(format!("note-{}", note.number), note.words.clone())
+        .closable()
+        .on_close(|window: &mut Window| window.workspace.note = None);
+    Some(toast.build(k))
+}
+
+fn toasts(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
+    let k = &theme.kit;
+    let shown = [note(window, k), undo(window, theme)];
+    let mut shown = shown.into_iter().flatten().peekable();
+    if shown.peek().is_some() {
+        let region = shown.fold(ToastRegion::new(), ToastRegion::toast);
+        layer.push(region.build(k));
+    }
+}
+
+fn undo(window: &Window, theme: &Theme) -> Option<El> {
+    let undo = window.workspace.undo.as_ref()?;
     let k = &theme.kit;
     let toast = Toast::new(format!("undo-{}", undo.number), undo.words.clone())
         .closable()
@@ -147,11 +163,11 @@ fn undo(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
             window.dispatch(Action::Undo, tx);
         })
         .build(k);
-    layer.push(ToastRegion::new().toast(toast).build(k));
+    Some(toast)
 }
 
 pub(super) fn views(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
-    undo(window, theme, layer);
+    toasts(window, theme, layer);
     repairs(window, theme, layer);
     closing(window, theme, layer);
     quitting(window, theme, layer);

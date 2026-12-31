@@ -5,22 +5,30 @@ pub mod state;
 
 mod background;
 mod files;
+mod jobs;
+mod mockoon;
 mod store;
 mod theme;
 mod views;
+mod watch;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+pub use background::Places;
 pub use mockaw_core::APP_ID;
+use mockaw_server::AdminApi;
+pub use mockoon::mockoon_folders;
 use rune::{
-    App, AppSpec, CloseResponse, LiveRegion, PointerPress, QuitReason, QuitResponse, TextEdit, Tx,
+    App, AppSpec, CloseResponse, ColorScheme, LiveRegion, PointerPress, QuitReason, QuitResponse,
+    TextEdit, Tx,
 };
 use rune_kit::{SelectState, SortableState};
 
 use crate::background::Background;
 use crate::form::Form;
-use crate::state::{Action, Effect, Workspace};
+use crate::state::{Action, Effect, ThemeChoice, WatchMode, Workspace};
+use crate::views::preferences::PreferenceFields;
 
 const SIZE: (f32, f32) = (1100.0, 720.0);
 const MIN_SIZE: (f32, f32) = (900.0, 560.0);
@@ -70,13 +78,29 @@ pub struct Window {
     sortable: SortableState,
     responses_sortable: SortableState,
     repairs_open: bool,
-    /// Width of the Environment column, as a share of the window.
-    environments_width: f32,
-    /// Width of the Route column, as a share of what the Environment column leaves.
-    routes_width: f32,
+    /// The menu of the Environment column, while it is open.
+    files_menu: Option<PointerPress>,
+    /// The fields of the settings dialog, while it is open.
+    preferences: Option<PreferenceFields>,
 }
 
 impl Window {
+    fn new(workspace: Workspace) -> Self {
+        Self {
+            workspace,
+            form: Form::default(),
+            background: None,
+            menu: None,
+            renaming: None,
+            selects: HashMap::new(),
+            sortable: SortableState::default(),
+            responses_sortable: SortableState::default(),
+            repairs_open: false,
+            files_menu: None,
+            preferences: None,
+        }
+    }
+
     /// Applies `action` and carries out what follows from it.
     pub fn dispatch(&mut self, action: Action, tx: &mut Tx) {
         let effects = self.workspace.apply(action);
@@ -85,6 +109,11 @@ impl Window {
             match effect {
                 Effect::Announce(text) => tx.announce(text, LiveRegion::Polite),
                 Effect::Quit => tx.quit(),
+                Effect::Theme(theme) => tx.set_color_scheme(match theme {
+                    ThemeChoice::System => ColorScheme::System,
+                    ThemeChoice::Dark => ColorScheme::Dark,
+                    ThemeChoice::Light => ColorScheme::Light,
+                }),
                 effect => self.send(effect),
             }
         }
@@ -108,12 +137,18 @@ impl Window {
     }
 }
 
-/// The app. `data_folder` is where it keeps its own files, and `files` gives the Environment Files
-/// to open besides the remembered ones.
-pub fn app(
-    data_folder: Option<PathBuf>,
-    files: impl FnOnce() -> Vec<PathBuf> + 'static,
-) -> App<Window> {
+/// What the window starts with: the settings, read before the first frame so that it is drawn in
+/// the chosen theme.
+fn workspace(places: &Places) -> Workspace {
+    let (settings, problem) = store::read_settings(places.data.as_deref());
+    // One token for as long as the app runs, so that a client keeps working over restarts.
+    let mut admin = AdminApi::default();
+    let token = admin.ensure_token().ok().and(admin.token);
+    Workspace::configured(settings, places.data.clone(), token, problem)
+}
+
+/// The app. `files` gives the Environment Files to open besides the remembered ones.
+pub fn app(places: Places, files: impl FnOnce() -> Vec<PathBuf> + 'static) -> App<Window> {
     let spec = AppSpec {
         min_size: Some(MIN_SIZE),
         families: (SANS, "ui-monospace"),
@@ -142,26 +177,19 @@ pub fn app(
             if let Some(background) = &mut window.background {
                 background.close();
             }
+        })
+        // macOS: "Open With" and files dropped on the Dock icon.
+        .on_open_files(|window: &mut Window, paths, tx| {
+            window.dispatch(Action::Open(paths.to_vec()), tx);
         });
     let handle = app.handle();
     app.init(move || {
         let deliver = move |action| {
             handle.update(move |window: &mut Window, tx| window.dispatch(action, tx));
         };
-        let mut window = Window {
-            workspace: Workspace::default(),
-            form: Form::default(),
-            background: None,
-            menu: None,
-            renaming: None,
-            selects: HashMap::new(),
-            sortable: SortableState::default(),
-            responses_sortable: SortableState::default(),
-            repairs_open: false,
-            environments_width: 0.22,
-            routes_width: 0.32,
-        };
-        match Background::start(data_folder, deliver) {
+        let mut window = Window::new(workspace(&places));
+        let watching = window.workspace.settings.watch != WatchMode::Off;
+        match Background::start(places, watching, deliver) {
             Ok(background) => window.background = Some(background),
             Err(error) => {
                 let message = format!("Cannot start the background task: {error}");

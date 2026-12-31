@@ -16,11 +16,23 @@ use tokio::task::{spawn, spawn_blocking};
 use tokio::time::sleep;
 
 use crate::files::Files;
-use crate::state::{Action, Effect, EnvironmentId, MAX_PROBLEMS, Problem};
-use crate::store;
+use crate::state::{
+    Action, DiskAction, Effect, EnvironmentId, LibraryAction, MAX_PROBLEMS, Problem,
+};
+use crate::watch::{self, Watching};
+use crate::{jobs, store};
 
 /// How long requests in progress get when a Mock Server stops.
 const STOP_LIMIT: Duration = Duration::from_secs(1);
+
+/// Where the app finds what is on this computer.
+#[derive(Clone, Debug, Default)]
+pub struct Places {
+    /// Where the app keeps its own files. `None` without a home folder.
+    pub data: Option<PathBuf>,
+    /// Where Mockoon keeps its settings.
+    pub mockoon: Vec<PathBuf>,
+}
 
 /// Takes results to the window. Called from any thread, so it must not block.
 type Deliver = Arc<dyn Fn(Action) + Send + Sync>;
@@ -37,9 +49,9 @@ pub(crate) struct Background {
 }
 
 impl Background {
-    /// `folder` is where the app keeps its own files.
     pub(crate) fn start(
-        folder: Option<PathBuf>,
+        places: Places,
+        watching: bool,
         deliver: impl Fn(Action) + Send + Sync + 'static,
     ) -> io::Result<Self> {
         // A few workers serve Mock Servers on one machine; the default is one for each core.
@@ -51,7 +63,7 @@ impl Background {
         let deliver: Deliver = Arc::new(deliver);
         let thread = thread::Builder::new()
             .name("mockaw-background".to_owned())
-            .spawn(move || runtime.block_on(run(received, folder, deliver)))?;
+            .spawn(move || runtime.block_on(run(received, places, watching, deliver)))?;
         Ok(Self {
             effects: Some(effects),
             thread: Some(thread),
@@ -83,61 +95,108 @@ impl Drop for Background {
     }
 }
 
-async fn run(mut effects: UnboundedReceiver<Effect>, folder: Option<PathBuf>, deliver: Deliver) {
+async fn run(
+    mut effects: UnboundedReceiver<Effect>,
+    places: Places,
+    watching: bool,
+    deliver: Deliver,
+) {
     let files = Files::default();
     let (writes, received) = unbounded_channel();
     let writing = spawn(write(
         received,
-        folder.clone(),
+        places.clone(),
         files.clone(),
         Arc::clone(&deliver),
     ));
+    let (to_watcher, watched) = watch_files(&writes, watching, &deliver);
+    // Sends to the watcher, which ends only when told to below.
+    let watch = |message| drop(to_watcher.send(message));
     let mut servers: HashMap<EnvironmentId, UnboundedSender<Command>> = HashMap::new();
     while let Some(effect) = effects.recv().await {
         match effect {
             // Awaited, so that the list is read before anything is written.
             Effect::ReadList => {
-                let folder = folder.clone();
+                let folder = places.data.clone();
                 let read = spawn_blocking(move || store::read(folder.as_deref())).await;
                 deliver(read.unwrap_or_else(|error| Action::Failed(error.to_string())));
             }
-            Effect::SaveList(_) | Effect::Write { .. } => {
-                if writes.send(effect).is_err() {
-                    deliver(Action::Failed("The writer task failed".to_owned()));
-                }
+            effect @ (Effect::SaveList(_)
+            | Effect::SaveSettings(_)
+            | Effect::Check(..)
+            | Effect::Known(..)
+            | Effect::Job(_)) => send_to_writer(&writes, effect, &deliver),
+            Effect::Write { id, ref path, .. } => {
+                let added = watch::Message::Add(id, path.clone());
+                send_to_writer(&writes, effect, &deliver);
+                watch(added);
             }
-            Effect::Load(id, path) => load(id, path, &files, &deliver),
+            Effect::Load(id, path) => {
+                watch(watch::Message::Add(id, path.clone()));
+                load(id, path, &files, &deliver);
+            }
+            Effect::Forget(id, path) => {
+                watch(watch::Message::Remove(id));
+                files.forget(&path);
+            }
+            Effect::Watching(enabled) => watch(watch::Message::Enable(enabled)),
             Effect::Later(delay, action) => later(delay, *action, &deliver),
-            Effect::Start {
-                id,
-                environment,
-                folder,
-                disabled_routes,
-            } => {
-                let options = Options {
-                    folder,
-                    disabled_routes,
-                    ..Options::default()
-                };
-                let command = Command::Run(environment, Box::new(options));
-                send_to_server(&mut servers, id, command, &deliver);
+            effect @ (Effect::Start { .. } | Effect::Update { .. } | Effect::Stop(_)) => {
+                to_server(&mut servers, effect, &deliver);
             }
-            Effect::Update {
-                id,
-                environment,
-                disabled_routes,
-            } => {
-                let command = Command::Update(environment, disabled_routes);
-                send_to_server(&mut servers, id, command, &deliver);
-            }
-            Effect::Stop(id) => send_to_server(&mut servers, id, Command::Stop, &deliver),
             // The window's own work.
-            Effect::Announce(_) | Effect::Quit => {}
+            Effect::Announce(_) | Effect::Quit | Effect::Theme(_) => {}
         }
+    }
+    watch(watch::Message::Stop);
+    if watched.await.is_err() {
+        deliver(Action::Failed("The watcher task failed".to_owned()));
     }
     // Everything that was sent gets written before the app ends.
     drop(writes);
     if writing.await.is_err() {
+        deliver(Action::Failed("The writer task failed".to_owned()));
+    }
+}
+
+/// Passes an effect about a Mock Server on to its task.
+fn to_server(
+    servers: &mut HashMap<EnvironmentId, UnboundedSender<Command>>,
+    effect: Effect,
+    deliver: &Deliver,
+) {
+    let (id, command) = match effect {
+        Effect::Start {
+            id,
+            environment,
+            options,
+        } => (id, Command::Run(environment, options)),
+        Effect::Update {
+            id,
+            environment,
+            disabled_routes,
+        } => (id, Command::Update(environment, disabled_routes)),
+        Effect::Stop(id) => (id, Command::Stop),
+        _ => return,
+    };
+    send_to_server(servers, id, command, deliver);
+}
+
+/// Starts the task that watches the open files.
+fn watch_files(
+    writes: &UnboundedSender<Effect>,
+    enabled: bool,
+    deliver: &Deliver,
+) -> (UnboundedSender<watch::Message>, tokio::task::JoinHandle<()>) {
+    let (messages, received) = unbounded_channel();
+    let deliver = Arc::clone(deliver);
+    let report = move |action| deliver(action);
+    let watching = Watching::new(messages.clone(), writes.clone(), enabled, report);
+    (messages, spawn(watching.run(received)))
+}
+
+fn send_to_writer(writes: &UnboundedSender<Effect>, effect: Effect, deliver: &Deliver) {
+    if writes.send(effect).is_err() {
         deliver(Action::Failed("The writer task failed".to_owned()));
     }
 }
@@ -159,40 +218,70 @@ fn load(id: EnvironmentId, path: PathBuf, files: &Files, deliver: &Deliver) {
     });
 }
 
-/// Writes Environment Files and the list, one at a time and in the order asked.
+/// Reads and writes Environment Files and the app's own files, one at a time and in the order
+/// asked, so that a look at a file never sees half of the app's own write.
 async fn write(
     mut writes: UnboundedReceiver<Effect>,
-    folder: Option<PathBuf>,
+    places: Places,
     files: Files,
     deliver: Deliver,
 ) {
     while let Some(effect) = writes.recv().await {
-        match effect {
-            Effect::SaveList(remembered) => {
-                let Some(folder) = folder.clone() else {
-                    continue;
-                };
-                let written = spawn_blocking(move || store::write(&folder, &remembered)).await;
-                let written = written.unwrap_or_else(|error| Err(error.to_string()));
-                if let Err(message) = written {
-                    deliver(Action::Failed(message));
+        let (places, files) = (places.clone(), files.clone());
+        let write = match &effect {
+            Effect::Write { id, revision, .. } => Some((*id, *revision)),
+            _ => None,
+        };
+        let done = spawn_blocking(move || file_work(effect, &places, &files)).await;
+        match done {
+            Ok(Some(action)) => deliver(action),
+            Ok(None) => {}
+            Err(error) => deliver(match write {
+                // Or the Environment would wait for this write for ever.
+                Some((id, revision)) => {
+                    let problem = Problem::Failed(error.to_string());
+                    Action::Saved(id, revision, Err(problem))
                 }
-            }
-            Effect::Write {
-                id,
-                path,
-                environment,
-                revision,
-                force,
-            } => {
-                let files = files.clone();
-                let written = spawn_blocking(move || files.save(&path, &environment, force)).await;
-                let written =
-                    written.unwrap_or_else(|error| Err(Problem::Failed(error.to_string())));
-                deliver(Action::Saved(id, revision, written));
-            }
-            _ => {}
+                None => Action::Failed(error.to_string()),
+            }),
         }
+    }
+}
+
+fn file_work(effect: Effect, places: &Places, files: &Files) -> Option<Action> {
+    let folder = places.data.as_deref();
+    match effect {
+        Effect::SaveList(remembered) => {
+            let written = store::write(folder?, &remembered);
+            written.err().map(Action::Failed)
+        }
+        Effect::SaveSettings(settings) => {
+            let written = store::write_settings(folder?, &settings);
+            written.err().map(Action::Failed)
+        }
+        Effect::Write {
+            id,
+            path,
+            environment,
+            revision,
+            force,
+        } => {
+            let written = files.save(&path, &environment, force);
+            Some(Action::Saved(id, revision, written))
+        }
+        Effect::Check(id, path) => {
+            let found = files.check(&path)?;
+            Some(Action::Disk(id, DiskAction::Found(found)))
+        }
+        Effect::Known(path, stamp) => {
+            files.expect(&path, stamp);
+            None
+        }
+        Effect::Job(job) => {
+            let report = jobs::run(job, &places.mockoon);
+            Some(Action::Library(LibraryAction::Done(report)))
+        }
+        _ => None,
     }
 }
 

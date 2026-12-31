@@ -1,12 +1,12 @@
 //! The column of open Environments.
 
-use rune::{Color, El, FileDialogOptions, ScrollSpec, Tx, col, el, row, text};
+use rune::{Color, El, FileDialogOptions, PointerPress, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, ListRow};
 
 use crate::Window;
-use crate::state::{Action, Content, OpenEnvironment, Server, Workspace};
+use crate::state::{Action, Content, OpenEnvironment, Server};
 use crate::theme::Theme;
-use crate::views::send;
+use crate::views::{library, send};
 
 pub(super) fn choose_files(_: &mut Window, tx: &mut Tx) {
     let options = FileDialogOptions {
@@ -26,9 +26,10 @@ pub(super) fn choose_files(_: &mut Window, tx: &mut Tx) {
     });
 }
 
-pub(super) fn choose_new_file(_: &mut Window, tx: &mut Tx) {
+pub(super) fn choose_new_file(window: &mut Window, tx: &mut Tx) {
     let options = FileDialogOptions {
         title: "New Environment".into(),
+        directory: window.workspace.storage_folder(),
         file_name: Some("new-environment.json".into()),
         ..FileDialogOptions::default()
     }
@@ -67,13 +68,16 @@ fn entry(environment: &OpenEnvironment, selected: bool, theme: &Theme) -> El {
     let id = environment.id;
     let name = environment.name();
     let (state, color) = status(environment, theme);
-    let detail = match environment.document() {
+    let mut detail = match environment.document() {
         Some(document) => format!(
             "{state} · :{}",
             port(environment, document.environment.port)
         ),
         None => state.to_owned(),
     };
+    if environment.disk.is_some() {
+        detail.push_str(" · Changed on disk");
+    }
     let close = IconButton::new(k.glyph.close)
         .variant(IconButtonVariant::GhostMuted)
         .label(format!("Close {name}"))
@@ -97,12 +101,28 @@ fn port(environment: &OpenEnvironment, configured: u16) -> u16 {
     }
 }
 
-pub(super) fn view(workspace: &Workspace, theme: &Theme) -> El {
+fn open_menu(window: &mut Window, tx: &mut Tx) {
+    let point = tx.press_point();
+    // A press from the keyboard has no point.
+    window.files_menu = Some(PointerPress {
+        x: point.map_or(12.0, |p| p.window_x),
+        y: point.map_or(72.0, |p| p.window_y),
+    });
+}
+
+/// The heading of the column and what adds Environments to it.
+fn title(window: &Window, theme: &Theme, layer: &mut Vec<El>) -> El {
     let k = &theme.kit;
     let heading = text("Environments")
         .font(k.ty.ui_medium)
         .color(k.c.text_base)
         .truncate();
+    let more = Button::new("⋯")
+        .variant(ButtonVariant::GhostMuted)
+        .on_press(open_menu)
+        .build(k)
+        .label("Import, export and settings")
+        .key("more");
     let files = row()
         .w_full()
         .gap(8.0)
@@ -121,15 +141,22 @@ pub(super) fn view(workspace: &Workspace, theme: &Theme) -> El {
                 .on_press(choose_files)
                 .build(k)
                 .key("open"),
-        );
-    let title = col()
+        )
+        .child(col().grow(1.0))
+        .child(library::menu(window, more, theme, layer));
+    col()
         .key("environments-title")
         .w_full()
         .px(12.0)
         .py(10.0)
         .gap(8.0)
         .child(heading)
-        .child(files);
+        .child(files)
+}
+
+pub(super) fn view(window: &Window, theme: &Theme, layer: &mut Vec<El>) -> El {
+    let k = &theme.kit;
+    let workspace = &window.workspace;
     let entries = workspace
         .environments
         .iter()
@@ -139,7 +166,7 @@ pub(super) fn view(workspace: &Workspace, theme: &Theme) -> El {
         .w_full()
         .h_full()
         .fill(k.c.layer_01)
-        .child(title)
+        .child(title(window, theme, layer))
         .child(
             col()
                 .key("environment-list")

@@ -4,7 +4,9 @@ mod dialogs;
 mod environments;
 mod footer;
 mod header;
+mod library;
 mod notices;
+pub(crate) mod preferences;
 mod route;
 mod routes;
 mod settings;
@@ -16,7 +18,7 @@ use rune_kit::shell::SplitPane;
 use rune_kit::{Button, ButtonVariant, root as with_overlays};
 
 use crate::Window;
-use crate::state::{Action, Content, OpenEnvironment, View};
+use crate::state::{Action, Columns, Content, OpenEnvironment, ThemeChoice, View};
 use crate::theme::Theme;
 
 /// A handler that sends an [`Action`] to the state.
@@ -27,13 +29,18 @@ fn send(action: impl Fn() -> Action + 'static) -> impl Fn(&mut Window, &mut Tx) 
 pub(crate) fn root(window: &Window, cx: &mut Cx<Window>) -> El {
     // Return presses the focused control, not only Space.
     cx.press_on_return();
-    let theme = Theme::new(cx.system_dark(), cx.system_increased_contrast());
+    let dark = match window.workspace.settings.theme {
+        ThemeChoice::System => cx.system_dark(),
+        ThemeChoice::Dark => true,
+        ThemeChoice::Light => false,
+    };
+    let theme = Theme::new(dark, cx.system_increased_contrast());
     let k = &theme.kit;
     // Menus, open selects, dialogs and notices above the window.
     let mut layer = Vec::new();
     let columns = SplitPane::horizontal(
-        window.environments_width,
-        environments::view(&window.workspace, &theme),
+        window.workspace.columns.environments,
+        environments::view(window, &theme, &mut layer),
         main_area(window, &theme, &mut layer),
     )
     .key("columns")
@@ -41,14 +48,25 @@ pub(crate) fn root(window: &Window, cx: &mut Cx<Window>) -> El {
     .label("Resize the Environment column")
     .tab_stop(true)
     .divider_color(k.c.border_base)
-    .on_change(|window: &mut Window, ratio| window.environments_width = ratio)
+    .on_change_tx(|window: &mut Window, environments, tx| {
+        let columns = Columns {
+            environments,
+            ..window.workspace.columns
+        };
+        window.dispatch(Action::Resize(columns), tx);
+    })
     .build(k);
     let page = col()
         .w_full()
         .h_full()
         .fill(k.c.bg_base)
+        .on_drop_files(|window: &mut Window, files, tx| {
+            window.dispatch(Action::Open(files.to_vec()), tx);
+        })
         .child(col().w_full().grow(1.0).min_h(0.0).child(columns))
         .child(footer::view(&window.workspace, &theme));
+    library::offer(window, &theme, &mut layer);
+    preferences::view(window, &theme, &mut layer);
     dialogs::views(window, &theme, &mut layer);
     with_overlays(page, layer)
 }
@@ -61,7 +79,7 @@ fn main_area(window: &Window, theme: &Theme, layer: &mut Vec<El>) -> El {
         .min_w(0.0)
         .children(notices::messages(window, theme));
     let Some(environment) = window.workspace.selected_environment() else {
-        return area.child(nothing_open(theme));
+        return area.child(library::welcome(theme));
     };
     area.child(header::view(environment, window.workspace.view, theme))
         .children(notices::environment(window, environment, theme))
@@ -85,7 +103,7 @@ fn content(
         Content::Loading => centered().child(muted("Loading…", theme)),
         Content::Failed(reason) => failed(environment, reason, theme),
         Content::Loaded(document) if view == View::Routes => SplitPane::horizontal(
-            window.routes_width,
+            window.workspace.columns.routes,
             routes::view(window, document, theme, layer),
             route::view(window, document, theme, layer),
         )
@@ -94,7 +112,13 @@ fn content(
         .label("Resize the Route column")
         .tab_stop(true)
         .divider_color(k.c.border_muted)
-        .on_change(|window: &mut Window, ratio| window.routes_width = ratio)
+        .on_change_tx(|window: &mut Window, routes, tx| {
+            let columns = Columns {
+                routes,
+                ..window.workspace.columns
+            };
+            window.dispatch(Action::Resize(columns), tx);
+        })
         .build(k),
         Content::Loaded(_) if view == View::Settings => settings::view(window, theme),
         Content::Loaded(_) => tabs::view(view, theme),
@@ -111,35 +135,6 @@ fn muted(words: impl Into<String>, theme: &Theme) -> El {
         .font(theme.kit.ty.ui)
         .color(theme.kit.c.text_muted)
         .wrap()
-}
-
-fn nothing_open(theme: &Theme) -> El {
-    let k = &theme.kit;
-    centered()
-        .key("nothing-open")
-        .child(
-            text("No Environment is open")
-                .font(k.ty.body_medium)
-                .color(k.c.text_base),
-        )
-        .child(muted(
-            "Open an Environment File, or name files on the command line.",
-            theme,
-        ))
-        .child(
-            Button::new("New Environment…")
-                .variant(ButtonVariant::Ghost)
-                .on_press(environments::choose_new_file)
-                .build(k)
-                .key("new-first"),
-        )
-        .child(
-            Button::new("Open a file…")
-                .variant(ButtonVariant::Neutral)
-                .on_press(environments::choose_files)
-                .build(k)
-                .key("open-first"),
-        )
 }
 
 fn failed(environment: &OpenEnvironment, reason: &str, theme: &Theme) -> El {
