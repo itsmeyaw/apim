@@ -16,6 +16,7 @@ use tokio::time::sleep;
 
 use crate::admin;
 use crate::cors;
+use crate::data_bucket::{Bucket, body_text};
 use crate::events::{Event, Events, RouteRef};
 use crate::file::{self, FileAccess};
 use crate::proxy::Proxy;
@@ -342,6 +343,18 @@ async fn serve_route(
     matched(response::text(status, headers, &message))
 }
 
+/// The Data Bucket a Response takes its body from.
+fn data_bucket_of(
+    templates: &Templates,
+    chosen: &RouteResponse,
+    request: &RequestData,
+) -> Option<Arc<Bucket>> {
+    let named = chosen.body_type == BodyType::DataBucket && !chosen.data_bucket_id.is_empty();
+    named
+        .then(|| templates.data_bucket(&chosen.data_bucket_id, request))
+        .flatten()
+}
+
 fn unservable(problem: &str) -> String {
     format!("Error while serving the content: {problem}")
 }
@@ -355,8 +368,15 @@ pub(crate) fn inline<'a>(
     status: StatusCode,
 ) -> Result<(StatusCode, Cow<'a, str>), (StatusCode, String)> {
     let failed = |problem: &str| (StatusCode::INTERNAL_SERVER_ERROR, unservable(problem));
-    if chosen.body_type == BodyType::DataBucket {
-        return Err(failed("Data Bucket bodies are not supported yet"));
+    if chosen.body_type == BodyType::DataBucket && !chosen.data_bucket_id.is_empty() {
+        // Without the Data Bucket, the body is sent as written.
+        let content =
+            data_bucket_of(&shared.templates, chosen, request).and_then(|bucket| bucket.content());
+        let Some(content) = content else {
+            return Ok((status, Cow::Borrowed(&chosen.body)));
+        };
+        let body = body_text(&content.value).map_err(|error| failed(&error.to_string()))?;
+        return Ok((status, Cow::Owned(body.into_owned())));
     }
     let rendered = shared.render_body(chosen, request);
     let status = match rendered.status {

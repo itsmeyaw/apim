@@ -2,6 +2,8 @@
 
 use std::sync::Arc;
 
+use crate::data_bucket::{self, Bucket};
+
 use super::number::integer;
 use super::{Args, Helper, value_at};
 use crate::env_vars;
@@ -21,8 +23,7 @@ pub(super) fn find(name: &str) -> Option<Helper> {
         "getEnvVar" => |render, args| env_var(render, &args),
         "data" => |render, args| data(render, &args),
         "dataRaw" => |render, args| data_raw(render, &args),
-        // Data Buckets cannot change until they are live.
-        "setData" => |_, _| Err(Error::new("the `setData` helper is not supported yet")),
+        "setData" => |render, args| set_data(render, &args),
         _ => return None,
     })
 }
@@ -85,30 +86,24 @@ fn env_var(render: &mut Render<'_>, args: &Args<'_>) -> Result<Value, Error> {
     })
 }
 
-/// The content of the first Data Bucket with this id, or this in its name.
-fn bucket(render: &mut Render<'_>, name: &Value) -> Result<Option<Value>, Error> {
+/// The first Data Bucket with this id, or this in its name, that can be read here.
+fn find_bucket(render: &Render<'_>, name: &Value) -> Result<Option<(usize, Arc<Bucket>)>, Error> {
     let name = name.to_text(MAX_OUTPUT)?;
     let lower = name.to_lowercase();
-    let templates = render.templates;
-    let found = templates
-        .buckets
-        .iter()
-        .enumerate()
-        .find(|(_, bucket)| bucket.id == name || bucket.name.contains(&lower));
-    let Some((index, _)) = found.filter(|(index, _)| *index < render.visible_buckets) else {
-        return Ok(None);
-    };
-    content(render, index)
+    let mut buckets = render.templates.buckets.iter().enumerate();
+    let found = buckets.find(|(_, bucket)| bucket.id == name || bucket.lower_name.contains(&lower));
+    let found = found.filter(|(index, _)| *index < render.visible_buckets);
+    Ok(found.map(|(index, bucket)| (index, Arc::clone(bucket))))
 }
 
-/// The content of the Data Bucket at `index`, parsed now if it reads the request.
+/// The content of the Data Bucket at `index`, rendered now if it reads the request.
 fn content(render: &mut Render<'_>, index: usize) -> Result<Option<Value>, Error> {
     let templates = render.templates;
     let Some(bucket) = templates.buckets.get(index) else {
         return Ok(None);
     };
-    if let Some(value) = bucket.value.get() {
-        return Ok(Some(value.clone()));
+    if let Some(content) = bucket.content() {
+        return Ok(Some(content.value));
     }
     if render.request.is_none() {
         return Ok(Some(Value::string(bucket.source.as_str())));
@@ -125,12 +120,57 @@ fn content(render: &mut Render<'_>, index: usize) -> Result<Option<Value>, Error
     );
     inner.visible_buckets = index;
     inner.bucket_depth = render.bucket_depth + 1;
-    let value = templates.parse_bucket(bucket, &mut inner);
+    let content = templates.parse_bucket(bucket, &mut inner);
     // Whichever request got here first decides.
-    Ok(Some(bucket.value.get_or_init(|| value).clone()))
+    let value = bucket.fill(content);
+    templates.processed();
+    Ok(Some(value))
+}
+
+/// `{{setData 'operator' 'bucket' 'path' value}}`.
+fn set_data(render: &mut Render<'_>, args: &Args<'_>) -> Result<Value, Error> {
+    if args.count() < 2 {
+        return Ok(Value::Undefined);
+    }
+    let operator = args.text(0)?;
+    let Some((index, bucket)) = find_bucket(render, &args.plain(1))? else {
+        return Ok(Value::Undefined);
+    };
+    // One that reads the request is rendered first.
+    content(render, index)?;
+    let path = match args.plain(2) {
+        Value::Undefined | Value::Null => String::new(),
+        path => path.to_text(MAX_OUTPUT)?,
+    };
+    let path = if path.is_empty() {
+        Vec::new()
+    } else {
+        data_bucket::segments(&path)
+    };
+    let value = args.plain(3);
+    render.charge(value.weight())?;
+    let changed = bucket.change(|target| data_bucket::apply(target, &operator, &path, value));
+    changed.transpose()?;
+    Ok(Value::Undefined)
 }
 
 impl Templates {
+    pub(crate) fn processed(&self) {
+        self.processed.send_replace(());
+    }
+
+    /// The Data Bucket with exactly this id, rendered for `request` if it was waiting for one.
+    pub(crate) fn data_bucket(&self, id: &str, request: &RequestData) -> Option<Arc<Bucket>> {
+        let index = self.buckets.iter().position(|bucket| bucket.id == id)?;
+        let scope = Scope {
+            request: Some(request),
+            response: false,
+        };
+        // One that cannot be rendered is not there.
+        let rendered = content(&mut Render::new(self, scope), index);
+        rendered.ok().and(self.buckets.get(index).cloned())
+    }
+
     /// The Data Buckets as Rules see them, under their ids and names. Of those that read the
     /// request, only the ones `path` names are parsed, so that others are not parsed early.
     pub(crate) fn bucket_values(&self, path: &str, request: &RequestData) -> Value {
@@ -146,13 +186,13 @@ impl Templates {
         };
         let mut all = Object::new();
         for (index, bucket) in self.buckets.iter().enumerate() {
-            if bucket.value.get().is_none() && !names(&bucket.id) && !names(&bucket.title) {
+            if bucket.content().is_none() && !names(&bucket.id) && !names(&bucket.name) {
                 continue;
             }
             // One that cannot be parsed is not there.
             if let Ok(Some(value)) = content(&mut Render::new(self, scope), index) {
                 all.insert(bucket.id.as_str().into(), value.clone());
-                all.insert(bucket.title.as_str().into(), value);
+                all.insert(bucket.name.as_str().into(), value);
             }
         }
         Value::shallow_object(all)
@@ -163,7 +203,10 @@ fn data_at(render: &mut Render<'_>, args: &Args<'_>) -> Result<Option<Value>, Er
     if args.count() == 0 {
         return Ok(None);
     }
-    let Some(content) = bucket(render, &args.plain(0))? else {
+    let Some((index, _)) = find_bucket(render, &args.plain(0))? else {
+        return Ok(None);
+    };
+    let Some(content) = content(render, index)? else {
         return Ok(None);
     };
     value_at(render, content, &args.plain(1), Value::string("")).map(Some)
