@@ -371,8 +371,6 @@ pub struct Transactions {
     kept: Mutex<VecDeque<Arc<Transaction>>>,
     limit: AtomicUsize,
     added: broadcast::Sender<Arc<Transaction>>,
-    /// How many times the Mock Server has been reset.
-    resets: AtomicUsize,
 }
 
 impl Transactions {
@@ -382,7 +380,6 @@ impl Transactions {
             kept: Mutex::default(),
             limit: AtomicUsize::new(limit),
             added: broadcast::Sender::new(BACKLOG),
-            resets: AtomicUsize::new(0),
         }
     }
 
@@ -418,31 +415,14 @@ impl Transactions {
         self.kept().clear();
     }
 
-    /// What a request takes note of when it arrives, to be kept with [`Transactions::push_since`].
-    pub(crate) fn resets(&self) -> usize {
-        self.resets.load(Ordering::Relaxed)
-    }
-
-    /// Empties the list for a reset: requests that are still running are not added later.
-    pub(crate) fn reset(&self) {
-        let mut kept = self.kept();
-        self.resets.fetch_add(1, Ordering::Relaxed);
-        kept.clear();
-    }
-
-    /// [`Transactions::push`], unless there has been a reset since [`Transactions::resets`] gave
-    /// `resets`.
-    pub(crate) fn push_since(&self, resets: usize, transaction: Arc<Transaction>) {
-        self.add(Some(resets), transaction);
-    }
-
     pub(crate) fn push(&self, transaction: Arc<Transaction>) {
-        self.add(None, transaction);
+        self.push_if(transaction, || true);
     }
 
-    fn add(&self, since: Option<usize>, transaction: Arc<Transaction>) {
+    /// Adds `transaction` if `wanted`, which is asked while nothing else can change the list.
+    pub(crate) fn push_if(&self, transaction: Arc<Transaction>, wanted: impl FnOnce() -> bool) {
         let mut kept = self.kept();
-        if since.is_some_and(|resets| resets != self.resets()) {
+        if !wanted() {
             return;
         }
         let limit = self.limit();

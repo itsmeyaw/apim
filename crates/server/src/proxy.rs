@@ -112,17 +112,7 @@ impl Proxy {
         B::Error: Into<BoxError>,
     {
         let path = self.target_path(&head.uri);
-        // The target's path starts with the URL's, which may hold the end of a password that is not
-        // escaped: a URL with credentials is followed by the path asked for.
-        let named = if self.redacted {
-            head.uri.path_and_query().map_or("", |asked| asked.as_str())
-        } else {
-            &path
-        };
-        let failure = format!(
-            "An error occurred while trying to proxy to {} {named}: ",
-            self.host
-        );
+        let failure = self.failure(&head.uri, &path);
         let mut headers = HeaderMap::new();
         response::add_headers(&mut headers, &environment.headers, &parse);
         let (body, unsent) = lend(body);
@@ -177,6 +167,21 @@ impl Proxy {
         // Holds the target's reason phrase.
         *response.extensions_mut() = parts.extensions;
         response
+    }
+
+    /// How the message about a request that could not be forwarded starts.
+    fn failure(&self, asked: &Uri, path: &str) -> String {
+        // The target's path starts with the URL's, which may hold the end of a password that is
+        // not escaped: a URL with credentials is followed by the path asked for.
+        let named = if self.redacted {
+            asked.path_and_query().map_or("", |asked| asked.as_str())
+        } else {
+            path
+        };
+        format!(
+            "An error occurred while trying to proxy to {} {named}: ",
+            self.host
+        )
     }
 
     fn request<B>(

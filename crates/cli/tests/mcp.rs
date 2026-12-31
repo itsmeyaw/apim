@@ -1325,27 +1325,33 @@ fn a_choice_that_is_not_made_is_not_guessed() {
     client.close();
 }
 
+/// Asks `set_response` for changes that it must refuse, saying why, and leave the file as it was.
+fn refuses(client: &mut Client, file: &Path, cases: &[(&str, &str, Value, &str)]) {
+    let before = std::fs::read(file).ok();
+    for (method, path, change, why) in cases {
+        let mut arguments = json!({ "data": file, "method": method, "path": path });
+        for (name, value) in change.as_object().into_iter().flatten() {
+            arguments[name] = value.clone();
+        }
+        let (text, failed) = client.call("set_response", &arguments);
+        assert!(failed && text.contains(why), "{arguments}: {text}");
+        assert_eq!(std::fs::read(file).ok(), before, "{arguments}");
+    }
+}
+
 #[test]
-fn a_change_that_cannot_be_served_is_not_saved() {
-    let home = Home::new("invalid");
+fn a_status_or_header_that_cannot_be_sent_is_not_saved() {
+    let home = Home::new("unsendable");
     let mut mock = environment(FIRST, "First");
-    mock["routes"][0]["type"] = "crud".into();
-    mock["routes"][0]["method"] = "".into();
-    mock["routes"][0]["responses"][0]["default"] = true.into();
     add_route(&mut mock, SECOND, "get", "ok");
     let file = whole_environment(&home, "named/first.json", &mock);
-    let before = std::fs::read(&file).ok();
     let mut client = Client::new(home.command(&["--data-dir", "named"]));
 
-    for (method, path, change, why) in [
+    let cases = [
         ("get", "/ok", json!({ "status": 42 }), "status 42"),
         // hyper cannot send these.
         ("get", "/ok", json!({ "status": 101 }), "status 101"),
         ("get", "/ok", json!({ "status": 1000 }), "status 1000"),
-        ("get", "/ok", json!({}), "at least one"),
-        ("fetch", "/new", json!({ "add": true }), "not a method"),
-        ("crud", "/new", json!({ "add": true }), "not a method"),
-        ("get", "/a)(", json!({ "add": true }), "Invalid route path"),
         (
             "get",
             "/ok",
@@ -1376,6 +1382,27 @@ fn a_change_that_cannot_be_served_is_not_saved() {
             json!({ "headers": [{ "key": "X-Empty", "value": "" }] }),
             "header",
         ),
+    ];
+    refuses(&mut client, &file, &cases);
+    client.close();
+}
+
+#[test]
+fn a_change_that_cannot_be_served_is_not_saved() {
+    let home = Home::new("invalid");
+    let mut mock = environment(FIRST, "First");
+    mock["routes"][0]["type"] = "crud".into();
+    mock["routes"][0]["method"] = "".into();
+    mock["routes"][0]["responses"][0]["default"] = true.into();
+    add_route(&mut mock, SECOND, "get", "ok");
+    let file = whole_environment(&home, "named/first.json", &mock);
+    let mut client = Client::new(home.command(&["--data-dir", "named"]));
+
+    let cases = [
+        ("get", "/ok", json!({}), "at least one"),
+        ("fetch", "/new", json!({ "add": true }), "not a method"),
+        ("crud", "/new", json!({ "add": true }), "not a method"),
+        ("get", "/a)(", json!({ "add": true }), "Invalid route path"),
         ("get", "/ok", json!({ "body": "{{#if}" }), "Template"),
         ("crud", "/test", json!({ "body": "x" }), "Data Bucket"),
         (
@@ -1390,15 +1417,8 @@ fn a_change_that_cannot_be_served_is_not_saved() {
             json!({ "response": 1 }),
             "No Route is GET /new",
         ),
-    ] {
-        let mut arguments = json!({ "data": file, "method": method, "path": path });
-        for (name, value) in change.as_object().into_iter().flatten() {
-            arguments[name] = value.clone();
-        }
-        let (text, failed) = client.call("set_response", &arguments);
-        assert!(failed && text.contains(why), "{arguments}: {text}");
-        assert_eq!(std::fs::read(&file).ok(), before, "{arguments}");
-    }
+    ];
+    refuses(&mut client, &file, &cases);
     // A CRUD Route's headers can change.
     let arguments = json!({ "data": file, "method": "crud", "path": "/test", "latency": 1 });
     client.structured("set_response", &arguments);

@@ -300,8 +300,7 @@ impl Live {
     pub(crate) fn start_over(&self) -> io::Result<()> {
         self.counters.clear();
         self.rebuild(Arc::default())?;
-        self.transactions.reset();
-        self.current().report(Event::Cleared);
+        self.clear_transactions();
         Ok(())
     }
 

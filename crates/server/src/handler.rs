@@ -201,8 +201,6 @@ where
     B::Error: Into<BoxError>,
 {
     let started = Instant::now();
-    // Before the state is taken, so that a reset in between counts.
-    let resets = live.transactions.resets();
     let shared = live.current();
     // Without a WebSocket Route an upgrade request is answered as any other.
     if shared.routes.has_web_sockets() && websocket::requested(request.headers()) {
@@ -241,7 +239,7 @@ where
     }
     let (mut transaction, response) = Transaction::new(&head, response, proxied);
     transaction.duration = started.elapsed();
-    Ok(record(live, shared, resets, transaction, sent, response))
+    Ok(record(live, shared, transaction, sent, response))
 }
 
 /// Answers a request that was read in full, and says whether it was forwarded after all.
