@@ -194,6 +194,11 @@ fn settings_titles_stand_out_and_groups_are_apart() {
     assert_eq!(gap(&worded(&rt, "Mock Servers"), &restart), 4.0);
     // Two numbers share a line, and the button is beside the folder.
     assert_eq!(keyed(&rt, "limit").rect[1], keyed(&rt, "seed").rect[1]);
+    // And so do their names, without running into each other.
+    let kept = worded(&rt, "Transactions kept");
+    let words = kept.text_size.map_or(f32::MAX, |[width, _]| width);
+    let next = worded(&rt, "Seed for fake data").rect[0];
+    assert!(kept.rect[0] + words < next, "{words} {next}");
     let folder_path = keyed(&rt, "storage-folder");
     assert!(keyed(&rt, "storage-choose").rect[0] > folder_path.rect[0] + folder_path.rect[2]);
     let heading = found(&rt, "the title of the dialog", |e| {

@@ -253,7 +253,8 @@ fn numbers(fields: &PreferenceFields, theme: &Theme) -> El {
         .w_full()
         .gap(14.0)
         .items_start()
-        .child(col().grow(1.0).min_w(0.0).child(limit_field(fields, k)))
+        // The longer name is never cut: its column is as wide as it needs.
+        .child(col().child(limit_field(fields, k)))
         .child(col().grow(1.0).min_w(0.0).child(seed_field(fields, k)));
     let prefix = col()
         .w_full()
