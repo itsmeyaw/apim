@@ -1,5 +1,6 @@
 //! Building answers as Express does for Mockoon.
 
+use std::borrow::Cow;
 use std::error::Error;
 
 use http_body_util::combinators::BoxBody;
@@ -21,9 +22,25 @@ pub(crate) struct Logged(pub(crate) Bytes);
 
 fn response(status: StatusCode, headers: HeaderMap, body: Bytes) -> Response {
     let body = Full::new(body).map_err(|never| match never {}).boxed();
+    boxed(status, headers, body)
+}
+
+fn boxed(status: StatusCode, headers: HeaderMap, body: BoxBody<Bytes, BoxError>) -> Response {
     let mut response = hyper::Response::new(body);
     *response.status_mut() = status;
     *response.headers_mut() = headers;
+    response
+}
+
+/// A file sent as it is, which a Transaction only marks.
+pub(crate) fn binary(
+    status: StatusCode,
+    headers: HeaderMap,
+    body: BoxBody<Bytes, BoxError>,
+) -> Response {
+    let mut response = boxed(status, headers, body);
+    let marker = Bytes::from_static(b"#######BINARY-CONTENT#######");
+    response.extensions_mut().insert(Logged(marker));
     response
 }
 
@@ -67,32 +84,51 @@ fn is_text_type(content_type: &[u8]) -> bool {
         || essence == b"application/javascript"
 }
 
-/// A header from an Environment File as HTTP carries it. `None` for one without a key or value,
-/// or that HTTP cannot carry.
-pub(crate) fn header(Header { key, value, .. }: &Header) -> Option<(HeaderName, HeaderValue)> {
+/// A header from an Environment File as HTTP carries it, its value's Template rendered by `parse`.
+/// `None` for one without a key or value, or that HTTP cannot carry.
+pub(crate) fn header<'a>(
+    Header { key, value, .. }: &'a Header,
+    parse: impl FnOnce(&'a str) -> Cow<'a, str>,
+) -> Option<(HeaderName, HeaderValue)> {
     if key.is_empty() || value.is_empty() {
         return None;
     }
     let name = HeaderName::from_bytes(key.as_bytes()).ok()?;
-    let value = latin1(value).and_then(|bytes| HeaderValue::from_bytes(&bytes).ok())?;
+    let value = latin1(&parse(value)).and_then(|bytes| HeaderValue::from_bytes(&bytes).ok())?;
     Some((name, value))
 }
 
 /// Adds headers from an Environment or Response, leaving out those [`header`] refuses. Each
 /// replaces an earlier one, except `Set-Cookie`.
-pub(crate) fn add_headers(headers: &mut HeaderMap, added: &[Header]) {
-    for (name, mut value) in added.iter().filter_map(header) {
+pub(crate) fn add_headers<'a>(
+    headers: &mut HeaderMap,
+    added: &'a [Header],
+    mut parse: impl FnMut(&'a str) -> Cow<'a, str>,
+) {
+    for (name, value) in added.iter().filter_map(|added| header(added, &mut parse)) {
         if name == header::SET_COOKIE {
             headers.append(name, value);
-            continue;
+        } else if name == header::CONTENT_TYPE {
+            headers.insert(name, typed(value));
+        } else {
+            headers.insert(name, value);
         }
-        if name == header::CONTENT_TYPE
-            && is_text_type(value.as_bytes())
-            && charset_value(value.as_bytes()).is_none()
-        {
-            value = with_utf8_charset(&value).unwrap_or(value);
-        }
-        headers.insert(name, value);
+    }
+}
+
+/// A Content-Type as Express sets it: text gets a charset.
+fn typed(content_type: HeaderValue) -> HeaderValue {
+    let bytes = content_type.as_bytes();
+    if is_text_type(bytes) && charset_value(bytes).is_none() {
+        with_utf8_charset(&content_type).unwrap_or(content_type)
+    } else {
+        content_type
+    }
+}
+
+pub(crate) fn set_content_type(headers: &mut HeaderMap, content_type: &str) {
+    if let Ok(content_type) = HeaderValue::from_str(content_type) {
+        headers.insert(header::CONTENT_TYPE, typed(content_type));
     }
 }
 

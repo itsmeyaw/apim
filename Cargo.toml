@@ -14,6 +14,9 @@ mockaw-server = { path = "crates/server" }
 # Objects keep the key order of the file they came from, so saving does not reshuffle it.
 serde_json = { version = "1.0.158", features = ["preserve_order"] }
 tokio = "1.55"
+# Route paths, Rules and `jsonPath` are ECMAScript regular expressions, as Mockoon runs them. A
+# commit after 0.12.0, for the backtracking limit that is not released yet.
+regress = { git = "https://github.com/ridiculousfish/regress", rev = "f1f9f5e6a17c86b359b38c91e7564af7487d7d4c" }
 # Every Rune dependency uses this one revision (docs/adr/0003). Only `mockaw-desktop` may use Rune.
 rune = { git = "https://github.com/anomalyco/rune", rev = "ac9d103e3622c4b952013478ea397279378899c9", default-features = false }
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "ac9d103e3622c4b952013478ea397279378899c9", default-features = false }

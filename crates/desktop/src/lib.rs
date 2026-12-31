@@ -12,6 +12,7 @@ mod views;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+pub use mockaw_core::APP_ID;
 use rune::{
     App, AppSpec, CloseResponse, LiveRegion, PointerPress, QuitReason, QuitResponse, TextEdit, Tx,
 };
@@ -20,9 +21,6 @@ use rune_kit::{SelectState, SortableState};
 use crate::background::Background;
 use crate::form::Form;
 use crate::state::{Action, Effect, Workspace};
-
-/// Names the app's folder for its own files.
-pub const APP_ID: &str = "id.itsmeyaw.mockaw";
 
 const SIZE: (f32, f32) = (1100.0, 720.0);
 const MIN_SIZE: (f32, f32) = (900.0, 560.0);

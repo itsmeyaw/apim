@@ -4,6 +4,7 @@ mod build;
 mod edit;
 mod faker_v8;
 mod file;
+mod folders;
 mod migrations;
 mod model;
 pub mod openapi;
@@ -14,6 +15,7 @@ mod schema;
 
 pub use edit::{Place, Removed};
 pub use file::{OpenError, Opened, check};
+pub use folders::{APP_ID, app_data_folder, file_within};
 pub use model::{
     BodyType, Callback, CallbackInvocation, ChildType, DataBucket, Environment, Extra, Folder,
     FolderChild, Header, KeyOrder, LogicalOperator, Method, ResponseMode, Route, RouteResponse,

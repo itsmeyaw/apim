@@ -2,6 +2,8 @@
 //!
 //! Ported from Mockoon's `admin-api.ts`, MIT licence, see `THIRD_PARTY_NOTICES.md`.
 
+mod variables;
+
 use std::fmt;
 use std::io;
 use std::pin::Pin;
@@ -12,7 +14,6 @@ use std::time::Duration;
 use http_body_util::BodyExt as _;
 use hyper::body::{Body, Bytes, Frame};
 use hyper::header::{self, HeaderMap, HeaderValue};
-use hyper::http::request::Parts;
 use hyper::{Method, StatusCode};
 use mockaw_core::Environment;
 use serde_json::{Value, json};
@@ -22,6 +23,7 @@ use tokio::sync::mpsc;
 use tokio::time::{Instant, interval_at};
 
 use crate::query;
+use crate::request_data::RequestData;
 use crate::response::{self, BoxError, Response};
 use crate::server::Live;
 use crate::transaction::Transaction;
@@ -81,7 +83,8 @@ pub(crate) fn under(path: &str) -> bool {
 }
 
 /// The answer to a request under the Admin API's path, or `None` to leave it to the Routes.
-pub(crate) fn answer(live: &Arc<Live>, head: &Parts, body: &[u8]) -> Option<Response> {
+pub(crate) fn answer(live: &Arc<Live>, request: &RequestData) -> Option<Response> {
+    let head = &request.head;
     // Express ignores case and a trailing slash.
     let path = head.uri.path().to_ascii_lowercase();
     let rest = path.strip_prefix(PREFIX)?;
@@ -115,6 +118,9 @@ pub(crate) fn answer(live: &Arc<Live>, head: &Parts, body: &[u8]) -> Option<Resp
         method => method,
     };
     let ok = |headers, value: Value| send_json(StatusCode::OK, headers, &value);
+    // As sent, so that a variable's name keeps its case.
+    let sent = head.uri.path().get(PREFIX.len()..)?;
+    let sent = sent.strip_suffix('/').unwrap_or(sent);
     let response = match (method, rest) {
         ("GET", "") => ok(
             headers,
@@ -122,35 +128,48 @@ pub(crate) fn answer(live: &Arc<Live>, head: &Parts, body: &[u8]) -> Option<Resp
                     https://mockoon.com/docs/latest/admin-api/overview/ for more information." }),
         ),
         ("GET", "/events") => events(live, headers, &parameters),
-        ("PURGE", "/state") | ("POST", "/state/purge") => {
-            live.transactions.clear();
-            ok(
-                headers,
-                json!({ "response": "Server has been reset to its initial state" }),
-            )
-        }
+        ("PURGE", "/state") | ("POST", "/state/purge") => reset(live, headers),
         ("GET", "/logs") => ok(headers, logs(live, &parameters)),
         ("PURGE", "/logs") | ("POST", "/logs/purge") => {
             live.transactions.clear();
             ok(headers, json!({ "message": "Logs have been purged" }))
         }
-        ("PUT", "/environment") => update(live, headers, &head.headers, body),
-        _ if ["/env-vars", "/global-vars", "/data-buckets"]
-            .iter()
-            .any(|later| rest.starts_with(later)) =>
-        {
+        ("PUT", "/environment") => update(live, headers, &head.headers, request.raw()),
+        _ if rest.starts_with("/data-buckets") => {
             let message = json!({ "message": "Not supported yet" });
             send_json(StatusCode::NOT_IMPLEMENTED, headers, &message)
         }
-        _ => return None,
+        _ => {
+            let (status, json) = variables::answer(live, request, method, sent)?;
+            send_text(status, headers, &json)
+        }
     };
     Some(response)
 }
 
-fn send_json(status: StatusCode, mut headers: HeaderMap, value: &Value) -> Response {
-    let json = HeaderValue::from_static("application/json; charset=utf-8");
-    headers.insert(header::CONTENT_TYPE, json);
-    response::send(status, headers, &value.to_string())
+fn send_json(status: StatusCode, headers: HeaderMap, value: &Value) -> Response {
+    send_text(status, headers, &value.to_string())
+}
+
+/// Sends what is already written as JSON.
+fn send_text(status: StatusCode, mut headers: HeaderMap, json: &str) -> Response {
+    let content_type = HeaderValue::from_static("application/json; charset=utf-8");
+    headers.insert(header::CONTENT_TYPE, content_type);
+    response::send(status, headers, json)
+}
+
+fn reset(live: &Live, headers: HeaderMap) -> Response {
+    let (status, message) = match live.reset() {
+        Ok(()) => (
+            StatusCode::OK,
+            json!({ "response": "Server has been reset to its initial state" }),
+        ),
+        Err(error) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "message": error.to_string() }),
+        ),
+    };
+    send_json(status, headers, &message)
 }
 
 /// Adds the CORS headers if the request's origin is allowed, and says whether it is.

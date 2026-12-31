@@ -69,23 +69,24 @@ impl Pattern {
         self.regex.find(path).is_some()
     }
 
-    /// The parameters of a path that matches, decoded as Express decodes them.
+    /// The parameters of a path that matches, decoded as Express decodes them. A wildcard is its
+    /// segments as one text, as Mockoon joins them.
     pub(crate) fn params(&self, path: &str) -> Vec<(String, String)> {
-        if self.names.is_empty() {
-            return Vec::new();
-        }
-        let Some(found) = self.regex.find(path) else {
+        let found = (!self.names.is_empty())
+            .then(|| self.regex.find(path))
+            .flatten();
+        let Some(found) = found else {
             return Vec::new();
         };
         let values = self.names.iter().zip(found.groups().skip(1));
         values
-            .filter_map(|(name, range)| {
-                let value = &path[range?];
-                let decoded = percent_decode(value);
-                Some((name.clone(), decoded.unwrap_or_else(|| value.to_owned())))
-            })
+            .filter_map(|(name, range)| Some((name.clone(), decoded(&path[range?]))))
             .collect()
     }
+}
+
+fn decoded(value: &str) -> String {
+    percent_decode(value).unwrap_or_else(|| value.to_owned())
 }
 
 /// Mockoon's rewrite of the syntax of Express 4 (`*`, `:id?`, `(ab)?`, …).

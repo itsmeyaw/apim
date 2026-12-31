@@ -38,6 +38,27 @@
 - A `Content-Type` without a slash, such as `json`, is sent as written. Mockoon expands it.
 - A stopped server gives requests in progress up to a second to finish. Mockoon cuts them off.
 
+## Rules and response modes
+
+- Regular expressions, in Rules, `jsonPath` and JSON Schemas, are limited: a pattern of 2,000
+  characters, a text of 1 MiB (64 KiB for a pattern with a lookaround or backreference), a million
+  backtracks and half a second. A Rule past a limit is not fulfilled, inverted or not, and an error
+  is reported. Mockoon has no limits and can stall.
+- `valid_json_schema` is checked by our own draft-07 validator, which follows the Ajv setup of
+  Mockoon. A `$ref` must point inside the schema with `#/...`; `$id`, anchors and other files are not
+  followed, and such a schema is never valid. A schema may nest 64 deep, and one check applies at
+  most 200,000 schemas.
+- The text after `Invalid regular expression: /…/:` is our own.
+- Rules of WebSocket Routes are not supported yet.
+
+## File bodies
+
+- A file that is a Template may hold at most 32 MiB; a larger one needs templating disabled. Mockoon
+  has no limit. Other files are sent in parts and may be of any size.
+- A pipe, a device or a folder is not opened; it counts as a file that cannot be read.
+- The text after `Error while serving the file content:` is our own.
+- A file that becomes shorter while it is sent ends the connection, without a report.
+
 ## TLS
 
 - Without a certificate of its own, an Environment gets a self-signed certificate made on this
@@ -88,9 +109,42 @@
 - A reader of the event stream gets the kept Transactions on its own connection only; Mockoon sends
   them again to every open stream. A reader that falls more than 1,024 Transactions behind misses
   some.
-- `env-vars`, `global-vars` and `data-buckets` answer 501 for now, and resetting the state only
-  empties the Transactions.
+- `data-buckets` answers 501 for now.
+- Global variables set here have the same limits as those a Template sets; over them is a 400.
+- `PUT /mockoon-admin/environment` renders every Data Bucket again, not only the changed ones.
 - `PUT /mockoon-admin/environment` also upgrades an Environment from an older format version.
+
+## Templates
+
+Templates are read by our own engine, which follows handlebars.js 4.7.10 and Mockoon's helpers.
+
+- `setData` is not supported yet; a Template that calls it fails. Partials and decorators fail too.
+- The text of a Template error differs, such as that of `Parse error on line N: …`. So does that of a
+  request body that cannot be parsed.
+- Random values (`int`, `uuid`, `oneOf`, …) are not those Node would give.
+- `faker` follows faker.js 9.9.0 with its own generators. Values have the same kind and form, not the
+  same content, also with the same seed. Each word list holds at most 100 of faker.js's entries.
+- Fake data is English only. `--faker-locale` takes Mockoon's locales; any other than `en` gives
+  English and one warning.
+- A seed (`--faker-seed`) covers `faker`, its shortcuts and the other random helpers. The same
+  requests, one after another, get the same values after every start of a Mock Server. Requests that
+  arrive at the same time may get each other's values. Dates relative to now move with the clock;
+  give `refDate` to fix them.
+- `helpers.maybe` and `helpers.multiple` give nothing, as they need a JavaScript function.
+- `helpers.fromRegExp` takes a text with `[...]`, `.`, `{n}`, `{n,m}`, `?`, `*` and `+`. It does not
+  read flags, groups or `|`.
+- One `faker` call may ask for up to 1,000,000 items.
+- A Template is limited: 100 blocks and subexpressions inside each other, values 200 levels deep,
+  2,000,000 steps, 32 MiB of output and 256 MiB of work. Mockoon has no limits.
+- A Mock Server holds up to 10,000 global variables, 16 MiB altogether.
+- Data Buckets that read the request can read each other 4 deep.
+- `jsonPath` and `jmesPath` take up to 1,000 characters and look at up to 1,000,000 values. A
+  `jsonPath` filter compares and matches only; it runs no other script, and the `^`, `~` and `@type()`
+  operators of `jsonpath-plus` find nothing.
+- Dates are read as ISO 8601, RFC 2822 and a few other common forms. Other text is an invalid date,
+  where Node may still guess one. Local time comes from the system's time zone data.
+- Years after 9999 and before -9999 are invalid dates.
+- In a request body, a multipart field name may have 32 parts and XML may nest 100 elements.
 
 ## `start`
 
@@ -133,6 +187,22 @@
 - An Environment File without `lastMigration` is refused. Mockoon asks whether to repair it.
 - The output file is replaced only once it is completely written, and a read-only file is refused.
 - Help and error texts are our own.
+
+## `mcp`
+
+- Only the app's data folder (`id.itsmeyaw.mockaw`) and the folders given with `--data-dir` are
+  read. Mockoon reads any path the assistant names. Its storage folder is not searched, and
+  `MOCKOON_DATA_DIRS` is not read: pass `--data-dir` instead. The same holds for the TLS files an
+  Environment names and the files its Responses send. Links and `..` are followed first.
+- `start_mock` takes local files only, not URLs, and refuses a file without `lastMigration`.
+  Mockoon repairs it.
+- A mock without a hostname listens on `127.0.0.1` only. Mockoon listens on every interface.
+- Mocks started this way have no Admin API.
+- The requests of a mock are logged to `~/.mockaw/logs/` only; errors also go to stderr.
+- There is one more tool, `get_mock`, which gives the content of a mock file.
+- Ports in messages are the ones really listened on.
+- The tool descriptions are our own.
+- Cloud tools are left out.
 
 ## Docker image
 

@@ -393,6 +393,25 @@ async fn encrypted_keys_are_opened_with_the_passphrase() {
 }
 
 #[tokio::test]
+async fn templates_in_the_paths_and_passphrase_are_rendered() {
+    let folder = folder("templated");
+    let pki = pki(&folder);
+    let command = "pkcs8 -topk8 -in key.pem -v2 aes-256-cbc -out locked.pem -passout pass:open";
+    assert!(openssl(&folder, command), "{command}");
+    let files = json!({
+        "certPath": "{{lowercase 'CERT'}}.pem",
+        "keyPath": "{{lowercase 'LOCKED.PEM'}}",
+        "caPath": "{{lowercase 'CA'}}.pem",
+        "passphrase": "{{lowercase 'OPEN'}}",
+    });
+
+    let server = start(&folder, files).await;
+
+    let chain = served(&server, std::slice::from_ref(&pki.root)).await;
+    assert_eq!(chain, [pki.leaf, pki.intermediate, pki.root]);
+}
+
+#[tokio::test]
 async fn a_hand_made_rsa_certificate_is_used_as_it_is() {
     let folder = folder("rsa");
     for command in [

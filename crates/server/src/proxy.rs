@@ -2,6 +2,7 @@
 //!
 //! Header changes and prefix removal follow Mockoon, MIT licence, see `THIRD_PARTY_NOTICES.md`.
 
+use std::borrow::Cow;
 use std::io;
 use std::pin::Pin;
 use std::task::{Context, Poll};
@@ -31,6 +32,7 @@ pub(crate) struct Proxy {
     /// The Environment's prefix, when it is to be taken off the path.
     prefix: Option<String>,
     client: HttpClient<BoxBody<Bytes, BoxError>>,
+    events: Events,
 }
 
 impl Proxy {
@@ -66,6 +68,7 @@ impl Proxy {
             base,
             prefix: remove.then(|| format!("/{prefix}")),
             client: proxy_client(verify_tls)?,
+            events: events.clone(),
         }))
     }
 
@@ -93,12 +96,12 @@ impl Proxy {
 
     /// Sends the request on and streams the target's answer back, with the Environment's headers
     /// under the target's own.
-    pub(crate) async fn forward<B>(
+    pub(crate) async fn forward<'a, B>(
         &self,
-        environment: &Environment,
-        events: &Events,
+        environment: &'a Environment,
         head: &Parts,
         body: B,
+        parse: impl Fn(&'a str) -> Cow<'a, str>,
     ) -> Response
     where
         B: Body<Data = Bytes> + Send + Sync + Unpin + 'static,
@@ -110,11 +113,15 @@ impl Proxy {
             self.host
         );
         let mut headers = HeaderMap::new();
-        response::add_headers(&mut headers, &environment.headers);
+        response::add_headers(&mut headers, &environment.headers, &parse);
         let (body, unsent) = lend(body);
-        let request = self.request(environment, head, path, body);
+        let request = self.request(head, path, body);
         let answered = match request {
-            Ok(request) => self.client.request(request).await.map_err(BoxError::from),
+            Ok(mut request) => {
+                let headers = request.headers_mut();
+                set_headers(headers, &environment.proxy_req_headers, &parse);
+                self.client.request(request).await.map_err(BoxError::from)
+            }
             Err(error) => Err(error),
         };
         let response = match answered {
@@ -128,7 +135,7 @@ impl Proxy {
                     while let Some(Ok(_)) = rest.frame().await {}
                 }
                 let message = failure + &causes(error.as_ref());
-                events(Event::Error {
+                (self.events)(Event::Error {
                     message: message.clone(),
                     route: None,
                 });
@@ -137,7 +144,7 @@ impl Proxy {
         };
         let (mut parts, body) = response.into_parts();
         remove_hop_by_hop(&mut parts.headers);
-        set_headers(&mut parts.headers, &environment.proxy_res_headers);
+        set_headers(&mut parts.headers, &environment.proxy_res_headers, &parse);
         clean_cookies(&mut parts.headers, environment.tls_options.enabled);
         // The body is the target's, and so is its length.
         headers.remove(header::CONTENT_LENGTH);
@@ -145,7 +152,7 @@ impl Proxy {
         // Replaces the Environment's headers of the same name.
         headers.extend(parts.headers);
 
-        let events = events.clone();
+        let events = self.events.clone();
         let body = body.map_err(move |error| {
             events(Event::Error {
                 message: failure.clone() + &causes(&error),
@@ -163,7 +170,6 @@ impl Proxy {
 
     fn request<B>(
         &self,
-        environment: &Environment,
         head: &Parts,
         path: String,
         body: B,
@@ -191,7 +197,6 @@ impl Proxy {
                 headers.insert(header::TRANSFER_ENCODING, chunked);
             }
         }
-        set_headers(&mut headers, &environment.proxy_req_headers);
         let mut request = Request::new(body.map_err(Into::into).boxed());
         *request.method_mut() = head.method.clone();
         *request.uri_mut() = url;
@@ -282,10 +287,15 @@ fn remove_hop_by_hop(headers: &mut HeaderMap) {
     }
 }
 
-/// Adds the Environment's proxy headers, written as they are. Each replaces an earlier one,
+/// Adds the Environment's proxy headers, their Templates rendered. Each replaces an earlier one,
 /// except `Set-Cookie`. The framing of a body is not theirs to change.
-fn set_headers(headers: &mut HeaderMap, added: &[Header]) {
-    for (name, value) in added.iter().filter_map(response::header) {
+fn set_headers<'a>(
+    headers: &mut HeaderMap,
+    added: &'a [Header],
+    parse: &impl Fn(&'a str) -> Cow<'a, str>,
+) {
+    let added = added.iter();
+    for (name, value) in added.filter_map(|added| response::header(added, parse)) {
         if name == header::SET_COOKIE {
             headers.append(name, value);
         } else if name != header::CONTENT_LENGTH && name != header::TRANSFER_ENCODING {

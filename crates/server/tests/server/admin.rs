@@ -209,12 +209,146 @@ async fn admin_requests_are_not_recorded_and_unknown_ones_reach_the_routes() {
 #[tokio::test]
 async fn parts_that_are_not_built_yet_say_so() {
     let server = server().await;
-    for path in ["env-vars/x", "global-vars/x", "data-buckets"] {
-        let reply = admin(&server, "GET", &format!("/mockoon-admin/{path}")).await;
+    let reply = admin(&server, "GET", "/mockoon-admin/data-buckets").await;
 
-        assert_eq!(reply.status, 501, "{path}");
-        assert_eq!(reply.text(), r#"{"message":"Not supported yet"}"#);
+    assert_eq!(reply.status, 501);
+    assert_eq!(reply.text(), r#"{"message":"Not supported yet"}"#);
+}
+
+async fn write(server: &Server, method: &str, path: &str, kind: &str, body: &str) -> Reply {
+    let headers = format!("{}Content-Type: {kind}\r\n", authorization());
+    call(server, method, path, &headers, body).await
+}
+
+fn assert_answer(reply: &Reply, status: u16, body: &str) {
+    assert_eq!((reply.status, reply.text()), (status, body));
+}
+
+#[tokio::test]
+async fn environment_variables_are_written_and_read() {
+    // What is written is seen by the whole process, so no other test uses these names.
+    let routes = [route("get", "env", "{{getEnvVar 'ADMIN_WRITTEN' 'unset'}}")];
+    let server = start_with(environment(&routes, json!({})), with_admin(&[])).await;
+    let (path, one) = (
+        "/mockoon-admin/env-vars",
+        "/mockoon-admin/env-vars/ADMIN_WRITTEN",
+    );
+    let missing = r#"{"message":"Environment variable not found"}"#;
+    assert_answer(&admin(&server, "GET", one).await, 404, missing);
+
+    for (method, kind, body) in [
+        (
+            "POST",
+            "application/json",
+            r#"{"key":"ADMIN_WRITTEN","value":"1"}"#,
+        ),
+        (
+            "PUT",
+            "application/json",
+            r#"{"key":"MOCKOON_ADMIN_WRITTEN","value":2}"#,
+        ),
+        (
+            "PATCH",
+            "application/x-www-form-urlencoded",
+            "key=ADMIN_WRITTEN&value=3",
+        ),
+    ] {
+        let reply = write(&server, method, path, kind, body).await;
+
+        let value = server.get("/env").await.text().to_owned();
+        let said = format!(
+            "{{\"message\":\"Environment variable 'MOCKOON_ADMIN_WRITTEN' has been set to \
+             '{value}'\"}}"
+        );
+        assert_answer(&reply, 200, &said);
     }
+    let found = r#"{"key":"MOCKOON_ADMIN_WRITTEN","value":"3"}"#;
+    assert_answer(&admin(&server, "GET", one).await, 200, found);
+
+    for (kind, body) in [
+        ("application/json", r#"{"key":"ADMIN_WRITTEN"}"#),
+        ("application/json", r#"{"key":1,"value":"x"}"#),
+        ("application/json", "not json"),
+        ("text/plain", r#"{"key":"ADMIN_WRITTEN","value":"x"}"#),
+    ] {
+        let reply = write(&server, "POST", path, kind, body).await;
+
+        assert_answer(&reply, 400, r#"{"message":"Invalid request"}"#);
+    }
+    assert_eq!(server.get("/env").await.text(), "3");
+}
+
+#[tokio::test]
+async fn only_variables_with_the_prefix_can_be_written() {
+    // Cargo sets `CARGO_PKG_NAME` for a test.
+    for (prefix, status) in [("CARGO_PKG_", 200), ("", 403)] {
+        let options = Options {
+            env_vars_prefix: prefix.to_owned(),
+            ..with_admin(&[])
+        };
+        let server = start_with(environment(&[], json!({})), options).await;
+
+        let read = admin(&server, "GET", "/mockoon-admin/env-vars/CARGO_PKG_NAME").await;
+        let body = r#"{"key":"PATH","value":"x"}"#;
+        let written = write(
+            &server,
+            "POST",
+            "/mockoon-admin/env-vars",
+            "application/json",
+            body,
+        )
+        .await;
+
+        let found = r#"{"key":"CARGO_PKG_NAME","value":"mockaw-server"}"#;
+        assert_answer(&read, 200, found);
+        assert_eq!(written.status, status, "{prefix}");
+        assert_ne!(std::env::var("PATH").ok().as_deref(), Some("x"));
+    }
+}
+
+#[tokio::test]
+async fn global_variables_are_written_read_and_purged() {
+    let routes = [route("get", "global", "{{getGlobalVar 'Some Name' 'b'}}")];
+    let server = start_with(environment(&routes, json!({})), with_admin(&[])).await;
+    let (path, one) = (
+        "/mockoon-admin/global-vars",
+        "/mockoon-admin/Global-Vars/Some%20Name",
+    );
+    let missing = r#"{"message":"Global variable not found"}"#;
+    assert_answer(&admin(&server, "GET", one).await, 404, missing);
+
+    for (method, purge) in [
+        ("POST", ("PURGE", "/mockoon-admin/global-vars")),
+        ("PUT", ("POST", "/mockoon-admin/global-vars/purge")),
+        ("PATCH", ("PURGE", "/mockoon-admin/state")),
+    ] {
+        let body = r#"{"key":"Some Name","value":{"b":7,"a":[1,2]}}"#;
+        let reply = write(&server, method, path, "application/json", body).await;
+
+        let said = r#"{"message":"Global variable 'Some Name' has been set to '[object Object]'"}"#;
+        assert_answer(&reply, 200, said);
+        let found = r#"{"key":"Some Name","value":{"b":7,"a":[1,2]}}"#;
+        assert_answer(&admin(&server, "GET", one).await, 200, found);
+        assert_eq!(server.get("/global").await.text(), "7");
+
+        // They outlast a change of the Environment.
+        let json = environment(&routes, json!({})).to_json().expect("JSON");
+        let update = "/mockoon-admin/environment";
+        let updated = write(&server, "PUT", update, "application/json", &json).await;
+        assert_eq!(updated.status, 200);
+        assert_eq!(server.get("/global").await.text(), "7");
+
+        assert_eq!(admin(&server, purge.0, purge.1).await.status, 200);
+        assert_answer(&admin(&server, "GET", one).await, 404, missing);
+    }
+    let reply = write(&server, "POST", path, "application/json", r#"{"key":"x"}"#).await;
+    assert_answer(&reply, 400, r#"{"message":"Invalid request"}"#);
+    let purged = admin(&server, "PURGE", path).await;
+    assert_answer(
+        &purged,
+        200,
+        r#"{"message":"Global variables have been purged"}"#,
+    );
 }
 
 #[tokio::test]

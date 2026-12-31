@@ -5,17 +5,27 @@
 mod admin;
 mod client;
 mod cors;
+mod date;
+mod env_vars;
 mod events;
+mod file;
 mod handler;
+mod jmes_path;
+mod json_path;
+mod json_schema;
 mod listener;
 mod pattern;
 mod proxy;
 mod query;
 mod record;
+mod regexp;
 mod request;
+mod request_data;
 mod response;
 mod routing;
+mod rules;
 mod server;
+mod template;
 mod tls;
 mod transaction;
 

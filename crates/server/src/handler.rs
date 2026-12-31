@@ -1,30 +1,43 @@
 //! From one request to its answer, in the order of Mockoon's middleware.
 
+use std::borrow::Cow;
 use std::convert::Infallible;
+use std::io;
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use http_body_util::Full;
 use hyper::body::{Body, Bytes};
 use hyper::http::request::Parts;
 use hyper::{HeaderMap, Method, Request, StatusCode};
-use mockaw_core::{BodyType, Environment};
+use mockaw_core::{BodyType, Environment, RouteResponse};
 use tokio::time::sleep;
 
 use crate::admin;
 use crate::cors;
 use crate::events::{Event, Events, RouteRef};
+use crate::file::{self, FileAccess};
 use crate::proxy::Proxy;
 use crate::record::{Copied, Tee, record};
 use crate::request::{dedup_slashes, read_body, streamed_body, undecodable_segment};
+use crate::request_data::RequestData;
 use crate::response::{self, BoxError, Response};
 use crate::routing::{Compiled, Routes};
+use crate::rules::{Counters, Looked};
 use crate::server::{Live, Options};
+use crate::template::{Rendered, Scope, Templates};
 use crate::transaction::{Matched, Transaction};
+
+/// What a header whose Template fails is given instead, as in Mockoon.
+const HEADER_ERROR: &str = "-- Header parsing error, see logs for more details --";
 
 /// What every request of one Mock Server reads.
 pub(crate) struct Shared {
-    environment: Environment,
+    pub(crate) environment: Environment,
     routes: Routes,
+    pub(crate) templates: Templates,
+    pub(crate) files: FileAccess,
     random_latency: bool,
     route_metadata_headers: bool,
     max_request_body_size: u64,
@@ -36,25 +49,43 @@ impl Shared {
     pub(crate) fn new(
         environment: Environment,
         options: &Options,
-        proxy: Option<Proxy>,
+        counters: &Counters,
+        templates: Templates,
         events: Events,
-    ) -> Self {
-        let routes = Routes::new(&environment, &options.disabled_routes, |event| {
+    ) -> io::Result<Self> {
+        let proxy = Proxy::new(&environment, options.proxy_verify_tls, &events)?;
+        let disabled = &options.disabled_routes;
+        let routes = Routes::new(&environment, disabled, counters, |event| {
             events(event);
         });
-        Self {
+        Ok(Self {
             environment,
             routes,
+            templates,
+            files: FileAccess {
+                folder: options.folder.clone(),
+                allowed: options.allowed_folders.clone(),
+            },
             random_latency: options.random_latency,
             route_metadata_headers: options.route_metadata_headers,
             max_request_body_size: options.max_request_body_size,
             proxy,
             events,
-        }
+        })
     }
 
     pub(crate) fn report(&self, event: Event) {
         (self.events)(event);
+    }
+
+    fn report_route(&self, route: &Compiled, message: String) {
+        self.report(Event::Error {
+            message,
+            route: Some(RouteRef {
+                uuid: route.uuid().to_owned(),
+                path: route.path().to_owned(),
+            }),
+        });
     }
 
     /// The proxy, if it takes this request: no Route does, and nothing else answers it here.
@@ -65,8 +96,45 @@ impl Shared {
         let own = method == Method::CONNECT
             || (self.environment.cors && method == Method::OPTIONS)
             || undecodable_segment(&path).is_some()
-            || self.routes.find(method.as_str(), &path).is_some();
+            || self
+                .routes
+                .matching(method.as_str(), &path)
+                .next()
+                .is_some();
         (!own).then_some(proxy)
+    }
+
+    /// A header's value with its Template rendered. A failure is reported and said in its place.
+    fn parse_header<'a>(&self, value: &'a str, request: &RequestData) -> Cow<'a, str> {
+        let scope = Scope {
+            request: Some(request),
+            response: false,
+        };
+        match self.templates.render(value, scope).text {
+            Ok(text) => text,
+            Err(error) => {
+                self.report(Event::Error {
+                    message: format!("Header parsing error: {error}"),
+                    route: None,
+                });
+                Cow::Borrowed(HEADER_ERROR)
+            }
+        }
+    }
+
+    /// A Response's body, its Template rendered unless the Response says not to.
+    fn render_body<'a>(&self, response: &'a RouteResponse, request: &RequestData) -> Rendered<'a> {
+        if response.disable_templating {
+            return Rendered {
+                text: Ok(Cow::Borrowed(&response.body)),
+                status: None,
+            };
+        }
+        let scope = Scope {
+            request: Some(request),
+            response: true,
+        };
+        self.templates.render(&response.body, scope)
     }
 
     async fn wait(&self, latency: u64) {
@@ -81,7 +149,11 @@ impl Shared {
     }
 }
 
-pub(crate) async fn handle<B>(live: Arc<Live>, request: Request<B>) -> Result<Response, Infallible>
+pub(crate) async fn handle<B>(
+    live: Arc<Live>,
+    peer: IpAddr,
+    request: Request<B>,
+) -> Result<Response, Infallible>
 where
     B: Body<Data = Bytes> + Send + Sync + Unpin + 'static,
     B::Error: Into<BoxError>,
@@ -93,73 +165,151 @@ where
     // What the Admin API answers or protects never leaves this server.
     let own = live.options.admin_api.is_some() && admin::under(path);
     // A forwarded body is streamed; a Route is given the whole of it.
-    let (response, sent, proxied) = match shared.forwarding(&head.method, path).filter(|_| !own) {
-        Some(proxy) => match streamed_body(body, limit) {
-            Ok(body) => {
-                let (body, sent) = Tee::new(body);
-                let response = forward(&shared, proxy, &head, body).await;
-                (response, Some(sent), true)
-            }
-            Err(error) => (response::refuse(&error), None, false),
-        },
-        None => match read_body(body, limit).await {
-            Ok(body) => {
-                let response = match admin::answer(&live, &head, &body) {
-                    Some(response) => response,
-                    None => answer(&shared, &head.method, path).await,
-                };
-                (response, Some(Copied::whole(&body)), false)
-            }
-            Err(error) => (response::refuse(&error), None, false),
-        },
-    };
+    let (response, head, sent, proxied) =
+        match shared.forwarding(&head.method, path).filter(|_| !own) {
+            Some(proxy) => match streamed_body(body, limit) {
+                Ok(body) => {
+                    let (body, sent) = Tee::new(body);
+                    let data = RequestData::new(head, Bytes::new(), peer);
+                    let response = forward(&shared, proxy, &data, body).await;
+                    (response, data.head, Some(sent), true)
+                }
+                Err(error) => (response::refuse(&error), head, None, false),
+            },
+            None => match read_body(body, limit).await {
+                Ok(body) => {
+                    let sent = Copied::whole(&body);
+                    let mut data = RequestData::new(head, body, peer);
+                    let (response, proxied) = serve(&live, &shared, &mut data, own).await;
+                    (response, data.head, Some(sent), proxied)
+                }
+                Err(error) => (response::refuse(&error), head, None, false),
+            },
+        };
     // Mockoon records nothing under the Admin API's path, even with the API disabled.
-    if path.starts_with(admin::PREFIX) {
+    if head.uri.path().starts_with(admin::PREFIX) {
         return Ok(response);
     }
     let (transaction, response) = Transaction::new(&head, response, proxied);
     Ok(record(live, shared, transaction, sent, response))
 }
 
-async fn forward<B>(shared: &Shared, proxy: &Proxy, head: &Parts, body: B) -> Response
+/// Answers a request that was read in full, and says whether it was forwarded after all.
+async fn serve(
+    live: &Arc<Live>,
+    shared: &Shared,
+    request: &mut RequestData,
+    own: bool,
+) -> (Response, bool) {
+    // Node does not forward `CONNECT`.
+    let forwards = !own && request.head.method != Method::CONNECT;
+    let proxy = shared.proxy.as_ref().filter(|_| forwards);
+    let answered = match admin::answer(live, request) {
+        Some(response) => Some(response),
+        None => answer(shared, proxy.is_some(), request).await,
+    };
+    if let Some(error) = request.body_error() {
+        shared.report(Event::Error {
+            message: format!(
+                "Error while trying to parse request body with compatible Content-Type (JSON, \
+                 XML, form-data): {error}"
+            ),
+            route: None,
+        });
+    }
+    match (answered, proxy) {
+        (Some(response), _) => (response, false),
+        // The `FALLBACK` Routes it matched passed it on.
+        (None, Some(proxy)) => {
+            let parse = |value| shared.parse_header(value, request);
+            let (environment, head) = (&shared.environment, &request.head);
+            let body = Full::new(request.bytes());
+            (proxy.forward(environment, head, body, parse).await, true)
+        }
+        (None, None) => (not_found(&request.head, HeaderMap::new()), false),
+    }
+}
+
+async fn forward<B>(shared: &Shared, proxy: &Proxy, request: &RequestData, body: B) -> Response
 where
     B: Body<Data = Bytes> + Send + Sync + Unpin + 'static,
     B::Error: Into<BoxError>,
 {
     let environment = &shared.environment;
     shared.wait(environment.latency).await;
-    proxy.forward(environment, &shared.events, head, body).await
+    let parse = |value| shared.parse_header(value, request);
+    proxy.forward(environment, &request.head, body, parse).await
 }
 
-async fn answer(shared: &Shared, method: &Method, original_path: &str) -> Response {
+/// The answer of this Mock Server. `None` if it has none and Proxy Mode takes the request.
+async fn answer(shared: &Shared, forwards: bool, request: &mut RequestData) -> Option<Response> {
     let environment = &shared.environment;
     shared.wait(environment.latency).await;
-    let path = dedup_slashes(original_path);
+    let (method, uri) = (request.head.method.clone(), request.head.uri.clone());
+    let path = dedup_slashes(uri.path());
     let mut headers = HeaderMap::new();
-    response::add_headers(&mut headers, &environment.headers);
+    response::add_headers(&mut headers, &environment.headers, |value| {
+        shared.parse_header(value, request)
+    });
 
     if let Some(segment) = undecodable_segment(&path) {
         let message = format!("Failed to decode param '{segment}'");
-        return response::text(StatusCode::INTERNAL_SERVER_ERROR, headers, &message);
+        let status = StatusCode::INTERNAL_SERVER_ERROR;
+        return Some(response::text(status, headers, &message));
     }
-    if let Some(route) = shared.routes.find(method.as_str(), &path) {
-        return serve_route(shared, route, &path, headers).await;
+    for route in shared.routes.matching(method.as_str(), &path) {
+        request.set_params(route.template_params(&path));
+        match choose(shared, route, request) {
+            Ok(Some(chosen)) => {
+                return Some(serve_route(shared, route, chosen, headers, request).await);
+            }
+            Ok(None) => {}
+            Err(message) => {
+                shared.report_route(route, message.clone());
+                let status = StatusCode::INTERNAL_SERVER_ERROR;
+                return Some(response::text(status, headers, &message));
+            }
+        }
     }
     if environment.cors && method == Method::OPTIONS {
-        return cors::preflight(headers, &environment.headers);
+        return Some(cors::preflight(headers, &environment.headers, |value| {
+            shared.parse_header(value, request)
+        }));
     }
-    response::not_found(headers, method.as_str(), original_path)
+    (!forwards).then(|| not_found(&request.head, headers))
+}
+
+fn not_found(head: &Parts, headers: HeaderMap) -> Response {
+    response::not_found(headers, head.method.as_str(), head.uri.path())
+}
+
+/// The Response of a Route for this request and its number, if the Route takes it.
+fn choose<'a>(
+    shared: &Shared,
+    route: &'a Compiled,
+    request: &RequestData,
+) -> Result<Option<(usize, &'a RouteResponse)>, String> {
+    let report = |why: &str| {
+        shared.report_route(route, format!("A Rule was not fulfilled: {why}"));
+    };
+    route.choose(&Looked {
+        templates: &shared.templates,
+        request,
+        report: &report,
+    })
 }
 
 async fn serve_route(
     shared: &Shared,
     route: &Compiled,
-    path: &str,
+    (number, chosen): (usize, &RouteResponse),
     mut headers: HeaderMap,
+    request: &RequestData,
 ) -> Response {
-    let (number, chosen) = route.default_response();
     shared.wait(chosen.latency).await;
-    response::add_headers(&mut headers, &chosen.headers);
+    response::add_headers(&mut headers, &chosen.headers, |value| {
+        shared.parse_header(value, request)
+    });
     if shared.route_metadata_headers {
         response::add_route_metadata(&mut headers, route.uuid(), number, &chosen.uuid);
     }
@@ -168,28 +318,55 @@ async fn serve_route(
             route_uuid: route.uuid().to_owned(),
             response_uuid: chosen.uuid.clone(),
             path: route.path().to_owned(),
-            params: route.params(path),
+            params: route.params(&dedup_slashes(request.head.uri.path())),
         });
         response
     };
-    let problem = match response::status(chosen.status_code) {
-        Some(status) if chosen.body_type == BodyType::Inline => {
-            return matched(response::send(status, headers, &chosen.body));
+    let answered = match response::status(chosen.status_code) {
+        None => Err((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            unservable(&format!("status {} cannot be sent", chosen.status_code)),
+        )),
+        // A file Response without a path gives its inline body, as in Mockoon.
+        Some(status) if chosen.body_type == BodyType::File && !chosen.file_path.is_empty() => {
+            file::respond(shared, chosen, request, status, &mut headers).await
         }
-        Some(_) => "file and Data Bucket bodies are not supported yet".to_owned(),
-        None => format!("status {} cannot be sent", chosen.status_code),
+        Some(status) => inline(shared, chosen, request, status)
+            .map(|(status, body)| response::send(status, std::mem::take(&mut headers), &body)),
     };
-    let message = format!("Error while serving the content: {problem}");
-    shared.report(Event::Error {
-        message: message.clone(),
-        route: Some(RouteRef {
-            uuid: route.uuid().to_owned(),
-            path: route.path().to_owned(),
-        }),
-    });
-    matched(response::text(
-        StatusCode::INTERNAL_SERVER_ERROR,
-        headers,
-        &message,
-    ))
+    let (status, message) = match answered {
+        Ok(response) => return matched(response),
+        Err(failed) => failed,
+    };
+    shared.report_route(route, message.clone());
+    matched(response::text(status, headers, &message))
+}
+
+fn unservable(problem: &str) -> String {
+    format!("Error while serving the content: {problem}")
+}
+
+/// The status and rendered inline body of a Response, or the status to answer with and why it
+/// cannot be served.
+pub(crate) fn inline<'a>(
+    shared: &Shared,
+    chosen: &'a RouteResponse,
+    request: &RequestData,
+    status: StatusCode,
+) -> Result<(StatusCode, Cow<'a, str>), (StatusCode, String)> {
+    let failed = |problem: &str| (StatusCode::INTERNAL_SERVER_ERROR, unservable(problem));
+    if chosen.body_type == BodyType::DataBucket {
+        return Err(failed("Data Bucket bodies are not supported yet"));
+    }
+    let rendered = shared.render_body(chosen, request);
+    let status = match rendered.status {
+        Some(code) => response::status(code)
+            .ok_or_else(|| failed(&format!("status {code} cannot be sent")))?,
+        None => status,
+    };
+    // A Template that fails is answered with the Response's status, as Mockoon does.
+    match rendered.text {
+        Ok(body) => Ok((status, body)),
+        Err(error) => Err((status, unservable(&error.to_string()))),
+    }
 }

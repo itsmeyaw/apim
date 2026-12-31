@@ -252,6 +252,36 @@ async fn request_headers_are_forwarded_with_the_proxy_headers() {
     }
 }
 
+#[tokio::test]
+async fn templates_in_the_proxy_headers_are_rendered() {
+    let address = target(describe).await;
+    let mut changes = proxying(&format!("http://{address}"));
+    changes["proxyReqHeaders"] = json!([
+        { "key": "X-Asked", "value": "{{method}} {{header 'x-client'}} {{queryParam 'q'}}" },
+        { "key": "X-Broken", "value": "{{#if}}" },
+    ]);
+    changes["proxyResHeaders"] = json!([
+        { "key": "X-Answered", "value": "{{uppercase (queryParam 'q')}}" },
+    ]);
+    let server = start(&[], changes).await;
+
+    let request = "GET /x?q=abc HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\
+        X-Client: me\r\n\r\n";
+    let reply = send(server.address(), request).await;
+
+    let seen = seen(&reply.body);
+    let error = "-- Header parsing error, see logs for more details --";
+    assert_eq!(values(&seen, "x-asked"), ["GET me abc"]);
+    assert_eq!(values(&seen, "x-broken"), [error]);
+    assert_eq!(reply.header("x-answered"), Some("ABC"));
+    let errors = errors(&server);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].starts_with("Header parsing error: "),
+        "{errors:?}"
+    );
+}
+
 #[expect(clippy::expect_used, reason = "a test helper fails the test")]
 fn with_cookies(_: Request<Incoming>) -> Answer {
     Response::builder()

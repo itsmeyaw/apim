@@ -10,7 +10,7 @@ use mockaw_core::Environment;
 use mockaw_server::{AdminApi, MAX_TRANSACTIONS, MockServer, Options};
 use tokio::time::{MissedTickBehavior, interval};
 
-use crate::log::Log;
+use crate::log::{Console, Log};
 use crate::{data, openapi};
 
 /// Start one or more mock APIs.
@@ -75,6 +75,24 @@ pub(crate) struct Args {
     /// Largest request body, in bytes or as `10MB`; 0 for no limit
     #[arg(long, value_name = "SIZE", default_value = "100MB", value_parser = byte_size)]
     max_request_body_size: u64,
+    /// Templates read only the environment variables whose name starts with this
+    #[arg(short = 'x', long, value_name = "PREFIX", default_value = "MOCKOON_")]
+    env_vars_prefix: String,
+    /// What the `baseUrl` Helper gives instead of the server's address, in the order of the files
+    #[arg(long, value_name = "URL", num_args = 1..)]
+    public_base_url: Vec<String>,
+    /// Locale of the fake data, as Mockoon names them. Only `en` is available; the others give
+    /// English and a warning
+    #[arg(short = 'c', long, value_name = "LOCALE", default_value = "en", value_parser = locale)]
+    faker_locale: String,
+    /// Number that makes random values repeat after every start
+    #[arg(
+        short = 's',
+        long,
+        value_name = "NUMBER",
+        allow_negative_numbers = true
+    )]
+    faker_seed: Option<i64>,
     /// Restart a server when its local file changes
     #[arg(short, long)]
     watch: bool,
@@ -97,6 +115,19 @@ pub(crate) struct Args {
 enum Switch {
     Enabled,
     Disabled,
+}
+
+/// The locales Mockoon accepts.
+const LOCALES: &str = "af_ZA ar az cs_CZ da de de_AT de_CH dv el en en_AU en_AU_ocker en_BORK \
+    en_CA en_GB en_GH en_IE en_IN en_NG en_US en_ZA eo es es_MX fa fi fr fr_BE fr_CA fr_CH fr_LU \
+    he hr hu hy id_ID it ja ka_GE ko lv mk nb_NO ne nl nl_BE pl pt_BR pt_PT ro ro_MD ru sk \
+    sr_RS_latin sv tr uk ur vi yo_NG zh_CN zh_TW zu_ZA";
+
+fn locale(text: &str) -> Result<String, String> {
+    if LOCALES.split_whitespace().any(|locale| locale == text) {
+        return Ok(text.to_owned());
+    }
+    Err("Invalid Faker.js locale. See documentation for supported locales".to_owned())
 }
 
 /// Mockoon's byte sizes: `1024`, `100MB`, `1.5 kb`.
@@ -133,7 +164,7 @@ fn byte_size(text: &str) -> Result<u64, String> {
 }
 
 /// Mockoon gives a server no time; requests in progress get a moment here.
-const STOP_LIMIT: Duration = Duration::from_secs(1);
+pub(crate) const STOP_LIMIT: Duration = Duration::from_secs(1);
 
 /// The values of a flag, or else of the first of these environment variables that is set, which
 /// hold them separated by commas.
@@ -256,6 +287,7 @@ impl Args {
             &environment,
             !self.disable_log_to_file,
             self.log_transaction,
+            Console::Stdout,
         ));
         let folder = (!data::is_url(file))
             .then(|| Path::new(file).parent())
@@ -271,6 +303,10 @@ impl Args {
             max_transactions: self.max_transaction_logs,
             disable_tls: self.disable_tls,
             proxy_verify_tls: self.proxy_verify_tls,
+            env_vars_prefix: self.env_vars_prefix.clone(),
+            public_base_url: self.public_base_url.get(index).cloned(),
+            faker_seed: self.faker_seed.map(i64::cast_unsigned),
+            faker_locale: self.faker_locale.clone(),
             ..Options::default()
         };
         let events = Arc::clone(&log);
@@ -336,7 +372,7 @@ impl Args {
 
 /// Resolves when the user or the system asks the process to end. Listening starts now.
 #[cfg(unix)]
-fn stop_requested() -> io::Result<impl Future<Output = ()>> {
+pub(crate) fn stop_requested() -> io::Result<impl Future<Output = ()>> {
     use tokio::signal::unix::{SignalKind, signal};
 
     let mut interrupt = signal(SignalKind::interrupt())?;
@@ -350,7 +386,7 @@ fn stop_requested() -> io::Result<impl Future<Output = ()>> {
 }
 
 #[cfg(not(unix))]
-fn stop_requested() -> io::Result<impl Future<Output = ()>> {
+pub(crate) fn stop_requested() -> io::Result<impl Future<Output = ()>> {
     let mut interrupt = tokio::signal::windows::ctrl_c()?;
     Ok(async move {
         interrupt.recv().await;
