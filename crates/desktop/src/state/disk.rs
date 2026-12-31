@@ -54,6 +54,7 @@ impl Workspace {
 
     fn found(&mut self, id: EnvironmentId, found: OnDisk) -> Vec<Effect> {
         let ask = self.settings.watch == WatchMode::Ask;
+        let off = self.settings.watch == WatchMode::Off;
         let Some(entry) = self.environment_mut(id) else {
             return Vec::new();
         };
@@ -76,6 +77,8 @@ impl Workspace {
         };
         match found {
             OnDisk::Same => self.settled(id),
+            // Looked at before watching was turned off: the next save notices it.
+            _ if off && !entry.save.dirty() && entry.disk.is_none() => Vec::new(),
             // A new file that could not be written was never there.
             OnDisk::Gone if entry.save.new => Vec::new(),
             OnDisk::Gone => self.hold(id, Disk::Gone),
