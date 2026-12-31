@@ -37,7 +37,7 @@ function Get-InstalledApp {
 }
 
 # The portable .zip.
-Expand-Archive (Get-Item dist\Mockaw-*-windows-x64.zip) "$tmp\portable"
+Expand-Archive (Get-Item dist\Mockaw-*-windows-x64.zip).FullName "$tmp\portable"
 $exe = (Get-ChildItem "$tmp\portable" -Recurse -Filter mockaw-desktop.exe).FullName
 $folder = Split-Path $exe
 foreach ($notice in 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'THIRD_PARTY_LICENSES.txt') {
@@ -61,7 +61,7 @@ if ($env:GITHUB_STEP_SUMMARY) { $line | Add-Content $env:GITHUB_STEP_SUMMARY }
 Assert ($mb -le $memoryLimitMb) "idle memory $mb MB"
 
 # The command line archive.
-Expand-Archive (Get-Item dist\mockaw-cli-*-windows-x64.zip) "$tmp\cli"
+Expand-Archive (Get-Item dist\mockaw-cli-*-windows-x64.zip).FullName "$tmp\cli"
 $cli = (Get-ChildItem "$tmp\cli" -Recurse -Filter mockaw.exe).FullName
 & $cli --version
 & $cli validate --data packaging\smoke.json
@@ -96,7 +96,8 @@ Assert (-not (Test-Path "HKCU:\Software\Classes\$appId.json")) 'the file type is
 
 # The same for a user without administrator rights.
 $name = 'mockawtest'
-$password = ConvertTo-SecureString "Aa1!$([guid]::NewGuid())".Substring(0, 24) -AsPlainText -Force
+$secret = "Aa1!$([guid]::NewGuid())".Substring(0, 24)
+$password = ConvertTo-SecureString $secret -AsPlainText -Force
 New-LocalUser $name -Password $password | Out-Null
 try {
     Add-LocalGroupMember -Group Users -Member $name
@@ -106,7 +107,8 @@ try {
     $process = Start-Process "$env:PUBLIC\mockaw-setup.exe" -ArgumentList '--quiet', '--no-launch' @asUser
     $null = $process.Handle
     $process.WaitForExit()
-    Assert ($process.ExitCode -eq 0) "setup as a standard user ended with $($process.ExitCode)"
+    # Another user's process may not tell its exit code; the files below show what happened.
+    Assert (-not $process.ExitCode) "setup as a standard user ended with $($process.ExitCode)"
     $installed = "$env:SystemDrive\Users\$name\AppData\Local\Programs\Mockaw"
     Assert (Test-Path "$installed\mockaw-desktop.exe") 'nothing installed for the standard user'
     $process = Start-Process "$installed\mockaw-desktop.exe" -ArgumentList '--uninstall', '--quiet' @asUser
