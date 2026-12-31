@@ -57,6 +57,12 @@ pub(crate) struct Args {
     /// Largest request body, in bytes or as `10MB`; 0 for no limit
     #[arg(long, value_name = "SIZE", default_value = "100MB", value_parser = byte_size)]
     max_request_body_size: u64,
+    /// Templates read only the environment variables whose name starts with this
+    #[arg(short = 'x', long, value_name = "PREFIX", default_value = "MOCKOON_")]
+    env_vars_prefix: String,
+    /// What the `baseUrl` Helper gives instead of the server's address, in the order of the files
+    #[arg(long, value_name = "URL", num_args = 1..)]
+    public_base_url: Vec<String>,
     /// Restart a server when its local file changes
     #[arg(short, long)]
     watch: bool,
@@ -200,6 +206,8 @@ impl Args {
             max_request_body_size: self.max_request_body_size,
             disable_tls: self.disable_tls,
             proxy_verify_tls: self.proxy_verify_tls,
+            env_vars_prefix: self.env_vars_prefix.clone(),
+            public_base_url: self.public_base_url.get(index).cloned(),
             ..Options::default()
         };
         let events = Arc::clone(&log);
