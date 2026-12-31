@@ -71,7 +71,7 @@ impl Environment {
     /// Writes the Environment File. A crash or a full disk leaves the old file as it was. A
     /// symbolic link stays one, permissions are kept and a read-only file is refused.
     pub fn save(&self, path: &Path) -> io::Result<()> {
-        save::replace(path, self.to_json()?.as_bytes())
+        save::replace_file(path, self.to_json()?.as_bytes())
     }
 
     /// Reads an Environment File: upgrades an old one, repairs a damaged one and refuses a newer

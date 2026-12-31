@@ -51,8 +51,9 @@ fn sync_directory(file: &Path) {
     }
 }
 
-/// Replaces `path` with `content`: writes a temporary file beside it, then renames that over it.
-pub(crate) fn replace(path: &Path, content: &[u8]) -> io::Result<()> {
+/// Replaces `path` with `content`: writes a temporary file beside it, then renames that over it. A
+/// symbolic link stays one, permissions are kept and a read-only file is refused.
+pub fn replace_file(path: &Path, content: &[u8]) -> io::Result<()> {
     let target = link_target(path)?;
     let permissions = permissions_of(&target)?;
     // Renaming over a read-only file would succeed, but its owner asked for it not to change.

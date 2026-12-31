@@ -1,5 +1,6 @@
 //! The `mockaw` command.
 
+mod openapi;
 mod validate;
 
 use std::io::{self, Write as _};
@@ -18,6 +19,8 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     Validate(validate::Args),
+    #[command(flatten)]
+    Openapi(openapi::Command),
 }
 
 /// Mockoon's CLI exits with 2 for every failure, and so does a usage error.
@@ -26,6 +29,7 @@ const FAILURE: u8 = 2;
 fn main() -> ExitCode {
     let result = match Cli::parse().command {
         Command::Validate(args) => validate::run(&args),
+        Command::Openapi(command) => openapi::run(&command),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

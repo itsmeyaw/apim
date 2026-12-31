@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 mockaw-core = { workspace = true }
+serde_json = { workspace = true }
 # No colour support: the help and errors read the same, and the binary stays smaller.
 clap = { version = "4.6", default-features = false, features = [
     "derive",
