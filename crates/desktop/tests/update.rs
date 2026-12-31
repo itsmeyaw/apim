@@ -15,7 +15,7 @@ use std::{fs, thread};
 
 use common::{Folder, launch, shop, shown, wait};
 use mockaw_desktop::state::{Install, Release, Step};
-use mockaw_desktop::update::{Machine, Source, install_of};
+use mockaw_desktop::update::{DOWNLOADS, Machine, Source, install_of};
 use mockaw_desktop::{Launch, Places, Window};
 use rune::Runtime;
 use rune_update::packaging::manifest::{
@@ -95,6 +95,11 @@ impl Server {
         answers.insert(path.to_owned(), (body, sent));
     }
 
+    fn asked_only_for(&self, path: &str) -> bool {
+        let asked = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
+        asked.iter().all(|asked| asked == path)
+    }
+
     fn asked(&self) -> usize {
         self.asked
             .lock()
@@ -105,20 +110,26 @@ impl Server {
 
 /// What a test changes about an otherwise good release.
 #[derive(Clone, Copy)]
-struct Offer {
-    version: &'static str,
-    target: &'static str,
+struct Offer<'a> {
+    version: &'a str,
+    target: &'a str,
     sequence: u64,
+    notes: &'a str,
+    /// Where the feed says the file is. Empty is where the server has it.
+    url: &'a str,
 }
 
-const NEWER: Offer = Offer {
+const NEWER: Offer<'static> = Offer {
     version: "999.0.0",
     target: TARGET,
     sequence: 999_000_000,
+    notes: "Faster starts.",
+    url: "",
 };
 
 #[expect(clippy::expect_used, reason = "a test helper fails the test")]
-fn publish(server: &Server, key: &Ed25519Keypair, offer: Offer, payload: &[u8]) {
+fn publish(server: &Server, key: &Ed25519Keypair, offer: Offer<'_>, payload: &[u8]) {
+    let here = format!("{}/{PAYLOAD}", server.url);
     let input = ManifestBuildInput {
         app: "mockaw".to_owned(),
         artifact: "desktop".to_owned(),
@@ -127,10 +138,14 @@ fn publish(server: &Server, key: &Ed25519Keypair, offer: Offer, payload: &[u8]) 
         version: offer.version.to_owned(),
         rollout_percent: 100,
         required: false,
-        notes: Some("Faster starts.".to_owned()),
+        notes: Some(offer.notes.to_owned()),
         targets: vec![TargetArtifactInput {
             target_key: offer.target.to_owned(),
-            url: format!("{}/{PAYLOAD}", server.url),
+            url: if offer.url.is_empty() {
+                here
+            } else {
+                offer.url.to_owned()
+            },
             size: payload.len() as u64,
             checksum: sha256_checksum(payload),
             patches: Vec::new(),
@@ -170,7 +185,19 @@ fn installed(folder: &Folder) -> PathBuf {
     exe
 }
 
-/// A window of a copy installed at `exe` that gets updates from `server`.
+/// A copy installed in `folder` that gets updates from `server`.
+fn source(folder: &Folder, server: &Server, key: &Ed25519Keypair, install: Install) -> Source {
+    Source {
+        public_key: key.public_key,
+        feed: format!("{}/latest.json", server.url),
+        payloads: format!("{}/", server.url),
+        install,
+        exe: installed(folder),
+        downloads: Some(folder.0.join("data/downloads")),
+    }
+}
+
+/// A window of such a copy.
 fn window(
     folder: &Folder,
     server: &Server,
@@ -178,17 +205,14 @@ fn window(
     install: Install,
     files: &[&Path],
 ) -> Runtime<Window> {
-    let data = folder.0.join("data");
+    open(folder, source(folder, server, key, install), files)
+}
+
+fn open(folder: &Folder, source: Source, files: &[&Path]) -> Runtime<Window> {
     let places = Places {
-        data: Some(data.clone()),
+        data: Some(folder.0.join("data")),
         mockoon: Vec::new(),
-        update: Some(Source {
-            public_key: key.public_key,
-            feed: format!("{}/latest.json", server.url),
-            install,
-            exe: installed(folder),
-            downloads: Some(data.join("downloads")),
-        }),
+        update: Some(source),
     };
     let files = files.iter().map(|f| f.to_path_buf()).collect();
     let mut rt = launch(
@@ -338,7 +362,7 @@ fn bytes_of(exe: &Path) -> Vec<u8> {
 }
 
 /// Checks against a release that must be refused, and returns why.
-fn refusal(offer: Offer, signed_by_another: bool) -> String {
+fn refusal(offer: Offer<'_>, signed_by_another: bool) -> String {
     let (folder, server, trusted) = (Folder::new(), Server::new(), key());
     let other = key();
     let signer = if signed_by_another { &other } else { &trusted };
@@ -375,6 +399,72 @@ fn a_release_for_another_system_is_refused() {
     };
     let reason = refusal(other, false);
     assert!(reason.contains("no download for this system"), "{reason}");
+}
+
+/// Checks a signed feed that names `url`, as the app that ships would. Returns why it is refused,
+/// or nothing if the version is offered.
+fn checked_as_shipped(url: &str) -> String {
+    let (folder, server, key) = (Folder::new(), Server::new(), key());
+    publish(&server, &key, Offer { url, ..NEWER }, b"new");
+    let mut source = source(&folder, &server, &key, Install::Itself);
+    DOWNLOADS.clone_into(&mut source.payloads);
+    let mut rt = open(&folder, source, &[]);
+    check_now(&mut rt);
+    assert!(server.asked_only_for("/latest.json"));
+    assert_eq!(available(&rt.state), failure(&rt).is_empty(), "{url}");
+    failure(&rt).to_owned()
+}
+
+#[test]
+fn a_download_from_outside_the_projects_releases_is_refused() {
+    let ours = "https://github.com/itsmeyaw/mockaw/releases/download/";
+    assert_eq!(DOWNLOADS, ours);
+    assert_eq!(checked_as_shipped(&format!("{ours}v999.0.0/{PAYLOAD}")), "");
+
+    let elsewhere = [
+        "https://github.com/someone/mockaw/releases/download/v999.0.0/x",
+        "https://github.com.example.com/itsmeyaw/mockaw/releases/download/v999.0.0/x",
+        "https://example.com/x",
+        "http://github.com/itsmeyaw/mockaw/releases/download/v999.0.0/x",
+        "https://github.com/itsmeyaw/mockaw/releases/download/../../../../someone/x",
+        "https://github.com/itsmeyaw/mockaw/releases/download/%2e%2e/%2e%2e/x",
+        "",
+    ];
+    for url in elsewhere {
+        let reason = checked_as_shipped(url);
+        assert!(
+            reason.starts_with("Cannot check for updates:"),
+            "{url}: {reason}"
+        );
+    }
+}
+
+#[test]
+fn release_notes_are_shown_as_plain_text_and_cut_when_long() {
+    let markup = "[more](https://example.com) <a href=\"https://example.com\">here</a>";
+    let long = format!("{markup} {}", "y".repeat(10_000));
+    let (folder, server, key) = (Folder::new(), Server::new(), key());
+    publish(
+        &server,
+        &key,
+        Offer {
+            notes: &long,
+            ..NEWER
+        },
+        b"new",
+    );
+    let mut rt = window(&folder, &server, &key, Install::Itself, &[]);
+    wait(&mut rt, "the check at start", available);
+    click(&mut rt, "button", "Show Update");
+
+    assert!(shown(&rt).contains("[more](https://example.com) <a href="));
+    assert!(!rt.elements().iter().any(|e| e.role == "link"));
+    let Step::Available(release) = &rt.state.workspace.update.step else {
+        unreachable!("it was available");
+    };
+    let notes = release.notes.as_deref().unwrap_or_default();
+    assert_eq!(notes.chars().count(), 4001);
+    assert!(notes.ends_with("y…"));
 }
 
 /// Downloads a release whose file is not what the signed feed says, and returns why it was

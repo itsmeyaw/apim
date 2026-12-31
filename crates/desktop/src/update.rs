@@ -13,8 +13,10 @@ use rune::dirs::AppDirs;
 use rune_update::apply::ApplyHostConfig;
 use rune_update::config::UpdaterConfig;
 use rune_update::engine::UpdateEngine;
-use rune_update::feed::{FeedOutcome, StaticJsonFeed, VersionPolicy, compare_semver};
-use rune_update::model::{InstallKind, TargetArch, TargetOs, TargetPlatform};
+use rune_update::feed::{
+    CheckCtx, Feed, FeedOutcome, StaticJsonFeed, VersionPolicy, compare_semver,
+};
+use rune_update::model::{InstallKind, TargetArch, TargetOs, TargetPlatform, UpdateError};
 use rune_update::platform::{Platform, PlatformBuilder};
 use rune_update::store::{FileUpdateStore, MemoryUpdateStore, UpdateStore};
 use rune_update::transport::UreqTransport;
@@ -26,6 +28,10 @@ use crate::state::{Action, Install, Release, UpdateAction, UpdateEffect, UpdateF
 /// Where new versions are offered for download.
 pub const RELEASES: &str = "https://github.com/itsmeyaw/mockaw/releases/latest";
 const FEED: &str = "https://github.com/itsmeyaw/mockaw/releases/latest/download/latest.json";
+/// Where the files of an update are. The signature covers their bytes, not their address.
+pub const DOWNLOADS: &str = "https://github.com/itsmeyaw/mockaw/releases/download/";
+/// The most characters of release notes that are shown. The signature does not cover them.
+const NOTES: usize = 4000;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Seconds between two checks the app makes by itself.
 const DAY: u64 = 24 * 60 * 60;
@@ -45,6 +51,8 @@ pub struct Source {
     /// The Ed25519 key that every update must be signed with.
     pub public_key: [u8; 32],
     pub feed: String,
+    /// A download is taken only if its address starts with this.
+    pub payloads: String,
     pub install: Install,
     /// The running program.
     pub exe: PathBuf,
@@ -151,8 +159,6 @@ fn installed_by_setup(_: &Path) -> bool {
 /// comes from `MOCKAW_UPDATE_PUBLIC_KEY` at build time, which `build.rs` checks.
 pub fn source_of(exe: PathBuf) -> Option<Source> {
     let public_key = key_in(option_env!("MOCKAW_UPDATE_PUBLIC_KEY")?)?;
-    // Another feed is for trying an update out. The signature is still checked.
-    let feed = option_env!("MOCKAW_UPDATE_FEED").filter(|feed| !feed.is_empty());
     let appimage = std::env::var_os("APPIMAGE").map(PathBuf::from);
     let install = install_of(Machine {
         os: std::env::consts::OS,
@@ -163,7 +169,8 @@ pub fn source_of(exe: PathBuf) -> Option<Source> {
     });
     Some(Source {
         public_key,
-        feed: feed.unwrap_or(FEED).to_owned(),
+        feed: FEED.to_owned(),
+        payloads: DOWNLOADS.to_owned(),
         install,
         exe,
         downloads: None,
@@ -235,6 +242,41 @@ fn reason(error: &dyn std::fmt::Display) -> String {
 
 fn refused(error: &dyn std::fmt::Display) -> String {
     format!("The update was not installed: {error}. Nothing was changed.")
+}
+
+/// Cuts notes that are too long to show.
+fn clip(mut notes: String) -> String {
+    if let Some((end, _)) = notes.char_indices().nth(NOTES) {
+        notes.truncate(end);
+        notes.push('…');
+    }
+    notes
+}
+
+/// The feed, refused if it names a download anywhere but under `from`.
+struct Confined {
+    feed: StaticJsonFeed,
+    from: String,
+}
+
+impl Feed for Confined {
+    fn id(&self) -> &str {
+        self.feed.id()
+    }
+
+    fn check(&self, ctx: &CheckCtx<'_>) -> Result<FeedOutcome, UpdateError> {
+        let outcome = self.feed.check(ctx)?;
+        if let FeedOutcome::Available(found) = &outcome {
+            let mut payloads = found.offer.payload.iter().chain(&found.fallback);
+            let inside = |url: &String| url.starts_with(&self.from);
+            if !payloads.all(|p| inside(&p.url) && p.deltas.iter().all(|d| inside(&d.url))) {
+                return Err(UpdateError::verification(
+                    "the feed names a download from outside this project's releases",
+                ));
+            }
+        }
+        Ok(outcome)
+    }
 }
 
 /// The updates of the app, or nothing for a build that cannot check for them. A download ends when
@@ -341,7 +383,7 @@ impl Updater {
         config
     }
 
-    fn feed(&self) -> Arc<StaticJsonFeed> {
+    fn feed(&self) -> Arc<dyn Feed> {
         let feed = StaticJsonFeed::new(&self.source.feed)
             .with_expected_identity("mockaw", "desktop", "stable")
             .with_preferred_targets(vec![TARGET.to_owned()])
@@ -349,7 +391,10 @@ impl Updater {
             .with_require_rollout_percent(true)
             // So that an older version is told of, not taken for none.
             .with_version_policy(VersionPolicy::Different);
-        Arc::new(feed)
+        Arc::new(Confined {
+            feed,
+            from: self.source.payloads.clone(),
+        })
     }
 
     fn store(&self) -> Arc<dyn UpdateStore> {
@@ -383,7 +428,7 @@ impl Updater {
                 match compare_semver(&version, VERSION) {
                     Some(cmp::Ordering::Greater) => UpdateFound::Newer(Release {
                         version,
-                        notes: found.offer.notes,
+                        notes: found.offer.notes.map(clip),
                     }),
                     Some(cmp::Ordering::Less) => UpdateFound::Older(version),
                     _ => UpdateFound::Current,
@@ -466,9 +511,9 @@ impl Updater {
         let target = platform.check().map_err(|error| refused(&error))?;
         let version = match target {
             Some(rune_update::machine::Target::Restart(version)) if is_newer(&version) => version,
-            Some(rune_update::machine::Target::External { url, .. }) => {
+            Some(rune_update::machine::Target::External { .. }) => {
                 return Err(format!(
-                    "Mockaw cannot replace itself here. Download it from {url}."
+                    "Mockaw cannot replace itself here. Download it from {RELEASES}."
                 ));
             }
             _ => return Err("This update is no longer offered. Check again.".to_owned()),
