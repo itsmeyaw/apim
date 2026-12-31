@@ -286,12 +286,18 @@ impl Job {
         if let Some(body) = &body {
             headers.insert(header::CONTENT_LENGTH, HeaderValue::from(body.len()));
         }
-        headers
-            .entry(header::ACCEPT)
-            .or_insert(HeaderValue::from_static("*/*"));
-        headers
-            .entry(header::USER_AGENT)
-            .or_insert(HeaderValue::from_static("mockaw"));
+        // What Mockoon's `fetch` adds, and our name for its.
+        for (name, value) in [
+            (header::ACCEPT, "*/*"),
+            (header::ACCEPT_LANGUAGE, "*"),
+            (header::CONNECTION, "keep-alive"),
+            (HeaderName::from_static("sec-fetch-mode"), "cors"),
+            (header::USER_AGENT, "mockaw"),
+        ] {
+            headers
+                .entry(name)
+                .or_insert(HeaderValue::from_static(value));
+        }
         headers.insert(DEPTH_HEADER, HeaderValue::from(self.depth));
         Ok(Call {
             method,

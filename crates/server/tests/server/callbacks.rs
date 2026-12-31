@@ -284,6 +284,24 @@ async fn a_callback_waits_its_latency() {
 }
 
 #[tokio::test]
+async fn a_callback_has_the_headers_that_mockoons_has() {
+    let mut target = target(OK).await;
+    let server = sending(callback("plain", "get", &target.url, json!({})), json!({})).await;
+
+    server.get("/go").await;
+
+    let received = target.next().await;
+    for (name, value) in [
+        ("accept", "*/*"),
+        ("accept-language", "*"),
+        ("connection", "keep-alive"),
+        ("sec-fetch-mode", "cors"),
+    ] {
+        assert_eq!(received.header(name), Some(value), "{name}");
+    }
+}
+
+#[tokio::test]
 async fn only_post_put_and_patch_send_a_body() {
     let mut target = target(OK).await;
     for method in ["get", "head", "delete", "options", "post", "put", "patch"] {
