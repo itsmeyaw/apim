@@ -3,6 +3,7 @@
 mod data;
 mod dockerize;
 mod log;
+mod mcp;
 mod openapi;
 mod start;
 mod validate;
@@ -25,6 +26,7 @@ enum Command {
     Start(Box<start::Args>),
     Validate(validate::Args),
     Dockerize(dockerize::Args),
+    Mcp(mcp::Args),
     #[command(flatten)]
     Openapi(openapi::Command),
 }
@@ -42,6 +44,7 @@ fn main() -> ExitCode {
                     Command::Start(args) => start::run(&args).await,
                     Command::Validate(args) => validate::run(&args).await,
                     Command::Dockerize(args) => dockerize::run(&args).await,
+                    Command::Mcp(args) => mcp::run(&args).await,
                     Command::Openapi(command) => openapi::run(&command).await,
                 }
             })

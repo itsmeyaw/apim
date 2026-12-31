@@ -1,5 +1,5 @@
-//! The log of one Mock Server: JSON lines as Mockoon's CLI writes them, on stdout and in
-//! `~/.mockaw/logs/`.
+//! The log of one Mock Server: JSON lines as Mockoon's CLI writes them, in `~/.mockaw/logs/` and
+//! on the [`Console`].
 
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
@@ -12,12 +12,22 @@ use mockaw_core::Environment;
 use mockaw_server::Event;
 use serde_json::Value;
 
+/// What of the log is shown besides the file.
+#[derive(Clone, Copy)]
+pub(crate) enum Console {
+    /// Every line, on stdout.
+    Stdout,
+    /// Errors only, on stderr: stdout belongs to a protocol.
+    Errors,
+}
+
 pub(crate) struct Log {
     environment_name: String,
     environment_uuid: String,
     file: Option<Mutex<File>>,
     /// Writes each Transaction in full, as `--log-transaction` asks.
     full_transactions: bool,
+    console: Console,
 }
 
 /// The log file, named after the Environment as Mockoon names it.
@@ -35,7 +45,12 @@ fn open_file(name: &str) -> io::Result<File> {
 
 impl Log {
     /// A log file that cannot be opened is reported and then done without.
-    pub(crate) fn new(environment: &Environment, to_file: bool, full_transactions: bool) -> Self {
+    pub(crate) fn new(
+        environment: &Environment,
+        to_file: bool,
+        full_transactions: bool,
+        console: Console,
+    ) -> Self {
         let file = to_file.then(|| open_file(&environment.name));
         let (file, failure) = match file {
             Some(Ok(file)) => (Some(Mutex::new(file)), None),
@@ -47,6 +62,7 @@ impl Log {
             environment_uuid: environment.uuid.clone(),
             file,
             full_transactions,
+            console,
         };
         if let Some(error) = failure {
             log.error(&format!("Cannot open the log file: {error}"));
@@ -120,7 +136,13 @@ impl Log {
         };
         let line = line + "\n";
         // Nothing is left to tell the user if a log line cannot be written.
-        drop(io::stdout().lock().write_all(line.as_bytes()));
+        match self.console {
+            Console::Stdout => drop(io::stdout().lock().write_all(line.as_bytes())),
+            Console::Errors if level == "error" => {
+                drop(io::stderr().lock().write_all(line.as_bytes()));
+            }
+            Console::Errors => {}
+        }
         if let Some(Ok(mut file)) = self.file.as_ref().map(Mutex::lock) {
             drop(file.write_all(line.as_bytes()));
         }

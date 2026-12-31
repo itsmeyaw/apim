@@ -1,0 +1,613 @@
+//! `mockaw mcp`, run as a program and spoken to through its pipes.
+//!
+//! The tool names, messages and cases are Mockoon's, MIT license, see `THIRD_PARTY_NOTICES.md`.
+
+use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+use std::net::TcpStream;
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc::{Receiver, channel};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+const PATIENCE: Duration = Duration::from_secs(30);
+const MODERN: &str = "2026-07-28";
+
+/// A home folder of its own for each test.
+struct Home(PathBuf);
+
+impl Home {
+    #[expect(clippy::expect_used, reason = "a test helper fails the test")]
+    fn new(name: &str) -> Self {
+        let home = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("mcp-{name}"));
+        drop(std::fs::remove_dir_all(&home));
+        std::fs::create_dir_all(&home).expect("folder");
+        Self(home)
+    }
+
+    /// The folder of the desktop app.
+    fn app_folder(&self) -> PathBuf {
+        let base = if cfg!(target_os = "macos") {
+            "Library/Application Support"
+        } else {
+            "data"
+        };
+        self.0.join(base).join("id.itsmeyaw.mockaw")
+    }
+
+    fn path(&self, file: &str) -> PathBuf {
+        self.0.join(file)
+    }
+
+    /// Writes a file, making its folders.
+    #[expect(clippy::expect_used, reason = "a test helper fails the test")]
+    fn write(&self, file: impl AsRef<Path>, content: &str) -> PathBuf {
+        let path = self.0.join(file);
+        std::fs::create_dir_all(path.parent().expect("a folder")).expect("folder");
+        std::fs::write(&path, content).expect("write");
+        path
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_mockaw"));
+        command
+            .arg("mcp")
+            .args(args)
+            .current_dir(&self.0)
+            .env("HOME", &self.0)
+            .env("USERPROFILE", &self.0)
+            .env("APPDATA", self.0.join("data"))
+            .env("XDG_DATA_HOME", self.0.join("data"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        command
+    }
+}
+
+/// An Environment File with one Route, `GET /test`, answering `name`.
+fn environment(uuid: &str, name: &str) -> Value {
+    json!({
+        "uuid": uuid,
+        "lastMigration": 33,
+        "name": name,
+        "endpointPrefix": "",
+        "port": 3000,
+        "hostname": "",
+        "cors": false,
+        "headers": [],
+        "routes": [{
+            "uuid": "61ec2669-447e-4b55-a22b-2a1fda1e8da3",
+            "type": "http",
+            "method": "get",
+            "endpoint": "test",
+            "responses": [{ "uuid": "88b0679d-7a00-4875-8d29-e66eece1b539", "body": name }],
+        }],
+        "rootChildren": [{ "type": "route", "uuid": "61ec2669-447e-4b55-a22b-2a1fda1e8da3" }],
+    })
+}
+
+const FIRST: &str = "70d8639e-ef20-4d52-9749-c47d9ffc5c67";
+const SECOND: &str = "0f6a1f43-3b7d-4a27-9d0c-6a7b0c6a1f43";
+
+/// A running `mockaw mcp` and the client's end of its pipes.
+struct Client {
+    child: Child,
+    stdin: Option<ChildStdin>,
+    lines: Receiver<String>,
+    next_id: u64,
+}
+
+impl Client {
+    #[expect(clippy::expect_used, reason = "a test helper fails the test")]
+    fn new(mut command: Command) -> Self {
+        let mut child = command.spawn().expect("runs");
+        let stdin = child.stdin.take();
+        let stdout = BufReader::new(child.stdout.take().expect("piped"));
+        let (send, lines) = channel();
+        thread::spawn(move || {
+            for line in stdout.lines().map_while(Result::ok) {
+                if send.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        Self {
+            child,
+            stdin,
+            lines,
+            next_id: 0,
+        }
+    }
+
+    #[expect(clippy::expect_used, reason = "a test helper fails the test")]
+    fn send_line(&mut self, line: &str) {
+        let stdin = self.stdin.as_mut().expect("open");
+        writeln!(stdin, "{line}").expect("write");
+    }
+
+    /// The next message of the server. Every line on its stdout must be one.
+    #[expect(clippy::expect_used, reason = "a test helper fails the test")]
+    fn receive(&mut self) -> Value {
+        let line = self.lines.recv_timeout(PATIENCE).expect("an answer");
+        let message: Value = serde_json::from_str(&line).expect("stdout holds only JSON");
+        if let Some(batch) = message.as_array() {
+            assert!(batch.iter().all(|one| one["jsonrpc"] == "2.0"), "{line}");
+        } else {
+            assert_eq!(message["jsonrpc"], "2.0", "{line}");
+        }
+        message
+    }
+
+    fn request(&mut self, method: &str, params: &Value) -> Value {
+        self.next_id += 1;
+        let id = self.next_id;
+        let request = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
+        self.send_line(&request.to_string());
+        let response = self.receive();
+        assert_eq!(response["id"], id, "{response}");
+        response
+    }
+
+    /// Calls a tool and gives its text and whether it failed.
+    #[expect(clippy::expect_used, reason = "a test helper fails the test")]
+    fn call(&mut self, tool: &str, arguments: &Value) -> (String, bool) {
+        let params = json!({ "name": tool, "arguments": arguments });
+        let response = self.request("tools/call", &params);
+        let result = &response["result"];
+        assert_eq!(result["content"][0]["type"], "text", "{response}");
+        let text = result["content"][0]["text"].as_str().expect("text");
+        (text.to_owned(), result["isError"] == true)
+    }
+
+    fn list(&mut self) -> String {
+        let (text, failed) = self.call("list_mocks", &json!({}));
+        assert!(!failed, "{text}");
+        text
+    }
+
+    /// Starts a mock on a free port and gives the port.
+    #[expect(clippy::expect_used, reason = "a test helper fails the test")]
+    fn start(&mut self, data: &Path) -> u16 {
+        let (text, failed) = self.call("start_mock", &json!({ "data": data, "port": 0 }));
+        assert!(!failed, "{text}");
+        let (_, port) = text.split_once("started on port ").expect("a port");
+        port.trim_end_matches('.').parse().expect("a number")
+    }
+
+    /// Closes the input, waits for the program to end and gives its stderr.
+    #[expect(clippy::expect_used, reason = "a test helper fails the test")]
+    fn close(mut self) -> String {
+        drop(self.stdin.take());
+        let limit = Instant::now() + PATIENCE;
+        let status = loop {
+            if let Some(status) = self.child.try_wait().expect("waits") {
+                break status;
+            }
+            assert!(Instant::now() < limit, "still running");
+            thread::sleep(Duration::from_millis(20));
+        };
+        assert!(status.success(), "{status}");
+        assert_eq!(self.lines.recv_timeout(PATIENCE).ok(), None);
+        let mut errors = String::new();
+        let stderr = self.child.stderr.as_mut().expect("piped");
+        stderr.read_to_string(&mut errors).expect("reads");
+        errors
+    }
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        drop(self.child.kill());
+        drop(self.child.wait());
+    }
+}
+
+/// The answer to `GET /test` on the local port.
+fn get(port: u16) -> std::io::Result<String> {
+    let mut stream = TcpStream::connect(("127.0.0.1", port))?;
+    stream.set_read_timeout(Some(PATIENCE))?;
+    stream.write_all(b"GET /test HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")?;
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer)?;
+    Ok(answer)
+}
+
+#[test]
+fn a_client_initializes_and_sees_the_tools() {
+    let home = Home::new("initialize");
+    let mut client = Client::new(home.command(&[]));
+    for (asked, answered) in [
+        ("2025-11-25", "2025-11-25"),
+        ("2025-06-18", "2025-06-18"),
+        ("2025-03-26", "2025-03-26"),
+        ("2024-11-05", "2024-11-05"),
+        ("1999-01-01", "2025-11-25"),
+    ] {
+        let params = json!({
+            "protocolVersion": asked,
+            "capabilities": {},
+            "clientInfo": { "name": "test-client", "version": "1.0.0" },
+        });
+        let result = client.request("initialize", &params)["result"].take();
+        assert_eq!(result["protocolVersion"], answered);
+        assert_eq!(result["serverInfo"]["name"], "mockaw");
+        assert_eq!(result["serverInfo"]["version"], env!("CARGO_PKG_VERSION"));
+        assert!(result["capabilities"]["tools"].is_object());
+    }
+    client.send_line(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#);
+
+    let listed = client.request("tools/list", &json!({}));
+    let tools = listed["result"]["tools"].as_array().cloned();
+    let names: Vec<_> = tools.iter().flatten().map(|t| t["name"].clone()).collect();
+    assert_eq!(
+        names,
+        [
+            "list_mocks",
+            "start_mock",
+            "list_running_mocks",
+            "stop_mock",
+            "get_mock"
+        ]
+    );
+    let start = &listed["result"]["tools"][1]["inputSchema"];
+    assert_eq!(start["type"], "object");
+    assert_eq!(start["required"], json!(["data"]));
+    assert_eq!(start["properties"]["data"]["type"], "string");
+    assert_eq!(start["properties"]["port"]["type"], "integer");
+    assert_eq!(
+        client.request("ping", &json!({}))["result"]["resultType"],
+        "complete"
+    );
+    assert_eq!(client.close(), "");
+}
+
+#[test]
+fn a_client_of_the_stateless_protocol_needs_no_handshake() {
+    let home = Home::new("stateless");
+    let mut client = Client::new(home.command(&[]));
+    let meta = json!({
+        "io.modelcontextprotocol/protocolVersion": MODERN,
+        "io.modelcontextprotocol/clientCapabilities": {},
+    });
+
+    let found = client.request("server/discover", &json!({ "_meta": meta }))["result"].take();
+    assert_eq!(found["resultType"], "complete");
+    assert_eq!(found["supportedVersions"][0], MODERN);
+    assert!(found["capabilities"]["tools"].is_object());
+    assert_eq!(
+        found["_meta"]["io.modelcontextprotocol/serverInfo"]["name"],
+        "mockaw"
+    );
+    assert!(found["ttlMs"].is_u64());
+    assert!(found["cacheScope"].is_string());
+
+    let tools = client.request("tools/list", &json!({ "_meta": meta }))["result"].take();
+    assert!(tools["ttlMs"].is_u64());
+    assert!(tools["cacheScope"].is_string());
+    let params = json!({ "name": "list_running_mocks", "arguments": {}, "_meta": meta });
+    let called = client.request("tools/call", &params)["result"].take();
+    assert_eq!(called["resultType"], "complete");
+
+    let old = json!({ "_meta": {
+        "io.modelcontextprotocol/protocolVersion": "1900-01-01",
+        "io.modelcontextprotocol/clientCapabilities": {},
+    } });
+    let error = client.request("tools/list", &old)["error"].take();
+    assert_eq!(error["code"], -32022);
+    assert_eq!(error["data"]["requested"], "1900-01-01");
+    assert_eq!(error["data"]["supported"][0], MODERN);
+
+    let incomplete = json!({ "_meta": { "io.modelcontextprotocol/protocolVersion": MODERN } });
+    let error = client.request("tools/list", &incomplete)["error"].take();
+    assert_eq!(error["code"], -32602);
+    client.close();
+}
+
+#[test]
+fn messages_that_cannot_be_served_are_answered_with_errors_or_ignored() {
+    let home = Home::new("errors");
+    let mut client = Client::new(home.command(&[]));
+
+    for (line, code) in [
+        ("{not json", -32700),
+        ("42", -32600),
+        ("[]", -32600),
+        (r#"{"jsonrpc":"2.0","id":null,"method":"ping"}"#, -32600),
+        (r#"{"jsonrpc":"2.0","id":7}"#, -32600),
+    ] {
+        client.send_line(line);
+        assert_eq!(client.receive()["error"]["code"], code, "{line}");
+    }
+    let unknown = client.request("resources/list", &json!({}));
+    assert_eq!(unknown["error"]["code"], -32601);
+    let params = json!({ "name": "remove_everything", "arguments": {} });
+    let unknown = client.request("tools/call", &params);
+    assert_eq!(unknown["error"]["code"], -32602);
+    let (text, failed) = client.call("start_mock", &json!({ "port": 70_000 }));
+    assert!(failed && text.contains("Invalid arguments"), "{text}");
+
+    // Notifications and answers get nothing back: the next answer is the ping's.
+    client.send_line(r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{}}"#);
+    client.send_line(r#"{"jsonrpc":"2.0","id":1,"result":{}}"#);
+    client.send_line("");
+    client.request("ping", &json!({}));
+
+    // A batch, which the 2025-03-26 protocol allows.
+    client.send_line(
+        r#"[{"jsonrpc":"2.0","id":"a","method":"ping"},{"jsonrpc":"2.0","method":"x"}]"#,
+    );
+    let batch = client.receive();
+    assert_eq!(batch.as_array().map(Vec::len), Some(1), "{batch}");
+    assert_eq!(batch[0]["id"], "a");
+    client.close();
+}
+
+#[test]
+fn mocks_are_listed_from_the_app_folder_and_the_named_folders() {
+    let home = Home::new("list");
+    let mine = home.write(
+        home.app_folder().join("mine.json"),
+        &environment(FIRST, "Mine").to_string(),
+    );
+    let named = home.write(
+        "named/other.json",
+        &environment(SECOND, "Other").to_string(),
+    );
+    home.write("named/copy.json", &environment(SECOND, "Copy").to_string());
+    home.write("named/settings.json", r#"{"environments": []}"#);
+    home.write("named/broken.json", "{");
+    home.write(
+        "named/deeper/hidden.json",
+        &environment(FIRST, "Deep").to_string(),
+    );
+    home.write("elsewhere/no.json", &environment(FIRST, "No").to_string());
+
+    let mut client = Client::new(home.command(&["--data-dir", "named", "missing"]));
+    let listed = client.list();
+
+    let copy = home.path("named").join("copy.json");
+    assert_eq!(
+        listed,
+        format!(
+            "- [{FIRST}] Mine (port: 3000, file: {})\n- [{SECOND}] Copy (port: 3000, file: {})",
+            mine.display(),
+            copy.display()
+        )
+    );
+    assert!(!listed.contains(&named.display().to_string()));
+    client.close();
+}
+
+#[test]
+fn an_empty_list_names_the_folders_searched() {
+    let home = Home::new("empty");
+    let mut client = Client::new(home.command(&["--data-dir", "named"]));
+    assert_eq!(
+        client.list(),
+        format!(
+            "No mocks found. Searched directories: {}, {}",
+            home.app_folder().display(),
+            home.path("named").display()
+        )
+    );
+    client.close();
+}
+
+#[test]
+fn a_mock_is_started_listed_and_stopped() {
+    let home = Home::new("start");
+    let file = home.write("named/first.json", &environment(FIRST, "First").to_string());
+    let mut client = Client::new(home.command(&["--data-dir", "named"]));
+    let (text, failed) = client.call("list_running_mocks", &json!({}));
+    assert_eq!(text, "No mock servers are currently running.");
+    assert!(!failed);
+
+    let port = client.start(&file);
+
+    assert!(get(port).is_ok_and(|answer| answer.ends_with("First")));
+    // An Environment without a hostname is not offered to the network, IPv6 included.
+    assert!(TcpStream::connect(("::1", port)).is_err());
+    let (text, _) = client.call("list_running_mocks", &json!({}));
+    assert_eq!(text, format!("- [{FIRST}] First (port: {port})"));
+    let (text, failed) = client.call("start_mock", &json!({ "data": file }));
+    assert_eq!(text, "Server for mock 'First' is already running.");
+    assert!(failed);
+
+    let (text, failed) = client.call("stop_mock", &json!({ "uuid": FIRST }));
+    assert_eq!(text, "Mock server 'First' stopped.");
+    assert!(!failed);
+    assert!(get(port).is_err());
+    let (text, failed) = client.call("stop_mock", &json!({ "uuid": FIRST }));
+    assert_eq!(
+        text,
+        format!("No running mock server found with UUID '{FIRST}'.")
+    );
+    assert!(failed);
+    assert_eq!(client.close(), "");
+}
+
+#[test]
+fn mocks_stop_when_the_client_goes_away() {
+    let home = Home::new("disconnect");
+    let file = home.write("named/first.json", &environment(FIRST, "First").to_string());
+    let mut client = Client::new(home.command(&["--data-dir", "named"]));
+    let port = client.start(&file);
+    assert!(get(port).is_ok());
+
+    // The requests of the mock go to its log file, not to the protocol.
+    client.close();
+
+    assert!(get(port).is_err());
+    let log = std::fs::read_to_string(home.path(".mockaw/logs/first.log"));
+    assert!(log.is_ok_and(|log| log.contains("Transaction recorded")));
+}
+
+#[test]
+fn a_mock_that_cannot_start_says_why() {
+    let home = Home::new("cannot-start");
+    let taken = std::net::TcpListener::bind(("127.0.0.1", 0));
+    let port = taken.as_ref().ok().and_then(|t| t.local_addr().ok());
+    let port = port.map_or(0, |address| address.port());
+    let file = home.write("named/first.json", &environment(FIRST, "First").to_string());
+    let mut client = Client::new(home.command(&["--data-dir", "named"]));
+
+    let (text, failed) = client.call("start_mock", &json!({ "data": file, "port": port }));
+
+    assert_eq!(
+        text,
+        format!("Failed to start mock server 'First': Port {port} is already in use")
+    );
+    assert!(failed);
+    let (text, _) = client.call("list_running_mocks", &json!({}));
+    assert_eq!(text, "No mock servers are currently running.");
+    client.close();
+}
+
+#[test]
+fn a_mock_and_an_openapi_file_can_be_inspected() {
+    let home = Home::new("inspect");
+    let file = home.write("named/first.json", &environment(FIRST, "First").to_string());
+    let specification = home.write(
+        "named/api.yaml",
+        "openapi: 3.0.0\ninfo: { title: Spec, version: '1' }\n\
+         paths:\n  /pets:\n    get:\n      responses:\n        '200': { description: ok }\n",
+    );
+    let mut client = Client::new(home.command(&["--data-dir", "named"]));
+
+    for (data, name, endpoint) in [(&file, "First", "test"), (&specification, "Spec", "pets")] {
+        let (text, failed) = client.call("get_mock", &json!({ "data": data }));
+        assert!(!failed, "{text}");
+        let found: Value = serde_json::from_str(&text).expect("JSON");
+        assert_eq!(found["name"], name);
+        assert_eq!(found["routes"][0]["endpoint"], endpoint);
+    }
+    client.close();
+}
+
+/// Every way to name `secret` must be refused, with the words used for a file that is not there.
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+fn assert_refused(client: &mut Client, data: &Path) {
+    for tool in ["start_mock", "get_mock"] {
+        let (text, failed) = client.call(tool, &json!({ "data": data, "port": 0 }));
+        assert!(failed, "{tool} {}: {text}", data.display());
+        let (_, reason) = text
+            .split_once(&format!("could not load file {}: ", data.display()))
+            .expect("the file is named");
+        assert!(
+            reason.starts_with("it is not a file in the allowed folders"),
+            "{text}"
+        );
+        assert!(!text.contains("Secret"), "{text}");
+    }
+}
+
+#[test]
+fn files_outside_the_allowed_folders_are_not_read() {
+    let home = Home::new("outside");
+    let secret = home.write("secret.json", &environment(FIRST, "Secret").to_string());
+    // A folder whose name starts like an allowed one.
+    let beside = home.write(
+        "named-not/s.json",
+        &environment(FIRST, "Secret").to_string(),
+    );
+    home.write("named/sub/x.json", "{}");
+    let mut client = Client::new(home.command(&["--data-dir", "named"]));
+
+    for data in [
+        secret,
+        beside,
+        home.path("named/../secret.json"),
+        home.path("named/sub/../../secret.json"),
+        PathBuf::from("secret.json"),
+        home.path("named/absent.json"),
+        home.path("absent.json"),
+        home.path("named"),
+        PathBuf::from("http://127.0.0.1:9/data.json"),
+    ] {
+        assert_refused(&mut client, &data);
+    }
+    assert_eq!(
+        client.list().split_once(':').map(|(start, _)| start),
+        Some("No mocks found. Searched directories")
+    );
+    client.close();
+}
+
+#[cfg(unix)]
+#[test]
+fn links_and_special_files_do_not_lead_out_of_the_allowed_folders() {
+    use std::os::unix::fs::symlink;
+
+    let home = Home::new("links");
+    let secret = home.write(
+        "outside/secret.json",
+        &environment(FIRST, "Secret").to_string(),
+    );
+    home.write("real/ok.json", &environment(SECOND, "Fine").to_string());
+    // A named folder may itself be a link.
+    assert!(symlink(home.path("real"), home.path("named")).is_ok());
+    assert!(symlink(&secret, home.path("real/link.json")).is_ok());
+    assert!(symlink(home.path("outside"), home.path("real/folder")).is_ok());
+    let fifo = home.path("real/pipe.json");
+    assert!(
+        Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .is_ok_and(|s| s.success())
+    );
+    let mut client = Client::new(home.command(&["--data-dir", "named"]));
+
+    for data in [
+        home.path("named/link.json"),
+        home.path("named/folder/secret.json"),
+        // `..` after a link goes up from where the link leads.
+        home.path("named/folder/../secret.json"),
+        fifo,
+    ] {
+        assert_refused(&mut client, &data);
+    }
+    let listed = client.list();
+    assert!(
+        listed.contains("Fine") && !listed.contains("Secret"),
+        "{listed}"
+    );
+    client.close();
+}
+
+#[test]
+fn a_mock_cannot_name_files_outside_the_allowed_folders() {
+    let home = Home::new("references");
+    home.write("secret.txt", "Secret");
+    let mut tls = environment(FIRST, "Tls");
+    tls["tlsOptions"] = json!({
+        "enabled": true, "type": "CERT",
+        "certPath": "../secret.txt", "keyPath": "../secret.txt",
+        "pfxPath": "", "caPath": "", "passphrase": "",
+    });
+    let tls = home.write("named/tls.json", &tls.to_string());
+    // A file body, which the server must never fill from outside.
+    let mut body = environment(SECOND, "Body");
+    body["routes"][0]["responses"][0]["bodyType"] = "FILE".into();
+    body["routes"][0]["responses"][0]["filePath"] = "../secret.txt".into();
+    let body = home.write("named/body.json", &body.to_string());
+    home.write("secret.json", r#"{"type": "string", "example": "Secret"}"#);
+    let specification = home.write(
+        "named/api.json",
+        r#"{"openapi": "3.0.0", "info": {"title": "Spec", "version": "1"}, "paths": {"/pets": {
+            "get": {"responses": {"200": {"description": "ok", "content": {"application/json":
+            {"schema": {"$ref": "../secret.json"}}}}}}}}}}"#,
+    );
+    let mut client = Client::new(home.command(&["--data-dir", "named"]));
+
+    let (text, failed) = client.call("start_mock", &json!({ "data": tls, "port": 0 }));
+    assert!(failed, "{text}");
+    assert!(text.contains("outside the allowed folders"), "{text}");
+    let port = client.start(&body);
+    assert!(get(port).is_ok_and(|answer| !answer.contains("Secret")));
+    let (text, _) = client.call("get_mock", &json!({ "data": specification }));
+    assert!(!text.contains("Secret"), "{text}");
+    client.close();
+}

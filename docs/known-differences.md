@@ -155,6 +155,22 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
 - The output file is replaced only once it is completely written, and a read-only file is refused.
 - Help and error texts are our own.
 
+## `mcp`
+
+- Only the app's data folder (`id.itsmeyaw.mockaw`) and the folders given with `--data-dir` are
+  read. Mockoon reads any path the assistant names. Its storage folder is not searched, and
+  `MOCKOON_DATA_DIRS` is not read: pass `--data-dir` instead. The same holds for the TLS files an
+  Environment names. Links and `..` are followed first.
+- `start_mock` takes local files only, not URLs, and refuses a file without `lastMigration`.
+  Mockoon repairs it.
+- A mock without a hostname listens on `127.0.0.1` only. Mockoon listens on every interface.
+- Mocks started this way have no Admin API.
+- The requests of a mock are logged to `~/.mockaw/logs/` only; errors also go to stderr.
+- There is one more tool, `get_mock`, which gives the content of a mock file.
+- Ports in messages are the ones really listened on.
+- The tool descriptions are our own.
+- Cloud tools are left out.
+
 ## Docker image
 
 - The image is `ghcr.io/itsmeyaw/mockaw`, tagged with the version. It is not published yet.
@@ -170,3 +186,11 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
 - A `--data` file is never overwritten with other content; the command fails instead.
 - A URL that answers with an error status fails the command. Mockoon saves the error page.
 - `COPY` sets the owner of the files, so they can be read whatever their permissions were.
+
+## Desktop app
+
+- A file that is missing or cannot be read stays in the list of open Environments with its error.
+  Mockoon drops it from the list.
+- A running Mock Server has a Restart button and a Stop button. Mockoon has one button that becomes
+  "restart" only after a change that needs it.
+- A disabled Route says "Disabled" instead of being dimmed.

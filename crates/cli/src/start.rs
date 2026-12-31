@@ -10,7 +10,7 @@ use mockaw_core::Environment;
 use mockaw_server::{AdminApi, MAX_TRANSACTIONS, MockServer, Options};
 use tokio::time::{MissedTickBehavior, interval};
 
-use crate::log::Log;
+use crate::log::{Console, Log};
 use crate::{data, openapi};
 
 /// Start one or more mock APIs.
@@ -139,7 +139,7 @@ fn byte_size(text: &str) -> Result<u64, String> {
 }
 
 /// Mockoon gives a server no time; requests in progress get a moment here.
-const STOP_LIMIT: Duration = Duration::from_secs(1);
+pub(crate) const STOP_LIMIT: Duration = Duration::from_secs(1);
 
 /// The values of a flag, or else of the first of these environment variables that is set, which
 /// hold them separated by commas.
@@ -262,6 +262,7 @@ impl Args {
             &environment,
             !self.disable_log_to_file,
             self.log_transaction,
+            Console::Stdout,
         ));
         let folder = (!data::is_url(file))
             .then(|| Path::new(file).parent())
@@ -344,7 +345,7 @@ impl Args {
 
 /// Resolves when the user or the system asks the process to end. Listening starts now.
 #[cfg(unix)]
-fn stop_requested() -> io::Result<impl Future<Output = ()>> {
+pub(crate) fn stop_requested() -> io::Result<impl Future<Output = ()>> {
     use tokio::signal::unix::{SignalKind, signal};
 
     let mut interrupt = signal(SignalKind::interrupt())?;
@@ -358,7 +359,7 @@ fn stop_requested() -> io::Result<impl Future<Output = ()>> {
 }
 
 #[cfg(not(unix))]
-fn stop_requested() -> io::Result<impl Future<Output = ()>> {
+pub(crate) fn stop_requested() -> io::Result<impl Future<Output = ()>> {
     let mut interrupt = tokio::signal::windows::ctrl_c()?;
     Ok(async move {
         interrupt.recv().await;

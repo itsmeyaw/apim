@@ -1,0 +1,162 @@
+//! The window, one module for each region.
+
+mod environments;
+mod footer;
+mod header;
+mod notices;
+mod route;
+mod routes;
+mod tabs;
+
+use rune::{Cx, El, Tx, col, row, text};
+use rune_kit::shell::SplitPane;
+use rune_kit::{Button, ButtonVariant};
+
+use crate::Window;
+use crate::state::{Action, Content, OpenEnvironment, View};
+use crate::theme::Theme;
+
+/// A handler that sends an [`Action`] to the state.
+fn send(action: impl Fn() -> Action + 'static) -> impl Fn(&mut Window, &mut Tx) + 'static {
+    move |window: &mut Window, tx: &mut Tx| window.dispatch(action(), tx)
+}
+
+pub(crate) fn root(window: &Window, cx: &mut Cx<Window>) -> El {
+    // Return presses the focused control, not only Space.
+    cx.press_on_return();
+    let theme = Theme::new(cx.system_dark(), cx.system_increased_contrast());
+    let k = &theme.kit;
+    let columns = SplitPane::horizontal(
+        window.environments_width,
+        environments::view(&window.workspace, &theme),
+        main_area(window, &theme),
+    )
+    .key("columns")
+    .min_sizes(200.0, 660.0)
+    .label("Resize the Environment column")
+    .tab_stop(true)
+    .divider_color(k.c.border_base)
+    .on_change(|window: &mut Window, ratio| window.environments_width = ratio)
+    .build(k);
+    col()
+        .w_full()
+        .h_full()
+        .fill(k.c.bg_base)
+        .child(col().w_full().grow(1.0).min_h(0.0).child(columns))
+        .child(footer::view(&window.workspace, &theme))
+}
+
+fn main_area(window: &Window, theme: &Theme) -> El {
+    let area = col()
+        .key("main")
+        .w_full()
+        .h_full()
+        .min_w(0.0)
+        .children(notices::messages(&window.workspace, theme));
+    let Some(environment) = window.workspace.selected_environment() else {
+        return area.child(nothing_open(theme));
+    };
+    area.child(header::view(environment, window.workspace.view, theme))
+        .children(notices::environment(environment, theme))
+        .child(
+            col()
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .child(content(window, environment, theme)),
+        )
+}
+
+fn content(window: &Window, environment: &OpenEnvironment, theme: &Theme) -> El {
+    let k = &theme.kit;
+    let view = window.workspace.view;
+    match &environment.content {
+        Content::Loading => centered().child(muted("Loading…", theme)),
+        Content::Failed(reason) => failed(environment, reason, theme),
+        Content::Loaded(document) if view == View::Routes => SplitPane::horizontal(
+            window.routes_width,
+            routes::view(document, theme),
+            route::view(document, theme),
+        )
+        .key("route-columns")
+        .min_sizes(220.0, 360.0)
+        .label("Resize the Route column")
+        .tab_stop(true)
+        .divider_color(k.c.border_muted)
+        .on_change(|window: &mut Window, ratio| window.routes_width = ratio)
+        .build(k),
+        Content::Loaded(_) => tabs::view(view, theme),
+    }
+}
+
+/// A column that centres what it holds, both ways.
+fn centered() -> El {
+    col().w_full().h_full().center().gap(10.0).padding(24.0)
+}
+
+fn muted(words: impl Into<String>, theme: &Theme) -> El {
+    text(words.into())
+        .font(theme.kit.ty.ui)
+        .color(theme.kit.c.text_muted)
+        .wrap()
+}
+
+fn nothing_open(theme: &Theme) -> El {
+    let k = &theme.kit;
+    centered()
+        .key("nothing-open")
+        .child(
+            text("No Environment is open")
+                .font(k.ty.body_medium)
+                .color(k.c.text_base),
+        )
+        .child(muted(
+            "Open an Environment File, or name files on the command line.",
+            theme,
+        ))
+        .child(
+            Button::new("Open a file…")
+                .variant(ButtonVariant::Neutral)
+                .on_press(environments::choose_files)
+                .build(k)
+                .key("open-first"),
+        )
+}
+
+fn failed(environment: &OpenEnvironment, reason: &str, theme: &Theme) -> El {
+    let k = &theme.kit;
+    let id = environment.id;
+    centered()
+        .key("failed")
+        .child(
+            text("This file cannot be opened")
+                .font(k.ty.body_medium)
+                .color(k.c.text_base),
+        )
+        .child(muted(environment.path.display().to_string(), theme))
+        .child(
+            text(reason.to_owned())
+                .font(k.ty.ui)
+                .color(k.c.danger.fg)
+                .wrap()
+                .selectable(true),
+        )
+        .child(
+            row()
+                .gap(8.0)
+                .child(
+                    Button::new("Try again")
+                        .variant(ButtonVariant::Neutral)
+                        .on_press(send(move || Action::Retry(id)))
+                        .build(k)
+                        .key("retry"),
+                )
+                .child(
+                    Button::new("Close")
+                        .variant(ButtonVariant::Ghost)
+                        .on_press(send(move || Action::Close(id)))
+                        .build(k)
+                        .key("close-failed"),
+                ),
+        )
+}
