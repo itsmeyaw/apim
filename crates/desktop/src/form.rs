@@ -7,6 +7,7 @@ use rune::TextEdit;
 use rune_kit::NumberFieldState;
 
 use crate::state::{Document, EnvironmentId, HeaderList, Logs, Workspace, readable};
+use crate::views::pretty;
 
 /// The name and value fields of each row of a header list.
 pub type HeaderFields = Vec<(TextEdit, TextEdit)>;
@@ -103,10 +104,9 @@ impl BodyField {
             .find(|language| content_type.contains(language))
             .unwrap_or("text");
         let text = readable(&decoded.bytes, decoded.cut).map(|text| {
-            let value = (language == "json" && !decoded.cut)
-                .then(|| serde_json::from_str::<serde_json::Value>(text).ok())
+            let indented = (language == "json" && !decoded.cut)
+                .then(|| pretty(text).ok())
                 .flatten();
-            let indented = value.and_then(|value| serde_json::to_string_pretty(&value).ok());
             TextEdit::new(indented.as_deref().unwrap_or(text))
         });
         Some(Self {

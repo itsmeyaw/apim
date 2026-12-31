@@ -18,6 +18,8 @@ mod settings;
 mod status;
 mod widgets;
 
+pub(crate) use widgets::pretty;
+
 use rune::{Cx, El, Tx, col, row, text};
 use rune_kit::shell::SplitPane;
 use rune_kit::{Button, ButtonVariant, root as with_overlays};

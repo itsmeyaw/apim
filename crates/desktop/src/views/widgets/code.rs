@@ -76,7 +76,7 @@ fn new_line(out: &mut String, depth: usize) {
 
 /// Lays out JSON with two spaces a level. Only whitespace changes: writing the parsed value again
 /// would round large numbers.
-fn pretty(text: &str) -> Result<String, serde_json::Error> {
+pub(crate) fn pretty(text: &str) -> Result<String, serde_json::Error> {
     serde_json::from_str::<serde_json::Value>(text)?;
     let mut out = String::with_capacity(text.len());
     let (mut depth, mut quoted, mut escaped, mut opened) = (0_usize, false, false, false);

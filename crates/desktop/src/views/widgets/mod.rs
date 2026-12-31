@@ -12,6 +12,7 @@ mod select;
 mod text;
 mod toggle;
 
+pub(crate) use code::pretty;
 pub(super) use code::{BOX, Code, editor, format_json};
 pub(super) use combo::{Combo, combo, query};
 pub(super) use confirm::{Confirm, confirm};
