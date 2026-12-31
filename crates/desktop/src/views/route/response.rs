@@ -9,12 +9,12 @@ use crate::Window;
 use crate::state::{Action, Document, Edit, HeaderList, ResponseField};
 use crate::theme::Theme;
 use crate::views::body::{self, Body, Changes, Keys, bucket_select};
-use crate::views::muted;
 use crate::views::status::CODES;
 use crate::views::widgets::{
     Combo, Confirm, Number, act, combo, confirm, headers, input, labelled, lens, number,
     number_lens, query,
 };
+use crate::views::{counted, muted};
 
 /// What is shown of the selected Response.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -230,10 +230,6 @@ pub(super) fn tabs_of(
     route: &Route,
     response: &RouteResponse,
 ) -> Vec<(Tab, String)> {
-    let counted = |name: &str, count: usize| match count {
-        0 => name.to_owned(),
-        count => format!("{name} ({count})"),
-    };
     let crud = document.is_crud_default(response);
     let ws = route.kind == RouteType::Ws;
     let mut tabs = vec![(Tab::Body, "Body".to_owned())];
@@ -246,7 +242,14 @@ pub(super) fn tabs_of(
             let sent = response.callbacks.len();
             tabs.push((Tab::Callbacks, counted("Callbacks", sent)));
         }
-        tabs.push((Tab::Settings, "Settings".to_owned()));
+        // A streaming HTTP Route answers differently, which should be seen from any tab.
+        let streams = route.kind == RouteType::Http && route.streaming_mode.is_some();
+        let settings = if streams {
+            "Settings (streaming)"
+        } else {
+            "Settings"
+        };
+        tabs.push((Tab::Settings, settings.to_owned()));
     }
     tabs
 }
@@ -292,6 +295,7 @@ fn typed_body(
     layer: &mut Vec<El>,
 ) -> El {
     let environment = &document.environment;
+    let content_type = body::content_type([&response.headers, &environment.headers]);
     let shown = Body {
         keys: Keys {
             kind: "body-type",
@@ -310,7 +314,8 @@ fn typed_body(
         },
         kind: response.body_type,
         text: &window.form.response.body,
-        language: body::language([&response.headers, &environment.headers]),
+        language: body::language(content_type),
+        content_type,
         file: &window.form.response.file_path,
         send_file: response.send_file_as_body,
         data_bucket_id: &response.data_bucket_id,
@@ -359,7 +364,7 @@ pub(super) fn content(
         Tab::Headers => scrolled(headers(window, HeaderList::Response, k)),
         Tab::Rules => scrolled(rules::view(window, route, response, theme, layer)),
         Tab::Callbacks => scrolled(callbacks::view(window, document, response, theme, layer)),
-        Tab::Settings => scrolled(settings::view(route, response, theme)),
+        Tab::Settings => scrolled(settings::view(window, route, response, theme, layer)),
     }
 }
 

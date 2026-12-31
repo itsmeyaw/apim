@@ -16,14 +16,19 @@ pub(crate) struct PathField<'a> {
     pub(crate) change: fn(String) -> Action,
 }
 
-fn choose(title: String, change: fn(String) -> Action, tx: &mut Tx) {
+fn choose(window: &Window, title: String, change: fn(String) -> Action, tx: &mut Tx) {
+    // The dialog need not be modal, so something else may be selected by the time of the answer.
+    let asked_for = window.workspace.selection();
     let options = FileDialogOptions {
         title,
         ..FileDialogOptions::default()
     };
     tx.open_file(options, move |window: &mut Window, answer, tx| {
         let action = match answer {
-            Ok(Some(path)) => change(path.display().to_string()),
+            Ok(Some(path)) => {
+                let change = change(path.display().to_string());
+                Action::Chosen(Box::new(asked_for), Box::new(change))
+            }
             Ok(None) => return,
             Err(error) => Action::Failed(format!(
                 "Cannot show the file dialog: {error}. You can type the path."
@@ -51,7 +56,7 @@ pub(crate) fn path_field(field: &PathField<'_>, lens: impl Lens, k: &Kit) -> El 
     let title = format!("Choose the {}", label.to_lowercase());
     let browse = Button::new("Browse…")
         .variant(ButtonVariant::Neutral)
-        .on_press(move |_: &mut Window, tx: &mut Tx| choose(title.clone(), change, tx))
+        .on_press(move |window: &mut Window, tx: &mut Tx| choose(window, title.clone(), change, tx))
         .build(k)
         .label(format!("Browse for the {}", label.to_lowercase()))
         .key(format!("browse-{key}"));

@@ -30,7 +30,7 @@ pub struct Release {
 
 /// What the update feed holds.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Found {
+pub enum UpdateFound {
     Newer(Release),
     Current,
     /// An older version than this one, which is never installed.
@@ -78,7 +78,7 @@ pub enum UpdateAction {
     Ask,
     Checked {
         manual: bool,
-        found: Result<Found, String>,
+        found: Result<UpdateFound, String>,
     },
     Show,
     Close,
@@ -107,15 +107,15 @@ pub enum UpdateEffect {
     HandOff,
 }
 
-fn found(found: Result<Found, String>) -> Step {
+fn found(found: Result<UpdateFound, String>) -> Step {
     match found {
-        Ok(Found::Newer(release)) => Step::Available(release),
-        Ok(Found::Current) => Step::Current,
-        Ok(Found::Older(version)) => Step::Failed(format!(
+        Ok(UpdateFound::Newer(release)) => Step::Available(release),
+        Ok(UpdateFound::Current) => Step::Current,
+        Ok(UpdateFound::Older(version)) => Step::Failed(format!(
             "The update server offers Mockaw {version}, which is older than this one. Nothing was \
              changed."
         )),
-        Ok(Found::NoDownload) => Step::Failed(
+        Ok(UpdateFound::NoDownload) => Step::Failed(
             "The latest release has no download for this system. Nothing was changed.".to_owned(),
         ),
         Err(reason) => Step::Failed(reason),
@@ -138,7 +138,7 @@ impl Workspace {
         due.then_some(Effect::AppUpdate(UpdateEffect::Check { manual: false }))
     }
 
-    fn checked(&mut self, manual: bool, result: Result<Found, String>) {
+    fn checked(&mut self, manual: bool, result: Result<UpdateFound, String>) {
         let update = &mut self.update;
         if manual {
             if update.step == Step::Checking {
@@ -151,7 +151,7 @@ impl Workspace {
             update.step,
             Step::Idle | Step::Current | Step::Failed(_) | Step::Available(_)
         );
-        if quiet && let Ok(Found::Newer(release)) = result {
+        if quiet && let Ok(UpdateFound::Newer(release)) = result {
             let next = Step::Available(release);
             update.hidden &= update.step == next;
             update.step = next;

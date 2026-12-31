@@ -1,12 +1,14 @@
 //! The column of open Environments.
 
 use rune::{Color, El, FileDialogOptions, PointerPress, ScrollSpec, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, ListRow};
+use rune_kit::{
+    Button, ButtonVariant, IconButton, IconButtonVariant, ListRow, Menu, MenuItem, context_menu,
+};
 
 use crate::Window;
-use crate::state::{Action, Content, OpenEnvironment, Server};
+use crate::state::{Action, Content, EnvironmentId, Listed, OpenEnvironment, Server};
 use crate::theme::Theme;
-use crate::views::{library, send};
+use crate::views::{library, reveal, send};
 
 pub(super) fn choose_files(_: &mut Window, tx: &mut Tx) {
     let options = FileDialogOptions {
@@ -75,6 +77,22 @@ fn entry(environment: &OpenEnvironment, selected: bool, theme: &Theme) -> El {
         ),
         None => state.to_owned(),
     };
+    if let Some(document) = environment.document() {
+        let environment = &document.environment;
+        let marks = [
+            (environment.tls_options.enabled, "TLS"),
+            (environment.proxy_mode, "Proxy"),
+        ];
+        let marks: Vec<&str> = marks
+            .iter()
+            .filter_map(|&(on, m)| on.then_some(m))
+            .collect();
+        // On a line of their own: the column is too narrow for one.
+        if !marks.is_empty() {
+            detail.push('\n');
+            detail.push_str(&marks.join(" · "));
+        }
+    }
     if environment.disk.is_some() {
         detail.push_str(" · Changed on disk");
     }
@@ -84,13 +102,24 @@ fn entry(environment: &OpenEnvironment, selected: bool, theme: &Theme) -> El {
         .on_press(send(move || Action::Close(id)))
         .build(k)
         .key("close");
+    let actions = Button::new("⋯")
+        .variant(ButtonVariant::GhostMuted)
+        .on_press(move |window: &mut Window, tx: &mut Tx| {
+            window.environment_menu = Some((id, pressed_at(tx)));
+        })
+        .build(k)
+        .label(format!("Actions for {name}"))
+        .key("actions");
     ListRow::new(name)
         .description(detail)
         .leading(dot(color))
-        .trailing(close)
+        .trailing(row().items_center().child(actions).child(close))
         .selected(selected)
         .on_press(send(move || Action::Select(id)))
         .build(k)
+        .on_secondary_press(move |window: &mut Window, at, _| {
+            window.environment_menu = Some((id, at));
+        })
         .key(format!("{id:?}"))
 }
 
@@ -101,13 +130,66 @@ fn port(environment: &OpenEnvironment, configured: u16) -> u16 {
     }
 }
 
-fn open_menu(window: &mut Window, tx: &mut Tx) {
+/// Where a menu opens: at the pointer, or near the top of the column for a press from the
+/// keyboard, which has no point.
+fn pressed_at(tx: &Tx) -> PointerPress {
     let point = tx.press_point();
-    // A press from the keyboard has no point.
-    window.files_menu = Some(PointerPress {
+    PointerPress {
         x: point.map_or(12.0, |p| p.window_x),
         y: point.map_or(72.0, |p| p.window_y),
+    }
+}
+
+fn open_menu(window: &mut Window, tx: &mut Tx) {
+    window.files_menu = Some(pressed_at(tx));
+}
+
+/// An item of an Environment's menu, which closes it.
+fn item(label: &str, run: impl Fn(&mut Window, &mut Tx) + 'static) -> MenuItem {
+    MenuItem::new(label).on_select_tx(move |window: &mut Window, tx: &mut Tx| {
+        window.environment_menu = None;
+        run(window, tx);
+    })
+}
+
+/// What can be done with one Environment of the list.
+fn actions(window: &Window, id: EnvironmentId) -> Vec<Vec<MenuItem>> {
+    let environments = &window.workspace.environments;
+    let Some(position) = environments.iter().position(|e| e.id == id) else {
+        return Vec::new();
+    };
+    let loaded = environments[position].document().is_some();
+    let listed = |label: &str, change: Listed| {
+        item(label, move |window, tx| {
+            window.dispatch(Action::Listed(id, change), tx);
+        })
+    };
+    let duplicate = item("Duplicate…", move |window, tx| {
+        library::choose_copy(window, id, false, tx);
     });
+    let show = item("Show in file manager", move |window, tx| {
+        let path = window.workspace.environment(id).map(|e| e.path.clone());
+        if let Some(path) = path {
+            reveal(window, &path, tx);
+        }
+    });
+    let up = listed("Move up", Listed::Move { down: false });
+    let down = listed("Move down", Listed::Move { down: true });
+    let close = item("Close", move |window, tx| {
+        window.dispatch(Action::Close(id), tx);
+    });
+    vec![
+        vec![
+            listed("Copy address", Listed::CopyAddress).disabled(!loaded),
+            duplicate.disabled(!loaded),
+            show,
+        ],
+        vec![
+            up.disabled(position == 0),
+            down.disabled(position + 1 == environments.len()),
+        ],
+        vec![close],
+    ]
 }
 
 /// The heading of the column and what adds Environments to it.
@@ -161,7 +243,7 @@ pub(super) fn view(window: &Window, theme: &Theme, layer: &mut Vec<El>) -> El {
         .environments
         .iter()
         .map(|e| entry(e, workspace.selected == Some(e.id), theme));
-    col()
+    let column = col()
         .key("environments")
         .w_full()
         .h_full()
@@ -181,5 +263,18 @@ pub(super) fn view(window: &Window, theme: &Theme, layer: &mut Vec<El>) -> El {
                     stick_bottom: false,
                 })
                 .children(entries),
-        )
+        );
+    let menu = window.environment_menu;
+    let at = menu.map(|(_, at)| at);
+    let mut built = context_menu("environment-menu", column, at)
+        .label("Environment actions")
+        .on_close(|window: &mut Window| window.environment_menu = None);
+    let groups = menu.map(|(id, _)| actions(window, id));
+    for (number, group) in groups.into_iter().flatten().enumerate() {
+        if number > 0 {
+            built = built.separator();
+        }
+        built = group.into_iter().fold(built, Menu::item);
+    }
+    built.build(k, layer)
 }

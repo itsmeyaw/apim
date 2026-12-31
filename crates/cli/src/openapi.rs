@@ -2,10 +2,10 @@
 
 use std::fs;
 use std::path::Path;
+use std::time::Instant;
 
-use mockaw_core::openapi::{self, Document, Format};
+use mockaw_core::openapi::{self, Format};
 use mockaw_core::{Environment, OpenError, replace_file};
-use tokio::runtime::Handle;
 
 use crate::data;
 
@@ -55,32 +55,6 @@ pub(crate) struct Export {
 const INVALID: &str = "This file is not a valid OpenAPI specification (JSON or YAML v2.0.0 and \
                        v3.0.0) or Mockoon environment";
 
-/// Loads what the `$ref`s of `specification` name: over HTTP for URLs and for anything referred
-/// to from a URL, otherwise from the specification's folder.
-fn loader(
-    specification: &str,
-) -> impl FnMut(Option<&str>, &str) -> Result<Document, String> + Send + use<> {
-    let mut files = openapi::file_loader(Path::new(specification));
-    let url = data::is_url(specification).then(|| specification.to_owned());
-    // The import runs on a thread of its own, which may wait for the runtime.
-    let runtime = Handle::current();
-    move |from, reference| {
-        let base = from.or(url.as_deref()).filter(|base| data::is_url(base));
-        let target = match base {
-            Some(base) => {
-                mockaw_server::resolve_url(base, reference).ok_or_else(|| "not a URL".to_owned())?
-            }
-            None if data::is_url(reference) => reference.to_owned(),
-            None => return files(from, reference),
-        };
-        let content = runtime.block_on(mockaw_server::fetch_text(&target, None));
-        Ok(Document {
-            content: content.map_err(|error| error.to_string())?,
-            location: target,
-        })
-    }
-}
-
 /// Reads a specification or an Environment File, as Mockoon's commands accept either. `token` is
 /// sent to a URL. `repair` is asked about a file without a version.
 pub(crate) async fn load(
@@ -89,9 +63,11 @@ pub(crate) async fn load(
     external_refs: bool,
     repair: impl FnOnce(&str) -> bool,
 ) -> Result<Environment, String> {
+    let started = Instant::now();
     let text = data::load(file, token).await?;
 
-    let mut references = loader(file);
+    // The import runs on a thread of its own, which may wait for the runtime.
+    let mut references = mockaw_server::reference_loader(file, text.len(), started);
     let load: Option<&mut openapi::LoadReference<'_>> =
         external_refs.then_some(&mut references as _);
     let error = match openapi::import(&text, load) {

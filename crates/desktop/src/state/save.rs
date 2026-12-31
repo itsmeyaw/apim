@@ -41,18 +41,11 @@ impl Workspace {
         self.environments.iter().filter(|e| e.save.dirty())
     }
 
-    /// Records an edit. `listened` is what a running Mock Server listened on before it.
-    pub(super) fn edited(
-        &mut self,
-        id: EnvironmentId,
-        listened: Option<&(String, u16, mockaw_core::TlsOptions)>,
-    ) -> Vec<Effect> {
+    /// Records an edit.
+    pub(super) fn edited(&mut self, id: EnvironmentId) -> Vec<Effect> {
         let Some(entry) = self.environment_mut(id) else {
             return Vec::new();
         };
-        if entry.serving() && entry.listens_on().as_ref() != listened {
-            entry.needs_restart = true;
-        }
         entry.save.revision += 1;
         let due = Box::new(Action::SaveDue(id, entry.save.revision));
         vec![Effect::Later(SAVE_DELAY, due)]
@@ -176,10 +169,18 @@ impl Workspace {
     }
 
     fn quit_without_saving(&mut self) -> Vec<Effect> {
+        let mut effects: Vec<Effect> = self.unsaved().map(|e| Effect::Abandon(e.id)).collect();
         for entry in &mut self.environments {
             entry.save.saved = entry.save.revision;
         }
-        vec![self.quit_effect()]
+        effects.push(self.quit_effect());
+        effects
+    }
+
+    fn discard(&mut self, id: EnvironmentId) -> Vec<Effect> {
+        let mut effects = vec![Effect::Abandon(id)];
+        effects.extend(self.remove(id));
+        effects
     }
 
     pub(super) fn save(&mut self, action: Action) -> Vec<Effect> {
@@ -187,7 +188,7 @@ impl Workspace {
             Action::SaveDue(id, revision) => self.save_due(id, revision),
             Action::Saved(id, revision, result) => self.saved(id, revision, result),
             Action::Close(id) => self.close(id),
-            Action::Discard(id) => self.remove(id),
+            Action::Discard(id) => self.discard(id),
             Action::KeepOpen(id) => {
                 if let Some(entry) = self.environment_mut(id) {
                     entry.closing = false;

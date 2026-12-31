@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use mockaw_core::TlsOptions;
 
+use super::preferences::Served;
 use super::{Disk, Document, EnvironmentId, Logs, Save};
 
 #[derive(Debug)]
@@ -17,8 +18,8 @@ pub struct OpenEnvironment {
     pub disk: Option<Disk>,
     /// The running Mock Server listens differently from what the Environment now says.
     pub needs_restart: bool,
-    /// Host and whether TLS, as the Mock Server was last started with.
-    pub(super) started_on: (String, bool),
+    /// What the Mock Server was last started with.
+    pub(super) started: Option<Started>,
     /// Something changed that the Mock Server being started does not have.
     pub(super) stale: bool,
     /// The user asked to close it, and it has edits that are not in its file.
@@ -28,6 +29,16 @@ pub struct OpenEnvironment {
     /// What the Mock Server reported since it was last started.
     pub problems: Vec<String>,
     pub logs: Logs,
+}
+
+/// Where a Mock Server listens: host, port and TLS.
+pub(super) type Listening = (String, u16, TlsOptions);
+
+/// What a Mock Server only reads when it starts.
+#[derive(Debug)]
+pub(super) struct Started {
+    pub(super) listening: Listening,
+    pub(super) settings: Served,
 }
 
 #[derive(Debug)]
@@ -96,7 +107,7 @@ impl OpenEnvironment {
             save: Save::default(),
             disk: None,
             needs_restart: false,
-            started_on: (String::new(), false),
+            started: None,
             stale: false,
             closing: false,
             repairs: Vec::new(),
@@ -132,8 +143,7 @@ impl OpenEnvironment {
         }
     }
 
-    /// The settings a running Mock Server only reads when it starts.
-    pub(super) fn listens_on(&self) -> Option<(String, u16, TlsOptions)> {
+    pub(super) fn listens_on(&self) -> Option<Listening> {
         let environment = &self.document()?.environment;
         Some((
             environment.hostname.clone(),
@@ -143,7 +153,7 @@ impl OpenEnvironment {
     }
 
     /// The folder of the Environment File, where its relative paths start.
-    pub(super) fn folder(&self) -> PathBuf {
+    pub fn folder(&self) -> PathBuf {
         self.path
             .parent()
             .map_or_else(PathBuf::new, Path::to_path_buf)
@@ -164,8 +174,11 @@ impl OpenEnvironment {
     pub(super) fn origin(&self) -> Option<String> {
         let environment = &self.document()?.environment;
         // A running Mock Server listens where it was started, whatever the settings now say.
-        let (hostname, tls, port) = match self.server {
-            Server::Running { port } => (&self.started_on.0, self.started_on.1, port),
+        let (hostname, tls, port) = match (&self.server, &self.started) {
+            (&Server::Running { port }, Some(started)) => {
+                let (hostname, _, tls) = &started.listening;
+                (hostname, tls.enabled, port)
+            }
             _ => (
                 &environment.hostname,
                 environment.tls_options.enabled,

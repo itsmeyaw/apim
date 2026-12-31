@@ -137,6 +137,37 @@ fn import_takes_short_flags_and_disables_external_references() {
 }
 
 #[test]
+fn an_import_of_too_many_documents_is_refused() {
+    let folder = Folder::new("documents");
+    let input = folder.file("api.json");
+    let output = folder.file("out.json");
+    let parts: Vec<String> = (0..1000)
+        .map(|part| {
+            fs::write(folder.0.join(format!("{part}.json")), "{}").expect("writes");
+            format!(r#""x{part}": {{"$ref": "{part}.json"}}"#)
+        })
+        .collect();
+    fs::write(
+        &input,
+        format!(
+            r#"{{"openapi": "3.0.0", "paths": {{}}, {}}}"#,
+            parts.join(",")
+        ),
+    )
+    .expect("writes");
+
+    let run = mockaw(&["import", "-i", &input, "-o", &output]);
+
+    assert_eq!(run.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(
+        stderr.contains("over the limit of 1000 documents"),
+        "{stderr}"
+    );
+    assert!(!folder.0.join("out.json").exists());
+}
+
+#[test]
 fn a_broken_file_is_reported_and_nothing_is_written() {
     let folder = Folder::new("broken");
     let input = folder.file("broken.yaml");

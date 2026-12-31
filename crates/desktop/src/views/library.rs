@@ -10,7 +10,7 @@ use rune_kit::{Button, ButtonVariant, Checkbox, Dialog, MenuItem, context_menu};
 use crate::Window;
 use crate::state::{Action, Candidate, DiskAction, EnvironmentId, LibraryAction, Offer};
 use crate::theme::Theme;
-use crate::views::{centered, environments, muted, preferences, send};
+use crate::views::{centered, environments, muted, openapi, preferences, send};
 
 fn library(
     action: impl Fn() -> LibraryAction + 'static,
@@ -18,13 +18,13 @@ fn library(
     send(move || Action::Library(action()))
 }
 
-fn dialog_failed(window: &mut Window, error: &dyn std::fmt::Display, tx: &mut Tx) {
+pub(super) fn dialog_failed(window: &mut Window, error: &dyn std::fmt::Display, tx: &mut Tx) {
     let message = format!("Cannot show the file dialog: {error}.");
     window.dispatch(Action::Failed(message), tx);
 }
 
 /// Asks where to write a file, then sends what `chosen` makes of the answer.
-fn save_to(
+pub(super) fn save_to(
     tx: &mut Tx,
     title: &str,
     directory: Option<PathBuf>,
@@ -97,7 +97,7 @@ pub(super) fn choose_specification(_: &mut Window, tx: &mut Tx) {
             let folder = window.workspace.storage_folder();
             save_to(tx, "Save the New Environment", folder, name, move |into| {
                 Action::Library(LibraryAction::Import {
-                    specification,
+                    specification: specification.display().to_string(),
                     into,
                 })
             });
@@ -109,7 +109,8 @@ pub(super) fn choose_specification(_: &mut Window, tx: &mut Tx) {
 
 /// The menu at `window.files_menu`, opened by `trigger`.
 pub(super) fn menu(window: &Window, trigger: El, theme: &Theme, layer: &mut Vec<El>) -> El {
-    let none_open = window.workspace.document().is_none();
+    let open = window.workspace.document().and(window.workspace.selected);
+    let none_open = open.is_none();
     let item = |label: &str, run: fn(&mut Window, &mut Tx)| {
         MenuItem::new(label).on_select_tx(move |window: &mut Window, tx: &mut Tx| {
             window.files_menu = None;
@@ -122,6 +123,17 @@ pub(super) fn menu(window: &Window, trigger: El, theme: &Theme, layer: &mut Vec<
             window.dispatch(find, tx);
         }))
         .item(item("Import OpenAPI…", choose_specification))
+        .item(item("Import OpenAPI from a URL…", |window, tx| {
+            openapi::ask(window, None, tx);
+        }))
+        .item(
+            item("Reimport OpenAPI…", |window, tx| {
+                if let Some(id) = window.workspace.selected {
+                    openapi::ask(window, Some(id), tx);
+                }
+            })
+            .disabled(none_open),
+        )
         .item(item("Add the example", |window, tx| {
             window.dispatch(Action::Library(LibraryAction::Example), tx);
         }))

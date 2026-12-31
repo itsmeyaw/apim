@@ -1,12 +1,13 @@
 //! The selected Environment's name, address and server controls, and the view tabs.
 
+use mockaw_core::Environment;
 use rune::{Color, El, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, SegmentedControl};
 
 use crate::Window;
 use crate::state::{Action, OpenEnvironment, Problem, Server, View};
 use crate::theme::Theme;
-use crate::views::{environments, send};
+use crate::views::{MAIN_MIN_WIDTH, counted, environments, send};
 
 fn server_buttons(environment: &OpenEnvironment, theme: &Theme) -> Vec<El> {
     let k = &theme.kit;
@@ -67,12 +68,26 @@ fn saving(environment: &OpenEnvironment, theme: &Theme) -> Option<(&'static str,
     }
 }
 
-fn tabs(shown: View, theme: &Theme) -> El {
-    let titles = View::ALL.map(View::title);
+const TABS_WIDTH: f32 = MAIN_MIN_WIDTH - 24.0;
+
+/// The views, with how much each holds. Logs are not counted: that would change all the time.
+fn tabs(shown: View, environment: &Environment, theme: &Theme) -> El {
+    let titles = View::ALL.map(|view| {
+        let count = match view {
+            View::Routes => environment.routes.len(),
+            View::Data => environment.data.len(),
+            View::Headers => environment.headers.len(),
+            View::Callbacks => environment.callbacks.len(),
+            View::Logs | View::Proxy | View::Settings => 0,
+        };
+        counted(view.title(), count)
+    });
+    let titles: Vec<&str> = titles.iter().map(String::as_str).collect();
     let selected = View::ALL.iter().position(|&view| view == shown);
     SegmentedControl::new(&titles, selected)
         .as_tabs()
-        .fit()
+        // Each as wide as its label needs, and all in sight when the main area is narrowest.
+        .width(Some(TABS_WIDTH))
         .label("Views of the Environment")
         .on_pick(|window: &mut Window, index, tx| {
             if let Some(&view) = View::ALL.get(index) {
@@ -133,9 +148,9 @@ pub(super) fn view(environment: &OpenEnvironment, shown: View, theme: &Theme) ->
                 .truncate(),
         )
         .child(server);
-    let tabs = environment.document().map(|_| {
+    let tabs = environment.document().map(|document| {
         let bar = row().key("tab-bar").w_full().px(12.0).pb(8.0);
-        bar.child(tabs(shown, theme))
+        bar.child(tabs(shown, &document.environment, theme))
     });
     col()
         .key("header")

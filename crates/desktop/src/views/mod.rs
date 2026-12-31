@@ -14,6 +14,7 @@ mod library;
 mod logs;
 mod master;
 mod notices;
+pub(crate) mod openapi;
 pub(crate) mod palette;
 pub(crate) mod preferences;
 mod proxy;
@@ -26,6 +27,8 @@ mod update;
 mod widgets;
 
 pub(crate) use widgets::pretty;
+
+use std::path::Path;
 
 use rune::{Cx, El, KeyPlatform, Tx, col, el, row, text};
 use rune_kit::shell::SplitPane;
@@ -81,7 +84,7 @@ pub(crate) fn root(window: &Window, cx: &mut Cx<Window>) -> El {
         main_area(window, room, &theme, &mut layer),
     )
     .key("columns")
-    .min_sizes(200.0, 660.0)
+    .min_sizes(200.0, MAIN_MIN_WIDTH)
     .label("Resize the Environment column")
     .tab_stop(true)
     .divider_color(k.c.border_muted)
@@ -112,6 +115,7 @@ pub(crate) fn root(window: &Window, cx: &mut Cx<Window>) -> El {
         )
         .child(footer::view(&window.workspace, &theme).key("foot"));
     library::offer(window, &theme, &mut layer);
+    openapi::view(window, &theme, &mut layer);
     preferences::view(window, &theme, &mut layer);
     dialogs::views(window, &theme, &mut layer);
     update::dialog(window, &theme, &mut layer);
@@ -179,6 +183,25 @@ fn content(
             View::Settings => settings::view(window, &document.environment, theme, layer),
             View::Logs => logs::view(window, environment, theme),
         },
+    }
+}
+
+/// The width the area right of the Environment column keeps.
+const MAIN_MIN_WIDTH: f32 = 660.0;
+
+/// Shows a file in the system's file manager.
+fn reveal(window: &mut Window, path: &Path, tx: &mut Tx) {
+    if let Err(error) = tx.reveal_path(path) {
+        let message = format!("Cannot show {}: {error}.", path.display());
+        window.dispatch(Action::Failed(message), tx);
+    }
+}
+
+/// The name of a tab with how much is in it.
+fn counted(name: &str, count: usize) -> String {
+    match count {
+        0 => name.to_owned(),
+        count => format!("{name} ({count})"),
     }
 }
 

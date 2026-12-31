@@ -2,10 +2,11 @@
 
 use std::path::PathBuf;
 
-use mockaw_core::Environment;
+use mockaw_core::{Environment, Opened};
 use mockaw_desktop::state::{
-    Action, Edit, Effect, EnvironmentId, Install, MAX_PROBLEMS, Release, Remembered, Server, Step,
-    UpdateAction, UpdateEffect, Workspace,
+    Action, DiskAction, Edit, Effect, EnvironmentId, Install, Job, LibraryAction, MAX_PROBLEMS,
+    OnDisk, Release, Remembered, Report, Server, Setting, Step, UpdateAction, UpdateEffect,
+    Workspace,
 };
 
 fn paths(names: &[&str]) -> Vec<PathBuf> {
@@ -212,4 +213,179 @@ fn the_first_check_waits_for_the_report_of_a_version_that_was_put_back() {
     let effects = workspace.apply(Action::AppUpdate(restored));
     assert!(effects.iter().any(check), "{effects:?}");
     assert_eq!(workspace.messages, ["put back"]);
+}
+
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+fn search_of(effects: &[Effect]) -> Job {
+    let search = effects.iter().find_map(|e| match e {
+        Effect::Job(Job::FindMockoon {
+            folder,
+            asked,
+            search,
+        }) => Some(Job::FindMockoon {
+            folder: folder.clone(),
+            asked: *asked,
+            search: *search,
+        }),
+        _ => None,
+    });
+    search.expect("a search")
+}
+
+/// What `search` finds: nothing.
+#[expect(clippy::panic, reason = "a test helper fails the test")]
+fn nothing_found(search: &Job) -> Action {
+    let &Job::FindMockoon { asked, search, .. } = search else {
+        panic!("not a search");
+    };
+    let report = Report::Mockoon {
+        candidates: Vec::new(),
+        asked,
+        search,
+    };
+    Action::Library(LibraryAction::Done(report))
+}
+
+#[test]
+fn a_late_search_for_mockoon_does_not_touch_a_newer_one() {
+    let mut workspace = Workspace::default();
+    workspace.apply(Action::Launch(Vec::new()));
+    let effects = workspace.apply(Action::ListRead {
+        remembered: remembered(Vec::new()),
+        problem: None,
+        writable: true,
+    });
+    let first_start = search_of(&effects);
+    let find = || Action::Library(LibraryAction::FindMockoon(None));
+    let asked = search_of(&workspace.apply(find()));
+
+    workspace.apply(nothing_found(&first_start));
+    assert!(workspace.offer.as_ref().is_some_and(|o| o.searching));
+
+    // As after "Choose folder…" while a search runs.
+    let chosen = search_of(&workspace.apply(find()));
+    workspace.apply(nothing_found(&asked));
+    assert!(workspace.offer.as_ref().is_some_and(|o| o.searching));
+
+    workspace.apply(nothing_found(&chosen));
+    assert!(workspace.offer.as_ref().is_some_and(|o| !o.searching));
+}
+
+#[test]
+fn closing_without_saving_takes_back_the_queued_writes() {
+    let mut workspace = workspace(&["/a"]);
+    let id = workspace.environments[0].id;
+    let effects = workspace.apply(Action::Discard(id));
+    assert!(
+        matches!(effects[..], [Effect::Abandon(left), ..] if left == id),
+        "{effects:?}"
+    );
+}
+
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+fn shop_on(port: u16) -> Box<Opened> {
+    let json = format!(r#"{{"lastMigration":33,"name":"Shop","port":{port}}}"#);
+    Box::new(Environment::parse(&json).expect("an Environment"))
+}
+
+fn set_port(workspace: &mut Workspace, port: u16) {
+    workspace.apply(Action::Edit(Edit::Setting(Setting::Port(port))));
+}
+
+#[test]
+fn a_restart_is_needed_only_while_the_server_listens_differently() {
+    let mut workspace = workspace(&["/a"]);
+    let id = workspace.environments[0].id;
+    workspace.apply(Action::Start(id));
+    workspace.apply(Action::Started(id, Ok(3000)));
+
+    set_port(&mut workspace, 3001);
+    assert!(workspace.environments[0].needs_restart);
+    set_port(&mut workspace, 3000);
+    assert!(!workspace.environments[0].needs_restart);
+
+    let mut settings = workspace.settings.clone();
+    settings.random_latency = true;
+    workspace.apply(Action::Prefer(Box::new(settings.clone())));
+    assert!(workspace.environments[0].needs_restart);
+    settings.random_latency = false;
+    workspace.apply(Action::Prefer(Box::new(settings)));
+    assert!(!workspace.environments[0].needs_restart);
+}
+
+#[test]
+fn a_file_changed_while_its_server_starts_asks_for_a_restart() {
+    let mut workspace = workspace(&["/a"]);
+    let id = workspace.environments[0].id;
+    workspace.apply(Action::Start(id));
+    let changed = OnDisk::Changed((1, 1), Ok(shop_on(3001)));
+    workspace.apply(Action::Disk(id, DiskAction::Found(changed)));
+    workspace.apply(Action::Started(id, Ok(3000)));
+    assert!(workspace.environments[0].needs_restart);
+}
+
+#[test]
+fn environments_with_the_same_uuid_are_remembered_apart() {
+    let json = r#"{"lastMigration":33,"name":"Shop","uuid":"22222222-2222-4222-8222-222222222222","port":3000,"routes":[
+        {"uuid":"r1","type":"http","method":"get","endpoint":"a","responses":[]}],
+        "rootChildren":[{"type":"route","uuid":"r1"}]}"#;
+    let mut workspace = workspace(&[]);
+    workspace.apply(Action::Open(paths(&["/a", "/b"])));
+    let ids: Vec<EnvironmentId> = workspace.environments.iter().map(|e| e.id).collect();
+    for &id in &ids {
+        let opened = Environment::parse_or_repair(json).expect("an Environment");
+        workspace.apply(Action::Loaded(id, Ok(Box::new(opened))));
+    }
+    workspace.apply(Action::Select(ids[0]));
+    let route = workspace.document().and_then(|d| d.route.clone());
+    let route = route.expect("a Route");
+
+    let effects = workspace.apply(Action::Edit(Edit::ToggleRoute(route.clone())));
+    let list = effects.iter().find_map(|e| match e {
+        Effect::SaveList(remembered) => Some(remembered),
+        _ => None,
+    });
+    let list = list.expect("the list is saved");
+    let same = workspace.environments.iter();
+    let uuids: Vec<&str> = same
+        .filter_map(|e| Some(e.document()?.environment.uuid.as_str()))
+        .collect();
+    assert_eq!(uuids[0], uuids[1], "the two files share their UUID");
+    let off = list.disabled_routes.values().flatten();
+    assert_eq!(off.collect::<Vec<_>>(), [&route]);
+}
+
+#[test]
+fn a_change_on_disk_during_the_load_is_looked_at_again() {
+    let mut workspace = workspace(&[]);
+    let effects = workspace.apply(Action::Open(paths(&["/a"])));
+    let id = workspace.environments[0].id;
+    assert!(matches!(effects[..], [Effect::Load(..), ..]));
+
+    let changed = OnDisk::Changed((1, 1), Ok(shop_on(3001)));
+    workspace.apply(Action::Disk(id, DiskAction::Found(changed)));
+    let effects = workspace.apply(Action::Loaded(id, Ok(shop_on(3000))));
+    assert!(
+        effects
+            .iter()
+            .any(|e| matches!(e, Effect::Check(checked, _) if *checked == id)),
+        "{effects:?}"
+    );
+}
+
+#[test]
+fn a_value_asked_for_is_not_put_on_what_was_selected_since() {
+    let mut workspace = workspace(&["/a", "/b"]);
+    let path = || Action::Edit(Edit::Setting(Setting::Name("Chosen".to_owned())));
+    let asked_for = workspace.selection();
+    let other = workspace.environments[1].id;
+    workspace.apply(Action::Select(other));
+    let effects = workspace.apply(Action::Chosen(Box::new(asked_for), Box::new(path())));
+    assert!(effects.is_empty(), "{effects:?}");
+    assert_eq!(workspace.environments[1].name(), "Shop");
+    assert_eq!(workspace.messages.len(), 1);
+
+    let asked_for = workspace.selection();
+    workspace.apply(Action::Chosen(Box::new(asked_for), Box::new(path())));
+    assert_eq!(workspace.environments[1].name(), "Chosen");
 }

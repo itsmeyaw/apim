@@ -1,11 +1,12 @@
 //! Ways to get an Environment into the app, and out of it: copies of Mockoon's, the example,
 //! duplicates and `OpenAPI` specifications.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 use mockaw_core::openapi::Format;
-use mockaw_core::{Environment, Opened};
+use mockaw_core::{Environment, Opened, Route, RouteType};
+use mockaw_server::is_url;
 
 use super::{Content, Document, Effect, EnvironmentId, View, Workspace};
 
@@ -41,6 +42,8 @@ pub enum Job {
     FindMockoon {
         folder: Option<PathBuf>,
         asked: bool,
+        /// Counts the searches, so that only the newest one's result is taken.
+        search: u64,
     },
     CopyMockoon {
         candidates: Vec<Candidate>,
@@ -50,8 +53,14 @@ pub enum Job {
         into: PathBuf,
     },
     Import {
-        specification: PathBuf,
+        /// A path or a URL.
+        specification: String,
         into: PathBuf,
+    },
+    Reimport {
+        /// A path or a URL.
+        specification: String,
+        number: u64,
     },
     Export {
         environment: Box<Environment>,
@@ -66,6 +75,7 @@ pub enum Report {
     Mockoon {
         candidates: Vec<Candidate>,
         asked: bool,
+        search: u64,
     },
     /// Files that are now to be opened.
     Added {
@@ -75,6 +85,11 @@ pub enum Report {
         problems: Vec<String>,
     },
     Exported(Result<PathBuf, String>),
+    /// The Environment a specification describes, to be added to an open one.
+    Reimport {
+        number: u64,
+        found: Result<Box<Environment>, String>,
+    },
 }
 
 #[derive(Debug)]
@@ -87,11 +102,49 @@ pub enum LibraryAction {
     Example,
     Duplicate(EnvironmentId, PathBuf),
     Import {
-        specification: PathBuf,
+        /// A path or a URL.
+        specification: String,
         into: PathBuf,
     },
+    /// Reads a specification, a path or a URL, to add what is new in it to an open Environment.
+    Reimport(EnvironmentId, String),
+    /// Adds what the preview lists.
+    ApplyReimport,
+    DismissReimport,
     Export(EnvironmentId, PathBuf, Format),
     Done(Report),
+}
+
+/// A reimport on its way, or waiting for the user to look at it.
+#[derive(Debug)]
+pub struct Reimporting {
+    pub id: EnvironmentId,
+    /// `None` while the specification is being read.
+    pub found: Option<Found>,
+    /// Counts the reimports, so that only the newest one's result is taken.
+    number: u64,
+}
+
+/// What a specification has that an Environment does not.
+#[derive(Debug)]
+pub struct Found {
+    /// What is new, one line for each Route or Response.
+    pub lines: Vec<String>,
+    /// All the specification describes.
+    imported: Box<Environment>,
+}
+
+fn route_name(route: &Route) -> String {
+    let method = match route.kind {
+        RouteType::Http => route.method.as_str().to_uppercase(),
+        RouteType::Crud => "CRUD".to_owned(),
+        RouteType::Ws => "WS".to_owned(),
+    };
+    format!("{method} /{}", route.endpoint)
+}
+
+fn plural(count: usize) -> &'static str {
+    if count == 1 { "" } else { "s" }
 }
 
 /// Good news that goes away by itself.
@@ -125,11 +178,7 @@ impl Workspace {
                     searching: true,
                     candidates: Vec::new(),
                 });
-                let job = Job::FindMockoon {
-                    folder,
-                    asked: true,
-                };
-                vec![Effect::Job(job)]
+                vec![self.find_mockoon(folder, true)]
             }
             LibraryAction::Choose(index) => {
                 let offer = self.offer.as_mut();
@@ -149,18 +198,127 @@ impl Workspace {
             LibraryAction::Import {
                 specification,
                 into,
-            } => {
-                if self.refuse_open(&into) {
-                    return Vec::new();
-                }
-                vec![Effect::Job(Job::Import {
-                    specification,
-                    into,
-                })]
+            } => self.import(specification, into),
+            LibraryAction::Reimport(id, specification) => self.reimport(id, specification),
+            LibraryAction::ApplyReimport => self.apply_reimport(),
+            LibraryAction::DismissReimport => {
+                self.reimport = None;
+                Vec::new()
             }
             LibraryAction::Export(id, to, format) => self.export(id, to, format),
             LibraryAction::Done(report) => self.done(report),
         }
+    }
+
+    fn import(&mut self, specification: String, into: PathBuf) -> Vec<Effect> {
+        if self.refuse_open(&into) {
+            return Vec::new();
+        }
+        // A URL can take a while, during which nothing else would say that something happens.
+        let reading = is_url(&specification).then(|| format!("Reading {specification}…"));
+        let mut effects = reading.map_or_else(Vec::new, |words| self.tell(words));
+        effects.push(Effect::Job(Job::Import {
+            specification,
+            into,
+        }));
+        effects
+    }
+
+    fn reimport(&mut self, id: EnvironmentId, specification: String) -> Vec<Effect> {
+        self.reimports += 1;
+        let number = self.reimports;
+        self.reimport = Some(Reimporting {
+            id,
+            found: None,
+            number,
+        });
+        vec![Effect::Job(Job::Reimport {
+            specification,
+            number,
+        })]
+    }
+
+    /// Shows what the specification would add.
+    fn preview(&mut self, number: u64, found: Result<Box<Environment>, String>) -> Vec<Effect> {
+        let waiting = self.reimport.as_ref().filter(|r| r.number == number);
+        // Cancelled, or another one was asked for since.
+        let Some(id) = waiting.map(|r| r.id) else {
+            return Vec::new();
+        };
+        let imported = match found {
+            Ok(imported) => imported,
+            Err(problem) => {
+                self.reimport = None;
+                self.messages.push(problem);
+                return Vec::new();
+            }
+        };
+        let document = self.environment(id).and_then(|e| e.document());
+        let Some(document) = document else {
+            self.reimport = None;
+            return Vec::new();
+        };
+        let environment = &document.environment;
+        let plan = environment.plan_reimport((*imported).clone());
+        if plan.is_empty() {
+            self.reimport = None;
+            return self.tell("The specification has nothing new".to_owned());
+        }
+        let routes = plan.routes.iter();
+        let routes = routes.map(|route| format!("New Route {}", route_name(route)));
+        let responses = plan.responses.iter().filter_map(|(uuid, response)| {
+            let route = environment.routes.iter().find(|r| &r.uuid == uuid)?;
+            let status = response.status_code;
+            Some(format!("New Response {status} for {}", route_name(route)))
+        });
+        let lines = routes.chain(responses).collect();
+        if let Some(reimport) = &mut self.reimport {
+            reimport.found = Some(Found { lines, imported });
+        }
+        Vec::new()
+    }
+
+    fn apply_reimport(&mut self) -> Vec<Effect> {
+        let Some(Reimporting {
+            id,
+            found: Some(found),
+            ..
+        }) = self.reimport.take()
+        else {
+            return Vec::new();
+        };
+        let entry = self.environment_mut(id);
+        let Some(document) = entry.and_then(|e| e.document_mut()) else {
+            return Vec::new();
+        };
+        // Planned again: a reload may have changed the Environment since the preview.
+        let plan = document.environment.plan_reimport(*found.imported);
+        let (routes, responses) = (plan.routes.len(), plan.responses.len());
+        document.environment.apply_reimport(plan);
+        document.refresh();
+        if document.route.is_none() {
+            document.select_first_route();
+        }
+        self.view = View::Routes;
+        self.selected = Some(id);
+        let mut effects = self.edited(id);
+        effects.extend(self.update_server(id));
+        effects.extend(self.tell(format!(
+            "Added {routes} Route{} and {responses} Response{}",
+            plural(routes),
+            plural(responses),
+        )));
+        effects
+    }
+
+    /// Starts a search for Mockoon's Environments, which replaces any that still runs.
+    pub(super) fn find_mockoon(&mut self, folder: Option<PathBuf>, asked: bool) -> Effect {
+        self.searches += 1;
+        Effect::Job(Job::FindMockoon {
+            folder,
+            asked,
+            search: self.searches,
+        })
     }
 
     fn job_in_storage(&mut self, job: impl FnOnce(PathBuf) -> Job) -> Vec<Effect> {
@@ -256,8 +414,14 @@ impl Workspace {
 
     fn done(&mut self, report: Report) -> Vec<Effect> {
         match report {
-            Report::Mockoon { candidates, asked } => {
-                self.offered(candidates, asked);
+            Report::Mockoon {
+                candidates,
+                asked,
+                search,
+            } => {
+                if search == self.searches {
+                    self.offered(candidates, asked);
+                }
                 Vec::new()
             }
             Report::Added {
@@ -267,16 +431,17 @@ impl Workspace {
             } => {
                 self.messages.extend(problems);
                 let count = paths.len();
-                let mut states = (BTreeMap::new(), BTreeMap::new());
-                for candidate in &copied {
-                    let uuid = candidate.uuid.clone();
-                    states
-                        .0
-                        .insert(uuid.clone(), candidate.disabled_routes.clone());
-                    states.1.insert(uuid, candidate.collapsed_folders.clone());
+                // `copied` names the files of `paths`, in the same order.
+                for (path, candidate) in paths.iter().zip(&copied) {
+                    let disabled = candidate.disabled_routes.clone();
+                    let collapsed = candidate.collapsed_folders.clone();
+                    self.remembered
+                        .disabled_routes
+                        .insert(path.clone(), disabled);
+                    self.remembered
+                        .collapsed_folders
+                        .insert(path.clone(), collapsed);
                 }
-                self.remembered.disabled_routes.extend(states.0);
-                self.remembered.collapsed_folders.extend(states.1);
                 let mut effects = self.open(paths);
                 if !copied.is_empty() && count > 0 {
                     let plural = if count == 1 { "" } else { "s" };
@@ -284,6 +449,7 @@ impl Workspace {
                 }
                 effects
             }
+            Report::Reimport { number, found } => self.preview(number, found),
             Report::Exported(Ok(path)) => self.tell(format!("Exported to {}", path.display())),
             Report::Exported(Err(problem)) => {
                 self.messages.push(problem);

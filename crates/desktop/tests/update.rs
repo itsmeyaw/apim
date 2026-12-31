@@ -72,7 +72,7 @@ impl Server {
                     .push(path);
                 let (status, body, sent) = match answer {
                     Some((body, sent)) => ("200 OK", body, sent),
-                    None => ("404 Not Found", Vec::new(), 0),
+                    None => ("404 Not UpdateFound", Vec::new(), 0),
                 };
                 let reply = format!(
                     "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",

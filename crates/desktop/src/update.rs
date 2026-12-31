@@ -21,7 +21,7 @@ use rune_update::transport::UreqTransport;
 use rune_update::trust::{SignatureMode, TrustPolicy};
 use serde_json::{Value, json};
 
-use crate::state::{Action, Found, Install, Release, UpdateAction, UpdateEffect};
+use crate::state::{Action, Install, Release, UpdateAction, UpdateEffect, UpdateFound};
 
 /// Where new versions are offered for download.
 pub const RELEASES: &str = "https://github.com/itsmeyaw/mockaw/releases/latest";
@@ -360,7 +360,7 @@ impl Updater {
     }
 
     /// What the feed offers now.
-    fn offered(&self) -> Result<Found, String> {
+    fn offered(&self) -> Result<UpdateFound, String> {
         let engine = UpdateEngine::new(
             self.config(),
             self.feed(),
@@ -368,7 +368,7 @@ impl Updater {
             self.store(),
         );
         let (Some(os), Some(arch)) = (TargetOs::current(), TargetArch::current()) else {
-            return Ok(Found::NoDownload);
+            return Ok(UpdateFound::NoDownload);
         };
         let install = match os {
             TargetOs::Macos => InstallKind::MacosApp,
@@ -381,22 +381,22 @@ impl Updater {
             FeedOutcome::Available(found) => {
                 let version = found.offer.version;
                 match compare_semver(&version, VERSION) {
-                    Some(cmp::Ordering::Greater) => Found::Newer(Release {
+                    Some(cmp::Ordering::Greater) => UpdateFound::Newer(Release {
                         version,
                         notes: found.offer.notes,
                     }),
-                    Some(cmp::Ordering::Less) => Found::Older(version),
-                    _ => Found::Current,
+                    Some(cmp::Ordering::Less) => UpdateFound::Older(version),
+                    _ => UpdateFound::Current,
                 }
             }
-            FeedOutcome::NoTarget => Found::NoDownload,
-            _ => Found::Current,
+            FeedOutcome::NoTarget => UpdateFound::NoDownload,
+            _ => UpdateFound::Current,
         })
     }
 
     /// Without `manual`, asks the server at most once a day, and never offers again by itself what
     /// did not start.
-    fn check(&self, manual: bool) -> Result<Found, String> {
+    fn check(&self, manual: bool) -> Result<UpdateFound, String> {
         let path = self.folder.as_ref().map(|f| f.join("update-check.json"));
         let mut last = path.as_deref().map_or_else(Last::default, read_last);
         let now = SystemTime::now()
@@ -407,7 +407,7 @@ impl Updater {
         let found = if manual || !fresh {
             let found = self.offered();
             match &found {
-                Ok(Found::Newer(release)) => last.newer = Some(release.clone()),
+                Ok(UpdateFound::Newer(release)) => last.newer = Some(release.clone()),
                 Ok(_) => last.newer = None,
                 Err(_) => {}
             }
@@ -427,11 +427,11 @@ impl Updater {
             found?
         } else {
             let newer = last.newer.filter(|release| is_newer(&release.version));
-            newer.map_or(Found::Current, Found::Newer)
+            newer.map_or(UpdateFound::Current, UpdateFound::Newer)
         };
         Ok(match found {
-            Found::Newer(release) if !manual && self.did_not_start(&release.version) => {
-                Found::Current
+            UpdateFound::Newer(release) if !manual && self.did_not_start(&release.version) => {
+                UpdateFound::Current
             }
             found => found,
         })

@@ -17,7 +17,7 @@ mod server;
 mod sockets;
 mod update;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::mem;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -30,13 +30,13 @@ pub use disk::{Disk, DiskAction, MISSING, OnDisk, Stamp};
 pub use document::{Document, Row, RowItem};
 pub use edit::{Edit, HeaderChange, HeaderList, ResponseField, RouteField, Setting, clean_path};
 pub use environment::{Content, OpenEnvironment, Server, View};
-pub use library::{Candidate, Job, LibraryAction, Note, Offer, Report};
+pub use library::{Candidate, Found, Job, LibraryAction, Note, Offer, Reimporting, Report};
 pub use logs::{Entry, LogRow, Logs, LogsAction, Notice, local_time, readable};
 pub use parts::{BucketChange, CallbackChange, RuleChange, SendChange, TlsChange};
 pub use preferences::{Settings, ThemeChoice, WatchMode};
 pub use save::{Problem, Save};
 pub use sockets::{SocketEntry, SocketEvent};
-pub use update::{Found, Install, Release, Step, Update, UpdateAction, UpdateEffect};
+pub use update::{Install, Release, Step, Update, UpdateAction, UpdateEffect, UpdateFound};
 
 /// How many server problems one Environment keeps.
 pub const MAX_PROBLEMS: usize = 20;
@@ -69,20 +69,21 @@ impl Default for Columns {
     }
 }
 
-/// What the app's own file remembers between runs.
+/// What the app's own file remembers between runs. What belongs to one Environment is kept by its
+/// file, as two files may hold the same UUID.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Remembered {
     /// The open Environment Files, in order.
     pub paths: Vec<PathBuf>,
-    /// UUIDs of switched off Routes, by Environment UUID.
-    pub disabled_routes: BTreeMap<String, Vec<String>>,
-    /// UUIDs of closed Folders, by Environment UUID.
-    pub collapsed_folders: BTreeMap<String, Vec<String>>,
+    /// UUIDs of switched off Routes, by Environment File.
+    pub disabled_routes: BTreeMap<PathBuf, Vec<String>>,
+    /// UUIDs of closed Folders, by Environment File.
+    pub collapsed_folders: BTreeMap<PathBuf, Vec<String>>,
     /// The file of the selected Environment.
     pub selected: Option<PathBuf>,
     pub view: View,
-    /// UUID of the selected Route, by Environment UUID.
-    pub selected_routes: BTreeMap<String, String>,
+    /// UUID of the selected Route, by Environment File.
+    pub selected_routes: BTreeMap<PathBuf, String>,
     pub columns: Columns,
 }
 
@@ -97,6 +98,26 @@ pub struct Undo {
     /// Counts the deletions, to tell one from the next.
     pub number: u64,
     removed: Removed,
+}
+
+/// What an [`Edit`] changes: what is selected.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Selection {
+    environment: Option<EnvironmentId>,
+    view: View,
+    route: Option<String>,
+    response: Option<String>,
+    callback: Option<String>,
+}
+
+/// What the menu of an Environment changes about the list, or takes from it.
+#[derive(Clone, Copy, Debug)]
+pub enum Listed {
+    /// Swaps it with the one below or above it.
+    Move {
+        down: bool,
+    },
+    CopyAddress,
 }
 
 /// Something the user did, or that the background reports.
@@ -127,6 +148,8 @@ pub enum Action {
     Filter(String),
     /// Changes the selected Environment.
     Edit(Edit),
+    /// The answer to a question asked while this was selected, such as which file.
+    Chosen(Box<Selection>, Box<Action>),
     /// Copies the selected Route into this other Environment and goes there.
     CopyRoute(EnvironmentId),
     Logs(LogsAction),
@@ -149,6 +172,8 @@ pub enum Action {
     Prefer(Box<Settings>),
     Library(LibraryAction),
     Resize(Columns),
+    /// Something done to an Environment of the list.
+    Listed(EnvironmentId, Listed),
     /// The columns have not been resized for a moment since the resize with this number.
     LayoutDue(u64),
     /// The time of this note is over.
@@ -217,6 +242,8 @@ pub enum Effect {
     Copy(String),
     /// Writes a file that a recorded Route answers with.
     WriteFile(PathBuf, Vec<u8>),
+    /// The user gave up its unsaved edits: what is queued to write them is not to be written.
+    Abandon(EnvironmentId),
     /// Everything is saved: end the app.
     Quit,
     /// Tells screen readers.
@@ -263,9 +290,14 @@ pub struct Workspace {
     pub note: Option<Note>,
     /// The question whether to copy Mockoon's Environments, while it is asked.
     pub offer: Option<Offer>,
+    pub reimport: Option<Reimporting>,
+    reimports: u64,
     pub columns: Columns,
     pub update: Update,
     resizes: u64,
+    searches: u64,
+    /// Environments whose files changed while they were being read.
+    recheck: HashSet<EnvironmentId>,
     notes: u64,
     /// The key of what was pressed once and asks for a second press, and which press that was.
     armed: Option<(String, u64)>,
@@ -337,11 +369,36 @@ impl Workspace {
     pub fn apply(&mut self, action: Action) -> Vec<Effect> {
         let before = (self.selected, self.view);
         let effects = self.carry_out(action);
+        let settings = self.settings.served();
+        for entry in &mut self.environments {
+            entry.check_restart(&settings);
+        }
         // Only the Logs in sight are listed.
         if (self.selected, self.view) != before {
             self.refresh_logs();
         }
         effects
+    }
+
+    pub fn selection(&self) -> Selection {
+        let document = self.document();
+        Selection {
+            environment: self.selected,
+            view: self.view,
+            route: document.and_then(|d| d.route.clone()),
+            response: document.and_then(|d| d.response.clone()),
+            callback: document.and_then(|d| d.callback.clone()),
+        }
+    }
+
+    /// Carries out `action` if what it was meant for is still selected.
+    fn chosen(&mut self, asked_for: &Selection, action: Action) -> Vec<Effect> {
+        if *asked_for == self.selection() {
+            return self.carry_out(action);
+        }
+        let message = "The file you chose was not used: something else is selected now.";
+        self.messages.push(message.to_owned());
+        Vec::new()
     }
 
     fn carry_out(&mut self, action: Action) -> Vec<Effect> {
@@ -359,6 +416,7 @@ impl Workspace {
             Action::Retry(id) => self.retry(id),
             Action::Loaded(id, result) => self.loaded(id, result),
             Action::Edit(edit) => self.edit(edit),
+            Action::Chosen(asked_for, action) => self.chosen(&asked_for, *action),
             Action::CopyRoute(to) => self.copy_route(to),
             Action::Logs(action) => self.logs(action),
             Action::Undo => self.undo(),
@@ -389,7 +447,8 @@ impl Workspace {
             | Action::Prefer(_)
             | Action::Library(_)
             | Action::Resize(_)
-            | Action::LayoutDue(_) => self.keep(action),
+            | Action::LayoutDue(_)
+            | Action::Listed(..) => self.keep(action),
             Action::AppUpdate(action) => self.update(action),
             Action::DismissUndo
             | Action::Disarm(_)
@@ -399,10 +458,7 @@ impl Workspace {
             | Action::DismissProblems(_)
             | Action::DismissMessages
             | Action::ServerProblem(..)
-            | Action::Failed(_) => {
-                self.report(action);
-                Vec::new()
-            }
+            | Action::Failed(_) => self.report(action),
         }
     }
 
@@ -435,8 +491,35 @@ impl Workspace {
             Action::Library(action) => self.library(action),
             Action::Resize(columns) => self.resize(columns),
             Action::LayoutDue(number) => self.layout_due(number),
+            Action::Listed(id, Listed::Move { down }) => self.move_environment(id, down),
+            Action::Listed(id, Listed::CopyAddress) => self.copy_address(id),
             _ => Vec::new(),
         }
+    }
+
+    fn move_environment(&mut self, id: EnvironmentId, down: bool) -> Vec<Effect> {
+        let from = self.environments.iter().position(|e| e.id == id);
+        let to = from.and_then(|from| {
+            if down {
+                Some(from + 1).filter(|&to| to < self.environments.len())
+            } else {
+                from.checked_sub(1)
+            }
+        });
+        let Some((from, to)) = from.zip(to) else {
+            return Vec::new();
+        };
+        self.environments.swap(from, to);
+        self.remember()
+    }
+
+    fn copy_address(&mut self, id: EnvironmentId) -> Vec<Effect> {
+        let Some(address) = self.environment(id).and_then(OpenEnvironment::address) else {
+            return Vec::new();
+        };
+        let mut effects = vec![Effect::Copy(address.clone())];
+        effects.extend(self.tell(format!("Copied {address}")));
+        effects
     }
 
     fn resize(&mut self, columns: Columns) -> Vec<Effect> {
@@ -501,7 +584,7 @@ impl Workspace {
         (self.selected, self.view, route)
     }
 
-    fn report(&mut self, action: Action) {
+    fn report(&mut self, action: Action) -> Vec<Effect> {
         match action {
             Action::DismissUndo => self.undo = None,
             Action::Disarm(press) => {
@@ -534,6 +617,7 @@ impl Workspace {
             Action::Failed(message) => self.messages.push(message),
             _ => {}
         }
+        Vec::new()
     }
 
     fn toggle_folder(&mut self, uuid: &str) -> Vec<Effect> {
@@ -562,25 +646,21 @@ impl Workspace {
             let Some(document) = entry.document() else {
                 continue;
             };
-            let uuid = &document.environment.uuid;
             let lists = [
                 (&mut self.remembered.disabled_routes, &document.disabled),
                 (&mut self.remembered.collapsed_folders, &document.collapsed),
             ];
             for (remembered, current) in lists {
                 if current.is_empty() {
-                    remembered.remove(uuid);
+                    remembered.remove(&entry.path);
                 } else {
-                    remembered.insert(uuid.clone(), current.iter().cloned().collect());
+                    let current = current.iter().cloned().collect();
+                    remembered.insert(entry.path.clone(), current);
                 }
             }
-        }
-        for entry in &self.environments {
-            if let Some(document) = entry.document()
-                && let Some(route) = &document.route
-            {
-                let uuid = document.environment.uuid.clone();
-                self.remembered.selected_routes.insert(uuid, route.clone());
+            if let Some(route) = &document.route {
+                let selected = &mut self.remembered.selected_routes;
+                selected.insert(entry.path.clone(), route.clone());
             }
         }
         self.remembered.paths = self.environments.iter().map(|e| e.path.clone()).collect();
@@ -694,14 +774,8 @@ impl Workspace {
             return Vec::new();
         }
         self.settings.mockoon_offered = true;
-        let job = Job::FindMockoon {
-            folder: None,
-            asked: false,
-        };
-        vec![
-            Effect::SaveSettings(Box::new(self.settings.clone())),
-            Effect::Job(job),
-        ]
+        let save = Effect::SaveSettings(Box::new(self.settings.clone()));
+        vec![save, self.find_mockoon(None, false)]
     }
 
     fn retry(&mut self, id: EnvironmentId) -> Vec<Effect> {
@@ -744,16 +818,14 @@ impl Workspace {
             Ok(mut opened) => {
                 entry.repairs = mem::take(&mut opened.repairs);
                 let mut document = Document::new(*opened);
-                let uuid = &document.environment.uuid;
-                if let Some(disabled) = self.remembered.disabled_routes.get(uuid) {
+                if let Some(disabled) = self.remembered.disabled_routes.get(&entry.path) {
                     document.disabled = disabled.iter().cloned().collect();
                 }
-                if let Some(collapsed) = self.remembered.collapsed_folders.get(uuid) {
+                if let Some(collapsed) = self.remembered.collapsed_folders.get(&entry.path) {
                     document.collapsed = collapsed.iter().cloned().collect();
                     document.refresh();
                 }
-                let uuid = &document.environment.uuid;
-                if let Some(route) = self.remembered.selected_routes.get(uuid)
+                if let Some(route) = self.remembered.selected_routes.get(&entry.path)
                     && document.environment.routes.iter().any(|r| &r.uuid == route)
                 {
                     document.select_route(route);
@@ -767,6 +839,8 @@ impl Workspace {
             }
             Err(reason) => entry.content = Content::Failed(reason),
         }
-        Vec::new()
+        let recheck = self.recheck.remove(&id);
+        let check = recheck.then(|| Effect::Check(id, entry.path.clone()));
+        check.into_iter().collect()
     }
 }

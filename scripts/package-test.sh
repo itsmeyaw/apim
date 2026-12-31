@@ -96,6 +96,9 @@ Linux)
     sleep 2
 
     appimage=$(echo dist/*.AppImage)
+    (cd "$tmp" && "$OLDPWD/$appimage" --appimage-extract 'usr/share/mockaw-desktop/*' >/dev/null)
+    test -s "$tmp/squashfs-root/usr/share/mockaw-desktop/appimage-runtime-licenses.txt" ||
+        fail "no runtime licences in the AppImage"
     "$appimage" "$(environment appimage)" --start &
     app=$!
     served AppImage

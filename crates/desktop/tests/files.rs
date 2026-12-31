@@ -523,7 +523,7 @@ fn an_environment_is_duplicated_exported_and_imported() {
     send(
         &mut rt,
         Action::Library(LibraryAction::Import {
-            specification,
+            specification: specification.display().to_string(),
             into: into.clone(),
         }),
     );
@@ -637,4 +637,57 @@ fn a_reload_keeps_the_shown_data_bucket() {
     wait(&mut rt, "the reload", has_body("Shop", "theirs"));
     let document = named(&rt.state, "Shop").document().expect("loaded");
     assert_eq!(document.bucket.as_deref(), Some(second));
+}
+
+/// The first file cannot be written and the write of the second is held up: a pipe in its place
+/// gives nothing until the test writes to it.
+#[cfg(unix)]
+#[test]
+fn quitting_without_saving_leaves_the_queued_writes_undone() {
+    use std::os::unix::fs::FileTypeExt as _;
+    use std::process::Command;
+
+    let folder = Folder::new();
+    let settings = folder.0.join("settings.json");
+    fs::write(&settings, r#"{"fileWatching":"off","mockoonOffered":true}"#).expect("the settings");
+    let shop_file = folder.environment("shop.json", &shop("Shop", 0));
+    let bank_file = folder.environment("bank.json", &shop("Bank", 0));
+    let mut rt = window(&folder, &[&shop_file, &bank_file]);
+    wait(&mut rt, "the files", loaded);
+    step(&mut rt);
+    let bank = fs::read(&bank_file).expect("the file");
+    fs::remove_file(&shop_file).expect("removed");
+    fs::create_dir(&shop_file).expect("a folder in its place");
+    fs::remove_file(&bank_file).expect("removed");
+    let made = Command::new("mkfifo").arg(&bank_file).status();
+    assert!(made.expect("mkfifo").success());
+
+    for name in ["Shop", "Bank"] {
+        let open = id(&rt.state, name);
+        send(&mut rt, Action::Select(open));
+        edit_name(&mut rt, &format!("{name} 2"));
+    }
+    send(&mut rt, Action::Quit);
+    wait(&mut rt, "the failure", |w| {
+        named(w, "Shop 2").save.problem.is_some()
+    });
+    send(&mut rt, Action::QuitWithoutSaving);
+
+    // Lets the held write go on. A second writer is there for a second look at the file.
+    let feed = bank_file.clone();
+    thread::spawn(move || {
+        for _ in 0..2 {
+            fs::write(&feed, &bank).expect("fed");
+            thread::sleep(Duration::from_millis(300));
+        }
+    });
+    // Written after the held file, by the same task.
+    let mut light = rt.state.workspace.settings.clone();
+    light.theme = ThemeChoice::Light;
+    send(&mut rt, Action::Prefer(Box::new(light)));
+    wait(&mut rt, "the writer", |_| {
+        fs::read_to_string(&settings).is_ok_and(|text| text.contains("light"))
+    });
+    let kind = fs::metadata(&bank_file).expect("still there").file_type();
+    assert!(kind.is_fifo(), "the file was written after all");
 }

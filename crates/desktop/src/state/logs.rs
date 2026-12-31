@@ -407,7 +407,6 @@ impl Workspace {
             return Vec::new();
         }
         let new = entry.logs.unrecorded();
-        let listened = entry.listens_on();
         let folder = entry.folder();
         let mut effects = Vec::new();
         let mut added = false;
@@ -447,7 +446,7 @@ impl Workspace {
             }
         }
         if added {
-            effects.extend(self.edited(id, listened.as_ref()));
+            effects.extend(self.edited(id));
         }
         effects
     }
@@ -463,7 +462,6 @@ impl Workspace {
         let Some(selected) = entry.logs.selected().cloned() else {
             return Vec::new();
         };
-        let listened = entry.listens_on();
         let folder = entry.folder();
         let Some(document) = entry.document_mut() else {
             return Vec::new();
@@ -494,7 +492,7 @@ impl Workspace {
         entry.logs.notice = Some(notice);
         let mut effects: Vec<Effect> = write_file(&folder, file).into_iter().collect();
         if added {
-            effects.extend(self.edited(id, listened.as_ref()));
+            effects.extend(self.edited(id));
         }
         effects.push(Effect::Announce(said));
         effects

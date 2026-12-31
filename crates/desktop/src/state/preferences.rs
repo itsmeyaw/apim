@@ -49,6 +49,9 @@ impl WatchMode {
     }
 }
 
+/// The settings a Mock Server reads when it starts.
+pub(super) type Served = (Option<u64>, String, [bool; 3]);
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[expect(
     clippy::struct_excessive_bools,
@@ -94,11 +97,10 @@ impl Default for Settings {
 }
 
 impl Settings {
-    /// The parts a Mock Server reads when it starts.
-    fn served(&self) -> (Option<u64>, &str, [bool; 3]) {
+    pub(super) fn served(&self) -> Served {
         (
             self.faker_seed,
-            &self.env_vars_prefix,
+            self.env_vars_prefix.clone(),
             [self.admin_api, self.proxy_verify_tls, self.random_latency],
         )
     }
@@ -164,11 +166,6 @@ impl Workspace {
             effects.extend(self.check_automatically());
         }
         let new = &self.settings;
-        if old.served() != new.served() {
-            for entry in &mut self.environments {
-                entry.needs_restart |= entry.serving();
-            }
-        }
         // At once: a running Mock Server shares the list that is cut.
         let limit = new.max_transactions;
         if old.max_transactions != limit {

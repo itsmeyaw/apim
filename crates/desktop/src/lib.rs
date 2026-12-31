@@ -32,12 +32,16 @@ use rune_kit::{ComboboxState, MenubarState, SelectState, SortableState};
 
 use crate::background::Background;
 use crate::form::Form;
-use crate::state::{Action, Effect, ThemeChoice, UpdateAction, WatchMode, Workspace};
+use crate::state::{
+    Action, Effect, EnvironmentId, ThemeChoice, UpdateAction, WatchMode, Workspace,
+};
 use crate::views::Tab;
 use crate::views::commands::{self, COMMANDS};
+use crate::views::openapi::Source;
 use crate::views::palette::Palette;
 use crate::views::preferences::PreferenceFields;
 
+const TITLE: &str = "Mockaw";
 const SIZE: (f32, f32) = (1100.0, 720.0);
 const MIN_SIZE: (f32, f32) = (900.0, 560.0);
 
@@ -93,6 +97,10 @@ pub struct Window {
     repairs_open: bool,
     /// The menu of the Environment column, while it is open.
     files_menu: Option<PointerPress>,
+    /// The Environment whose menu is open, and where.
+    environment_menu: Option<(EnvironmentId, PointerPress)>,
+    /// Where an `OpenAPI` specification is to be read from, while that is asked.
+    specification: Option<Source>,
     /// The fields of the settings dialog, while it is open.
     preferences: Option<PreferenceFields>,
     /// Width of the list of requests, as a share of the Logs view.
@@ -103,6 +111,8 @@ pub struct Window {
     palette: Option<Palette>,
     /// Whether the dialog that copies the selected Route elsewhere is open.
     duplicating: bool,
+    /// The window's title, which names the selected Environment.
+    title: String,
     /// What sets the system's menu bar, and which commands it last showed as available.
     system_menu: Option<(AppHandle<Window>, Vec<bool>)>,
 }
@@ -122,11 +132,14 @@ impl Window {
             sortable: SortableState::default(),
             repairs_open: false,
             files_menu: None,
+            environment_menu: None,
+            specification: None,
             preferences: None,
             logs_width: 0.4,
             menubar: MenubarState::default(),
             palette: None,
             duplicating: false,
+            title: TITLE.to_owned(),
             system_menu: None,
         }
     }
@@ -150,6 +163,20 @@ impl Window {
             }
         }
         self.update_menu();
+        self.update_title(tx);
+    }
+
+    /// As Mockoon does: the app's name and the selected Environment's.
+    fn update_title(&mut self, tx: &mut Tx) {
+        let selected = self.workspace.selected_environment();
+        let title = selected.map_or_else(
+            || TITLE.to_owned(),
+            |environment| format!("{TITLE} - {}", environment.name()),
+        );
+        if self.title != title {
+            tx.set_title(title.clone());
+            self.title = title;
+        }
     }
 
     /// Greys out in the system's menu bar what cannot be done now.
@@ -235,7 +262,7 @@ pub fn app(places: Places, launch: impl FnOnce() -> Launch + 'static) -> App<Win
     let spec = AppSpec {
         min_size: Some(MIN_SIZE),
         families: (SANS, "ui-monospace"),
-        ..AppSpec::without_init("Mockaw", SIZE, views::root)
+        ..AppSpec::without_init(TITLE, SIZE, views::root)
     };
     let empty = Workspace::default();
     // The system's menu bar, on macOS and Windows.

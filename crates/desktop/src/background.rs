@@ -20,8 +20,8 @@ use tokio::time::sleep;
 
 use crate::files::Files;
 use crate::state::{
-    Action, DiskAction, Effect, EnvironmentId, LibraryAction, LogsAction, MAX_PROBLEMS, Problem,
-    SocketEntry, SocketEvent,
+    Action, DiskAction, Effect, EnvironmentId, Job, LibraryAction, LogsAction, MAX_PROBLEMS,
+    Problem, SocketEntry, SocketEvent,
 };
 use crate::update::{Source, Updates};
 use crate::watch::{self, Watching};
@@ -73,7 +73,11 @@ impl Background {
         let deliver: Deliver = Arc::new(deliver);
         let thread = thread::Builder::new()
             .name("mockaw-background".to_owned())
-            .spawn(move || runtime.block_on(run(received, places, watching, deliver)))?;
+            .spawn(move || {
+                runtime.block_on(run(received, places, watching, deliver));
+                // A URL that is still being read is not waited for. Writes are done by now.
+                runtime.shutdown_timeout(Duration::from_secs(1));
+            })?;
         Ok(Self {
             effects: Some(effects),
             thread: Some(thread),
@@ -128,6 +132,8 @@ async fn run(
         match effect {
             // Awaited, so that the list is read before anything is written.
             Effect::ReadList => deliver(read_list(places.data.clone()).await),
+            // Not in the writer task: a URL can take a minute, and saves must not wait for it.
+            Effect::Job(job @ (Job::Import { .. } | Job::Reimport { .. })) => import(job, &deliver),
             effect @ (Effect::SaveList(_)
             | Effect::SaveSettings(_)
             | Effect::Check(..)
@@ -143,6 +149,8 @@ async fn run(
                 watch(watch::Message::Add(id, path.clone()));
                 load(id, path, &files, &deliver);
             }
+            // Here and not in the writer task, so that it overtakes the writes queued there.
+            Effect::Abandon(id) => files.abandon(id),
             Effect::Forget(id, path) => {
                 watch(watch::Message::Remove(id));
                 files.forget(&path);
@@ -220,6 +228,18 @@ fn send_to_writer(writes: &UnboundedSender<Effect>, effect: Effect, deliver: &De
     }
 }
 
+/// Runs a job that reads a specification.
+fn import(job: Job, deliver: &Deliver) {
+    let deliver = Arc::clone(deliver);
+    spawn(async move {
+        let done = spawn_blocking(move || jobs::run(job, &[])).await;
+        deliver(match done {
+            Ok(report) => Action::Library(LibraryAction::Done(report)),
+            Err(error) => Action::Failed(error.to_string()),
+        });
+    });
+}
+
 fn later(delay: Duration, action: Action, deliver: &Deliver) {
     let deliver = Arc::clone(deliver);
     spawn(async move {
@@ -285,8 +305,8 @@ fn file_work(effect: Effect, places: &Places, files: &Files) -> Option<Action> {
             revision,
             force,
         } => {
-            let written = files.save(&path, &environment, force);
-            Some(Action::Saved(id, revision, written))
+            let written = files.save(id, &path, &environment, force);
+            (!files.abandoned(id)).then(|| Action::Saved(id, revision, written))
         }
         Effect::Check(id, path) => {
             let found = files.check(&path)?;

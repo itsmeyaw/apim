@@ -232,5 +232,6 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 The `.AppImage` starts with the runtime of
 [AppImage type2-runtime](https://github.com/AppImage/type2-runtime), under the MIT License, which
-statically links libfuse (LGPL-2.1), squashfuse (BSD-2-Clause), zstd (BSD-3-Clause), zlib (Zlib)
-and musl (MIT). Their sources and licences are in that repository.
+statically links libfuse (LGPL-2.1), squashfuse (BSD-2-Clause), zstd (BSD-3-Clause), zlib (Zlib),
+musl (MIT) and mimalloc (MIT). Their licence texts, versions and sources are in
+`appimage-runtime-licenses.txt`, in the `.AppImage` next to this file.

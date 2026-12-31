@@ -78,6 +78,8 @@ fn a_file_named_at_a_start_with_start_serves_at_once() {
             start: true,
         },
     );
+    // Before that, the Environment does not have its name yet.
+    wait(&mut rt, "the file", loaded);
     wait(&mut rt, "the start", running("Shop"));
     let answer = get(port(&rt.state, "Shop"), "/hello").expect("an answer");
     assert!(answer.ends_with("Shop"), "{answer}");
@@ -238,6 +240,12 @@ fn what_was_repaired_on_open_is_shown_until_dismissed() {
     assert!(!shown(&rt).contains("Invalid values were replaced on open"));
 }
 
+fn view_tabs(rt: &Runtime<Window>) -> Vec<String> {
+    let tabs = rt.elements().into_iter();
+    let tabs = tabs.filter(|e| e.role == "tab" && e.path.contains("views"));
+    tabs.filter_map(|e| e.accessible_name).collect()
+}
+
 #[test]
 fn routes_folders_responses_and_views_can_be_browsed() {
     let folder = Folder::new();
@@ -261,9 +269,28 @@ fn routes_folders_responses_and_views_can_be_browsed() {
     }]);
     environment["rootChildren"] =
         json!([{ "type": "folder", "uuid": "44444444-4444-4444-8444-444444444444" }]);
+    environment["headers"] = json!([
+        { "key": "X-A", "value": "1" },
+        { "key": "X-B", "value": "2" },
+    ]);
     let file = folder.environment("shop.json", &environment);
     let mut rt = window(&folder, &[&file]);
     wait(&mut rt, "the file", loaded);
+
+    // The window is named after the Environment, and the views count what they hold.
+    assert_eq!(rt.window_title(), Some("Mockaw - Shop"));
+    assert_eq!(
+        view_tabs(&rt),
+        [
+            "Routes (1)",
+            "Data",
+            "Headers (2)",
+            "Callbacks",
+            "Logs",
+            "Proxy",
+            "Settings"
+        ]
+    );
 
     assert!(shown(&rt).contains("Lists users"));
     assert!(shown(&rt).contains("everyone"));
@@ -271,7 +298,8 @@ fn routes_folders_responses_and_views_can_be_browsed() {
     rt.frame(1.0 / 60.0);
     click(&mut rt, "option", "2. 404 None");
     assert!(shown(&rt).contains("nobody"));
-    click(&mut rt, "tab", "Headers (1)");
+    rt.click_by_role_in("response-tabs", "tab", "Headers (1)");
+    rt.frame(1.0 / 60.0);
     assert!(shown(&rt).contains("X-Why"));
 
     click(&mut rt, "treeitem", "People");
@@ -316,7 +344,7 @@ fn every_control_has_a_name_and_the_keyboard_reaches_it() {
         "Shop",
         "Close Shop",
         "Start",
-        "Routes",
+        "Routes (1)",
         "GET /hello",
         "Resize the Environment column",
         "Resize the Route column",

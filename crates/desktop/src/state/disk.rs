@@ -59,6 +59,13 @@ impl Workspace {
         };
         let document = match &entry.content {
             Content::Loaded(document) => document,
+            // What is being read may be older than what was found: looked at again after it.
+            Content::Loading => {
+                if !matches!(found, OnDisk::Same) {
+                    self.recheck.insert(id);
+                }
+                return Vec::new();
+            }
             // A file that could not be opened is read again when it changes.
             Content::Failed(_) => {
                 return match found {
@@ -66,7 +73,6 @@ impl Workspace {
                     _ => Vec::new(),
                 };
             }
-            Content::Loading => return Vec::new(),
         };
         match found {
             OnDisk::Same => self.settled(id),
@@ -128,13 +134,11 @@ impl Workspace {
         entry.save.problem = None;
         entry.save.saved = entry.save.revision;
         entry.repairs.clone_from(&theirs.repairs);
-        let listened = entry.listens_on();
         let mut document = Document::new(theirs);
         if let Content::Loaded(old) = &entry.content {
             document.carry_over(old);
         }
         entry.content = Content::Loaded(Box::new(document));
-        entry.needs_restart &= entry.listens_on() == listened;
         let name = entry.name();
         let serving = matches!(entry.server, Server::Running { .. });
         entry.stale |= entry.server == Server::Starting;

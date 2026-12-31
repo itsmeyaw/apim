@@ -44,7 +44,8 @@ In the repository on GitHub:
    the value of `public_key_hex`.
 2. **Settings > Environments > `release`:** require your approval, limit it to tags `v*`, and add the
    environment secret `MOCKAW_UPDATE_SIGNING_KEY` with the line of `mockaw-update.key`. An
-   environment secret reaches only the job that signs.
+   environment secret reaches only the job that signs, and the workflow stops a release before it if
+   the environment asks for no approval.
 3. Delete `mockaw-update.key` and `restored.key`.
 
 ## Releasing

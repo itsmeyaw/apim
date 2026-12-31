@@ -153,3 +153,20 @@ fn urls_are_handed_to_the_caller() {
         ]
     );
 }
+
+#[test]
+fn a_url_is_followed_whatever_the_case_of_its_scheme() {
+    for scheme in ["HTTP", "Https"] {
+        let mut load = |_: Option<&str>, reference: &str| {
+            Ok(Document {
+                location: reference.to_owned(),
+                content: r#"{ "Pet": { "example": "Rex" } }"#.to_owned(),
+            })
+        };
+
+        let text = specification(&format!("{scheme}://example.test/pet#/Pet"));
+        let environment = openapi::import(&text, Some(&mut load)).expect("imports");
+
+        assert_eq!(environment.routes[0].responses[0].body, "\"Rex\"");
+    }
+}
