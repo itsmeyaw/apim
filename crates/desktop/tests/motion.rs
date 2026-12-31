@@ -197,6 +197,10 @@ fn a_tab_comes_from_its_own_side() {
         let leaving = film.iter().flatten().filter(|e| e.exiting).count();
         assert_eq!(leaving, 0, "what {name} replaces is gone at once");
         assert!(moved(&film, "/indicator")[0] * way < 0.0, "{name}");
+        for (path, [x, ..]) in moves(&film) {
+            let once = path.ends_with("/indicator") || x.abs() <= 12.0;
+            assert!(once, "{path} moves within what moves: {x}");
+        }
     }
 }
 

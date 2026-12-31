@@ -9,7 +9,7 @@ Motion shows where something came from. If it does not show that, leave it out.
 
 | What | From where | How long |
 | --- | --- | --- |
-| What a tab shows | The side its tab is on, 12 points, while it fades in. What it replaces is gone at once. | 0.2 s |
+| What a tab shows | The side its tab is on, 12 points, while it fades in. What it replaces is gone at once. | 0.2 s, the fade 0.1 s |
 | The mark of the selected tab, the knob of a switch | Its old place. | 0.2 s |
 | A dialog | Nowhere: it fades in where it is, and out. | 0.2 s in, 0.06 s out |
 | A menu or a list of choices | Nowhere: it opens at once and fades out. | 0.06 s |

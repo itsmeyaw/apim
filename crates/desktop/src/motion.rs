@@ -8,6 +8,8 @@ use crate::state::{Action, Edit};
 
 /// How long what comes or changes its place takes.
 const COME: Spring = Spring::new(0.2, 0.0);
+/// How long what a tab shows takes to fade in.
+const SOON: Spring = Spring::new(0.1, 0.0);
 /// How long what goes takes. It is soon out of the way of what comes.
 const GO: Spring = Spring::new(0.06, 0.0);
 /// The points between where something comes from and where it stays.
@@ -101,7 +103,10 @@ fn comes(x: f32, y: f32) -> Transition {
 /// What the tab `key` shows, in the `frame` of all of them. It comes from the `side` its tab is on.
 /// What was there goes at once: both together are hard to read and take twice the time to draw.
 pub(crate) fn tab(frame: El, side: Side, key: impl Into<String>, content: El) -> El {
-    let content = content.key(key.into());
+    // It can be read before it has arrived, so that the change does not blink.
+    let content = content
+        .key(key.into())
+        .transition_opacity_motion(SOON, Spring::NONE);
     frame.child(match side {
         Side::Left => content.transition(comes(-STEP, 0.0)),
         Side::Right => content.transition(comes(STEP, 0.0)),
