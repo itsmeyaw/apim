@@ -6,9 +6,10 @@ use rune_kit::ButtonVariant;
 
 use crate::Window;
 use crate::state::{Document, LogsAction, SocketEntry, SocketEvent, local_time};
-use crate::theme::Theme;
-use crate::views::logs::{body, button, headers};
+use crate::theme::{Theme, space};
+use crate::views::logs::{body, button, head, headers};
 use crate::views::muted;
+use crate::views::routes::METHOD_WIDTH;
 
 fn target(entry: &SocketEntry) -> String {
     let connection = &entry.connection;
@@ -24,14 +25,15 @@ pub(super) fn row_lines(entry: &SocketEntry, theme: &Theme) -> (String, El, El) 
     let k = &theme.kit;
     let kind = text("WS")
         .font(k.ty.small_medium)
-        .color(theme.method(Method::All));
+        .color(theme.method(Method::All))
+        .min_w(METHOD_WIDTH);
     let path = text(target(entry))
         .font(k.ty.mono)
         .color(k.c.text_base)
         .truncate();
     let first = row()
         .w_full()
-        .gap(8.0)
+        .gap(space::NEAR)
         .items_center()
         .child(kind)
         .child(col().grow(1.0).min_w(0.0).child(path));
@@ -39,7 +41,7 @@ pub(super) fn row_lines(entry: &SocketEntry, theme: &Theme) -> (String, El, El) 
     let time = local_time(entry.time, "%H:%M:%S%.3f");
     let mut second = row()
         .w_full()
-        .gap(8.0)
+        .gap(space::NEAR)
         .items_center()
         .child(small(time))
         .child(small(entry.words()).color(k.c.info.fg));
@@ -51,7 +53,8 @@ pub(super) fn row_lines(entry: &SocketEntry, theme: &Theme) -> (String, El, El) 
     (label, first, second)
 }
 
-fn route_line(document: Option<&Document>, entry: &SocketEntry, theme: &Theme) -> El {
+/// The Route the client connected to, and a way to it while that is there.
+fn route_line(document: Option<&Document>, entry: &SocketEntry, theme: &Theme) -> (El, Option<El>) {
     let connection = &entry.connection;
     let known = document.is_some_and(|d| {
         let routes = &d.environment.routes;
@@ -69,18 +72,12 @@ fn route_line(document: Option<&Document>, entry: &SocketEntry, theme: &Theme) -
         button(
             "Go to Route",
             "go-to-route",
-            ButtonVariant::Ghost,
+            ButtonVariant::Neutral,
             action,
             theme,
         )
     });
-    row()
-        .key("answered-by")
-        .w_full()
-        .gap(8.0)
-        .items_center()
-        .child(col().min_w(0.0).child(muted(words, theme)))
-        .children(go)
+    (muted(words, theme).key("answered-by"), go)
 }
 
 /// What the detail of one entry is made of, from the top.
@@ -90,14 +87,7 @@ pub(super) fn detail(
     entry: &SocketEntry,
     theme: &Theme,
 ) -> Vec<El> {
-    let k = &theme.kit;
     let connection = &entry.connection;
-    let request = text(format!("WS {}", target(entry)))
-        .key("request-line")
-        .font(k.ty.mono)
-        .color(k.c.text_base)
-        .wrap()
-        .selectable(true);
     let happened = match &entry.event {
         SocketEvent::Connected => "Client connected".to_owned(),
         SocketEvent::Message { .. } => "Message from the client".to_owned(),
@@ -121,8 +111,10 @@ pub(super) fn detail(
         &connection.request_headers,
         theme,
     );
-    [request, summary, route_line(document, entry, theme)]
-        .into_iter()
+    let (route, go) = route_line(document, entry, theme);
+    let request = format!("WS {}", target(entry));
+    let head = head(request, [summary, route], go.into_iter().collect(), theme);
+    std::iter::once(head)
         .chain(message)
         .chain(headers)
         .collect()

@@ -16,12 +16,15 @@ use crate::form::BodyField;
 use crate::state::{
     Action, Document, Entry, LogRow, Logs, LogsAction, Notice, OpenEnvironment, Server, local_time,
 };
-use crate::theme::Theme;
-use crate::views::widgets::{Confirm, confirm, input, toggle};
-use crate::views::{centered, muted, send, socket_log, title};
+use crate::theme::{Theme, space};
+use crate::views::routes::METHOD_WIDTH;
+use crate::views::widgets::{Confirm, confirm, framed, input, toggle};
+use crate::views::{ROW_PADDING, centered, column_title, marked, muted, send, socket_log, title};
 
 const LIST: &str = "log-list";
 const ROW_HEIGHT: f32 = 44.0;
+/// The most points of width for the names of headers, which holds all but the longest.
+const NAMES: f32 = 208.0;
 /// Points of height; longer bodies scroll inside.
 const BODY_HEIGHT: f32 = 300.0;
 
@@ -80,14 +83,15 @@ fn first_line(transaction: &Transaction, theme: &Theme) -> El {
     let k = &theme.kit;
     let method = text(transaction.method.clone())
         .font(k.ty.small_medium)
-        .color(method_color(&transaction.method, theme));
+        .color(method_color(&transaction.method, theme))
+        .min_w(METHOD_WIDTH);
     let path = text(target(transaction))
         .font(k.ty.mono)
         .color(k.c.text_base)
         .truncate();
     row()
         .w_full()
-        .gap(8.0)
+        .gap(space::NEAR)
         .items_center()
         .child(method)
         .child(col().grow(1.0).min_w(0.0).child(path))
@@ -105,7 +109,7 @@ fn second_line(transaction: &Transaction, theme: &Theme) -> El {
     let took = took(transaction);
     let line = row()
         .w_full()
-        .gap(8.0)
+        .gap(space::NEAR)
         .items_center()
         .child(small(time, k.c.text_muted))
         .child(small(status, status_color(transaction.status, theme)))
@@ -123,7 +127,6 @@ fn second_line(transaction: &Transaction, theme: &Theme) -> El {
 
 /// The row at `index` of the list.
 fn item(window: &Window, index: usize, theme: &Theme) -> El {
-    let k = &theme.kit;
     let logs = window.workspace.selected_environment().map(|e| &e.logs);
     let Some((logs, listed)) = logs.and_then(|logs| Some((logs, logs.rows.get(index)?))) else {
         return col().w_full().h(ROW_HEIGHT);
@@ -141,22 +144,16 @@ fn item(window: &Window, index: usize, theme: &Theme) -> El {
     let content = col()
         .w_full()
         .h(ROW_HEIGHT)
-        .px(10.0)
+        .px(ROW_PADDING)
         .justify_center()
         .gap(2.0)
-        .radius(k.radius.md)
         .role("option")
         .label(label)
         .focusable(true)
-        .focus_selected(selected)
         .on_press(send(move || logs_action(LogsAction::Select(id.clone()))))
         .child(first)
         .child(second);
-    if selected {
-        content.fill(k.c.surface_raised_hover)
-    } else {
-        content.hover(k.c.layer_02)
-    }
+    marked(content, selected, theme)
 }
 
 fn list(window: &Window, logs: &Logs, theme: &Theme) -> El {
@@ -182,7 +179,7 @@ fn list(window: &Window, logs: &Logs, theme: &Theme) -> El {
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .px(6.0)
+        .px(space::EDGE - ROW_PADDING)
         .focus_group()
         .scroll(ScrollSpec {
             stick_bottom: false,
@@ -246,20 +243,14 @@ fn toolbar(window: &Window, logs: &Logs, theme: &Theme) -> El {
     });
     row()
         .w_full()
-        .px(12.0)
-        .py(8.0)
-        .gap(12.0)
+        .px(space::EDGE)
+        .py(space::FIELD)
+        .gap(space::FIELD)
         .items_center()
         .child(col().grow(1.0).min_w(0.0).child(filter))
         .child(muted(count, theme).font(k.ty.small).key("log-count"))
         .child(record)
         .children(clear)
-}
-
-fn section(title: impl Into<String>, theme: &Theme) -> El {
-    text(title.into())
-        .font(theme.kit.ty.small_medium)
-        .color(theme.kit.c.text_muted)
 }
 
 /// Where the field of a body lives.
@@ -280,14 +271,16 @@ pub(super) fn pairs(
     let lines = pairs.into_iter().map(|(name, value)| {
         row()
             .w_full()
-            .gap(12.0)
+            .gap(space::FIELD)
             .child(
                 col()
-                    .w(160.0)
+                    .w(0.0)
+                    .grow(1.0)
+                    .max_w(NAMES)
                     .child(text(name).font(k.ty.mono).color(k.c.text_muted).wrap()),
             )
             .child(
-                col().grow(1.0).min_w(0.0).child(
+                col().w(0.0).grow(2.0).child(
                     text(value)
                         .font(k.ty.mono)
                         .color(k.c.text_base)
@@ -296,8 +289,8 @@ pub(super) fn pairs(
                 ),
             )
     });
-    let block = col().key(key).w_full().gap(4.0);
-    Some(block.child(section(title, theme)).children(lines))
+    let block = col().key(key).w_full().gap(space::TIGHT);
+    Some(block.child(column_title(&title, theme)).children(lines))
 }
 
 pub(super) fn headers(title: &str, key: &str, headers: &Headers, theme: &Theme) -> Option<El> {
@@ -308,9 +301,9 @@ pub(super) fn headers(title: &str, key: &str, headers: &Headers, theme: &Theme) 
 fn body_head(title: &'static str, key: &str, field: &BodyField, edit: Edit, theme: &Theme) -> El {
     let mut head = row()
         .w_full()
-        .gap(8.0)
+        .gap(space::NEAR)
         .items_center()
-        .child(col().grow(1.0).child(section(title, theme)));
+        .child(col().grow(1.0).child(column_title(title, theme)));
     if field.decompressed {
         head = head.child(muted("Decompressed", theme));
     }
@@ -343,16 +336,13 @@ pub(super) fn body(
     let field = field?;
     let head = body_head(title, key, field, edit, theme);
     let cut = field.cut.then(|| {
-        text("Truncated: only the first 64 KiB were kept")
+        text("Cut short: only the first 64 KiB are kept")
             .font(k.ty.small_medium)
             .color(k.c.warning.fg)
             .wrap()
     });
     let content = match &field.edit {
-        None => muted(
-            format!("Binary content, {} bytes, not shown", field.bytes),
-            theme,
-        ),
+        None => muted(format!("Binary content, {} bytes", field.bytes), theme),
         Some(shown) => {
             let editor = CodeEditor::new(shown)
                 .language(field.language)
@@ -369,16 +359,10 @@ pub(super) fn body(
                 })
                 .build(k)
                 .key(format!("editor-{key}"));
-            col()
-                .w_full()
-                .padding(4.0)
-                .radius(k.radius.md)
-                .border(1.0, k.c.border_base)
-                .fill(k.c.layer_01)
-                .child(editor)
+            framed(editor, k)
         }
     };
-    let block = col().key(key).w_full().gap(6.0);
+    let block = col().key(key).w_full().gap(space::TIGHT);
     Some(block.child(head).children(cut).child(content))
 }
 
@@ -388,18 +372,17 @@ fn answered_by(
     transaction: &Transaction,
     theme: &Theme,
 ) -> (El, Option<El>) {
-    let line = row().key("answered-by").w_full().gap(8.0).items_center();
+    let line = |words: String| muted(words, theme).key("answered-by");
     let Some(matched) = &transaction.route else {
         if let Some(name) = &transaction.callback {
-            let line = line.child(muted(format!("Sent by the Callback {name}"), theme));
-            return (line, None);
+            return (line(format!("Sent by the Callback {name}")), None);
         }
         let words = if transaction.proxied {
             "Answered by the proxy target"
         } else {
             "No Route answered"
         };
-        return (line.child(muted(words, theme)), None);
+        return (line(words.to_owned()), None);
     };
     let route = document.and_then(|d| {
         let routes = &d.environment.routes;
@@ -435,7 +418,7 @@ fn answered_by(
             theme,
         )
     });
-    (line.child(col().min_w(0.0).child(muted(words, theme))), go)
+    (line(words), go)
 }
 
 /// The status, the time and how long it took.
@@ -480,7 +463,7 @@ fn notice_line(notice: &Notice, theme: &Theme) -> El {
     row()
         .key("notice")
         .w_full()
-        .gap(8.0)
+        .gap(space::NEAR)
         .items_center()
         .child(col().min_w(0.0).child(words))
         .children(open)
@@ -546,6 +529,37 @@ fn exchange(window: &Window, transaction: &Transaction, theme: &Theme) -> Vec<El
         .collect()
 }
 
+/// The top of a detail: what was asked for, what came of it and what can be done with it.
+pub(super) fn head(request: String, lines: [El; 2], actions: Vec<El>, theme: &Theme) -> El {
+    let k = &theme.kit;
+    let request = text(request)
+        .key("request-line")
+        .font(TextStyle {
+            size: 14.0,
+            weight: 600.0,
+            line_height: 21.0,
+            ..k.ty.mono
+        })
+        .color(k.c.text_strong)
+        .wrap()
+        .selectable(true);
+    let actions = (!actions.is_empty()).then(|| {
+        row()
+            .key("actions")
+            .pt(space::NEAR)
+            .gap(space::NEAR)
+            .flex_wrap()
+            .children(actions)
+    });
+    col()
+        .key("head")
+        .w_full()
+        .gap(space::TIGHT)
+        .child(request)
+        .children(lines)
+        .children(actions)
+}
+
 /// What the detail of a Transaction is made of, from the top.
 fn transaction_detail(
     window: &Window,
@@ -553,7 +567,6 @@ fn transaction_detail(
     transaction: &Transaction,
     theme: &Theme,
 ) -> Vec<El> {
-    let k = &theme.kit;
     let (answered, go) = answered_by(environment.document(), transaction, theme);
     // The likely next step is the solid button: to the Route that answered, or to make one.
     let variant = if go.is_some() {
@@ -578,33 +591,11 @@ fn transaction_detail(
         || LogsAction::CopyAsCurl,
         theme,
     );
-    let request = text(format!("{} {}", transaction.method, target(transaction)))
-        .key("request-line")
-        .font(TextStyle {
-            size: 14.0,
-            weight: 600.0,
-            line_height: 21.0,
-            ..k.ty.mono
-        })
-        .color(k.c.text_base)
-        .wrap()
-        .selectable(true);
-    let actions = row()
-        .key("actions")
-        .gap(8.0)
-        .children(go)
-        .children(create)
-        .child(curl);
-    let head = col()
-        .key("head")
-        .w_full()
-        .gap(4.0)
-        .child(request)
-        .child(summary(transaction, theme))
-        .child(answered)
-        .child(actions);
+    let request = format!("{} {}", transaction.method, target(transaction));
+    let lines = [summary(transaction, theme), answered];
+    let actions = go.into_iter().chain(create).chain([curl]).collect();
     let logs = &environment.logs;
-    std::iter::once(head)
+    std::iter::once(head(request, lines, actions, theme))
         .chain(logs.notice.as_ref().map(|n| notice_line(n, theme)))
         .chain(exchange(window, transaction, theme))
         .collect()
@@ -612,7 +603,7 @@ fn transaction_detail(
 
 fn detail(window: &Window, environment: &OpenEnvironment, theme: &Theme) -> El {
     let Some(selected) = environment.logs.selected() else {
-        return centered().child(muted("Nothing is selected.", theme));
+        return centered().child(muted("Select a request to see it here.", theme));
     };
     let parts = match &selected.entry {
         Entry::Http(t) => transaction_detail(window, environment, t, theme),
@@ -623,8 +614,11 @@ fn detail(window: &Window, environment: &OpenEnvironment, theme: &Theme) -> El {
         .w_full()
         .h_full()
         .min_w(0.0)
-        .padding(16.0)
-        .gap(14.0)
+        .px(space::EDGE)
+        .pb(space::EDGE)
+        // The first line is in line with the first row of the list.
+        .pt(space::TIGHT)
+        .gap(space::GROUP)
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
@@ -663,8 +657,9 @@ fn first_step(environment: &OpenEnvironment, theme: &Theme) -> Option<El> {
                 .label("Copy the command")
                 .key("copy-command");
             let line = row()
-                .gap(12.0)
-                .padding(8.0)
+                .gap(space::FIELD)
+                .padding(space::NEAR)
+                .pl(space::FIELD)
                 .items_center()
                 .radius(k.radius.md)
                 .fill(k.c.layer_01)
@@ -704,7 +699,7 @@ pub(super) fn view(window: &Window, environment: &OpenEnvironment, theme: &Theme
                 .key("log-column")
                 .w_full()
                 .h_full()
-                .child(muted("Nothing matches the filter", theme).px(14.0));
+                .child(muted("Nothing matches the filter", theme).px(space::EDGE));
         }
         SplitPane::horizontal(window.logs_width, rows, detail(window, environment, theme))
             .key("log-columns")
