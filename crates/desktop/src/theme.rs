@@ -1,42 +1,117 @@
-//! Mockaw's colours. Each theme comes from three colours of our own, plus one per method group.
+//! Mockaw's colours: the palette of itsmeyaw.id, navy greys with cobalt as the accent. Its dark
+//! theme is our own, from the same hues.
 
 use mockaw_core::Method;
 use rune::Color;
-use rune_kit::{Kit, PaletteSeed, SwitchLook, legible_on_all};
+use rune_kit::{
+    CheckboxColors, Kit, PaletteFocus, PaletteSeed, StateColors, SwitchLook, legible_on_all,
+};
 
 struct Colors {
     background: u32,
+    /// Surfaces above the window, from the sidebar up.
+    layers: [u32; 4],
+    selected: u32,
     text: u32,
+    muted: u32,
+    faint: u32,
     accent: u32,
+    /// Edges of fields and buttons.
+    edge: u32,
+    /// Lines that only divide.
+    line: u32,
+    /// Text, edge and fill of success, warning, danger and information.
+    states: [[u32; 3]; 4],
     /// GET, POST, PUT and PATCH, DELETE, everything else.
     methods: [u32; 5],
 }
 
 const DARK: Colors = Colors {
-    background: 0x0015_181d,
-    text: 0x00e5_e8ee,
-    accent: 0x0045_c9b4,
+    background: 0x000e_1624,
+    layers: [0x0016_1f2f, 0x001e_293c, 0x0025_3247, 0x002d_3b52],
+    selected: 0x0013_2858,
+    text: 0x00e9_edf3,
+    muted: 0x009d_acc1,
+    faint: 0x0085_93aa,
+    accent: 0x008b_bff9,
+    edge: 0x0063_738a,
+    line: 0x002c_3b54,
+    states: [
+        [0x007c_d7ac, 0x000a_5c39, 0x0007_2c19],
+        [0x00f8_cb5b, 0x0084_4b07, 0x003a_1f04],
+        [0x00fd_a6a7, 0x009b_0e21, 0x0049_0d12],
+        [0x008b_bff9, 0x0018_3773, 0x000c_1a3e],
+    ],
     methods: [
-        0x005c_c8e8,
-        0x00b4_9cff,
-        0x00f0_b45a,
-        0x00ff_8c9b,
-        0x00a7_b0bd,
+        0x008b_bff9,
+        0x00d0_b4e4,
+        0x00f8_cb5b,
+        0x00fd_a6a7,
+        0x009d_acc1,
     ],
 };
 
 const LIGHT: Colors = Colors {
-    background: 0x00fb_fbfc,
-    text: 0x001b_2028,
-    accent: 0x000b_6e66,
+    background: 0x00f8_f9fb,
+    layers: [0x00e9_edf3, 0x00db_e2ec, 0x00db_e2ec, 0x00c9_d3e3],
+    selected: 0x00ca_e1fa,
+    text: 0x0014_233c,
+    muted: 0x0049_5971,
+    faint: 0x0063_738a,
+    accent: 0x0028_59a6,
+    edge: 0x0063_738a,
+    line: 0x00c9_d3e3,
+    states: [
+        [0x000a_5c39, 0x007c_d7ac, 0x00e0_f9ec],
+        [0x0084_4b07, 0x00f8_cb5b, 0x00fe_f3d5],
+        [0x009b_0e21, 0x00fd_a6a7, 0x00fe_eded],
+        [0x0018_3773, 0x008b_bff9, 0x00ec_f1f8],
+    ],
     methods: [
-        0x0008_6684,
-        0x0062_3fc4,
-        0x008a_5300,
-        0x00b0_2440,
-        0x0050_5b69,
+        0x0028_59a6,
+        0x0061_427d,
+        0x0084_4b07,
+        0x009b_0e21,
+        0x0049_5971,
     ],
 };
+
+/// Rune's kit in `colors`.
+fn painted(colors: &Colors) -> Kit {
+    let accent = Color::srgb(colors.accent);
+    let seed = PaletteSeed {
+        bg: Color::srgb(colors.background),
+        fg: Color::srgb(colors.text),
+        accent,
+    };
+    let mut kit = Kit::from_palette_focus(seed, PaletteFocus::Accent);
+    let c = &mut kit.c;
+    let [one, two, three, four] = colors.layers.map(Color::srgb);
+    (c.layer_01, c.layer_02, c.layer_03, c.layer_04) = (one, two, three, four);
+    (c.surface_weak, c.surface_raised, c.surface_raised_base) = (one, one, one);
+    (c.surface_base, c.surface_disabled, c.bg_button_neutral) = (two, two, one);
+    // The kit's rows show with `pressed` that they are selected.
+    let selected = Color::srgb(colors.selected);
+    (c.surface_raised_hover, c.pressed) = (selected, selected);
+    let muted = Color::srgb(colors.muted);
+    (c.text_muted, c.text_weak, c.icon_muted, c.std_icon) = (muted, muted, muted, muted);
+    let faint = Color::srgb(colors.faint);
+    (c.text_faint, c.icon_faint, c.icon_weaker) = (faint, faint, faint);
+    (c.bg_contrast, c.bg_icon_button_contrast) = (accent, accent);
+    c.std_border = Color::srgb(colors.edge);
+    let line = Color::srgb(colors.line);
+    (c.border_muted, c.border_weak, c.border_disabled) = (line, line, line);
+    let states = [&mut c.success, &mut c.warning, &mut c.danger, &mut c.info];
+    for (state, [fg, border, bg]) in states.into_iter().zip(colors.states) {
+        *state = StateColors {
+            bg: Color::srgb(bg),
+            fg: Color::srgb(fg),
+            border: Color::srgb(border),
+            icon: Color::srgb(fg),
+        };
+    }
+    kit
+}
 
 /// `kit` with text that can be read and controls whose edges and states can be seen, as WCAG asks.
 fn visible(kit: &Kit) -> Kit {
@@ -62,6 +137,13 @@ fn visible(kit: &Kit) -> Kit {
     c.border_base = legible_on_all(c.std_border, &surfaces, 3.0);
     c.knob = c.text_muted;
     c.knob_on = c.bg_base;
+    kit.metrics.checkbox = Some(CheckboxColors {
+        fill: kit.c.bg_accent,
+        border: kit.c.bg_accent,
+        mark: kit.c.bg_base,
+        unchecked_border: Some(kit.c.border_base),
+        ..CheckboxColors::kit(&kit)
+    });
     kit.metrics.switch_look = Some(SwitchLook {
         track_border: 1.0,
         track_border_off: kit.c.text_muted,
@@ -79,11 +161,7 @@ pub(crate) struct Theme {
 impl Theme {
     pub(crate) fn new(dark: bool, more_contrast: bool) -> Self {
         let colors = if dark { &DARK } else { &LIGHT };
-        let kit = Kit::from_palette(PaletteSeed {
-            bg: Color::srgb(colors.background),
-            fg: Color::srgb(colors.text),
-            accent: Color::srgb(colors.accent),
-        });
+        let kit = painted(colors);
         let mut kit = if more_contrast {
             kit.increased_contrast()
         } else {
