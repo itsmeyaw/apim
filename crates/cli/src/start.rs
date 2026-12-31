@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use mockaw_core::Environment;
-use mockaw_server::{AdminApi, MAX_TRANSACTIONS, MockServer, Options};
+use mockaw_server::{AdminApi, MAX_TRANSACTIONS, MockServer, Options, Transactions};
 use tokio::time::{MissedTickBehavior, interval};
 
 use crate::log::{Console, Log};
@@ -217,12 +217,23 @@ fn confirm(json: &str) -> bool {
         && matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")
 }
 
+/// What a server keeps when it is started again.
+struct Kept {
+    /// The one given, or else the one generated at the first start.
+    admin_token: Option<String>,
+    transactions: Arc<Transactions>,
+}
+
 /// One of the files being served.
 struct Served {
     index: usize,
     stamp: Stamp,
     log: Arc<Log>,
-    server: MockServer,
+    /// What is served: the last content of the file that could be.
+    environment: Environment,
+    kept: Kept,
+    /// `None` if a change took the server down and it could not be started again.
+    server: Option<MockServer>,
 }
 
 impl Args {
@@ -286,13 +297,41 @@ impl Args {
     }
 
     async fn serve(&self, index: usize, environment: Environment) -> Result<Served, String> {
-        let file = &self.data[index];
         let log = Arc::new(Log::new(
             &environment,
             !self.disable_log_to_file,
             self.log_transaction,
             Console::Stdout,
         ));
+        let mut kept = Kept {
+            admin_token: None,
+            transactions: Arc::new(Transactions::new(self.max_transaction_logs)),
+        };
+        let server = self.start(index, environment.clone(), &log, &kept).await?;
+        kept.admin_token = server.admin_token().map(str::to_owned);
+        Ok(Served {
+            index,
+            stamp: stamp(&self.data[index]),
+            log,
+            environment,
+            kept,
+            server: Some(server),
+        })
+    }
+
+    /// Starts a server for the file at `index`. A failure is logged too.
+    async fn start(
+        &self,
+        index: usize,
+        environment: Environment,
+        log: &Arc<Log>,
+        kept: &Kept,
+    ) -> Result<MockServer, String> {
+        let file = &self.data[index];
+        let mut admin_api = self.admin_api(index)?;
+        if let Some(admin) = &mut admin_api {
+            admin.token = admin.token.take().or_else(|| kept.admin_token.clone());
+        }
         let folder = (!data::is_url(file))
             .then(|| Path::new(file).parent())
             .flatten()
@@ -303,8 +342,7 @@ impl Args {
             random_latency: self.enable_random_latency,
             route_metadata_headers: self.enable_route_metadata_headers,
             max_request_body_size: self.max_request_body_size,
-            admin_api: self.admin_api(index)?,
-            max_transactions: self.max_transaction_logs,
+            admin_api,
             disable_tls: self.disable_tls,
             proxy_verify_tls: self.proxy_verify_tls,
             env_vars_prefix: self.env_vars_prefix.clone(),
@@ -314,19 +352,16 @@ impl Args {
             max_callback_depth: self.max_callback_depth,
             ..Options::default()
         };
-        let events = Arc::clone(&log);
-        let server = MockServer::start(environment, options, move |event| events.event(event));
+        let events = Arc::clone(log);
+        let report = move |event| events.event(event);
+        let transactions = Arc::clone(&kept.transactions);
+        let server = MockServer::start_with(environment, options, report, transactions);
         let server = server.await.map_err(|error| {
             log.error(&error.to_string());
             error.to_string()
         })?;
-        self.started(&server, &log)?;
-        Ok(Served {
-            index,
-            stamp: stamp(file),
-            log,
-            server,
-        })
+        self.started(&server, log)?;
+        Ok(server)
     }
 
     /// Mockoon's lines for a server that has started.
@@ -342,35 +377,35 @@ impl Args {
         Ok(())
     }
 
-    /// Serves the file again if it changed. A file that cannot be read leaves the server as it is.
-    async fn reload(&self, served: Served) -> Result<Served, String> {
+    /// Serves the file again if it changed. A file that cannot be read or served leaves what is
+    /// served as it is.
+    async fn reload(&self, mut served: Served) -> Served {
         let changed = stamp(&self.data[served.index]);
         if changed.is_none() || changed == served.stamp {
-            return Ok(served);
+            return served;
         }
+        served.stamp = changed;
         match self.load(served.index, false).await {
-            Ok(environment) => {
-                served.log.info("Server stopped");
-                // A restart keeps the Admin API token and the Transactions.
-                let restarted = served.server.restart(environment, STOP_LIMIT).await;
-                let restarted = restarted.map_err(|error| {
-                    served.log.error(&error.to_string());
-                    error.to_string()
-                })?;
-                self.started(&restarted, &served.log)?;
-                Ok(Served {
-                    stamp: changed,
-                    server: restarted,
-                    ..served
-                })
-            }
-            Err(message) => {
-                served.log.error(&message);
-                Ok(Served {
-                    stamp: changed,
-                    ..served
-                })
-            }
+            Ok(environment) => self.replace(&mut served, environment).await,
+            Err(message) => served.log.error(&message),
+        }
+        served
+    }
+
+    /// Restarts with `environment`, or with the one before if that fails.
+    async fn replace(&self, served: &mut Served, environment: Environment) {
+        if let Some(server) = served.server.take() {
+            served.log.info("Server stopped");
+            server.stop(STOP_LIMIT).await;
+        }
+        let (index, log, kept) = (served.index, &served.log, &served.kept);
+        if let Ok(server) = self.start(index, environment.clone(), log, kept).await {
+            served.environment = environment;
+            served.server = Some(server);
+        } else {
+            // That failure is logged, and so is one of starting what was served before.
+            let before = served.environment.clone();
+            served.server = self.start(index, before, log, kept).await.ok();
         }
     }
 }
@@ -421,15 +456,17 @@ pub(crate) async fn run(args: &Args) -> Result<(), String> {
                 let mut reloaded = Vec::with_capacity(servers.len());
                 for served in servers {
                     let watched = !data::is_url(&args.data[served.index]);
-                    reloaded.push(if watched { args.reload(served).await? } else { served });
+                    reloaded.push(if watched { args.reload(served).await } else { served });
                 }
                 servers = reloaded;
             }
         }
     }
     for served in servers {
-        served.server.stop(STOP_LIMIT).await;
-        served.log.info("Server stopped");
+        if let Some(server) = served.server {
+            server.stop(STOP_LIMIT).await;
+            served.log.info("Server stopped");
+        }
     }
     Ok(())
 }

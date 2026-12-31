@@ -564,6 +564,33 @@ fn a_watched_file_is_served_again_after_a_change() {
 const BEARER: &str = "Authorization: Bearer secret\r\n";
 
 #[test]
+fn a_change_that_cannot_be_served_keeps_what_was_served() {
+    let folder = folder("watch-unservable");
+    let mut content = environment("watched", "before");
+    content["hostname"] = "127.0.0.1".into();
+    write(&folder, "env.json", &content);
+    let args = "start -d env.json -p 0 -X --watch --polling-interval 50 --admin-api-token secret";
+    let server = Running::new(&folder, &args.split(' ').collect::<Vec<_>>());
+    assert_eq!(get(server.started(), "/api/test").1, "before");
+
+    // An address no computer has.
+    let mut unservable = environment("watched", "after the change");
+    unservable["hostname"] = "192.0.2.1".into();
+    write(&folder, "env.json", &unservable);
+
+    let port = server.started();
+    assert_eq!(get(port, "/api/test").1, "before");
+    let (status, logs) = get_with(port, "/mockoon-admin/logs", BEARER);
+    assert_eq!(status, 200, "the token is kept");
+    let logs: Value = serde_json::from_str(&logs).expect("JSON");
+    assert_eq!(logs.as_array().map(Vec::len), Some(2), "{logs}");
+
+    content["routes"][0]["responses"][0]["body"] = "repaired".into();
+    write(&folder, "env.json", &content);
+    assert_eq!(get(server.started(), "/api/test").1, "repaired");
+}
+
+#[test]
 fn transactions_are_logged_in_full_on_request() {
     for flag in ["--log-transaction", "-t"] {
         let folder = folder("log-transaction");
