@@ -1176,9 +1176,22 @@ fn a_route_that_is_not_there_is_added() {
     let mut client = Client::new(home.command(&["--data-dir", "named"]));
     let port = client.start(&file);
 
-    let arguments = json!({
+    let mut arguments = json!({
         "data": file, "method": "post", "path": "/api/users", "status": 201, "body": "made",
     });
+    // A Route is only added when that is asked for, so that a mistyped one is not made.
+    let before = std::fs::read(&file).ok();
+    let (text, failed) = client.call("set_response", &arguments);
+    assert!(
+        failed && text.starts_with("No Route is POST /api/users. The closest Routes are: "),
+        "{text}"
+    );
+    assert!(
+        text.contains("are: GET /api/users/:id, GET /api/test.") && text.contains("`add: true`"),
+        "{text}"
+    );
+    assert_eq!(std::fs::read(&file).ok(), before);
+    arguments["add"] = true.into();
     let done = client.structured("set_response", &arguments);
 
     assert_eq!(done["action"], "added");
@@ -1195,13 +1208,23 @@ fn a_route_that_is_not_there_is_added() {
     assert_eq!(saved["rootChildren"][2]["uuid"], added["uuid"]);
     let problems = mockaw_core::check(&saved.to_string());
     assert!(problems.is_ok_and(|problems| problems.is_empty()));
-    // Again changes the same Response.
+    // It is there now, so asking to add it again changes nothing.
+    let (text, failed) = client.call("set_response", &arguments);
+    assert!(
+        failed && text.contains("already") && text.contains("nothing was changed"),
+        "{text}"
+    );
+    assert_eq!(json_in(&file), saved);
+    // Without `add` it changes the same Response.
+    arguments["add"] = false.into();
     let again = client.structured("set_response", &arguments);
     assert_eq!(again["action"], "changed");
     assert_eq!(json_in(&file), saved);
 
     // A Route listed earlier answers this path, so the new one never does.
-    let shadowed = json!({ "data": file, "method": "get", "path": "users/me", "body": "me" });
+    let shadowed = json!({
+        "data": file, "method": "get", "path": "users/me", "body": "me", "add": true,
+    });
     let done = client.structured("set_response", &shadowed);
     let note = done["note"].as_str().unwrap_or_default();
     assert!(
@@ -1320,9 +1343,9 @@ fn a_change_that_cannot_be_served_is_not_saved() {
         ("get", "/ok", json!({ "status": 101 }), "status 101"),
         ("get", "/ok", json!({ "status": 1000 }), "status 1000"),
         ("get", "/ok", json!({}), "at least one"),
-        ("fetch", "/new", json!({}), "not a method"),
-        ("crud", "/new", json!({}), "not a method"),
-        ("get", "/a)(", json!({}), "Invalid route path"),
+        ("fetch", "/new", json!({ "add": true }), "not a method"),
+        ("crud", "/new", json!({ "add": true }), "not a method"),
+        ("get", "/a)(", json!({ "add": true }), "Invalid route path"),
         (
             "get",
             "/ok",
@@ -1519,7 +1542,7 @@ fn an_assistant_works_on_a_mock_until_it_answers_as_wanted() {
     let mock = client.structured("get_mock", &json!({ "data": file, "summary": true }));
     assert_eq!(mock["summary"]["routes"][0]["path"], "/test");
     let change = json!({
-        "data": data, "method": missing["method"], "path": "/users/:id",
+        "data": data, "method": missing["method"], "path": "/users/:id", "add": true,
         "body": "{\"id\": {{urlParam 'id'}} }",
     });
     client.structured("set_response", &change);

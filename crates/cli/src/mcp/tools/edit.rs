@@ -1,5 +1,5 @@
-//! `set_response`, the one tool that writes: it adds a Route, or changes one Response of a Route,
-//! and leaves the rest of the file as it was.
+//! `set_response`, the one tool that writes: it changes one Response of a Route, or adds a Route if
+//! asked to, and leaves the rest of the file as it was.
 
 use std::fs;
 use std::hash::{DefaultHasher, Hasher as _};
@@ -13,6 +13,9 @@ use serde::{Deserialize, de::IntoDeserializer as _};
 use serde_json::{Value, json};
 
 use super::{Done, Mocks, read, routes};
+
+/// The Routes named when the one asked for is not there.
+const CLOSEST: usize = 5;
 
 /// A Response by its number from 1, or by its label or UUID.
 #[derive(Deserialize)]
@@ -33,6 +36,8 @@ pub(super) struct Set {
     pub(super) data: String,
     method: String,
     path: String,
+    #[serde(default)]
+    add: bool,
     route: Option<String>,
     response: Option<Choice>,
     status: Option<u16>,
@@ -182,9 +187,16 @@ impl Set {
     }
 
     /// Appends the Route that `method` and `path` name, and gives its UUID.
-    fn add(&self, environment: &mut Environment) -> Result<String, String> {
+    fn new_route(&self, environment: &mut Environment) -> Result<String, String> {
+        let absent = || routes::absent(environment, &self.method, &self.path, CLOSEST);
+        if !self.add {
+            return Err(format!(
+                "{} Nothing was changed. To add it, call set_response again with `add: true`.",
+                absent()
+            ));
+        }
         if self.route.is_some() || self.response.is_some() {
-            return Err(routes::absent(environment, &self.method, &self.path));
+            return Err(absent());
         }
         let name = self.method.to_ascii_lowercase();
         let method: Result<Method, serde::de::value::Error> =
@@ -252,12 +264,19 @@ impl Set {
 
     /// Makes the change in `environment`.
     fn apply(&self, environment: &mut Environment) -> Result<Applied, String> {
+        if self.add && !routes::named(environment, &self.method, &self.path).is_empty() {
+            return Err(format!(
+                "{} {} is a Route already, so nothing was changed. Leave out `add` to change it.",
+                self.method.to_ascii_uppercase(),
+                self.path
+            ));
+        }
         let route = routes::one(environment, &self.method, &self.path, self.route.as_deref())?;
         let found = route.map(|route| route.uuid.clone());
         let added = found.is_none();
         let route = match found {
             Some(uuid) => uuid,
-            None => self.add(environment)?,
+            None => self.new_route(environment)?,
         };
         if !added && self.changes_nothing() {
             return Err("Give at least one of status, headers, body or latency.".to_owned());

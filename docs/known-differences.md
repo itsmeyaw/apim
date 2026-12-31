@@ -299,8 +299,9 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
 - There are more tools. `get_mock` gives the content of a mock file, one Route or a summary,
   without the TLS passphrase and the credentials of the proxy URL. `get_requests` gives the newest
   requests a mock received, with secret headers hidden; each mock keeps 100. `reset_mock` puts a
-  mock back to how it was at its start and clears its requests. `set_response` adds a Route or
-  changes one Response in the file, and the running mock answers that way at once.
+  mock back to how it was at its start and clears its requests. `set_response`
+  changes one Response in the file, or with `add: true` adds a Route, and the running mock answers
+  that way at once.
 - `set_response` writes nothing if the file changed on disk since it was last read, is from an
   older version, or would lose or change something else when saved. A saved file is formatted as
   the app writes it.

@@ -284,11 +284,12 @@ fn done() -> Value {
 fn set_response() -> Tool {
     Tool {
         name: "set_response",
-        description: "Adds a Route to a local Environment File, or changes the status, \
-                      headers, body or latency of one Response of a Route, named by method \
-                      and path. Writes the file, keeping the rest of it, and a mock running \
-                      from it answers the new way at once. Refused if the file changed on \
-                      disk since it was read.",
+        description: "Changes the status, headers, body or latency of one Response of a \
+                      Route of a local Environment File, named by method and path. With \
+                      `add: true` it adds that Route instead; without it, a method and path \
+                      that no Route has is refused. Writes the file, keeping the rest of it, \
+                      and a mock running from it answers the new way at once. Refused if the \
+                      file changed on disk since it was read.",
         input: object(
             json!({
                 "data": told(
@@ -297,6 +298,11 @@ fn set_response() -> Tool {
                 ),
                 "method": method(),
                 "path": path(),
+                "add": told(
+                    "boolean",
+                    "Add a new Route with this method and path. Without it none is added. \
+                     With it, a Route that is there already is left as it is",
+                ),
                 "route": route(),
                 "response": told(
                     "string",
