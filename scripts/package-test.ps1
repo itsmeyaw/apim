@@ -82,6 +82,7 @@ Assert (Test-Path $shortcut) 'no Start menu shortcut'
 $json = Get-Item HKCU:\Software\Classes\.json
 Assert ((Get-Item HKCU:\Software\Classes\.json\OpenWithProgids).Property -contains "$appId.json") 'not under Open with'
 Assert ($json.GetValue('') -notlike "$appId*") 'the app became the default for .json'
+Assert (-not (Test-Path HKCU:\Software\Classes\mockaw)) 'a mockaw:// scheme was registered'
 Start-Sleep 5
 Assert (Get-InstalledApp) 'the installed app did not stay up'
 

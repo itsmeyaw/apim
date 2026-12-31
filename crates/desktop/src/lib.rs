@@ -3,6 +3,8 @@
 pub mod form;
 #[cfg(windows)]
 pub mod install;
+#[cfg(windows)]
+mod product;
 pub mod state;
 
 mod background;

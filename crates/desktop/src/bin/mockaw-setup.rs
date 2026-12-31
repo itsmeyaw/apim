@@ -5,11 +5,18 @@
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+#[cfg(windows)]
+#[path = "../product.rs"]
+mod product;
+
 fn main() {
     #[cfg(windows)]
     {
         // What to install is in the data `scripts/package.sh` adds behind this program.
-        rune_update::win_install::cli::run_if_asked_with_product(|| None, || None);
+        rune_update::win_install::cli::run_if_asked_with_product(
+            || Some(product::product()),
+            || None,
+        );
         // Reached only without that data.
         std::process::exit(1);
     }
