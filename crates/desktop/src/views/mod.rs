@@ -126,15 +126,20 @@ pub(crate) fn root(window: &Window, cx: &mut Cx<Window>) -> El {
                 .child(columns),
         )
         .child(footer::view(&window.workspace, &theme).key("foot"));
-    let below = layer.len();
-    library::offer(window, &theme, &mut layer);
-    openapi::view(window, &theme, &mut layer);
-    preferences::view(window, &theme, &mut layer);
-    dialogs::views(window, &theme, &mut layer);
-    update::dialog(window, &theme, &mut layer);
-    palette::view(window, &theme, &mut layer);
-    motion::dialogs(&mut layer, below);
+    dialogs(window, &theme, &mut layer);
     motion::root(with_overlays(page, layer))
+}
+
+/// The dialogs that are open, over what is in `layer`.
+fn dialogs(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
+    let below = layer.len();
+    library::offer(window, theme, layer);
+    openapi::view(window, theme, layer);
+    preferences::view(window, theme, layer);
+    dialogs::views(window, theme, layer);
+    update::dialog(window, theme, layer);
+    palette::view(window, theme, layer);
+    motion::dialogs(layer, below);
 }
 
 /// Whether one of the app's dialogs is open. Rune refuses drops then.
