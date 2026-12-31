@@ -1,0 +1,433 @@
+//! What moves, from where, and what does not. `docs/motion.md` has the rules. Time goes by in
+//! frames of a sixtieth of a second.
+
+#[expect(dead_code, reason = "shared with the other tests")]
+mod common;
+#[expect(dead_code, reason = "shared with the other tests")]
+mod ui;
+
+use std::collections::BTreeMap;
+
+use common::{Folder, wait, window};
+use mockaw_desktop::Window;
+use mockaw_desktop::state::{Action, Columns, View};
+use rune::{ElementInfo, Key, KeyEvent, Mods, Runtime};
+use serde_json::{Value, json};
+use ui::loaded;
+
+const FRAME: f64 = 1.0 / 60.0;
+/// Frames after which nothing may still be moving: a third of a second.
+const LONG: usize = 20;
+const FOLDER: &str = "77777777-7777-4777-8777-777777777777";
+
+fn route(n: u32) -> String {
+    format!("11111111-1111-4111-8111-{n:012}")
+}
+
+/// Two lists of headers, two Responses for each Route, and a Folder between two Routes.
+fn shop() -> Value {
+    let headers = json!([{ "key": "X-A", "value": "1" }, { "key": "X-B", "value": "2" }]);
+    let made = |n: u32| {
+        json!({
+            "uuid": route(n), "type": "http", "method": "get", "endpoint": format!("path-{n}"),
+            "responses": [
+                { "uuid": format!("33333333-1111-4111-8111-{n:012}"), "default": true,
+                  "headers": headers, "body": "{}" },
+                { "uuid": format!("44444444-1111-4111-8111-{n:012}"), "statusCode": 404 },
+            ],
+        })
+    };
+    let child = |n: u32| json!({ "type": "route", "uuid": route(n) });
+    json!({
+        "name": "Shop", "hostname": "127.0.0.1", "port": 0, "headers": headers,
+        "proxyReqHeaders": headers,
+        "folders": [{ "uuid": FOLDER, "name": "Orders", "children": [child(2), child(3)] }],
+        "rootChildren": [child(1), { "type": "folder", "uuid": FOLDER }, child(4)],
+        "routes": [made(1), made(2), made(3), made(4)],
+        "data": [{ "id": "abcd", "name": "Things", "value": "[]" }],
+        "callbacks": [{ "uuid": "22222222-2222-4222-8222-222222222222", "id": "cb01",
+                        "name": "Notify", "uri": "http://a.test", "method": "post" }],
+    })
+}
+
+fn rest(rt: &mut Runtime<Window>) {
+    for _ in 0..60 {
+        rt.frame(FRAME);
+    }
+}
+
+fn open(folder: &Folder) -> Runtime<Window> {
+    let shop = folder.environment("shop.json", &shop());
+    let bank = folder.environment("bank.json", &common::shop("Bank", 0));
+    let mut rt = window(folder, &[&shop, &bank]);
+    wait(&mut rt, "the files", loaded);
+    rest(&mut rt);
+    rt
+}
+
+type Film = Vec<Vec<ElementInfo>>;
+
+/// The next `frames` of the window, after the one it is at.
+fn film(rt: &mut Runtime<Window>, frames: usize) -> Film {
+    let mut film = vec![rt.elements()];
+    for _ in 0..frames {
+        rt.frame(FRAME);
+        film.push(rt.elements());
+    }
+    film
+}
+
+/// What was somewhere else, or less visible, in `film` than at its end, and by how much at most:
+/// to the right, down, and in opacity. What leaves is compared with where it was at the start.
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+fn moves(film: &Film) -> BTreeMap<String, [f32; 3]> {
+    let end = film.last().expect("a frame");
+    let mut found = BTreeMap::<String, [f32; 3]>::new();
+    let mut started = BTreeMap::new();
+    for e in film.iter().flatten().filter(|e| e.exiting) {
+        started.entry(e.path.clone()).or_insert_with(|| e.clone());
+    }
+    let ends: BTreeMap<_, _> = end.iter().map(|e| (e.path.clone(), e.clone())).collect();
+    for e in film.iter().flatten() {
+        let (name, rest) = if e.exiting {
+            (format!("{} leaves", e.path), started.get(&e.path))
+        } else {
+            (e.path.clone(), ends.get(&e.path))
+        };
+        let Some(rest) = rest else { continue };
+        let by = [
+            e.rect[0] - rest.rect[0],
+            e.rect[1] - rest.rect[1],
+            e.opacity - rest.opacity,
+        ];
+        if by[0].abs() > 0.1 || by[1].abs() > 0.1 || by[2].abs() > 0.01 {
+            let most = found.entry(name).or_default();
+            for (most, by) in most.iter_mut().zip(by) {
+                if by.abs() > most.abs() {
+                    *most = by;
+                }
+            }
+        }
+    }
+    found
+}
+
+/// Checks that nothing moves but what is in one of `places`.
+fn only(film: &Film, places: &[&str]) {
+    let others: Vec<_> = moves(film)
+        .into_iter()
+        .filter(|(path, _)| !places.iter().any(|place| path.contains(place)))
+        .map(|(path, by)| format!("{path} by {by:?}"))
+        .collect();
+    assert!(others.is_empty(), "also moves:\n{}", others.join("\n"));
+}
+
+#[expect(clippy::panic, reason = "a test helper fails the test")]
+fn moved(film: &Film, path: &str) -> [f32; 3] {
+    let moves = moves(film);
+    let found = moves.iter().find(|(p, _)| p.ends_with(path));
+    *found
+        .unwrap_or_else(|| panic!("{path} does not move, only {:#?}", moves.keys()))
+        .1
+}
+
+/// Presses the tab of `within` whose name begins with `name`, and is at the first frame after it.
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+fn tab(rt: &mut Runtime<Window>, within: &str, name: &str) {
+    let tab = rt.elements().into_iter().find_map(|e| {
+        let full = e.accessible_name.filter(|full| full.starts_with(name))?;
+        (e.role == "tab" && e.path.contains(within)).then_some(full)
+    });
+    rt.click_by_role_in(within, "tab", &tab.expect("the tab"));
+}
+
+/// Clicks the menu entry `name` as a hand does, over a few frames.
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+fn pick(rt: &mut Runtime<Window>, name: &str) {
+    rest(rt);
+    let entry = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.role == "menuitem" && e.accessible_name.as_deref() == Some(name));
+    let [x, y, ..] = entry.expect("the entry").rect;
+    let (x, y) = (x + 10.0, y + 10.0);
+    rt.pointer_move(x, y);
+    rt.frame(FRAME);
+    rt.pointer_down(x, y);
+    rt.frame(FRAME);
+    rt.pointer_up(x, y);
+    rt.frame(FRAME);
+}
+
+fn show(rt: &mut Runtime<Window>, action: Action) {
+    rt.update(move |window, tx| window.dispatch(action, tx));
+    rt.frame(FRAME);
+}
+
+fn key(rt: &mut Runtime<Window>, key: Key, cmd: bool) {
+    let mods = Mods { cmd, ..Mods::NONE };
+    rt.key(KeyEvent { key, mods });
+    rt.frame(FRAME);
+}
+
+/// Where everything is.
+fn places(rt: &Runtime<Window>) -> BTreeMap<String, String> {
+    let place = |e: ElementInfo| (e.path, format!("{:.1?}", e.rect));
+    rt.elements().into_iter().map(place).collect()
+}
+
+#[test]
+fn a_tab_comes_from_its_own_side() {
+    let folder = Folder::new();
+    let mut rt = open(&folder);
+    let cases = [
+        (
+            "response-tabs",
+            "Rules",
+            "tab-content/Rules",
+            "tab-content/Body",
+            1.0,
+        ),
+        (
+            "response-tabs",
+            "Headers",
+            "tab-content/Headers",
+            "tab-content/Rules",
+            -1.0,
+        ),
+        ("views", "Logs", "view/Logs", "view/Routes", 1.0),
+        ("views", "Callbacks", "view/Callbacks", "view/Logs", -1.0),
+        (
+            "callback-tabs",
+            "Headers",
+            "callback-content/headers",
+            "callback-content/body",
+            1.0,
+        ),
+    ];
+    for (within, name, comes, goes, way) in cases {
+        tab(&mut rt, within, name);
+        let film = film(&mut rt, LONG);
+        only(&film, &[comes, goes, "/indicator"]);
+        let [x, y, fade] = moved(&film, comes);
+        assert!((4.0..=12.0).contains(&(x * way)), "{name} comes from {x}");
+        assert!(y.abs() < 0.1 && fade < -0.5, "{name}: {y}, {fade}");
+        let [x, y, _] = moved(&film, &format!("{goes} leaves"));
+        assert!((-12.0..=-2.0).contains(&(x * way)), "{name} sends to {x}");
+        assert!(y.abs() < 0.1, "{name}: {y}");
+        assert!(moved(&film, "/indicator")[0] * way < 0.0, "{name}");
+    }
+}
+
+#[test]
+fn a_tab_picked_in_the_middle_of_a_move_goes_on_from_there() {
+    let folder = Folder::new();
+    let mut rt = open(&folder);
+    tab(&mut rt, "response-tabs", "Settings");
+    let mut film = film(&mut rt, 3);
+    let before = film.len();
+    tab(&mut rt, "response-tabs", "Body");
+    film.extend(self::film(&mut rt, LONG));
+    let x = |frame: &Vec<ElementInfo>| {
+        let indicator = frame
+            .iter()
+            .find(|e| e.path.ends_with("response-tabs/indicator"));
+        indicator.expect("the indicator").rect[0]
+    };
+    let all: Vec<f32> = film.iter().map(x).collect();
+    let (there, back) = all.split_at(before);
+    let turned = there.last().expect("a frame") - back.first().expect("a frame");
+    let way = there.last().expect("a frame") - there.first().expect("a frame");
+    assert!(
+        turned.abs() < way.abs(),
+        "jumps by {turned} after {way}: {all:?}"
+    );
+    only(
+        &film,
+        &[
+            "tab-content/Settings",
+            "tab-content/Body",
+            "response-tabs/indicator",
+        ],
+    );
+    rest(&mut rt);
+    let settled = places(&rt);
+    let folder = Folder::new();
+    let mut still = open(&folder);
+    assert_eq!(settled, places(&still));
+    rest(&mut still);
+}
+
+#[test]
+fn another_route_response_or_environment_is_there_at_once() {
+    let folder = Folder::new();
+    let mut rt = open(&folder);
+    let row = format!("route-list-item-{}", route(4));
+    rt.click(&row);
+    only(&film(&mut rt, LONG), &[]);
+    rt.click("response-trigger");
+    rest(&mut rt);
+    rt.click_by_role("option", "2. 404");
+    only(
+        &film(&mut rt, LONG),
+        &["response-content", "response-scrim"],
+    );
+    let item = rt.elements().into_iter().find(|e| {
+        e.accessible_name
+            .as_deref()
+            .is_some_and(|n| n.starts_with("Bank"))
+    });
+    let item = item.expect("the other Environment");
+    rt.click_by_role(item.role, &item.accessible_name.expect("a name"));
+    only(&film(&mut rt, LONG), &[]);
+}
+
+#[test]
+fn what_the_keyboard_does_is_done_at_once() {
+    let folder = Folder::new();
+    let mut rt = open(&folder);
+    tab(&mut rt, "response-tabs", "Headers");
+    rest(&mut rt);
+    let shortcuts = [
+        (Key::Right, false),
+        (Key::Left, false),
+        (Key::Command('p'), true),
+        (Key::Escape, false),
+        (Key::Command(','), true),
+        (Key::Escape, false),
+    ];
+    for (pressed, cmd) in shortcuts {
+        let before = places(&rt);
+        key(&mut rt, pressed.clone(), cmd);
+        only(&film(&mut rt, LONG), &["scroll-bar", "actions-"]);
+        assert!(before != places(&rt), "{pressed:?} does nothing");
+    }
+}
+
+#[test]
+fn a_notice_comes_from_the_edge_it_is_at() {
+    let folder = Folder::new();
+    let mut rt = open(&folder);
+    show(&mut rt, Action::Failed("Something went wrong".to_owned()));
+    let film = film(&mut rt, LONG);
+    only(&film, &["main/messages"]);
+    let [x, y, fade] = moved(&film, "main/messages");
+    assert!(x.abs() < 0.1 && (-6.0..-2.0).contains(&y) && fade < -0.5);
+
+    let delete = format!("delete-route-{}", route(1));
+    rt.click(&delete);
+    only(&self::film(&mut rt, LONG), &[]);
+    rt.click(&delete);
+    let film = self::film(&mut rt, LONG);
+    only(&film, &["toast-region", "route-list-item", "actions-"]);
+    let up = moved(&film, &format!("route-list-item-{}", route(4)))[1];
+    assert!((10.0..=29.0).contains(&up), "the rows close the gap: {up}");
+    let [x, y, fade] = moved(&film, "toast-region/undo-1");
+    assert!(x.abs() < 0.1 && (4.0..=12.0).contains(&y) && fade < -0.5);
+}
+
+#[test]
+fn a_menu_comes_down_from_its_button_and_a_dialog_fades_in_place() {
+    let folder = Folder::new();
+    let mut rt = open(&folder);
+    rt.click("add-route");
+    let film = film(&mut rt, LONG);
+    only(&film, &["route-menu"]);
+    let [x, y, fade] = moved(&film, "route-menu-menu");
+    assert!(x.abs() < 0.1 && (-6.0..-2.0).contains(&y) && fade < -0.5);
+    pick(&mut rt, "HTTP Route");
+    let film = self::film(&mut rt, LONG);
+    moved(&film, "route-menu-menu leaves");
+
+    rt.click("more");
+    rest(&mut rt);
+    pick(&mut rt, "Settings…");
+    let film = self::film(&mut rt, LONG);
+    let dialog = moved(&film, "preferences-dialog-layer");
+    assert!(dialog[0].abs() < 0.1 && dialog[1].abs() < 0.1 && dialog[2] < -0.5);
+}
+
+#[test]
+fn rows_step_aside_for_a_dragged_one_and_else_are_there_at_once() {
+    let folder = Folder::new();
+    let mut rt = open(&folder);
+    rt.click(&format!("actions-{}", route(1)));
+    pick(&mut rt, "Duplicate");
+    only(&film(&mut rt, LONG), &["route-menu", "actions-"]);
+    for _ in 0..2 {
+        rt.click(&format!("route-list-item-{FOLDER}"));
+        only(&film(&mut rt, LONG), &["actions-"]);
+    }
+
+    let row = |rt: &Runtime<Window>, n: u32| {
+        let inner = format!("route-list-item-{}/inner", route(n));
+        let row = rt.elements().into_iter().find(|e| e.path.ends_with(&inner));
+        row.expect("the row").rect
+    };
+    let [x, y, _, height] = row(&rt, 3);
+    let middle = (x + 80.0, y + height / 2.0);
+    rt.pointer_move(middle.0, middle.1);
+    rt.frame(FRAME);
+    rt.pointer_down(middle.0, middle.1);
+    rt.frame(FRAME);
+    let mut film = Film::new();
+    for by in [2.0, 8.0, 16.0, 24.0, 32.0] {
+        rt.pointer_move(middle.0, middle.1 + by);
+        rt.frame(FRAME);
+        let dragged = row(&rt, 3)[1] - y;
+        // A press that hardly moves is not a drag yet.
+        assert!(
+            by < 5.0 || (dragged - by).abs() < 1.0,
+            "{dragged}, not {by}"
+        );
+        film.push(rt.elements());
+    }
+    film.extend(self::film(&mut rt, LONG));
+    let aside = moved(&film, &format!("route-list-item-{}/inner", route(4)))[1];
+    assert!((1.0..=29.0).contains(&aside), "{aside}");
+}
+
+#[test]
+fn dragging_a_divider_is_followed_at_once() {
+    let folder = Folder::new();
+    let mut rt = open(&folder);
+    show(
+        &mut rt,
+        Action::Resize(Columns {
+            environments: 0.25,
+            routes: 0.4,
+        }),
+    );
+    only(&film(&mut rt, LONG), &[]);
+}
+
+#[test]
+fn nothing_moves_for_who_wants_less_motion() {
+    let folder = Folder::new();
+    let mut rt = open(&folder);
+    rt.set_system_reduced_motion(true);
+    rest(&mut rt);
+    let still = |rt: &mut Runtime<Window>| {
+        for (path, [x, y, _]) in moves(&film(rt, LONG)) {
+            assert!(x.abs() < 0.1 && y.abs() < 0.1, "{path} moves by {x}, {y}");
+        }
+    };
+    for name in ["Rules", "Body"] {
+        tab(&mut rt, "response-tabs", name);
+        still(&mut rt);
+    }
+    for name in ["Data", "Routes"] {
+        tab(&mut rt, "views", name);
+        still(&mut rt);
+    }
+    rt.click(&format!("route-list-item-{FOLDER}"));
+    still(&mut rt);
+    rt.click("add-route");
+    still(&mut rt);
+    pick(&mut rt, "Folder");
+    still(&mut rt);
+    show(&mut rt, Action::Failed("Something went wrong".to_owned()));
+    still(&mut rt);
+    show(&mut rt, Action::Show(View::Settings));
+    still(&mut rt);
+}
