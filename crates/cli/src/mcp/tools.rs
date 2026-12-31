@@ -16,12 +16,13 @@ use std::sync::Arc;
 use mockaw_core::{Environment, file_within};
 use mockaw_server::{MockServer, Options};
 use serde::Deserialize;
+use serde::de::IgnoredAny;
 use serde_json::{Value, json};
 
 use crate::log::{Console, Log};
 use crate::openapi;
-use crate::skill;
 use crate::start::STOP_LIMIT;
+use crate::{skill, strict};
 
 /// The largest mock file that a tool reads.
 const MAX_FILE: u64 = 64 << 20;
@@ -92,18 +93,92 @@ struct Running {
     log: Arc<Log>,
 }
 
+/// What a list says of a file.
 struct Listed {
-    uuid: String,
+    /// `None` for an `OpenAPI` specification, which gets one when it is read.
+    uuid: Option<String>,
     name: String,
     /// As the file says, which may not be a number.
     port: Value,
+}
+
+/// The properties that a list reads from a JSON file; the rest is skipped over.
+#[derive(Deserialize)]
+struct Head {
+    uuid: Option<Value>,
+    name: Option<Value>,
+    port: Option<Value>,
+    openapi: Option<IgnoredAny>,
+    swagger: Option<IgnoredAny>,
+    info: Option<Value>,
+}
+
+/// The most problems that are written out, and the most of each.
+const PROBLEMS: usize = 10;
+const PROBLEM_LENGTH: usize = 256;
+
+/// What `validate --strict` reports of an Environment File. Nothing of a specification.
+fn reported(content: &[u8]) -> Vec<String> {
+    let Ok(text) = str::from_utf8(content) else {
+        return Vec::new();
+    };
+    let specification = serde_json::from_str::<Head>(text)
+        .is_ok_and(|head| head.openapi.is_some() || head.swagger.is_some());
+    if specification {
+        return Vec::new();
+    }
+    // A file that was loaded is JSON.
+    let Ok(found) = strict::report(text, true) else {
+        return Vec::new();
+    };
+    let found = found.iter().map(|(_, problem)| problem.to_string());
+    found.collect()
+}
+
+/// Adds to what `start_mock` says what is wrong with the file.
+fn tell_problems(done: &mut Done, content: &[u8]) {
+    let mut problems = reported(content);
+    if problems.is_empty() {
+        return;
+    }
+    let count = problems.len();
+    problems.truncate(PROBLEMS);
+    let mut problems = json!(problems);
+    limit::cut_strings(&mut problems, PROBLEM_LENGTH);
+    let shown = problems.as_array().into_iter().flatten();
+    let shown: Vec<_> = shown
+        .filter_map(Value::as_str)
+        .map(|problem| format!("- {problem}"))
+        .collect();
+    let first = if count > shown.len() {
+        format!(" The first {}:", shown.len())
+    } else {
+        String::new()
+    };
+    done.text.push(format!(
+        "The file has {count} problems, as `mockaw validate --strict` reports them.{first}\n{}",
+        shown.join("\n")
+    ));
+    done.data["problems"] = problems;
+    done.data["problemCount"] = count.into();
+}
+
+/// Whether a YAML text is a specification: it has the property at its start of a line.
+fn yaml_specification(text: &str) -> bool {
+    text.trim_start_matches('\u{feff}').lines().any(|line| {
+        let line = line.trim_start_matches(['"', '\'']);
+        ["openapi", "swagger"].iter().any(|key| {
+            let rest = line.strip_prefix(key);
+            rest.is_some_and(|rest| rest.trim_start_matches(['"', '\'', ' ']).starts_with(':'))
+        })
+    })
 }
 
 struct Loaded {
     /// With links and `..` followed.
     file: PathBuf,
     environment: Environment,
-    fingerprint: u64,
+    content: Vec<u8>,
 }
 
 /// The folders that may be read and written, and the mock servers of this session.
@@ -161,40 +236,52 @@ impl Mocks {
         folders.join(", ")
     }
 
-    fn list(&self) -> Done {
+    /// What a list says of each file, and the files that are too large to be read for it.
+    fn found(&self) -> (Vec<(PathBuf, Listed)>, Vec<String>) {
         let mut seen = HashSet::new();
+        let mut found = Vec::new();
+        let mut large = Vec::new();
+        for file in self.folders.iter().flat_map(|folder| mock_files(folder)) {
+            let Some(real) = file_within(&self.folders, &file) else {
+                continue;
+            };
+            // The same file may be in two of the folders, or be linked to.
+            if !seen.insert(real.clone()) {
+                continue;
+            }
+            if fs::metadata(&real).is_ok_and(|real| real.len() > MAX_FILE) {
+                large.push(file.display().to_string());
+            } else if let Some(listed) = describe(&real) {
+                found.push((file, listed));
+            }
+        }
+        (found, large)
+    }
+
+    fn list(&self) -> Done {
+        let (found, mut large) = self.found();
+        let mut uuids = HashMap::new();
+        for uuid in found
+            .iter()
+            .filter_map(|(_, listed)| listed.uuid.as_deref())
+        {
+            *uuids.entry(uuid.to_owned()).or_insert(0_usize) += 1;
+        }
         let mut lines = Vec::new();
         let mut mocks = Vec::new();
         let mut size = 0;
-        let mut large = Vec::new();
-        for file in self.folders.iter().flat_map(|folder| json_files(folder)) {
-            if fs::metadata(&file).is_ok_and(|found| found.len() > MAX_FILE) {
-                large.push(file.display().to_string());
-            } else if let Some(mock) = self.describe(&file)
-                && seen.insert(mock.uuid.clone())
-            {
-                let line = format!(
-                    "- [{}] {} (port: {}, file: {})",
-                    mock.uuid,
-                    mock.name,
-                    mock.port,
-                    file.display()
-                );
-                size += line.len();
-                // Those that do not fit are only counted.
-                if size > limit::RESULT {
-                    continue;
-                }
-                lines.push(line);
-                let mut data =
-                    json!({ "uuid": mock.uuid, "name": mock.name, "file": file.to_string_lossy() });
-                if mock.port.is_u64() {
-                    data["port"] = mock.port;
-                }
-                mocks.push(data);
+        for (file, listed) in &found {
+            let shared = listed.uuid.as_ref().and_then(|uuid| uuids.get(uuid));
+            let (line, data) = entry(file, listed, shared.is_some_and(|&files| files > 1));
+            size += line.len();
+            // Those that do not fit are only counted.
+            if size > limit::RESULT {
+                continue;
             }
+            lines.push(line);
+            mocks.push(data);
         }
-        let text = if seen.is_empty() {
+        let text = if found.is_empty() {
             let folders = self.list_folders();
             format!("No mocks found. Searched directories: {folders}")
         } else {
@@ -206,7 +293,7 @@ impl Mocks {
             cut.push(format!(
                 "Only {} of the {} mocks are listed. Name a narrower folder with --data-dir.",
                 lines.len(),
-                seen.len()
+                found.len()
             ));
         }
         if !large.is_empty() {
@@ -223,18 +310,6 @@ impl Mocks {
             done.text.push(cut);
         }
         done
-    }
-
-    /// What a list says of a mock file. `None` if it is not one.
-    fn describe(&self, file: &Path) -> Option<Listed> {
-        let content = read(&file_within(&self.folders, file)?).ok()?;
-        let mut mock: Value = serde_json::from_slice(&content).ok()?;
-        let uuid = mock["uuid"].as_str().filter(|uuid| !uuid.is_empty())?;
-        Some(Listed {
-            uuid: uuid.to_owned(),
-            name: mock["name"].as_str().unwrap_or_default().to_owned(),
-            port: mock["port"].take(),
-        })
     }
 
     /// The file that `data` leads to, if it is in the allowed folders.
@@ -259,10 +334,28 @@ impl Mocks {
             .ok_or_else(|| format!("could not load file {data}: its path is not UTF-8"))?;
         let environment = openapi::load(name, None, true, |_| Ok(false)).await?;
         Ok(Loaded {
-            environment,
-            fingerprint: edit::fingerprint(&content),
             file,
+            environment,
+            content,
         })
+    }
+
+    /// Only one mock of a UUID runs at a time, whichever file it is from.
+    fn check_not_running(&self, uuid: &str, name: &str, file: &Path) -> Result<(), String> {
+        let Ok(running) = self.find(uuid) else {
+            return Ok(());
+        };
+        let other = if running.file == file {
+            String::new()
+        } else {
+            format!(" {} has the same UUID.", file.display())
+        };
+        Err(format!(
+            "Server for mock '{name}' is already running. It was started from {} and listens on \
+             port {}.{other}",
+            running.file.display(),
+            running.server.address().port()
+        ))
     }
 
     async fn start(&mut self, start: Start) -> Result<Done, String> {
@@ -270,16 +363,14 @@ impl Mocks {
         let Loaded {
             file,
             mut environment,
-            fingerprint,
+            content,
         } = self.load(&start.data).await.map_err(failed)?;
         let folder = file
             .parent()
             .map_or_else(|| file.clone(), Path::to_path_buf);
         let name = environment.name.clone();
         let uuid = environment.uuid.clone();
-        if self.running.iter().any(|running| running.uuid == uuid) {
-            return Err(format!("Server for mock '{name}' is already running."));
-        }
+        self.check_not_running(&uuid, &name, &file)?;
         let failed = |error: String| format!("Failed to start mock server '{name}': {error}");
         if let Some(port) = start.port {
             environment.port = port;
@@ -298,7 +389,9 @@ impl Mocks {
         log.info(&format!("Server started on port {port}"));
         let address = format!("{scheme}://{}", server.address());
         // It has not been shown, so what was seen of it before stays.
-        self.seen.entry(file.clone()).or_insert(fingerprint);
+        self.seen
+            .entry(file.clone())
+            .or_insert_with(|| edit::fingerprint(&content));
         let running = Running {
             file,
             uuid,
@@ -316,6 +409,8 @@ impl Mocks {
             "UUID: {}\nAddress: {}",
             running.uuid, running.address
         ));
+        // It starts all the same, as `mockaw start` does.
+        tell_problems(&mut done, &content);
         self.running.push(running);
         Ok(done)
     }
@@ -411,7 +506,8 @@ impl Mocks {
     async fn get(&mut self, asked: &inspect::Get) -> Result<Done, String> {
         let loaded = self.load(&asked.data).await?;
         let done = inspect::get(loaded.environment, asked)?;
-        self.seen.insert(loaded.file, loaded.fingerprint);
+        let fingerprint = edit::fingerprint(&loaded.content);
+        self.seen.insert(loaded.file, fingerprint);
         Ok(done)
     }
 }
@@ -432,8 +528,73 @@ async fn stop_server(running: Running) {
     running.log.info("Server stopped");
 }
 
-/// The `.json` files directly in `folder`, by name. A folder that cannot be read has none.
-fn json_files(folder: &Path) -> Vec<PathBuf> {
+/// One file as `list_mocks` writes it, in words and as data.
+fn entry(file: &Path, listed: &Listed, shared: bool) -> (String, Value) {
+    let mut data = json!({ "name": listed.name, "file": file.to_string_lossy() });
+    let Some(uuid) = &listed.uuid else {
+        data["openapi"] = true.into();
+        let (name, file) = (&listed.name, file.display());
+        let line = format!("- OpenAPI specification: {name} (file: {file})");
+        return (line, data);
+    };
+    data["uuid"] = uuid.as_str().into();
+    if listed.port.is_u64() {
+        data["port"] = listed.port.clone();
+    }
+    let mut line = format!(
+        "- [{uuid}] {} (port: {}, file: {})",
+        listed.name,
+        listed.port,
+        file.display()
+    );
+    if shared {
+        data["sharedUuid"] = true.into();
+        line.push_str(" [same UUID as another file]");
+    }
+    (line, data)
+}
+
+/// What a list says of a file. `None` if it is neither a mock nor a specification.
+fn describe(file: &Path) -> Option<Listed> {
+    let content = read(file).ok()?;
+    let named = || {
+        file.file_name()
+            .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
+    };
+    let specification = |name| Listed {
+        uuid: None,
+        name,
+        port: Value::Null,
+    };
+    if file
+        .extension()
+        .is_some_and(|extension| extension != "json")
+    {
+        let found = str::from_utf8(&content).is_ok_and(yaml_specification);
+        return found.then(|| specification(named()));
+    }
+    let head: Head = serde_json::from_slice(&content).ok()?;
+    if head.openapi.is_some() || head.swagger.is_some() {
+        let title = head.info.as_ref().and_then(|info| info["title"].as_str());
+        return Some(specification(title.map_or_else(named, str::to_owned)));
+    }
+    let uuid = head.uuid?;
+    let uuid = uuid.as_str().filter(|uuid| !uuid.is_empty())?;
+    Some(Listed {
+        uuid: Some(uuid.to_owned()),
+        name: head
+            .name
+            .as_ref()
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        port: head.port.unwrap_or_default(),
+    })
+}
+
+/// The files directly in `folder` that may be mocks, by name. A folder that cannot be read has
+/// none.
+fn mock_files(folder: &Path) -> Vec<PathBuf> {
     let Ok(entries) = fs::read_dir(folder) else {
         return Vec::new();
     };
@@ -441,8 +602,9 @@ fn json_files(folder: &Path) -> Vec<PathBuf> {
         .filter_map(Result::ok)
         .map(|entry| entry.path())
         .filter(|path| {
-            path.extension()
-                .is_some_and(|extension| extension == "json")
+            path.extension().is_some_and(|extension| {
+                ["json", "yaml", "yml"].iter().any(|one| extension == *one)
+            })
         })
         .collect();
     files.sort();

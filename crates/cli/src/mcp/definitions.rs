@@ -98,21 +98,35 @@ fn running() -> Value {
     )
 }
 
+/// What `start_mock` gives.
+fn started() -> Value {
+    let mut schema = running();
+    schema["properties"]["problems"] = json!({
+        "type": "array",
+        "items": kind("string"),
+        "description": "The first problems that `validate --strict` reports of the file",
+    });
+    schema["properties"]["problemCount"] = told("integer", "How many problems the file has");
+    schema
+}
+
 fn list_mocks() -> Tool {
     let listed = object(
         json!({
-            "uuid": kind("string"),
+            "uuid": told("string", "Missing for an OpenAPI specification"),
             "name": kind("string"),
             "port": kind("integer"),
             "file": kind("string"),
+            "sharedUuid": told("boolean", "Another listed file has the same UUID"),
+            "openapi": told("boolean", "An OpenAPI specification"),
         }),
-        &["uuid", "name", "file"],
+        &["name", "file"],
     );
     Tool {
         name: "list_mocks",
-        description: "Lists the local mock files (Environment Files) with their UUID, name, \
-                      port and path. Looks in the Mockaw app's data folder and the folders \
-                      given with --data-dir.",
+        description: "Lists the local mock files: Environment Files with their UUID, name, \
+                      port and path, and OpenAPI specifications. Looks in the Mockaw app's \
+                      data folder and the folders given with --data-dir.",
         input: object(json!({}), &[]),
         output: object(
             json!({ "mocks": array(&listed), "cut": told("string", "What was left out and why") }),
@@ -127,7 +141,8 @@ fn start_mock() -> Tool {
         name: "start_mock",
         description: "Starts a mock server from a local mock file, and gives its UUID, address \
                       and port. It listens on this computer only, unless the file names a \
-                      hostname, and stops when this session ends.",
+                      hostname, and stops when this session ends. A file with problems is \
+                      started too, and the result lists them.",
         input: object(
             json!({
                 "data": data(),
@@ -135,7 +150,7 @@ fn start_mock() -> Tool {
             }),
             &["data"],
         ),
-        output: running(),
+        output: started(),
         annotations: changes(false, true),
     }
 }

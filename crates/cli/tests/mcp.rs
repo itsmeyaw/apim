@@ -312,7 +312,7 @@ fn every_tool_says_what_it_does_and_what_it_gives() {
 #[test]
 fn the_lifecycle_tools_give_their_results_as_data_too() {
     let home = Home::new("structured");
-    let file = home.write("named/first.json", &environment(FIRST, "First").to_string());
+    let file = whole_environment(&home, "named/first.json", &environment(FIRST, "First"));
     let mut client = Client::new(home.command(&["--data-dir", "named"]));
 
     let listed = client.structured("list_mocks", &json!({}));
@@ -708,6 +708,13 @@ fn mocks_are_listed_from_the_app_folder_and_the_named_folders() {
     home.write("named/copy.json", &environment(SECOND, "Copy").to_string());
     home.write("named/settings.json", r#"{"environments": []}"#);
     home.write("named/broken.json", "{");
+    let described = home.write(
+        "named/spec.json",
+        r#"{"openapi": "3.0.0", "info": {"title": "Shop", "version": "1"}, "paths": {}}"#,
+    );
+    let yaml = home.write("named/spec.yaml", "openapi: 3.0.0\ninfo:\n  title: Pets\n");
+    let swagger = home.write("named/old.yml", "# old\nswagger: \"2.0\"\n");
+    home.write("named/pipeline.yml", "steps:\n  openapi: none\n");
     home.write(
         "named/deeper/hidden.json",
         &environment(FIRST, "Deep").to_string(),
@@ -718,15 +725,38 @@ fn mocks_are_listed_from_the_app_folder_and_the_named_folders() {
     let listed = client.list();
 
     let copy = home.path("named").join("copy.json");
+    let shared = "[same UUID as another file]";
     assert_eq!(
         listed,
-        format!(
-            "- [{FIRST}] Mine (port: 3000, file: {})\n- [{SECOND}] Copy (port: 3000, file: {})",
-            mine.display(),
-            copy.display()
-        )
+        [
+            format!("- [{FIRST}] Mine (port: 3000, file: {})", mine.display()),
+            format!(
+                "- [{SECOND}] Copy (port: 3000, file: {}) {shared}",
+                copy.display()
+            ),
+            format!(
+                "- OpenAPI specification: old.yml (file: {})",
+                swagger.display()
+            ),
+            format!(
+                "- [{SECOND}] Other (port: 3000, file: {}) {shared}",
+                named.display()
+            ),
+            format!(
+                "- OpenAPI specification: Shop (file: {})",
+                described.display()
+            ),
+            format!(
+                "- OpenAPI specification: spec.yaml (file: {})",
+                yaml.display()
+            ),
+        ]
+        .join("\n")
     );
-    assert!(!listed.contains(&named.display().to_string()));
+    let found = client.structured("list_mocks", &json!({}));
+    assert_eq!(found["mocks"][1]["sharedUuid"], true);
+    assert_eq!(found["mocks"][4]["openapi"], true);
+    assert_eq!(found["mocks"][4]["uuid"], Value::Null);
     client.close();
 }
 
@@ -791,6 +821,43 @@ fn the_running_mocks_fit_in_one_result() {
     let text = result["content"][0]["text"].as_str().unwrap_or_default();
     assert_eq!(text.lines().count(), listed);
     assert_eq!(result["content"][1]["text"], cut);
+    client.close();
+}
+
+#[test]
+fn a_started_mock_says_what_is_wrong_with_its_file() {
+    let home = Home::new("start-problems");
+    let mut mock = environment(FIRST, "Wrong");
+    mock["routes"][0]["responses"][0]["body"] = "{{#if}".into();
+    let headers: Vec<_> = (0..11)
+        .map(|number| json!({ "key": format!("X-{number}"), "value": "{{data 'gone'}}" }))
+        .collect();
+    mock["routes"][0]["responses"][0]["headers"] = headers.into();
+    let wrong = whole_environment(&home, "named/wrong.json", &mock);
+    let right = whole_environment(&home, "named/right.json", &environment(SECOND, "Right"));
+    let specification = home.write(
+        "named/api.json",
+        r#"{"openapi": "3.0.0", "info": {"title": "Spec", "version": "1"}, "paths": {}}"#,
+    );
+    let mut client = Client::new(home.command(&["--data-dir", "named"]));
+
+    let started = client.structured("start_mock", &json!({ "data": wrong, "port": 0 }));
+
+    assert_eq!(started["problemCount"], 12, "{started}");
+    let problems = started["problems"].as_array().map_or(0, Vec::len);
+    assert_eq!(problems, 10, "{started}");
+    client.call("stop_mock", &json!({ "uuid": FIRST }));
+    let result = client.result("start_mock", &json!({ "data": wrong, "port": 0 }));
+    let text = result["content"][2]["text"].as_str().unwrap_or_default();
+    assert!(
+        text.starts_with("The file has 12 problems") && text.contains("The first 10:"),
+        "{text}"
+    );
+    assert_eq!(text.lines().count(), 11, "{text}");
+    for file in [right, specification] {
+        let started = client.structured("start_mock", &json!({ "data": file, "port": 0 }));
+        assert_eq!(started["problemCount"], Value::Null, "{started}");
+    }
     client.close();
 }
 
@@ -901,8 +968,21 @@ fn a_mock_is_started_listed_and_stopped() {
     let (text, _) = client.call("list_running_mocks", &json!({}));
     assert_eq!(text, format!("- [{FIRST}] First (port: {port})"));
     let (text, failed) = client.call("start_mock", &json!({ "data": file }));
-    assert_eq!(text, "Server for mock 'First' is already running.");
+    assert_eq!(
+        text,
+        format!(
+            "Server for mock 'First' is already running. It was started from {} and listens on \
+             port {port}.",
+            file.display()
+        )
+    );
     assert!(failed);
+    let copy = home.write("named/copy.json", &environment(FIRST, "Copy").to_string());
+    let (text, failed) = client.call("start_mock", &json!({ "data": copy }));
+    assert!(
+        failed && text.contains("first.json and listens on port") && text.contains("same UUID"),
+        "{text}"
+    );
 
     let (text, failed) = client.call("stop_mock", &json!({ "uuid": FIRST }));
     assert_eq!(text, "Mock server 'First' stopped.");

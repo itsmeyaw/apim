@@ -26,8 +26,8 @@ With the tools of `mockaw mcp` you need no shell. `get_guide` with `topic` gives
 | change a Response, or add a Route with `add: true` | `set_response` |
 
 `set_response` saves and the running mock answers that way at once. It refuses what
-`validate --strict` would newly report. No tool makes a file, adds a Response to a Route, or changes
-Rules or Data Buckets: edit the file for that, or ask the user to.
+`validate --strict` would newly report; `start_mock` lists what it reports of the file. No tool adds a
+Response to a Route, or changes Rules or Data Buckets: edit the file for that, or ask the user to.
 
 ## The loop
 
