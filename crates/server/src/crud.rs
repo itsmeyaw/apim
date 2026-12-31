@@ -9,7 +9,7 @@ use std::cmp::Ordering;
 use hyper::StatusCode;
 use regress::Regex;
 
-use crate::data_bucket::{self, Bucket, get, merged, segments, spread};
+use crate::data_bucket::{self, Bucket, Highest, get, merged, segments, spread};
 use crate::query;
 use crate::request_data::RequestData;
 use crate::template::value::{Object, Value, number_text, parse_number};
@@ -181,8 +181,13 @@ impl Call<'_> {
             .then(|| self.template_id())
             .flatten();
         let _writing = self.templates.writing();
+        if matches!(operation, Operation::Create) {
+            let done = self
+                .bucket
+                .add(|value, highest| self.create(value, highest, body, id));
+            return done.unwrap_or((StatusCode::NOT_FOUND, nothing()));
+        }
         let done = self.bucket.change(|value| match operation {
-            Operation::Create => self.create(value, body, id),
             Operation::ReplaceOne => self.replace_one(value, body),
             Operation::Merge => merge(value, body),
             Operation::MergeOne => self.merge_one(value, &body),
@@ -200,19 +205,32 @@ impl Call<'_> {
     }
 
     /// Adds the body to a list, with an id if it has none; anything else is replaced by it.
-    fn create(&self, value: &mut Value, mut body: Value, id: Option<Value>) -> (StatusCode, Value) {
+    fn create(
+        &self,
+        value: &mut Value,
+        highest: &mut Option<Highest>,
+        mut body: Value,
+        id: Option<Value>,
+    ) -> (StatusCode, Value) {
+        let known = highest.take().filter(|(key, _)| &**key == self.key);
+        let mut known = known.map(|(_, number)| number);
         let Value::Array(array) = value else {
             *value = body.clone();
             return (StatusCode::CREATED, body);
         };
         let key = segments(self.key);
         if is_object(&body) && matches!(get(&body, &key), Value::Undefined) {
-            let id = id.unwrap_or_else(|| next_id(&array.items, &key));
+            let id = id.unwrap_or_else(|| {
+                let highest = known.get_or_insert_with(|| highest_id(&array.items, &key));
+                next_id(*highest)
+            });
             // An id cannot be put into what is not an object, which stops Mockoon.
             drop(data_bucket::set(&mut body, &key, id));
         }
+        let added = get(&body, &key);
         if let Some(items) = value.items_mut(body.depth()) {
             items.push(body.clone());
+            *highest = known.map(|known| (self.key.into(), higher(known, &added)));
         }
         (StatusCode::CREATED, body)
     }
@@ -321,14 +339,20 @@ fn merge_whole(value: &mut Value, body: Value) -> (StatusCode, Value) {
     (StatusCode::OK, value.clone())
 }
 
+fn higher(highest: Option<f64>, id: &Value) -> Option<f64> {
+    match id {
+        Value::Number(id) if highest.is_none_or(|highest| *id > highest) => Some(*id),
+        _ => highest,
+    }
+}
+
+fn highest_id(items: &[Value], key: &[String]) -> Option<f64> {
+    let ids = items.iter().map(|item| get(item, key));
+    ids.fold(None, |highest, id| higher(highest, &id))
+}
+
 /// One more than the highest number in use, or else a UUID.
-fn next_id(items: &[Value], key: &[String]) -> Value {
-    let highest = items
-        .iter()
-        .fold(None, |highest, item| match get(item, key) {
-            Value::Number(id) if highest.is_none_or(|highest| id > highest) => Some(id),
-            _ => highest,
-        });
+fn next_id(highest: Option<f64>) -> Value {
     highest.map_or_else(
         || Value::string(uuid::Uuid::new_v4().to_string()),
         |highest| Value::Number(highest + 1.0),

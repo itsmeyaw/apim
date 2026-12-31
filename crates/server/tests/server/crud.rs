@@ -266,6 +266,27 @@ async fn a_reset_leaves_disabled_routes_disabled() {
     assert_eq!(server.get("/items").await.status, 404);
 }
 
+#[tokio::test]
+async fn a_new_id_follows_the_highest_one_left_after_any_change() {
+    let raise = route("post", "raise", "{{setData 'set' 'list' '0.id' 10}}");
+    let data = [bucket("[{\"id\":1}]")];
+    let server = start(&[crud("items"), raise], json!({ "data": data })).await;
+    let created = async || {
+        write(&server, "POST", "/items", "{}")
+            .await
+            .text()
+            .to_owned()
+    };
+
+    assert_eq!(created().await, "{\"id\":2}");
+    write(&server, "POST", "/items", "{\"id\":5}").await;
+    assert_eq!(created().await, "{\"id\":6}");
+    write(&server, "DELETE", "/items/6", "").await;
+    assert_eq!(created().await, "{\"id\":6}");
+    write(&server, "POST", "/raise", "").await;
+    assert_eq!(created().await, "{\"id\":11}");
+}
+
 /// Reads the stream until it has said `wanted`.
 #[expect(clippy::expect_used, reason = "a test helper fails the test")]
 async fn until(stream: &mut TcpStream, received: &mut String, wanted: &str) {

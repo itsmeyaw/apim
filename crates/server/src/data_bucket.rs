@@ -7,7 +7,7 @@
 //! on its way, and only while something else still reads them.
 
 use std::borrow::Cow;
-use std::sync::{PoisonError, RwLock};
+use std::sync::{Arc, PoisonError, RwLock};
 
 use crate::template::value::{Object, Value, parse_number};
 use crate::template::{Error, MAX_VALUE_DEPTH};
@@ -34,7 +34,13 @@ pub(crate) struct Content {
     pub(crate) value: Value,
     /// Whether the rendered Template was JSON. Changes leave it, as in Mockoon.
     pub(crate) valid_json: bool,
+    /// What [`Bucket::add`] last knew.
+    pub(crate) highest: Option<Highest>,
 }
+
+/// A key and the highest number the items of the list have there, if any has one, so that
+/// numbering a new item does not read them all again.
+pub(crate) type Highest = (Arc<str>, Option<f64>);
 
 pub(crate) struct Bucket {
     pub(crate) uuid: String,
@@ -87,9 +93,21 @@ impl Bucket {
 
     /// Changes the value while nobody else does. `None` if it is not rendered yet.
     pub(crate) fn change<T>(&self, change: impl FnOnce(&mut Value) -> T) -> Option<T> {
+        self.add(|value, highest| {
+            *highest = None;
+            change(value)
+        })
+    }
+
+    /// [`Bucket::change`] that only adds to a list, so what is known of its ids stays true.
+    pub(crate) fn add<T>(
+        &self,
+        add: impl FnOnce(&mut Value, &mut Option<Highest>) -> T,
+    ) -> Option<T> {
         let slot = self.content.write();
         let mut slot = slot.unwrap_or_else(PoisonError::into_inner);
-        slot.as_mut().map(|content| change(&mut content.value))
+        slot.as_mut()
+            .map(|content| add(&mut content.value, &mut content.highest))
     }
 }
 

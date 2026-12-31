@@ -207,6 +207,7 @@ impl Templates {
                     return Content {
                         value: Value::from(json),
                         valid_json: true,
+                        highest: None,
                     };
                 }
                 Err(_not_json) => text,
@@ -216,6 +217,7 @@ impl Templates {
         Content {
             value: Value::string(text),
             valid_json: false,
+            highest: None,
         }
     }
 
