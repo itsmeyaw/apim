@@ -32,7 +32,7 @@ as it did; a failure adds one line to stderr that names `mockaw skill format`.
 - `mockaw skill` prints a guide for coding agents, and `mockaw skill schema` a JSON Schema of the
   Environment File.
 - `mockaw init` writes a small Environment File to start from.
-- `validate --strict` also reports unknown properties, Route paths that cannot be served, Templates
+- `validate --strict` also reports unknown properties, Route paths that cannot be served or that read like a query string (`users?page=1`), Templates
   that do not parse, and references to Data Buckets, Callbacks, Routes and Folders that are not
   there. `validate --json` prints the result as one JSON document, and goes on to the next file
   when one cannot be read.

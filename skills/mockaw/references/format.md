@@ -39,7 +39,7 @@ Every `uuid` is a UUID, and no two are the same. Times are in milliseconds.
 | `uuid` | UUID, listed in `rootChildren` or a Folder |
 | `type` | `http`, `crud` (see `mockaw skill data`) or `ws` (WebSocket) |
 | `method` | `get`, `post`, `put`, `patch`, `delete`, `head`, `options`, `all`, `propfind`, `proppatch`, `move`, `copy`, `mkcol`, `lock` or `unlock`; `""` for `crud` and `ws` |
-| `endpoint` | the path without a leading slash: `users`, `users/:id`, `files/*`, `a{/:b}` (optional part) |
+| `endpoint` | the path without a leading slash: `users`, `users/:id`, `files/*`, `a{/:b}` (optional part); never a query string, which a Rule on `query` matches |
 | `responses` | list of Responses. A Route without one is not served |
 | `responseMode` | `null` (Rules), `RANDOM`, `SEQUENTIAL`, `DISABLE_RULES` or `FALLBACK` (see `mockaw skill rules`) |
 | `documentation` | text |

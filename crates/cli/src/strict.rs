@@ -23,6 +23,19 @@ fn items(value: &Value) -> impl Iterator<Item = (usize, &Value)> {
     value.as_array().into_iter().flatten().enumerate()
 }
 
+/// The character before a `?` that reads like the start of a query string. Mockoon makes that
+/// character optional instead, so `search?q=1` answers `/searchq=1`.
+fn query_mark(endpoint: &str) -> Option<char> {
+    let chars: Vec<char> = endpoint.chars().collect();
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    chars.windows(3).find_map(|three| match *three {
+        [before, '?', after] if word(before) && (word(after) || "=&$".contains(after)) => {
+            Some(before)
+        }
+        _ => None,
+    })
+}
+
 impl Check<'_> {
     fn report(&mut self, kind: &'static str, path: String, message: String) {
         self.found.push((kind, Problem { path, message }));
@@ -124,6 +137,12 @@ impl Check<'_> {
             if let Some(problem) = mockaw_server::path_problem(&endpoint) {
                 let problem = problem.replacen("Invalid route path", "cannot be served", 1);
                 self.report("route-path", format!("{path}.endpoint"), problem);
+            } else if let Some(c) = query_mark(&endpoint) {
+                let message = format!(
+                    "holds \"?\", which starts no query string: \"{c}?\" makes \"{c}\" optional. \
+                     Match a query with a Rule, or write the optional part as \"{{{c}}}\""
+                );
+                self.report("route-path", format!("{path}.endpoint"), message);
             }
             for (index, response) in items(&route["responses"]) {
                 self.response(&format!("{path}.responses[{index}]"), response);

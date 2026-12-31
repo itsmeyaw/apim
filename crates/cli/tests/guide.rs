@@ -710,3 +710,78 @@ fn init_never_overwrites() {
     assert_eq!((run.stdout.as_str(), run.code), ("", Some(2)));
     assert_eq!(read(&folder, "mine.json"), "mine");
 }
+
+/// The initial file with one Route for each of these paths.
+fn with_paths(folder: &Path, endpoints: &[&str]) -> Value {
+    let route = initial_twice(folder)["routes"][0].clone();
+    let routes: Vec<Value> = endpoints
+        .iter()
+        .enumerate()
+        .map(|(index, endpoint)| {
+            let mut route = route.clone();
+            route["uuid"] = json!(format!("00000000-0000-4000-8000-{index:012}"));
+            route["responses"][0]["uuid"] = json!(format!("00000000-0000-4000-9000-{index:012}"));
+            route["endpoint"] = json!(endpoint);
+            route
+        })
+        .collect();
+    with_routes(folder, &routes)
+}
+
+#[test]
+fn strict_reports_paths_that_no_request_has() {
+    let folder = folder("paths");
+    let query = "holds \"?\", which starts no query string";
+    let never = [
+        ("search?q=1", query),
+        ("bad?query", query),
+        (
+            r"why\?",
+            "cannot be served: a request path never holds \"?\"",
+        ),
+        ("a#b", "cannot be served: a request path never holds \"#\""),
+        ("a<b", "cannot be served: a request path never holds \"<\""),
+        ("a>b", "cannot be served: a request path never holds \">\""),
+        ("a`b", "cannot be served: a request path never holds \"`\""),
+        (
+            "a\tb",
+            "cannot be served: a request path never holds \"\\t\"",
+        ),
+    ];
+    let file = with_paths(&folder, &never.map(|(endpoint, _)| endpoint));
+    write(&folder, "never.json", &file.to_string());
+
+    let run = mockaw(&folder, &["validate", "--strict", "--data", "never.json"]);
+
+    let lines: Vec<&str> = run.stdout.lines().skip(1).collect();
+    assert_eq!(lines.len(), never.len(), "{}", run.stdout);
+    for (index, (line, (_, why))) in lines.iter().zip(never).enumerate() {
+        let start = format!("\"routes[{index}].endpoint\" {why}");
+        assert!(line.contains(&start), "{line} lacks {start}");
+    }
+    assert_eq!(run.code, Some(2));
+}
+
+/// Mockoon's old syntax, where `?` makes what is before it optional, is not a mistake where it
+/// cannot be taken for a query string.
+#[test]
+fn strict_accepts_every_path_that_a_request_can_have() {
+    let folder = folder("served-paths");
+    let endpoints = [
+        ("colo{u}r", "/color"),
+        ("users?", "/user"),
+        ("things/:id?", "/things"),
+        ("(ab)?cd", "/cd"),
+        ("file?.json", "/fil.json"),
+        ("two words", "/two%20words"),
+        (r#"q"\{x\}"#, "/q\"{x}"),
+        ("opt{#}ional", "/optional"),
+    ];
+    let file = with_paths(&folder, &endpoints.map(|(endpoint, _)| endpoint));
+
+    let server = serve(&folder, &file);
+
+    for (endpoint, path) in endpoints {
+        assert_eq!(server.get(path).0, 200, "{endpoint} at {path}");
+    }
+}
