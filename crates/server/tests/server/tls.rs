@@ -438,11 +438,13 @@ async fn pfx_files_are_used() {
     ] {
         let command = format!("{EXPORT} -out {file} -passout pass:{passphrase} {extra}");
         let command = command.trim_end();
-        assert!(
-            (file == "rc2.pfx" && openssl(&folder, &format!("{command} -legacy")))
-                || openssl(&folder, command),
-            "{command}"
-        );
+        let written = (file == "rc2.pfx" && openssl(&folder, &format!("{command} -legacy")))
+            || openssl(&folder, command);
+        if cfg!(windows) && file == "rc2.pfx" && !written {
+            // The OpenSSL on GitHub's Windows machines comes without its legacy algorithms.
+            continue;
+        }
+        assert!(written, "{command}");
         let files = json!({ "type": "PFX", "pfxPath": file, "passphrase": passphrase,
                             // Ignored for PFX.
                             "certPath": "gone.pem", "keyPath": "gone.pem" });
