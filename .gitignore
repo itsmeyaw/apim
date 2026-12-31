@@ -1,2 +1,4 @@
 /target
 AGENTS.local.md
+/prototypes/*/target
+/prototypes/*/out

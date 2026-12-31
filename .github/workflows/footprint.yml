@@ -1,0 +1,112 @@
+# PROTOTYPE for issue #2. Lives only on the prototype branch.
+name: Footprint
+
+on:
+  push:
+    branches: ["prototype/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: footprint-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUNE_REV: ac9d103e3622c4b952013478ea397279378899c9
+  MOCKOON: 9.12.0
+
+defaults:
+  run:
+    shell: bash
+    working-directory: prototypes/rune-footprint
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: prototypes/rune-footprint
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libxkbcommon-dev libwayland-dev
+      - run: cargo check
+
+  measure:
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, formats: "app,dmg" }
+          - { os: windows-latest, formats: "win-dir,win-zip,win-setup" }
+          - { os: ubuntu-latest, formats: "linux-dir,deb" }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: prototypes/rune-footprint
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libxkbcommon-dev libwayland-dev libxkbcommon-x11-0 mesa-vulkan-drivers libvulkan1 xvfb
+      - run: cargo install --locked --git https://github.com/anomalyco/rune --rev "$RUNE_REV" rune-cli
+      - run: rune bundle --format "${{ matrix.formats }}" --out-dir out
+      - name: Sizes
+        run: |
+          echo "### ${{ matrix.os }} download size" >> "$GITHUB_STEP_SUMMARY"
+          find out -maxdepth 1 -type f ! -name '*.json' -exec wc -c {} + | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Memory (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          app=$(find out -maxdepth 1 -name '*.app')
+          "$app/Contents/MacOS/rune-footprint" & sleep 40
+          curl -fsS http://127.0.0.1:3917/items
+          sudo footprint "$(pgrep -x rune-footprint)" | tee ours.txt
+          kill %1
+          curl -fsSL -o mockoon.dmg "https://github.com/mockoon/mockoon/releases/download/v$MOCKOON/mockoon.setup.$MOCKOON.arm64.dmg"
+          hdiutil attach -quiet -mountpoint /tmp/mockoon mockoon.dmg
+          open -a /tmp/mockoon/Mockoon.app && sleep 40
+          sudo footprint $(pgrep -f /tmp/mockoon/Mockoon.app) | tee mockoon.txt
+          { echo "### macOS idle memory"; echo '```'; grep -i footprint ours.txt mockoon.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Memory (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          pss() { for p in "$@"; do sudo awk '/^Pss:/{print $2}' "/proc/$p/smaps_rollup" 2>/dev/null || true; done | awk '{s+=$1} END {printf "%.1f MB\n", s/1000}'; }
+          sudo dpkg -i out/*.deb
+          export DISPLAY=:99; Xvfb :99 -screen 0 1280x800x24 & sleep 2
+          rune-footprint & sleep 40
+          curl -fsS http://127.0.0.1:3917/items
+          ours=$(pss $(pgrep -x rune-footprint))
+          pkill -x rune-footprint
+          curl -fsSL -o mockoon.deb "https://github.com/mockoon/mockoon/releases/download/v$MOCKOON/mockoon-$MOCKOON.amd64.deb"
+          sudo apt-get install -y ./mockoon.deb
+          mockoon --no-sandbox & sleep 40
+          theirs=$(pss $(pgrep -f /opt/Mockoon))
+          printf '### Linux idle memory (PSS)\nprototype: %s\nMockoon: %s\n' "$ours" "$theirs" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Memory (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem out -Recurse -Filter rune-footprint.exe | Select-Object -First 1
+          $app = Start-Process $exe.FullName -PassThru
+          Start-Sleep 40
+          (Invoke-WebRequest http://127.0.0.1:3917/items).Content
+          $p = Get-CimInstance Win32_PerfRawData_PerfProc_Process -Filter "IDProcess=$($app.Id)"
+          $mb = [math]::Round($p.WorkingSetPrivate / 1e6, 1)
+          "### Windows idle memory`nprototype private working set: $mb MB" | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: footprint-${{ runner.os }}
+          retention-days: 7
+          path: |
+            prototypes/rune-footprint/out/*.dmg
+            prototypes/rune-footprint/out/*.exe
+            prototypes/rune-footprint/out/*.zip
+            prototypes/rune-footprint/out/*.deb

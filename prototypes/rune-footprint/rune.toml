@@ -1,0 +1,6 @@
+[bundle]
+name = "Rune Footprint"
+id = "dev.apim.rune-footprint"
+
+[bundle.dmg]
+format = "ULMO"

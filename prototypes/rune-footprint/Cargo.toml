@@ -1,0 +1,28 @@
+# PROTOTYPE for issue #2. Throwaway: measures Rune's download size and idle memory.
+[workspace]
+
+[package]
+name = "rune-footprint"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+bytes = "1"
+handlebars = "6"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+rune = { git = "https://github.com/anomalyco/rune", rev = "ac9d103e3622c4b952013478ea397279378899c9" }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "ac9d103e3622c4b952013478ea397279378899c9", default-features = false, features = ["syntax", "code-editor", "menu", "shell-layout", "table"] }
+serde_json = "1"
+tokio = { version = "1", features = ["net", "rt"] }
+
+[target.'cfg(windows)'.dependencies]
+rune-update = { git = "https://github.com/anomalyco/rune", rev = "ac9d103e3622c4b952013478ea397279378899c9", default-features = false, features = ["win-install"] }
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
