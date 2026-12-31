@@ -2,12 +2,15 @@
 
 mod data;
 mod dockerize;
+mod init;
 mod log;
 mod mcp;
 mod openapi;
 #[cfg(test)]
 mod readme;
+mod skill;
 mod start;
+mod strict;
 mod validate;
 
 use std::io::{self, Write as _};
@@ -18,6 +21,9 @@ use clap::{Parser, Subcommand};
 /// Mock HTTP APIs described in Environment Files.
 #[derive(Parser)]
 #[command(name = "mockaw", version, arg_required_else_help = true)]
+#[command(
+    after_help = "Coding agents: `mockaw skill` prints a guide to making and testing a mock."
+)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -27,6 +33,8 @@ struct Cli {
 enum Command {
     Start(Box<start::Args>),
     Validate(validate::Args),
+    Init(init::Args),
+    Skill(skill::Args),
     Dockerize(dockerize::Args),
     Mcp(mcp::Args),
     #[command(flatten)]
@@ -54,6 +62,8 @@ fn main() -> ExitCode {
                 match command {
                     Command::Start(args) => start::run(&args).await,
                     Command::Validate(args) => validate::run(&args).await,
+                    Command::Init(args) => init::run(&args),
+                    Command::Skill(args) => skill::run(&args),
                     Command::Dockerize(args) => dockerize::run(&args).await,
                     Command::Mcp(args) => mcp::run(&args).await,
                     Command::Openapi(command) => openapi::run(&command).await,

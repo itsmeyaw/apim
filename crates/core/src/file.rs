@@ -8,6 +8,7 @@ use serde_json::{Map, Value};
 
 use crate::migrations::{self, NEWEST};
 use crate::model::Environment;
+use crate::schema::Problem;
 use crate::{save, schema};
 
 /// An Environment read from a file.
@@ -53,14 +54,20 @@ fn read(json: &str) -> Result<(Map<String, Value>, Option<f64>), OpenError> {
 
 /// What is wrong with an Environment File as it is, without upgrading or repairing it, in Mockoon's
 /// wording. Nothing wrong gives an empty list.
-pub fn check(json: &str) -> Result<Vec<String>, serde_json::Error> {
+pub fn check(json: &str) -> Result<Vec<Problem>, serde_json::Error> {
+    let problem = |path: &str, message: String| {
+        vec![Problem {
+            path: path.to_owned(),
+            message,
+        }]
+    };
     Ok(match read(json) {
         Ok((mut object, version)) => match version.filter(|&v| v > f64::from(NEWEST)) {
-            Some(newer) => vec![OpenError::TooNew(newer).to_string()],
+            Some(newer) => problem("", OpenError::TooNew(newer).to_string()),
             None => schema::repair(&mut object).0,
         },
         Err(OpenError::Json(error)) => return Err(error),
-        Err(_) => vec!["\"value\" must be of type object".to_owned()],
+        Err(_) => problem("value", "must be of type object".to_owned()),
     })
 }
 
@@ -104,6 +111,7 @@ impl Environment {
         let moved = version.map(|from| migrations::migrate(&mut object, from));
         let moved = moved.unwrap_or_default();
         let (repairs, explained) = schema::repair(&mut object);
+        let repairs = repairs.iter().map(ToString::to_string).collect();
         // Not `Environment::deserialize`, which is the plain derive and forgets the key order.
         let mut environment: Environment = serde_json::from_value(Value::Object(object))?;
         environment.renew_duplicate_uuids(&mut HashSet::new());

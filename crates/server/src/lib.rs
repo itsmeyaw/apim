@@ -37,10 +37,13 @@ mod websocket;
 pub use admin::AdminApi;
 pub use client::{FetchError, HttpClient, fetch_text, http_client, resolve_url};
 pub use events::{Event, RouteRef};
-pub use response::{AS_WRITTEN, BINARY_BODY, not_found_page};
+/// Set on a Route made from a Transaction, so that it gives the answer that was recorded.
+pub use mockaw_core::AS_WRITTEN;
+pub use response::{BINARY_BODY, not_found_page};
 pub use routing::path_problem;
 pub use server::{MockServer, Options, StartError};
 pub use specification::{is_url, reference_loader};
+pub use template::missing_data_buckets;
 pub use transaction::{
     Body, Decoded, Headers, MAX_STORED_BODY, MAX_TRANSACTIONS, Matched, Transaction, Transactions,
 };

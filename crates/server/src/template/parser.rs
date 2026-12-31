@@ -84,6 +84,22 @@ impl Template {
     pub(super) fn calls(&self, names: &[&str]) -> bool {
         nodes_call(&self.nodes, names)
     }
+
+    /// The Data Buckets that `data`, `dataRaw` and `setData` name in writing.
+    pub(super) fn data_buckets(&self) -> Vec<Arc<str>> {
+        let mut named = Vec::new();
+        visit(&self.nodes, &mut |call| {
+            let at = match call.helper_name() {
+                Some("data" | "dataRaw") => 0,
+                Some("setData") => 1,
+                _ => return,
+            };
+            if let Some(Expression::Literal(Value::String(name))) = call.args.get(at) {
+                named.push(Arc::clone(name));
+            }
+        });
+        named
+    }
 }
 
 /// A block may run again and again, unless its Helper only chooses.
@@ -103,26 +119,42 @@ fn nodes_loop(nodes: &[Node]) -> bool {
     })
 }
 
-fn nodes_call(nodes: &[Node], names: &[&str]) -> bool {
-    nodes.iter().any(|node| match node {
-        Node::Text(_) => false,
-        Node::Mustache { call, .. } => call_calls(call, names),
-        Node::Block {
-            call,
-            program,
-            inverse,
-            ..
-        } => call_calls(call, names) || nodes_call(program, names) || nodes_call(inverse, names),
-    })
+/// Gives `seen` every call of these nodes, subexpressions included.
+fn visit(nodes: &[Node], seen: &mut dyn FnMut(&Call)) {
+    for node in nodes {
+        match node {
+            Node::Text(_) => {}
+            Node::Mustache { call, .. } => visit_call(call, seen),
+            Node::Block {
+                call,
+                program,
+                inverse,
+                ..
+            } => {
+                visit_call(call, seen);
+                visit(program, seen);
+                visit(inverse, seen);
+            }
+        }
+    }
 }
 
-fn call_calls(call: &Call, names: &[&str]) -> bool {
-    call.helper_name().is_some_and(|name| names.contains(&name))
-        || call
-            .args
-            .iter()
-            .chain(call.hash.iter().map(|(_, value)| value))
-            .any(|value| matches!(value, Expression::Call(call) if call_calls(call, names)))
+fn visit_call(call: &Call, seen: &mut dyn FnMut(&Call)) {
+    seen(call);
+    let values = call.hash.iter().map(|(_, value)| value);
+    for value in call.args.iter().chain(values) {
+        if let Expression::Call(call) = value {
+            visit_call(call, seen);
+        }
+    }
+}
+
+fn nodes_call(nodes: &[Node], names: &[&str]) -> bool {
+    let mut found = false;
+    visit(nodes, &mut |call| {
+        found |= call.helper_name().is_some_and(|name| names.contains(&name));
+    });
+    found
 }
 
 fn at(line: usize, message: &str) -> Error {

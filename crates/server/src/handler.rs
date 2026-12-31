@@ -12,7 +12,7 @@ use hyper::body::{Body, Bytes};
 use hyper::header::HeaderValue;
 use hyper::http::request::Parts;
 use hyper::{HeaderMap, Method, Request, StatusCode};
-use mockaw_core::{BodyType, Environment, RouteResponse};
+use mockaw_core::{AS_WRITTEN, BodyType, Environment, RouteResponse};
 use tokio::time::sleep;
 
 use crate::admin;
@@ -26,7 +26,7 @@ use crate::proxy::Proxy;
 use crate::record::{Copied, Tee, record};
 use crate::request::{dedup_slashes, read_body, streamed_body, undecodable_segment};
 use crate::request_data::RequestData;
-use crate::response::{self, AS_WRITTEN, BoxError, Response};
+use crate::response::{self, BoxError, Response};
 use crate::routing::{Compiled, Hit, Routes};
 use crate::rules::{Counters, Looked};
 use crate::server::{Live, Options};
