@@ -52,8 +52,8 @@ impl fmt::Debug for AdminApi {
 }
 
 impl AdminApi {
-    /// Mockoon's generated token: 32 random bytes in hex.
-    pub(crate) fn ensure_token(&mut self) -> io::Result<()> {
+    /// Fills in Mockoon's generated token, 32 random bytes in hex, unless there is one.
+    pub fn ensure_token(&mut self) -> io::Result<()> {
         if token(self).is_some() {
             return Ok(());
         }
