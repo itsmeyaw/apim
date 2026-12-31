@@ -786,7 +786,7 @@ fn a_restart_that_cannot_start_again_says_why_and_no_longer_shows_it_running() {
     });
     let first = port(&rt.state, "Shop");
     // The port is taken when the Mock Server comes to listen on it.
-    let taken = std::net::TcpListener::bind("0.0.0.0:0").expect("a port");
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
     let busy = taken.local_addr().expect("an address").port();
     view(&mut rt, "Settings");
     retype(&mut rt, "port", &busy.to_string());
