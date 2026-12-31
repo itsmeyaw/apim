@@ -3,6 +3,7 @@
 use mockaw_core::{ChildType, Environment, Method, Opened, RouteType};
 use serde_json::{Value, json};
 
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
 fn open(file: &Value) -> Opened {
     Environment::parse(&file.to_string()).expect("opens")
 }
@@ -28,7 +29,7 @@ fn missing_properties_get_mockoons_defaults() {
     assert_eq!(route.kind, RouteType::Http);
     assert_eq!(route.method, Method::Get);
     assert_eq!(route.response_mode, None);
-    assert!(route.responses.is_empty());
+    assert_eq!(route.responses.len(), 0);
 
     let [first, second] = &environment.data[..] else {
         panic!("two Data Buckets");

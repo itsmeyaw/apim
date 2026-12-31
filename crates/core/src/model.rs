@@ -180,10 +180,6 @@ names!(ChildType {
 });
 
 /// One mock API: the content of one Environment File.
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "these are independent settings of the file format"
-)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(remote = "Self", rename_all = "camelCase")]
 pub struct Environment {

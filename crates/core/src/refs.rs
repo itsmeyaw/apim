@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::model::{ChildType, Environment, FolderChild};
+use crate::model::{ChildType, Environment, Extra, FolderChild, KeyOrder};
 use crate::schema::new_uuid;
 
 impl Environment {
@@ -61,8 +61,8 @@ impl Environment {
         let orphan = |kind, uuid: &String| FolderChild {
             kind,
             uuid: uuid.clone(),
-            extra: Default::default(),
-            key_order: Default::default(),
+            extra: Extra::default(),
+            key_order: KeyOrder::default(),
         };
         let orphan_folders = self.folders.iter().filter(|f| folders.contains(&f.uuid));
         let orphan_routes = self.routes.iter().filter(|r| routes.contains(&r.uuid));

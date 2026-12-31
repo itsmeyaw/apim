@@ -15,6 +15,7 @@ struct Upgraded {
 }
 
 /// Opens `file` as last saved after migration `from`.
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
 fn upgrade(from: u32, mut file: Value) -> Upgraded {
     file["lastMigration"] = from.into();
     let opened = Environment::parse(&file.to_string()).expect("opens");
@@ -24,6 +25,7 @@ fn upgrade(from: u32, mut file: Value) -> Upgraded {
 }
 
 impl Upgraded {
+    #[expect(clippy::panic, reason = "a test helper fails the test")]
     fn at(&self, pointer: &str) -> &Value {
         self.file
             .pointer(pointer)
@@ -177,7 +179,7 @@ fn migration_7_renews_response_uuids() {
 fn migration_8_enables_every_route() {
     let upgraded = upgrade(7, route(&json!({})));
 
-    assert!(upgraded.opened.disabled_routes.is_empty());
+    assert_eq!(upgraded.opened.disabled_routes.len(), 0);
 }
 
 #[test]

@@ -11,6 +11,7 @@ struct Run {
     stderr: String,
 }
 
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
 fn mockaw(args: &[&str]) -> Run {
     let output = Command::new(env!("CARGO_BIN_EXE_mockaw"))
         .args(args)

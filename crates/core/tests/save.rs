@@ -9,6 +9,7 @@ use mockaw_core::Environment;
 struct Directory(PathBuf);
 
 impl Directory {
+    #[expect(clippy::expect_used, reason = "a test helper fails the test")]
     fn new(name: &str) -> Self {
         let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
         if path.exists() {
@@ -18,6 +19,7 @@ impl Directory {
         Self(path)
     }
 
+    #[expect(clippy::expect_used, reason = "a test helper fails the test")]
     fn names(&self) -> Vec<String> {
         let mut names: Vec<_> = fs::read_dir(&self.0)
             .expect("read")
@@ -34,6 +36,7 @@ impl Directory {
     }
 }
 
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
 fn full() -> Environment {
     Environment::parse(include_str!("data/full.json"))
         .expect("opens")
@@ -71,10 +74,12 @@ mod unix {
 
     use super::*;
 
+    #[expect(clippy::expect_used, reason = "a test helper fails the test")]
     fn chmod(path: &Path, mode: u32) {
         fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("chmod");
     }
 
+    #[expect(clippy::expect_used, reason = "a test helper fails the test")]
     fn mode(path: &Path) -> u32 {
         fs::metadata(path).expect("metadata").permissions().mode() & 0o777
     }

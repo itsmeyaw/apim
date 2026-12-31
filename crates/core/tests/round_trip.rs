@@ -2,6 +2,7 @@
 
 use mockaw_core::Environment;
 
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
 fn saved_again(file: &str) -> String {
     Environment::parse(file)
         .expect("opens")

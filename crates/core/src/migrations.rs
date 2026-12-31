@@ -164,10 +164,10 @@ fn route_uuids(environment: &mut Object, _: &mut Moved) {
 fn headers_and_documentation(environment: &mut Object, _: &mut Moved) {
     set_if_falsy(environment, "headers", json!([{"key": "", "value": ""}]));
     each_route(environment, |route| {
-        if let Some(Value::Object(file)) = route.get_mut("file") {
-            if !file.contains_key("sendAsBody") {
-                set(file, "sendAsBody", false);
-            }
+        if let Some(Value::Object(file)) = route.get_mut("file")
+            && !file.contains_key("sendAsBody")
+        {
+            set(file, "sendAsBody", false);
         }
         set_if_null(route, "documentation", "");
         if truthy(route.get("customHeaders")) {
@@ -276,7 +276,7 @@ fn rules_operator(environment: &mut Object, _: &mut Moved) {
 
 fn random_response(environment: &mut Object, _: &mut Moved) {
     each_route(environment, |route| {
-        set_if_null(route, "randomResponse", false)
+        set_if_null(route, "randomResponse", false);
     });
 }
 
@@ -406,7 +406,7 @@ fn faker_names(environment: &mut Object, _: &mut Moved) {
 fn callbacks(environment: &mut Object, _: &mut Moved) {
     set_if_falsy(environment, "callbacks", json!([]));
     each_response(environment, |response| {
-        set(response, "callbacks", json!([]))
+        set(response, "callbacks", json!([]));
     });
 }
 

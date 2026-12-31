@@ -2,6 +2,7 @@
 
 use mockaw_core::{Environment, OpenError};
 
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
 fn refusal(file: &str) -> String {
     Environment::parse(file).expect_err("refused").to_string()
 }
