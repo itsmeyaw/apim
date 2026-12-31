@@ -206,15 +206,6 @@ async fn admin_requests_are_not_recorded_and_unknown_ones_reach_the_routes() {
     assert!(server.server.transactions().list().is_empty());
 }
 
-#[tokio::test]
-async fn parts_that_are_not_built_yet_say_so() {
-    let server = server().await;
-    let reply = admin(&server, "GET", "/mockoon-admin/data-buckets").await;
-
-    assert_eq!(reply.status, 501);
-    assert_eq!(reply.text(), r#"{"message":"Not supported yet"}"#);
-}
-
 async fn write(server: &Server, method: &str, path: &str, kind: &str, body: &str) -> Reply {
     let headers = format!("{}Content-Type: {kind}\r\n", authorization());
     call(server, method, path, &headers, body).await

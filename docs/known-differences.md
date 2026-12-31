@@ -51,6 +51,22 @@
 - The text after `Invalid regular expression: /…/:` is our own.
 - Rules of WebSocket Routes are not supported yet.
 
+## Data Buckets and CRUD Routes
+
+- A Data Bucket that reads the request is rendered when something first uses it. Mockoon renders it
+  at the first request of a Route that names it, so a Data Bucket read only by another one may hold
+  the values of an earlier request there.
+- Requests are answered in parallel. Each change of a Data Bucket is whole, and a Template that calls
+  `setData` runs without another change in between.
+- A new item's id is left out where it cannot be set, such as `data.id` of an item whose `data` is
+  text. Mockoon's process ends.
+- A `setData` path may set an array index up to 100,000 past the end, and a value may nest 200 deep.
+- A Data Bucket body may be up to 512 MiB, about as much as Mockoon can write.
+- A list in which some items lack the property to `sort` by comes out as from Mockoon up to 64
+  items; longer ones may differ in order.
+- A Data Bucket that is not JSON is served as text, and one whose JSON nests deeper than 128 levels
+  counts as not JSON.
+
 ## File bodies
 
 - A file that is a Template may hold at most 32 MiB; a larger one needs templating disabled. Mockoon
@@ -109,16 +125,16 @@
 - A reader of the event stream gets the kept Transactions on its own connection only; Mockoon sends
   them again to every open stream. A reader that falls more than 1,024 Transactions behind misses
   some.
-- `data-buckets` answers 501 for now.
 - Global variables set here have the same limits as those a Template sets; over them is a 400.
-- `PUT /mockoon-admin/environment` renders every Data Bucket again, not only the changed ones.
+- A new reader of the event stream is told the current state of the Data Buckets once. Mockoon sends
+  it every `data-bucket-processed` event since the start.
 - `PUT /mockoon-admin/environment` also upgrades an Environment from an older format version.
 
 ## Templates
 
 Templates are read by our own engine, which follows handlebars.js 4.7.10 and Mockoon's helpers.
 
-- `setData` is not supported yet; a Template that calls it fails. Partials and decorators fail too.
+- Partials and decorators fail.
 - The text of a Template error differs, such as that of `Parse error on line N: …`. So does that of a
   request body that cannot be parsed.
 - Random values (`int`, `uuid`, `oneOf`, …) are not those Node would give.
