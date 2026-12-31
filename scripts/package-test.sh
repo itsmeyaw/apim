@@ -5,7 +5,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
-summary=${GITHUB_STEP_SUMMARY:-/dev/stdout}
+summary=${GITHUB_STEP_SUMMARY:-/dev/null}
 IDLE_SECONDS=40
 MEMORY_LIMIT_MB=100
 
@@ -40,7 +40,8 @@ gone() {
 }
 
 memory() {
-    echo "### Idle memory, $1, one Mock Server running: $2 MB (limit $MEMORY_LIMIT_MB MB)" >>"$summary"
+    echo "### Idle memory, $1, one Mock Server running: $2 MB (limit $MEMORY_LIMIT_MB MB)" |
+        tee -a "$summary"
 }
 
 # A `mockaw` command out of its archive.
@@ -49,7 +50,7 @@ cli() {
     tar -xzf dist/mockaw-cli-*"$1".tar.gz -C "$tmp/cli" --strip-components 1
     test -f "$tmp/cli/THIRD_PARTY_LICENSES.txt" || fail "no notices in the CLI archive"
     "$tmp/cli/mockaw" --version
-    "$tmp/cli/mockaw" validate packaging/smoke.json
+    "$tmp/cli/mockaw" validate --data packaging/smoke.json
 }
 
 case "$(uname -s)" in

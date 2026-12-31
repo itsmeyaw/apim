@@ -56,14 +56,15 @@ $mb = [math]::Round($counters.WorkingSetPrivate / 1e6, 1)
 Stop-Process -Id $app.Id
 $app.WaitForExit()
 $line = "### Idle memory, Windows, one Mock Server running: $mb MB (limit $memoryLimitMb MB)"
-if ($env:GITHUB_STEP_SUMMARY) { $line | Add-Content $env:GITHUB_STEP_SUMMARY } else { $line }
+$line
+if ($env:GITHUB_STEP_SUMMARY) { $line | Add-Content $env:GITHUB_STEP_SUMMARY }
 Assert ($mb -le $memoryLimitMb) "idle memory $mb MB"
 
 # The command line archive.
 Expand-Archive (Get-Item dist\mockaw-cli-*-windows-x64.zip) "$tmp\cli"
 $cli = (Get-ChildItem "$tmp\cli" -Recurse -Filter mockaw.exe).FullName
 & $cli --version
-& $cli validate packaging\smoke.json
+& $cli validate --data packaging\smoke.json
 
 # The setup file installs for this user and starts the app.
 $setup = (Get-Item dist\Mockaw-*-setup.exe).FullName
