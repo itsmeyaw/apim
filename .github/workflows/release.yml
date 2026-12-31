@@ -5,8 +5,6 @@ name: Release
 on:
   push:
     tags: ["v*"]
-    # TEMPORARY (#26): dry runs of this branch. Removed before it is merged.
-    branches: ["ticket/26"]
   pull_request:
     paths:
       - .github/workflows/release.yml
