@@ -39,7 +39,11 @@ impl Background {
         folder: Option<PathBuf>,
         deliver: impl Fn(Action) + Send + Sync + 'static,
     ) -> io::Result<Self> {
-        let runtime = Builder::new_multi_thread().enable_all().build()?;
+        // A few workers serve Mock Servers on one machine; the default is one for each core.
+        let runtime = Builder::new_multi_thread()
+            .worker_threads(4)
+            .enable_all()
+            .build()?;
         let (effects, received) = unbounded_channel();
         let deliver: Deliver = Arc::new(deliver);
         let thread = thread::Builder::new()
