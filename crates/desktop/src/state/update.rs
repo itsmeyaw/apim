@@ -91,8 +91,8 @@ pub enum UpdateAction {
     Install,
     /// The installer waits for the app to end. `Ok(true)` asks the app to start itself again.
     HandedOff(Result<bool, String>),
-    /// The last update did not start, and the version before it was put back.
-    Restored(String),
+    /// Looked whether the last update was put back, and what to tell of it if so.
+    Restored(Option<String>),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -252,16 +252,12 @@ impl Workspace {
     pub(super) fn update(&mut self, action: UpdateAction) -> Vec<Effect> {
         use UpdateAction as A;
         match action {
-            A::Launched => {
-                let Some(install) = self.update.install else {
-                    return Vec::new();
-                };
-                let restored = (install == Install::Itself)
-                    .then_some(Effect::AppUpdate(UpdateEffect::Restored));
-                let mut effects: Vec<Effect> = restored.into_iter().collect();
-                effects.extend(self.update(A::Due));
-                effects
-            }
+            A::Launched => match self.update.install {
+                // Before the first check, which must not offer what was just put back.
+                Some(Install::Itself) => vec![Effect::AppUpdate(UpdateEffect::Restored)],
+                Some(_) => self.update(A::Due),
+                None => Vec::new(),
+            },
             A::Due => {
                 let mut effects: Vec<Effect> = self.check_automatically().into_iter().collect();
                 let due = Box::new(Action::AppUpdate(A::Due));
@@ -302,8 +298,8 @@ impl Workspace {
             A::Install => self.install(),
             A::HandedOff(result) => self.handed_off(result),
             A::Restored(words) => {
-                self.messages.push(words);
-                Vec::new()
+                self.messages.extend(words);
+                self.update(A::Due)
             }
         }
     }

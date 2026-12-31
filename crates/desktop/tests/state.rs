@@ -198,3 +198,18 @@ fn an_app_that_is_not_to_quit_after_all_keeps_the_update_for_later() {
     workspace.apply(Action::CancelQuit);
     assert!(matches!(workspace.update.step, Step::Ready(_)));
 }
+
+#[test]
+fn the_first_check_waits_for_the_report_of_a_version_that_was_put_back() {
+    let mut workspace = Workspace::default();
+    workspace.update.install = Some(Install::Itself);
+    let check = |e: &Effect| matches!(e, Effect::AppUpdate(UpdateEffect::Check { .. }));
+
+    let effects = workspace.apply(Action::AppUpdate(UpdateAction::Launched));
+    assert!(!effects.iter().any(check), "{effects:?}");
+
+    let restored = UpdateAction::Restored(Some("put back".to_owned()));
+    let effects = workspace.apply(Action::AppUpdate(restored));
+    assert!(effects.iter().any(check), "{effects:?}");
+    assert_eq!(workspace.messages, ["put back"]);
+}

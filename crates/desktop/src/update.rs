@@ -311,11 +311,7 @@ impl Updater {
                 deliver(UpdateAction::Downloaded(attempt, downloaded));
             }
             UpdateEffect::HandOff => deliver(UpdateAction::HandedOff(updater.hand_off())),
-            UpdateEffect::Restored => {
-                if let Some(words) = updater.restored() {
-                    deliver(UpdateAction::Restored(words));
-                }
-            }
+            UpdateEffect::Restored => deliver(UpdateAction::Restored(updater.restored())),
             UpdateEffect::Cancel => {}
         });
     }
