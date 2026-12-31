@@ -9,7 +9,13 @@ publish.workspace = true
 [dependencies]
 mockaw-core = { workspace = true }
 # Dates in Templates, in the system's time zone.
-chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+jiff = { version = "1", default-features = false, features = [
+    "std",
+    "tz-system",
+    "tzdb-zoneinfo",
+    # Windows has no time zone database of its own.
+    "tzdb-bundle-platform",
+] }
 # Decompressing bodies to show them: gzip and deflate, br, zstd.
 brotli-decompressor = "6"
 # Below 1.2, which is days old and names new crates in the lock file.

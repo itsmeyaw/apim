@@ -2,10 +2,10 @@
 //!
 //! Times are milliseconds since 1970, NaN for an invalid date. Local time is the system's.
 
-use chrono::{
-    DateTime, Datelike as _, Days, FixedOffset, Local, NaiveDate, NaiveDateTime, TimeDelta,
-    TimeZone as _, Timelike as _, Utc,
-};
+use jiff::civil::{Date, DateTime};
+use jiff::fmt::{rfc2822, strtime};
+use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Timestamp, ToSpan as _};
 
 /// What JavaScript's `Date` can hold.
 const MAX_TIME: f64 = 8.64e15;
@@ -35,7 +35,7 @@ const DAYS: [&str; 7] = [
 ];
 
 pub(crate) fn now() -> f64 {
-    millis(Utc::now().timestamp_millis())
+    millis(Timestamp::now().as_millisecond())
 }
 
 fn millis(time: i64) -> f64 {
@@ -52,26 +52,53 @@ pub(crate) fn clip(time: f64) -> f64 {
     }
 }
 
-fn utc(time: f64) -> Option<DateTime<Utc>> {
+const EPOCH: DateTime = DateTime::constant(1970, 1, 1, 0, 0, 0, 0);
+
+/// A time as the local calendar and clock show it.
+struct Local {
+    at: DateTime,
+    /// Seconds east of UTC.
+    offset: i32,
+    millis: i64,
+}
+
+/// Seconds east of UTC of the system's zone. `jiff` ends it two days short of the year 9999's
+/// end, where the last offset holds, as `9999-12-31` is a common date in mocks.
+fn offset_at(millis: i64) -> Option<i32> {
+    let last = Timestamp::MAX.as_millisecond();
+    let instant = Timestamp::from_millisecond(millis.min(last)).ok()?;
+    Some(TimeZone::system().to_offset(instant).seconds())
+}
+
+/// `None` also for a year beyond -9999 to 9999, which `jiff` does not hold.
+fn local(time: f64) -> Option<Local> {
     if time.is_nan() || time.abs() > MAX_TIME {
         return None;
     }
     #[expect(clippy::cast_possible_truncation, reason = "within MAX_TIME")]
-    let time = time as i64;
-    Utc.timestamp_millis_opt(time).single()
+    let millis = time as i64;
+    let offset = offset_at(millis)?;
+    let shown = SignedDuration::from_millis(millis + i64::from(offset) * 1000);
+    let at = EPOCH.checked_add(shown).ok()?;
+    Some(Local { at, offset, millis })
 }
 
-fn local(time: f64) -> Option<DateTime<FixedOffset>> {
-    Some(utc(time)?.with_timezone(&Local).fixed_offset())
+/// Milliseconds from 1970 to `at`, both read in the same zone.
+fn since_epoch(at: DateTime) -> i64 {
+    // Ten thousand years fit many times over.
+    i64::try_from(at.duration_since(EPOCH).as_millis()).unwrap_or(i64::MAX)
 }
 
-/// The time a local clock shows `naive`. A time the clock skips is read an hour later.
-fn from_local(naive: NaiveDateTime) -> f64 {
-    let found = Local.from_local_datetime(&naive).earliest().or_else(|| {
-        let later = naive.checked_add_signed(TimeDelta::hours(1))?;
-        Local.from_local_datetime(&later).earliest()
-    });
-    found.map_or(f64::NAN, |found| millis(found.timestamp_millis()))
+/// The time a local clock shows `at`: the first of two, and one the clock skips is read later.
+fn from_local(at: DateTime) -> f64 {
+    match TimeZone::system().to_zoned_datetime(at) {
+        Ok(found) => millis(found.timestamp().as_millisecond()),
+        Err(_beyond_the_zone) => {
+            let shown = since_epoch(at);
+            let offset = offset_at(shown);
+            offset.map_or(f64::NAN, |offset| millis(shown - i64::from(offset) * 1000))
+        }
+    }
 }
 
 /// `new Date(text)`: ISO 8601, and the common forms V8 also reads.
@@ -136,14 +163,13 @@ impl Digits<'_> {
 }
 
 /// Midnight of a day; a day past the end of its month runs into the next, as V8 allows.
-fn day(year: i32, month: u32, day: u32) -> Option<NaiveDateTime> {
+fn day(year: i32, month: u32, day: u32) -> Option<DateTime> {
     if !(1..=31).contains(&day) {
         return None;
     }
-    let first = NaiveDate::from_ymd_opt(year, month, 1)?;
-    first
-        .checked_add_days(Days::new(u64::from(day - 1)))?
-        .and_hms_opt(0, 0, 0)
+    let first = Date::new(year.try_into().ok()?, month.try_into().ok()?, 1).ok()?;
+    let date = first.checked_add(i64::from(day - 1).days()).ok()?;
+    Some(date.at(0, 0, 0, 0))
 }
 
 fn iso(text: &str) -> Option<f64> {
@@ -172,21 +198,24 @@ fn iso(text: &str) -> Option<f64> {
     if !rest.0.is_empty() {
         return None;
     }
-    let at = date.checked_add_signed(TimeDelta::try_milliseconds(time)?)?;
+    let time = SignedDuration::from_millis(time);
+    let at = date.checked_add(time).ok()?;
     Some(match offset {
-        Some(offset) => millis(at.and_utc().timestamp_millis() - offset),
+        Some(offset) => millis(since_epoch(at) - offset),
         None => from_local(at),
     })
 }
 
 fn legacy(text: &str) -> Option<f64> {
+    let instant = |time: Timestamp| millis(time.as_millisecond());
     // What `Date.prototype.toString` writes, without the zone's name.
     let written = text.split(" (").next().unwrap_or(text);
-    if let Ok(found) = DateTime::parse_from_str(written, "%a %b %d %Y %H:%M:%S GMT%z") {
-        return Some(millis(found.timestamp_millis()));
+    let with_zone = strtime::parse("%a %b %d %Y %H:%M:%S GMT%z", written);
+    if let Ok(found) = with_zone.and_then(|found| found.to_timestamp()) {
+        return Some(instant(found));
     }
-    if let Ok(found) = DateTime::parse_from_rfc2822(text) {
-        return Some(millis(found.timestamp_millis()));
+    if let Ok(found) = rfc2822::parse(text) {
+        return Some(instant(found.timestamp()));
     }
     let with_time = [
         "%Y-%m-%d %H:%M:%S",
@@ -194,25 +223,32 @@ fn legacy(text: &str) -> Option<f64> {
         "%Y/%m/%d %H:%M",
         "%m/%d/%Y %H:%M:%S",
         "%B %d, %Y %H:%M:%S",
+        "%b %d, %Y %H:%M:%S",
         "%B %d %Y %H:%M:%S",
+        "%b %d %Y %H:%M:%S",
         "%d %B %Y %H:%M:%S",
+        "%d %b %Y %H:%M:%S",
     ];
     let without = [
         "%Y-%m-%d",
         "%Y/%m/%d",
         "%m/%d/%Y",
         "%B %d, %Y",
+        "%b %d, %Y",
         "%d %B %Y",
+        "%d %b %Y",
         "%B %d %Y",
+        "%b %d %Y",
     ];
+    let parsed = |format: &&str| strtime::parse(format, text).ok();
     with_time
         .iter()
-        .find_map(|format| NaiveDateTime::parse_from_str(text, format).ok())
+        .find_map(|format| parsed(format)?.to_datetime().ok())
         .or_else(|| {
-            without
+            let date = without
                 .iter()
-                .find_map(|format| NaiveDate::parse_from_str(text, format).ok())?
-                .and_hms_opt(0, 0, 0)
+                .find_map(|format| parsed(format)?.to_date().ok())?;
+            Some(date.at(0, 0, 0, 0))
         })
         .map(from_local)
 }
@@ -235,28 +271,33 @@ pub(crate) fn shift(time: f64, shift: &Shift) -> f64 {
     let Some(start) = local(time) else {
         return f64::NAN;
     };
-    shifted(start.naive_local(), shift).map_or(f64::NAN, |naive| clip(from_local(naive)))
+    shifted(start.at, shift).map_or(f64::NAN, |at| clip(from_local(at)))
 }
 
-fn shifted(start: NaiveDateTime, shift: &Shift) -> Option<NaiveDateTime> {
+fn shifted(start: DateTime, shift: &Shift) -> Option<DateTime> {
     #[expect(
         clippy::cast_possible_truncation,
         reason = "saturates, then is checked"
     )]
     let whole = |number: f64| number as i64;
-    let days = |at: NaiveDateTime, days: i64| at.checked_add_signed(TimeDelta::try_days(days)?);
+    let days = |at: DateTime, days: i64| {
+        let days = SignedDuration::from_secs(days.checked_mul(24 * 60 * 60)?);
+        at.checked_add(days).ok()
+    };
     let at = days(start, whole(shift.days))?;
     // A day past the end of the new month runs into the next.
     let months = whole(shift.months)
         .checked_add(whole(shift.years).checked_mul(12)?)?
-        .checked_add(i64::from(at.year()) * 12 + i64::from(at.month0()))?;
-    let year = i32::try_from(months.div_euclid(12)).ok()?;
-    let month = u32::try_from(months.rem_euclid(12)).ok()?;
-    let first = NaiveDate::from_ymd_opt(year, month + 1, 1)?.and_time(at.time());
-    let at = days(first, i64::from(at.day0()))?;
-    let at = at.checked_add_signed(TimeDelta::try_hours(whole(shift.hours))?)?;
-    let at = at.checked_add_signed(TimeDelta::try_minutes(whole(shift.minutes))?)?;
-    at.checked_add_signed(TimeDelta::try_seconds(whole(shift.seconds))?)
+        .checked_add(i64::from(at.year()) * 12 + i64::from(at.month() - 1))?;
+    let year = i16::try_from(months.div_euclid(12)).ok()?;
+    let month = i8::try_from(months.rem_euclid(12)).ok()?;
+    let first = Date::new(year, month + 1, 1).ok()?.to_datetime(at.time());
+    let mut at = days(first, i64::from(at.day() - 1))?;
+    for (number, seconds) in [(shift.hours, 3600), (shift.minutes, 60), (shift.seconds, 1)] {
+        let added = SignedDuration::from_secs(whole(number).checked_mul(seconds)?);
+        at = at.checked_add(added).ok()?;
+    }
+    Some(at)
 }
 
 /// `format(date, pattern)` of date-fns, which refuses letters that mean nothing.
@@ -267,11 +308,7 @@ pub(crate) fn format(time: f64, pattern: &str) -> Result<String, String> {
     Ok(out)
 }
 
-fn write_pattern(
-    out: &mut String,
-    date: &DateTime<FixedOffset>,
-    pattern: &str,
-) -> Result<(), String> {
+fn write_pattern(out: &mut String, date: &Local, pattern: &str) -> Result<(), String> {
     let mut rest = pattern;
     while let Some(first) = rest.chars().next() {
         if out.len() > 64 * 1024 {
@@ -360,12 +397,12 @@ fn ordinal(number: i64) -> String {
 }
 
 /// The local week's year and number: weeks start on Sunday, and week 1 holds 1 January.
-fn local_week(date: NaiveDate) -> (i32, u32) {
-    let sunday_of = |date: NaiveDate| {
-        let back = u64::from(date.weekday().num_days_from_sunday());
-        date.checked_sub_days(Days::new(back)).unwrap_or(date)
+fn local_week(date: Date) -> (i32, u32) {
+    let sunday_of = |date: Date| {
+        let back = i64::from(date.weekday().to_sunday_zero_offset());
+        date.checked_sub(back.days()).unwrap_or(date)
     };
-    let first_week = |year| NaiveDate::from_ymd_opt(year, 1, 1).map(sunday_of);
+    let first_week = |year| Date::new(year, 1, 1).ok().map(sunday_of);
     let start = sunday_of(date);
     let next = date.year() + 1;
     let year = if first_week(next).is_some_and(|first| start >= first) {
@@ -373,36 +410,40 @@ fn local_week(date: NaiveDate) -> (i32, u32) {
     } else {
         date.year()
     };
-    let weeks = first_week(year).map_or(0, |first| (start - first).num_days() / 7);
-    (year, u32::try_from(weeks).map_or(1, |weeks| weeks + 1))
+    let days = first_week(year).and_then(|first| first.until(start).ok());
+    let weeks = days.map_or(0, |days| days.get_days() / 7);
+    (
+        year.into(),
+        u32::try_from(weeks).map_or(1, |weeks| weeks + 1),
+    )
 }
 
 /// The number a token stands for.
-fn number_of(date: &DateTime<FixedOffset>, token: char) -> i64 {
-    let day = date.date_naive();
+fn number_of(date: &Local, token: char) -> i64 {
+    let day = date.at.date();
     let era_year = |year: i32| i64::from(if year > 0 { year } else { 1 - year });
     let number = match token {
-        'y' => return era_year(date.year()),
+        'y' => return era_year(date.at.year().into()),
         'Y' => return era_year(local_week(day).0),
-        'R' => return day.iso_week().year().into(),
-        'u' => return date.year().into(),
-        'Q' | 'q' => date.month0() / 3 + 1,
-        'M' | 'L' => date.month(),
-        'w' => local_week(day).1,
-        'I' => day.iso_week().week(),
-        'd' => date.day(),
-        'D' => date.ordinal(),
-        'i' => date.weekday().number_from_monday(),
-        'e' | 'c' => date.weekday().num_days_from_sunday() + 1,
-        'h' => date.hour12().1,
-        'H' => date.hour(),
-        'K' => date.hour() % 12,
-        'k' => match date.hour() {
+        'R' => return day.iso_week_date().year().into(),
+        'u' => return date.at.year().into(),
+        'Q' | 'q' => (date.at.month() - 1) / 3 + 1,
+        'M' | 'L' => date.at.month(),
+        'w' => return local_week(day).1.into(),
+        'I' => day.iso_week_date().week(),
+        'd' => date.at.day(),
+        'D' => return date.at.day_of_year().into(),
+        'i' => date.at.weekday().to_monday_one_offset(),
+        'e' | 'c' => date.at.weekday().to_sunday_one_offset(),
+        'h' => (date.at.hour() + 11) % 12 + 1,
+        'H' => date.at.hour(),
+        'K' => date.at.hour() % 12,
+        'k' => match date.at.hour() {
             0 => 24,
             hour => hour,
         },
-        'm' => date.minute(),
-        's' => date.second(),
+        'm' => date.at.minute(),
+        's' => date.at.second(),
         _ => 0,
     };
     number.into()
@@ -427,18 +468,16 @@ fn named(name: &str, width: usize) -> &str {
     name.get(..length).unwrap_or(name)
 }
 
-fn token(
-    out: &mut String,
-    date: &DateTime<FixedOffset>,
-    first: char,
-    run: usize,
-) -> Result<(), String> {
+fn token(out: &mut String, date: &Local, first: char, run: usize) -> Result<(), String> {
     let number = number_of(date, first);
-    let month = MONTHS.get(date.month0() as usize).copied().unwrap_or("");
-    let weekday = date.weekday().num_days_from_sunday() as usize;
-    let weekday = DAYS.get(weekday).copied().unwrap_or("");
+    let named_at = |names: &[&'static str], at: i8| {
+        let at = usize::try_from(at).ok();
+        at.and_then(|at| names.get(at)).copied().unwrap_or("")
+    };
+    let month = named_at(&MONTHS, date.at.month() - 1);
+    let weekday = named_at(&DAYS, date.at.weekday().to_sunday_zero_offset());
     match first {
-        'G' => out.push_str(era(date.year() > 0, run)),
+        'G' => out.push_str(era(date.at.year() > 0, run)),
         'y' | 'Y' if run == 2 => padded(out, number % 100, 2),
         'Q' | 'q' if run >= 3 => quarter(out, number, run),
         'M' | 'L' if run >= 3 => out.push_str(named(month, run)),
@@ -446,11 +485,11 @@ fn token(
         'i' | 'e' | 'c' if run >= 3 => out.push_str(named(weekday, run)),
         'y' | 'Y' | 'R' | 'u' | 'Q' | 'q' | 'M' | 'L' | 'w' | 'I' | 'd' | 'D' | 'i' | 'e' | 'c'
         | 'h' | 'H' | 'K' | 'k' | 'm' | 's' => padded(out, number, run),
-        'S' => fraction(out, date.nanosecond() / 1_000_000, run),
+        'S' => fraction(out, date.at.millisecond().unsigned_abs().into(), run),
         'a' | 'b' | 'B' => out.push_str(period(date, first, run)),
-        'X' | 'x' | 'O' | 'z' => zone(out, date.offset().local_minus_utc(), first, run),
-        't' => padded(out, date.timestamp(), run),
-        'T' => padded(out, date.timestamp_millis(), run),
+        'X' | 'x' | 'O' | 'z' => zone(out, date.offset, first, run),
+        't' => padded(out, date.millis / 1000, run),
+        'T' => padded(out, date.millis, run),
         _ => {
             return Err(format!(
                 "Format string contains an unescaped latin alphabet character `{first}`"
@@ -491,8 +530,8 @@ fn fraction(out: &mut String, millis: u32, run: usize) {
 }
 
 /// `AM`, `noon`, `in the evening` and their shorter forms.
-fn period(date: &DateTime<FixedOffset>, token: char, run: usize) -> &'static str {
-    let hour = date.hour();
+fn period(date: &Local, token: char, run: usize) -> &'static str {
+    let hour = date.at.hour();
     if token == 'B' {
         return match hour {
             17.. => "in the evening",
@@ -502,7 +541,7 @@ fn period(date: &DateTime<FixedOffset>, token: char, run: usize) -> &'static str
         };
     }
     let pm = usize::from(hour >= 12);
-    if token == 'b' && date.minute() == 0 && date.second() == 0 && hour % 12 == 0 {
+    if token == 'b' && date.at.minute() == 0 && date.at.second() == 0 && hour % 12 == 0 {
         let names = match run {
             5 => ["mi", "n"],
             _ => ["midnight", "noon"],

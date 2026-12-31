@@ -111,6 +111,7 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
   operators of `jsonpath-plus` find nothing.
 - Dates are read as ISO 8601, RFC 2822 and a few other common forms. Other text is an invalid date,
   where Node may still guess one. Local time comes from the system's time zone data.
+- Years after 9999 and before -9999 are invalid dates.
 - In a request body, a multipart field name may have 32 parts and XML may nest 100 elements.
 
 ## `start`

@@ -329,3 +329,9 @@ async fn fake_data_is_refused_by_name_until_it_is_there() {
         "{reply}"
     );
 }
+
+#[tokio::test]
+async fn the_last_day_of_year_9999_is_a_date() {
+    let template = "{{dateFormat '9999-12-31T23:59:59' 'yyyy-MM-dd HH:mm:ss'}}";
+    assert_eq!(render(template).await, "9999-12-31 23:59:59");
+}
