@@ -94,6 +94,8 @@ pub enum Report {
     },
     /// What was written, in words, or why it was not.
     Exported(Result<String, String>),
+    /// What a HAR file that was written holds.
+    ExportedHar(String),
     /// The Environment a specification describes, to be added to an open one.
     Reimport {
         number: u64,
@@ -162,7 +164,7 @@ fn plural(count: usize) -> &'static str {
     if count == 1 { "" } else { "s" }
 }
 
-/// Good news that goes away by itself.
+/// Good news, which mostly goes away by itself.
 #[derive(Debug)]
 pub struct Note {
     pub words: String,
@@ -173,17 +175,21 @@ pub struct Note {
 impl Workspace {
     /// Says what went well, on screen and to screen readers.
     pub(super) fn tell(&mut self, words: String) -> Vec<Effect> {
+        let mut effects = self.tell_until_closed(words);
+        let hide = Box::new(super::Action::HideNote(self.notes));
+        effects.push(Effect::Later(super::NOTE_TIME, hide));
+        effects
+    }
+
+    /// Like [`Self::tell`], for what takes longer to read or has to be acted on.
+    fn tell_until_closed(&mut self, words: String) -> Vec<Effect> {
         self.notes += 1;
         let number = self.notes;
         self.note = Some(super::Note {
             words: words.clone(),
             number,
         });
-        let hide = Box::new(super::Action::HideNote(number));
-        vec![
-            Effect::Later(super::NOTE_TIME, hide),
-            Effect::Announce(words),
-        ]
+        vec![Effect::Announce(words)]
     }
 
     pub(super) fn library(&mut self, action: LibraryAction) -> Vec<Effect> {
@@ -457,6 +463,7 @@ impl Workspace {
             }
             Report::Reimport { number, found } => self.preview(number, found),
             Report::Exported(Ok(words)) => self.tell(words),
+            Report::ExportedHar(words) => self.tell_until_closed(words),
             Report::Exported(Err(problem)) => {
                 self.messages.push(problem);
                 Vec::new()

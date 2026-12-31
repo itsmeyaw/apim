@@ -228,6 +228,9 @@ pub(crate) fn run(job: Job, mockoon: &[PathBuf]) -> Report {
                 .map_err(|error| format!("Cannot export to {}: {error}", to.display()));
             Report::Exported(exported)
         }
-        Job::ExportHar { export, to } => Report::Exported(export_har(&export, &to)),
+        Job::ExportHar { export, to } => match export_har(&export, &to) {
+            Ok(words) => Report::ExportedHar(words),
+            Err(problem) => Report::Exported(Err(problem)),
+        },
     }
 }

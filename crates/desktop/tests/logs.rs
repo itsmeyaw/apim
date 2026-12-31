@@ -12,8 +12,10 @@ use std::time::{Duration, Instant};
 
 use common::{Folder, named, port, shown, wait, window};
 use mockaw_desktop::Window;
-use mockaw_desktop::state::{Action, Content, LogsAction, Server, Settings, View};
-use rune::{Key, KeyEvent, Mods, Runtime};
+use mockaw_desktop::state::{
+    Action, Content, Effect, LibraryAction, LogsAction, Report, Server, Settings, View,
+};
+use rune::{ElementInfo, Key, KeyEvent, Mods, Runtime};
 use serde_json::{Value, json};
 
 /// `{"zipped":"{{kept}}"}`, gzip.
@@ -891,6 +893,20 @@ fn what_cannot_be_exported_or_written_is_said() {
 
     export(&mut rt, "Export all requests", "Export as HAR…");
     assert!(rt.file_dialog().is_none());
+    // This can take a while to read, and to act on.
+    let report = Report::ExportedHar("Exported 1 request.".to_owned());
+    let done = Action::Library(LibraryAction::Done(report));
+    let effects = rt.state.workspace.apply(done);
+    assert!(
+        !effects.iter().any(|e| matches!(e, Effect::Later(..))),
+        "goes away by itself"
+    );
+    rt.update(|_, _| {});
+    rt.frame(1.0 / 60.0);
+    rt.click_by_role_in("toast-region", "button", "Close");
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.workspace.note.is_none());
+
     let text = shown(&rt);
     assert!(
         text.contains("There are no HTTP requests to export"),
