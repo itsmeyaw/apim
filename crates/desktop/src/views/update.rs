@@ -1,14 +1,17 @@
-//! Updates of the app: the notice, the dialog and its setting.
+//! Updates of the app: the button beside the version, the dialog and its setting.
 
 use rune::{El, ScrollSpec, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, Callout, Dialog, Kit, Progress, glyphs};
+use rune_kit::{
+    Button, ButtonVariant, ControlSize, Dialog, IconButton, IconButtonVariant, Kit, Progress,
+    glyphs,
+};
 
 use crate::Window;
-use crate::state::{Action, Install, Release, Step, UpdateAction};
+use crate::state::{Action, Install, Release, Step, Update, UpdateAction};
 use crate::theme::{Theme, space};
 use crate::update::RELEASES;
 use crate::views::preferences::set;
-use crate::views::widgets::explained;
+use crate::views::widgets::{explained, lucide};
 use crate::views::{section, send};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -31,38 +34,49 @@ fn button(
         .key(key)
 }
 
-/// The notice that stays at the top while the dialog is closed.
-pub(super) fn notice(window: &Window, theme: &Theme) -> Option<El> {
-    let update = &window.workspace.update;
-    if update.open || update.hidden {
-        return None;
-    }
-    let words = match &update.step {
-        Step::Available(release) => format!("Mockaw {} is available.", release.version),
-        Step::Downloading(release, percent) => match percent {
-            Some(percent) => format!("Downloading Mockaw {}: {percent}%", release.version),
-            None => format!("Downloading Mockaw {}…", release.version),
-        },
-        Step::Ready(release) => format!("Mockaw {} is ready to install.", release.version),
-        _ => return None,
+/// The button beside the version that opens the dialog while an update waits, after what is to be
+/// said of it in words.
+pub(super) fn waiting(update: &Update, theme: &Theme) -> Vec<El> {
+    let Some(said) = update.said() else {
+        return Vec::new();
     };
     let k = &theme.kit;
-    let show = button(
-        "Show update",
-        "update-show",
-        ButtonVariant::Neutral,
-        || UpdateAction::Show,
-        k,
-    );
-    let notice = Callout::info()
-        .description(words)
-        .action(show)
-        .banner()
-        .closable()
-        .on_close_tx(press(|| UpdateAction::HideNotice))
-        .build(k)
-        .key("update-notice");
-    Some(notice)
+    let show = press(|| UpdateAction::Show);
+    // The line has 3 points above and below the button. They can be pressed too, and hold the ring.
+    let ring = k.c.border_focus;
+    let reach = |button: El| {
+        let button = button.key("update-show").hit_slop(3.0);
+        button.focus_ring(2.0, 1.0, ring)
+    };
+    if matches!(update.step, Step::Ready(_)) {
+        let restart = Button::new("Restart to update")
+            .icon(&lucide::ROTATE_CW)
+            .variant(ButtonVariant::Contrast)
+            .control_size(ControlSize::Small)
+            .help(said)
+            .on_press(show)
+            .build(k);
+        return vec![reach(restart)];
+    }
+    let progress = match &update.step {
+        Step::Downloading(_, Some(percent)) => Some(format!("{percent}%")),
+        Step::Downloading(_, None) => Some("Downloading…".to_owned()),
+        Step::Installing(_) => Some("Installing…".to_owned()),
+        _ => None,
+    };
+    let button = IconButton::new(&lucide::DOWNLOAD)
+        .variant(IconButtonVariant::Contrast)
+        .control_size(ControlSize::Small)
+        .help(said)
+        .on_press(show)
+        .build(k);
+    let progress = progress.map(|words| {
+        text(words)
+            .key("update-share")
+            .font(k.ty.small)
+            .color(k.c.text_muted)
+    });
+    progress.into_iter().chain([reach(button)]).collect()
 }
 
 /// Who updates a copy that the app must not replace, and the command or address for that.

@@ -4,6 +4,7 @@ use rune::{El, LiveRegion, col, el, row, text};
 
 use crate::state::Workspace;
 use crate::theme::{Theme, space};
+use crate::views::update;
 
 pub(super) fn view(workspace: &Workspace, theme: &Theme) -> El {
     let k = &theme.kit;
@@ -34,6 +35,14 @@ pub(super) fn view(workspace: &Workspace, theme: &Theme) -> El {
                         .key("running")
                         .live_region(LiveRegion::Polite),
                 )
-                .child(small(format!("Mockaw {}", env!("CARGO_PKG_VERSION")))),
+                .child(
+                    row()
+                        .items_center()
+                        .gap(space::NEAR)
+                        .children(update::waiting(&workspace.update, theme))
+                        .child(
+                            small(format!("Mockaw {}", env!("CARGO_PKG_VERSION"))).key("version"),
+                        ),
+                ),
         )
 }

@@ -672,6 +672,77 @@ fn the_update_dialog_says_once_that_it_is_downloading() {
     assert_eq!(said, 1);
 }
 
+type Make = fn(Release) -> Step;
+
+/// Shows `update` of Mockaw 9.0.0 with its dialog closed.
+fn updating(rt: &mut Runtime<Window>, update: Make) {
+    rt.state.workspace.update.install = Some(Install::Itself);
+    rt.state.workspace.update.open = false;
+    rt.state.workspace.update.step = update(Release {
+        version: "9.0.0".to_owned(),
+        notes: None,
+    });
+    rt.update(|_, _| {});
+    settle(rt);
+}
+
+#[test]
+fn a_waiting_update_has_a_button_beside_the_version_and_moves_nothing_else() {
+    let folder = Folder::new();
+    let file = folder.environment("shop.json", &environment("Shop"));
+    let mut rt = sized(&folder, vec![file], SMALLEST);
+    let still = |rt: &Runtime<Window>| {
+        ["foot", "running", "main", "version"].map(|key| keyed(rt, key).rect)
+    };
+    let shows = |rt: &Runtime<Window>, key: &str| {
+        let key = Some(key);
+        rt.elements().iter().any(|e| e.key.as_deref() == key)
+    };
+    let before = still(&rt);
+    assert!(!shows(&rt, "update-show"));
+
+    let downloading = "Downloading Mockaw 9.0.0";
+    let steps: [(Make, &str, &str); 6] = [
+        (Step::Available, "Mockaw 9.0.0 is available", ""),
+        (|r| Step::Downloading(r, None), downloading, "Downloading…"),
+        (|r| Step::Downloading(r, Some(9)), downloading, "9%"),
+        (|r| Step::Downloading(r, Some(100)), downloading, "100%"),
+        (Step::Ready, "Restart to update", ""),
+        (Step::Installing, "Installing Mockaw 9.0.0", "Installing…"),
+    ];
+    for (step, name, beside) in steps {
+        updating(&mut rt, step);
+        assert_eq!(still(&rt), before, "{name}");
+        let [x, y, width, height] = control(&rt, "button", name).rect;
+        let [left, top, _, high] = before[3];
+        assert_eq!(x + width + 8.0, left, "{name}");
+        assert_eq!(height, 20.0, "{name}");
+        let middle = top + high / 2.0;
+        assert!((y + height / 2.0 - middle).abs() <= 1.0, "{name}");
+        assert_eq!(shows(&rt, "update-share"), !beside.is_empty(), "{name}");
+        if !beside.is_empty() {
+            let words = keyed(&rt, "update-share");
+            assert_eq!(words.text.as_deref(), Some(beside));
+            assert_eq!(words.rect[0] + words.rect[2] + 8.0, x, "{name}");
+        }
+    }
+}
+
+#[test]
+fn the_update_button_can_be_pressed_over_the_whole_height_of_its_line() {
+    let folder = Folder::new();
+    let mut rt = open(&folder);
+    for past in [-2.5, 22.5] {
+        updating(&mut rt, Step::Available);
+        let [x, y, width, height] = keyed(&rt, "update-show").rect;
+        assert_eq!([width, height], [20.0, 20.0]);
+        rt.pointer_down(x + 10.0, y + past);
+        rt.pointer_up(x + 10.0, y + past);
+        settle(&mut rt);
+        assert!(rt.state.workspace.update.open, "{past}");
+    }
+}
+
 #[test]
 fn the_smallest_window_keeps_the_path_usable_and_the_status_on_one_line() {
     let folder = Folder::new();
@@ -1117,6 +1188,83 @@ fn a_routes_row_says_with_an_icon_how_it_picks_a_response() {
         worded(&rt, "Duplicate of an earlier Route"),
     ];
     assert_on_one_line(&twin, "the duplicate");
+}
+
+const ROWS: [&str; 5] = [
+    "77777777-7777-4777-8777-777777777770",
+    "77777777-7777-4777-8777-777777777771",
+    "77777777-7777-4777-8777-777777777772",
+    "77777777-7777-4777-8777-777777777773",
+    "77777777-7777-4777-8777-777777777774",
+];
+
+/// An Environment with [`ROWS`], all disabled but the last.
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+fn with_disabled_routes(folder: &Folder) {
+    let route = |n: usize, path: &str| {
+        json!({
+            "uuid": ROWS[n], "type": "http", "method": "get", "endpoint": path,
+            "responses": [{ "default": true }],
+        })
+    };
+    let mut random = route(1, "random");
+    random["responseMode"] = "RANDOM".into();
+    random["documentation"] = "Words".into();
+    let mut two = route(2, "two");
+    two["responses"] = json!([{ "default": true }, {}]);
+    let mut shop = environment("Shop");
+    shop["routes"] = json!([
+        route(0, "plain"),
+        random,
+        two,
+        route(3, "plain"),
+        route(4, "on")
+    ]);
+    let order = ROWS.map(|uuid| json!({ "type": "route", "uuid": uuid }));
+    shop["rootChildren"] = order.to_vec().into();
+    let file = folder.environment("shop.json", &shop);
+    let off = json!({ file.to_string_lossy(): ROWS[..4] });
+    let list = json!({ "environments": [file], "disabledRoutes": off });
+    std::fs::write(folder.0.join("environments.json"), list.to_string()).expect("written");
+}
+
+#[test]
+fn a_disabled_route_has_its_icon_in_one_column_and_keeps_its_other_marks() {
+    let folder = Folder::new();
+    with_disabled_routes(&folder);
+    let mut rt = open_files(&folder, &[]);
+    settle(&mut rt);
+
+    let icons: Vec<ElementInfo> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| e.help.as_deref() == Some("Disabled"))
+        .collect();
+    assert_eq!(icons.len(), 4);
+    assert!(
+        icons
+            .iter()
+            .all(|i| (i.rect[0] - icons[0].rect[0]).abs() < 0.01)
+    );
+
+    let said = [
+        "Disabled",
+        "Disabled, Random Responses",
+        "Disabled, 2 Responses",
+        "Disabled",
+    ];
+    for (uuid, said) in ROWS.iter().zip(said) {
+        let row = keyed(&rt, &format!("route-list-item-{uuid}"));
+        assert_eq!(row.description.as_deref(), Some(said));
+    }
+    let on = keyed(&rt, &format!("route-list-item-{}", ROWS[4]));
+    assert_eq!(on.description, None);
+    let list = shown(&rt);
+    for words in ["Words", "Duplicate of an earlier Route"] {
+        assert!(list.contains(words), "{list}");
+    }
+    let written = rt.elements().into_iter().filter_map(|e| e.text);
+    assert_eq!(written.filter(|t| t == "Disabled").count(), 0);
 }
 
 /// Whether `element` holds one icon and no words.

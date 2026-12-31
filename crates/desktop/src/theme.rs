@@ -328,6 +328,9 @@ mod tests {
                 reads("switch that is off", c.text_muted, surface, 3.0);
                 reads("switch that is on", c.bg_accent, surface, 3.0);
             }
+            let update = c.bg_icon_button_contrast;
+            reads("update button", update, c.layer_01, 3.0);
+            reads("its icon", c.submit_icon, update, 3.0);
             reads("knob that is off", c.knob, c.layer_04, 3.0);
             reads("knob that is on", c.knob_on, c.bg_accent, 3.0);
         }

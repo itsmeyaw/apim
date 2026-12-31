@@ -97,8 +97,10 @@ text, cut at 4000 characters. Do not rely on the notes for anything.
   no version, identifier or anything about the user or their work, but GitHub sees the address it
   comes from. **Settings > Check for updates automatically** turns it off; **Check for Updates…**
   still asks by hand.
+- A new version shows as a button beside the version, at the bottom right. No dialog opens by
+  itself.
 - Nothing is downloaded or restarted before the user agrees.
 - The macOS app, the Windows setup install and the AppImage replace themselves. Homebrew, Scoop,
-  `.deb` and the portable `.zip` only get a notice.
+  `.deb` and the portable `.zip` only say how to update.
 - If a new version does not draw its first window in time, the old one is put back and the new one
   is not offered again by itself. A crash after the first window is not undone.
