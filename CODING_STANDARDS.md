@@ -29,3 +29,4 @@
       Example: Define a dependency as a `Logger` interface instead of a concrete `ConsoleLogger` class.
   - Principle of Least Surprise: Code should behave predictably and conform to standard conventions to avoid astonishing the developer.
       Example: Ensure a method named `getUser()` only retrieves data and does not silently mutate database records.
+- What moves in the desktop app follows [docs/motion.md](docs/motion.md).
