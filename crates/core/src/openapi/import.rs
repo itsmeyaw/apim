@@ -281,21 +281,39 @@ fn has_examples(media: &Tree) -> bool {
     media.present("example").is_some() || media.truthy("examples").is_some()
 }
 
-/// The media type of an `OpenAPI` response to take the body from: the JSON one, unless only
-/// another one says what the body is.
+/// How good the best source of a body in a media type is, the lowest first; `None` if it has none.
+fn source_rank(media: &Tree, name: &str) -> Option<u8> {
+    let examples = media.truthy("examples").map(|examples| examples.entries());
+    let mut examples = examples.into_iter().flatten();
+    let schema = media.truthy("schema");
+    if media.present("example").is_some() {
+        Some(0)
+    } else if examples.any(|(_, example)| example.get("value").is_some()) {
+        Some(1)
+    } else if schema.is_some_and(|schema| schema.present("example").is_some()) {
+        Some(2)
+    } else {
+        // A body is only generated as JSON.
+        (schema.is_some() && is_json(name)).then_some(3)
+    }
+}
+
+/// The media type of an `OpenAPI` response to take the body from: the one with the best source of
+/// a body, a JSON one among equals.
 fn chosen_media_type<'t>(content: &Tree, content_types: &'t [String]) -> Option<&'t str> {
-    let says = |name: &str| {
-        content.get(name).is_some_and(|media| {
-            let schema = media.truthy("schema");
-            has_examples(media) || schema.is_some_and(|s| s.present("example").is_some())
+    let ranked = content_types.iter().filter_map(|name| {
+        let rank = source_rank(content.get(name)?, name)?;
+        Some(((rank, !is_json(name)), name))
+    });
+    let best = ranked.min_by_key(|(key, _)| *key).map(|(_, name)| name);
+    // With no body to take, one that may still have examples to warn about.
+    best.or_else(|| content_types.iter().find(|t| is_json(t)))
+        .or_else(|| {
+            content_types
+                .iter()
+                .find(|name| content.get(name).is_some_and(|m| has_examples(m)))
         })
-    };
-    let json = content_types.iter().find(|t| is_json(t));
-    let described = |name: &&String| content.get(name).is_some_and(|m| describes_body(m));
-    let found = json
-        .filter(described)
-        .or_else(|| content_types.iter().find(|t| says(t)));
-    found.or(json).map(String::as_str)
+        .map(String::as_str)
 }
 
 impl<'a> Importer<'a> {

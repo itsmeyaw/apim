@@ -261,6 +261,41 @@ fn text_is_taken_when_the_json_media_type_says_nothing() {
 }
 
 #[test]
+fn the_media_type_with_the_better_example_is_taken() {
+    let schema = json!({ "schema": { "type": "string" } });
+    let schema_example = json!({ "schema": { "type": "string", "example": "s" } });
+    let examples = json!({ "examples": { "one": { "value": "x" } } });
+    let external = json!({ "examples": { "one": { "externalValue": "http://example.test" } } });
+    let example = json!({ "example": "e" });
+    let cases = [
+        // Each source beats the next, whichever media type has it.
+        (&schema, &example, "text/plain", "e"),
+        (&schema_example, &examples, "text/plain", "x"),
+        (&examples, &example, "text/plain", "e"),
+        (&schema, &schema_example, "text/plain", "s"),
+        // A body generated from the JSON schema beats a media type that says nothing usable.
+        (&schema, &external, "application/json", "\"\""),
+        (&schema, &schema, "application/json", "\"\""),
+        // JSON breaks a tie.
+        (&example, &example, "application/json", "\"e\""),
+        (
+            &schema_example,
+            &schema_example,
+            "application/json",
+            "\"s\"",
+        ),
+    ];
+    for (json_media, text_media, media_type, body) in cases {
+        // Text first, so that the order does not decide.
+        let content = json!({ "text/plain": text_media, "application/json": json_media });
+        let responses = answers(&content);
+
+        assert_eq!(responses[0].body, body, "{content}");
+        assert_eq!(responses[0].headers[0].value, media_type, "{content}");
+    }
+}
+
+#[test]
 fn swagger_examples_by_media_type() {
     let specification = r#"
 swagger: "2.0"
@@ -375,7 +410,7 @@ fn what_is_left_out_is_told_in_one_line_for_each_kind() {
                         "lost": { "$ref": "#/components/examples/none" },
                         "here": { "value": 1 },
                     } },
-                    "application/xml": { "example": "<a/>" },
+                    "application/xml": { "examples": { "x": { "value": "<a/>" } } },
                 })),
                 "2XX": { "description": "range" },
                 "x-note": {},

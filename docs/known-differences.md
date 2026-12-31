@@ -271,8 +271,9 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
   generated from the schema. Mockoon drops `example`, puts a generated Response before those of
   `examples` and keeps an `externalValue` as an empty Response. We do not fetch it.
 - An example that is JSON, or JSON written as a string, is indented JSON; other text stays as it is.
-  A media type that is not JSON is used when the JSON one says nothing, with its `Content-Type`, and
-  no body is generated from its schema. Mockoon uses the JSON one only.
+  The body is taken from the media type with the best of these sources, a JSON one among equals,
+  and sent with its `Content-Type`; none is generated from a schema of another type. Mockoon uses
+  the JSON one only.
 - A `{{` of an example is sent as written: the Response has templating off, or in a generated body
   and in a header it is written `\{{`. Mockoon runs it as a Template.
 - A Swagger 2 response's `examples` are sent with their media type as `Content-Type`, and are read
