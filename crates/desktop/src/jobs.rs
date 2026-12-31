@@ -105,6 +105,14 @@ fn read_specification(from: &str) -> Result<Environment, String> {
 }
 
 fn import(specification: &str, into: &Path) -> Result<(), String> {
+    let itself = fs::canonicalize(specification)
+        .is_ok_and(|from| fs::canonicalize(into).is_ok_and(|into| into == from));
+    if itself {
+        return Err(
+            "the new Environment File would replace the specification, so choose another name"
+                .to_owned(),
+        );
+    }
     let environment = read_specification(specification)?;
     let json = environment.to_json().map_err(|error| error.to_string())?;
     replace_file(into, json.as_bytes()).map_err(|error| error.to_string())

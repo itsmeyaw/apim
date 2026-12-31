@@ -773,6 +773,23 @@ fn a_drag_over_a_dialog_of_the_app_is_told_that_it_has_to_wait() {
 }
 
 #[test]
+fn a_specification_is_not_written_over_by_its_own_import() {
+    let folder = Folder::new();
+    let pets = specification(&folder, "pets.json", "Pets");
+    let data = Folder::new();
+    let mut rt = window(&data, &[]);
+    pause(&mut rt);
+
+    drop_on(&mut rt, vec![pets.clone()]);
+    asked(&mut rt);
+    answer(&mut rt, Some(pets.clone()));
+    wait(&mut rt, "the refusal", |w| !w.workspace.messages.is_empty());
+    assert!(shown(&rt).contains("would replace the specification"));
+    assert_eq!(fs::read_to_string(&pets).expect("the file"), PETS);
+    assert!(rt.state.workspace.environments.is_empty());
+}
+
+#[test]
 fn the_selection_the_view_and_the_column_widths_are_remembered() {
     let folder = Folder::new();
     let shop_file = folder.environment("shop.json", &shop("Shop", 0));
