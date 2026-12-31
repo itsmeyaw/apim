@@ -3,6 +3,7 @@
 use rune::{El, col, row, text};
 use rune_kit::{Kit, Switch};
 
+use crate::motion::sliding;
 use crate::state::Action;
 use crate::theme::{Theme, space};
 use crate::views::{hint, send};
@@ -20,7 +21,7 @@ fn beside(
         .label(label)
         .hide_label()
         .on_toggle_tx(send(move || change(!on)))
-        .build(k)
+        .build(&sliding(k))
         .key(key);
     let words = text(label.to_owned())
         .font(k.ty.ui)

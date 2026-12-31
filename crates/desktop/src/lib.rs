@@ -12,6 +12,7 @@ mod background;
 mod files;
 mod jobs;
 mod mockoon;
+mod motion;
 mod store;
 mod theme;
 mod views;
@@ -32,6 +33,7 @@ use rune_kit::{ComboboxState, MenubarState, SelectState, SortableState};
 
 use crate::background::Background;
 use crate::form::Form;
+use crate::motion::{Side, side};
 use crate::state::{
     Action, Effect, EnvironmentId, HarExport, LibraryAction, ThemeChoice, UpdateAction, WatchMode,
     Workspace,
@@ -89,10 +91,14 @@ pub struct Window {
     selects: HashMap<String, SelectState>,
     /// The searchable lists of choices.
     comboboxes: HashMap<&'static str, ComboboxState>,
+    /// Where the view that is shown lies from the one before it.
+    view_side: Side,
     /// Which part of the selected Response is shown.
     response_tab: Tab,
+    response_side: Side,
     /// Whether the selected Callback shows its headers, not its body.
     callback_headers: bool,
+    callback_side: Side,
     /// Drags in the Route list.
     sortable: SortableState,
     repairs_open: bool,
@@ -134,8 +140,11 @@ impl Window {
             renaming: None,
             selects: HashMap::new(),
             comboboxes: HashMap::new(),
+            view_side: Side::default(),
             response_tab: Tab::default(),
+            response_side: Side::default(),
             callback_headers: false,
+            callback_side: Side::default(),
             sortable: SortableState::default(),
             repairs_open: false,
             files_menu: None,
@@ -156,7 +165,14 @@ impl Window {
 
     /// Applies `action` and carries out what follows from it.
     pub fn dispatch(&mut self, action: Action, tx: &mut Tx) {
+        motion::pace(&action, tx);
+        let before = self.workspace.view;
         let effects = self.workspace.apply(action);
+        if self.workspace.view != before {
+            self.view_side = side(before, self.workspace.view);
+            self.response_side = Side::Same;
+            self.callback_side = Side::Same;
+        }
         self.form.sync(&self.workspace);
         for effect in effects {
             match effect {
@@ -312,6 +328,7 @@ pub fn app(places: Places, launch: impl FnOnce() -> Launch + 'static) -> App<Win
             }
         })
         .on_file_drag(file_dragged)
+        .on_key_capture(motion::typed)
         // macOS: "Open With" and files dropped on the Dock icon.
         .on_open_files(|window: &mut Window, paths, tx| {
             window.dispatch(Action::Open(paths.to_vec()), tx);

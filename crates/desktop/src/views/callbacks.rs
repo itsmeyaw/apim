@@ -7,6 +7,7 @@ use rune_kit::{SegmentedControl, SelectOption};
 use super::body::{self, Body, Changes, Keys};
 use super::master::{self, Item, Master};
 use crate::Window;
+use crate::motion::{self, side};
 use crate::state::{Action, CallbackChange, Document, Edit, HeaderList};
 use crate::theme::{Theme, space};
 use crate::views::widgets::{Choice, headers, input, lens, select};
@@ -131,8 +132,12 @@ fn tabs(callback: &Callback, headers_shown: bool, theme: &Theme) -> El {
     .as_tabs()
     .fit()
     .label("Callback")
-    .on_pick(|window: &mut Window, index, _| window.callback_headers = index == 1)
-    .build(&theme.kit)
+    .on_pick(|window: &mut Window, index, _| {
+        let headers = index == 1;
+        window.callback_side = side(window.callback_headers, headers);
+        window.callback_headers = headers;
+    })
+    .build(&motion::sliding(&theme.kit))
     .key("callback-tabs")
 }
 
@@ -144,14 +149,17 @@ fn part(
     theme: &Theme,
     layer: &mut Vec<El>,
 ) -> El {
-    let column = col().key("callback-content").grow(1.0);
-    if !window.callback_headers {
-        return column.child(request_body(window, shown, callback, theme, layer));
-    }
-    scrolling(column)
-        .h(0.0)
-        .min_h(160.0)
-        .child(headers(window, HeaderList::Callback, &theme.kit))
+    let column = col().grow(1.0);
+    let (key, content) = if window.callback_headers {
+        let headers = headers(window, HeaderList::Callback, &theme.kit);
+        let column = scrolling(column).h(0.0).min_h(160.0);
+        ("headers", column.child(headers))
+    } else {
+        let body = request_body(window, shown, callback, theme, layer);
+        ("body", column.child(body))
+    };
+    let frame = col().key("callback-content").w_full().grow(1.0);
+    motion::tab(frame, window.callback_side, key, content)
 }
 
 fn detail(

@@ -7,6 +7,7 @@ use rune_kit::{ComboboxOption, glyphs};
 
 use super::{callbacks, rules, settings};
 use crate::Window;
+use crate::motion;
 use crate::state::{Action, Document, Edit, HeaderList, ResponseField};
 use crate::theme::{Theme, space};
 use crate::views::body::{self, Body, Changes, Keys, bucket_select};
@@ -18,7 +19,7 @@ use crate::views::widgets::{
 use crate::views::{counted, muted, scrolling};
 
 /// What is shown of the selected Response.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Tab {
     #[default]
     Body,
@@ -355,7 +356,7 @@ fn typed_body(
 
 /// A tab that scrolls on its own.
 fn scrolled(content: El) -> El {
-    scrolling(col().key("tab-content"))
+    scrolling(col())
         .h(0.0)
         .grow(1.0)
         .min_h(160.0)
@@ -371,12 +372,11 @@ pub(super) fn content(
 ) -> El {
     let k = &theme.kit;
     let (document, route, response) = selected;
-    match tab {
+    let content = match tab {
         Tab::Body if document.is_crud_default(response) => {
             scrolled(crud(window, document, response, theme, layer))
         }
         Tab::Body => col()
-            .key("tab-content")
             .w_full()
             .grow(1.0)
             .child(typed_body(window, selected, room, theme, layer)),
@@ -384,7 +384,9 @@ pub(super) fn content(
         Tab::Rules => scrolled(rules::view(window, route, response, theme, layer)),
         Tab::Callbacks => scrolled(callbacks::view(window, document, response, theme, layer)),
         Tab::Settings => scrolled(settings::view(window, route, response, theme, layer)),
-    }
+    };
+    let frame = col().key("tab-content").w_full().grow(1.0);
+    motion::tab(frame, window.response_side, format!("{tab:?}"), content)
 }
 
 #[cfg(test)]

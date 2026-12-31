@@ -11,6 +11,7 @@ use rune::{El, ScrollSpec, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, SegmentedControl, SelectOption};
 
 use crate::Window;
+use crate::motion::{side, sliding};
 use crate::state::{Action, Document, Edit, RouteField, clean_path};
 use crate::theme::{Theme, space};
 use crate::views::widgets::{
@@ -300,10 +301,11 @@ fn tabs(tabs: &[(Tab, String)], shown: Tab, width: Option<f32>, theme: &Theme) -
         .label("Response")
         .on_pick(move |window: &mut Window, index, _| {
             if let Some(&tab) = ids.get(index) {
+                window.response_side = side(shown, tab);
                 window.response_tab = tab;
             }
         })
-        .build(&theme.kit)
+        .build(&sliding(&theme.kit))
         .key("response-tabs")
 }
 

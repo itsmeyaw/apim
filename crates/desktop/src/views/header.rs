@@ -5,6 +5,7 @@ use rune::{Color, El, Icon, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, SegmentedControl, SegmentedLook};
 
 use crate::Window;
+use crate::motion::sliding;
 use crate::state::{Action, OpenEnvironment, Problem, Server, View};
 use crate::theme::{Theme, leading, space};
 use crate::views::widgets::{beside, lucide};
@@ -134,7 +135,7 @@ fn tabs(shown: View, environment: &Environment, room: f32, theme: &Theme) -> El 
                 window.dispatch(Action::Show(view), tx);
             }
         })
-        .build(&theme.kit)
+        .build(&sliding(k))
         .key("views")
 }
 

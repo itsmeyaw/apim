@@ -8,6 +8,7 @@ use rune_kit::{
 };
 
 use crate::Window;
+use crate::motion::sliding;
 use crate::state::{Action, Settings, ThemeChoice, WatchMode};
 use crate::theme::{Theme, space};
 use crate::views::widgets::{Choice, explained, halves, labelled, select, toggle};
@@ -67,7 +68,7 @@ fn appearance(window: &Window, theme: &Theme) -> El {
                 change(window, tx, |settings| settings.theme = picked);
             }
         })
-        .build(&theme.kit)
+        .build(&sliding(&theme.kit))
         .key("theme");
     section("Appearance", None, vec![control], theme)
 }

@@ -149,7 +149,7 @@ fn the_fields_of_a_response_tab_show_all_four_edges_and_are_no_wider_than_needed
     let folder = Folder::new();
     let mut rt = open(&folder);
     click(&mut rt, "treeitem", "CRUD /things");
-    let tab = keyed(&rt, "tab-content");
+    let tab = keyed_in(&rt, "tab-content", "Body");
     let bucket = keyed(&rt, "bucket-trigger");
     let key = keyed(&rt, "crud-key");
     for field in [&bucket, &key] {

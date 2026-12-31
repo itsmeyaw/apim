@@ -8,6 +8,8 @@ use rune_kit::{
     PaletteFocus, PaletteSeed, StateColors, SwitchLook, legible_on_all,
 };
 
+use crate::motion;
+
 /// The distances between things, in points: the closer two belong, the smaller.
 pub(crate) mod space {
     /// A name and its field, a field and its hint.
@@ -199,6 +201,7 @@ impl Theme {
         };
         // Tabs that share a width stay readable when one name is longer than its share.
         kit.segments_fit_labels = true;
+        motion::kit(&mut kit);
         Self {
             kit: visible(&kit),
             colors,

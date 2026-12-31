@@ -35,6 +35,7 @@ use rune_kit::shell::SplitPane;
 use rune_kit::{Button, ButtonVariant, Kit, native_menu_bar, root as with_overlays};
 
 use crate::Window;
+use crate::motion;
 use crate::state::{Action, Columns, Content, OpenEnvironment, ThemeChoice, View};
 use crate::theme::{Theme, space};
 
@@ -68,6 +69,7 @@ fn menu_bar(window: &Window, cx: &mut Cx<Window>, k: &Kit, layer: &mut Vec<El>) 
 pub(crate) fn root(window: &Window, cx: &mut Cx<Window>) -> El {
     // Return presses the focused control, not only Space.
     cx.press_on_return();
+    motion::still(cx);
     let dark = match window.workspace.settings.theme {
         ThemeChoice::System => cx.system_dark(),
         ThemeChoice::Dark => true,
@@ -125,7 +127,7 @@ pub(crate) fn root(window: &Window, cx: &mut Cx<Window>) -> El {
     dialogs::views(window, &theme, &mut layer);
     update::dialog(window, &theme, &mut layer);
     palette::view(window, &theme, &mut layer);
-    with_overlays(page, layer)
+    motion::root(with_overlays(page, layer))
 }
 
 /// Whether one of the app's dialogs is open. Rune refuses drops then.
@@ -160,20 +162,15 @@ fn main_area(window: &Window, room: Room, theme: &Theme, layer: &mut Vec<El>) ->
         return area.child(library::welcome(theme));
     };
     let width = room.2.map(|[width, _]| width);
-    area.child(header::view(
-        environment,
-        window.workspace.view,
-        width,
-        theme,
-    ))
-    .children(notices::environment(window, environment, theme))
-    .child(col().w_full().grow(1.0).min_h(0.0).child(content(
-        window,
-        environment,
-        room,
-        theme,
-        layer,
-    )))
+    let view = window.workspace.view;
+    let header = header::view(environment, view, width, theme);
+    let shown = content(window, environment, room, theme, layer);
+    let tabs = col().key("view").w_full().grow(1.0).min_h(0.0).clip_x();
+    let shown = col().w_full().h_full().child(shown);
+    let shown = motion::tab(tabs, window.view_side, view.title().to_owned(), shown);
+    area.child(header)
+        .children(notices::environment(window, environment, theme))
+        .child(shown)
 }
 
 fn content(
