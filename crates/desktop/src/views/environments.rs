@@ -1,6 +1,6 @@
 //! The column of open Environments.
 
-use rune::{Color, El, FileDialogOptions, PointerPress, ScrollSpec, Tx, col, el, row};
+use rune::{Color, El, FileDialogOptions, PointerPress, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::{
     Button, ButtonVariant, IconButton, IconButtonVariant, ListRow, Menu, MenuItem, context_menu,
 };
@@ -65,6 +65,9 @@ pub(super) fn dot(color: Color) -> El {
     el().size(8.0, 8.0).radius(4.0).fill(color)
 }
 
+/// The width of an entry's menu and close buttons.
+const BUTTONS: f32 = 60.0;
+
 fn entry(environment: &OpenEnvironment, selected: bool, theme: &Theme) -> El {
     let k = &theme.kit;
     let id = environment.id;
@@ -119,15 +122,22 @@ fn entry(environment: &OpenEnvironment, selected: bool, theme: &Theme) -> El {
             button.group_opacity(0.0, 1.0)
         }
     };
+    // On the line of the name, taking no width from the status under it, which must not wrap.
+    let buttons = row()
+        .ml(-BUTTONS)
+        .self_start()
+        .items_center()
+        .child(shown(actions))
+        .child(shown(close));
+    let title = name.clone();
     ListRow::new(name)
+        .title_with(move |font, color| {
+            let title = text(title).font(font).color(color).truncate();
+            title.w_full().pr(BUTTONS - 16.0)
+        })
         .description(detail)
         .leading(dot(color))
-        .trailing(
-            row()
-                .items_center()
-                .child(shown(actions))
-                .child(shown(close)),
-        )
+        .trailing(buttons)
         .selected(selected)
         .on_press(send(move || Action::Select(id)))
         .build(k)

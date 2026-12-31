@@ -21,6 +21,8 @@ use crate::views::{Room, centered, muted};
 pub(crate) use response::Tab;
 
 const PADDING: f32 = 12.0;
+/// The narrowest the path field is made.
+const LEAST_PATH: f32 = 150.0;
 /// Between the rows of the Route, and of its Response.
 const WITHIN: f32 = 6.0;
 /// Between those two.
@@ -147,24 +149,33 @@ fn address(
     let remove = move || Action::Edit(Edit::Delete(uuid.clone()));
     let invalid =
         route.kind == RouteType::Http && mockaw_server::path_problem(&route.endpoint).is_some();
+    // They go to a line of their own together when the path would get too narrow.
+    let actions = row()
+        .key("route-actions")
+        .grow(1.0)
+        .gap(8.0)
+        .justify_end()
+        .items_center()
+        .child(enabled)
+        .children(open_button(window, theme))
+        .child(act(&glyphs::COPY, "Duplicate Route", true, copy, k).key("duplicate"))
+        .child(confirm(window, delete, remove, k));
     row()
         .key("address")
         .w_full()
         .gap(8.0)
+        .flex_wrap()
         .items_center()
         .child(col().key("kind").child(method))
         .child(text("/").key("slash").font(k.ty.mono).color(k.c.text_muted))
         .child(
             col()
                 .key("path-column")
-                .grow(1.0)
-                .min_w(0.0)
+                .grow(100.0)
+                .min_w(LEAST_PATH)
                 .child(path_field(window, invalid, theme)),
         )
-        .child(enabled)
-        .children(open_button(window, theme))
-        .child(act(&glyphs::COPY, "Duplicate Route", true, copy, k).key("duplicate"))
-        .child(confirm(window, delete, remove, k))
+        .child(actions)
 }
 
 fn response_mode(window: &Window, route: &Route, theme: &Theme, layer: &mut Vec<El>) -> El {

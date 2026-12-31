@@ -239,11 +239,13 @@ pub(super) fn summary(
         .key("summary")
         .w_full()
         .gap(8.0)
+        .flex_wrap()
         .items_center()
         .children(status)
         .child(muted(if has_status { "after" } else { "Latency" }, theme).key("after"))
         .child(number(&latency, latency_lens, latency_edit, k).key("latency"))
-        .child(col().grow(1.0).min_w(0.0).child(label))
+        // Goes to a line of its own when there is no room for a few words.
+        .child(col().grow(1.0).min_w(140.0).child(label))
 }
 
 /// The tabs this Response has, and their names with how much each holds.
