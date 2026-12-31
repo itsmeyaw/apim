@@ -4,7 +4,7 @@ use std::net::TcpListener;
 use std::time::{Duration, Instant};
 
 use crate::support::{environment, route, send, start, start_with};
-use mockaw_server::{Event, MockServer, Options, StartError, fetch_text};
+use mockaw_server::{AdminApi, Event, MockServer, Options, StartError, fetch_text};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
@@ -309,4 +309,44 @@ async fn a_slow_rule_does_not_hold_up_other_requests() {
     let first = answered_first(slow, request, json!({})).await;
 
     assert_eq!(first, "/fast");
+}
+
+#[tokio::test]
+async fn a_reset_starts_over_but_the_admin_api_purges_as_mockoon_does() {
+    let routes = [
+        route("get", "set", "{{setGlobalVar 'who' 'changed'}}"),
+        route("get", "greeting", "{{data 'greeting'}}"),
+        route(
+            "get",
+            "seeded",
+            "{{#if (getGlobalVar 'seeded')}}{{getGlobalVar 'seeded'}}{{else}}no{{/if}}",
+        ),
+    ];
+    let data = json!([
+        { "id": "gree", "name": "greeting", "value": "{{#if (getGlobalVar 'who')}}{{getGlobalVar 'who'}}{{else}}start{{/if}}" },
+        { "id": "seed", "name": "seeder", "value": "{{setGlobalVar 'seeded' 'yes'}}" },
+    ]);
+    let options = Options {
+        admin_api: Some(AdminApi {
+            token: Some("test-token".to_owned()),
+            cors_origins: Vec::new(),
+        }),
+        ..Options::default()
+    };
+    let server = start_with(environment(&routes, json!({ "data": data })), options).await;
+    server.get("/set").await;
+
+    assert!(server.server.reset().is_ok());
+
+    assert_eq!(server.get("/greeting").await.text(), "start");
+    assert_eq!(server.get("/seeded").await.text(), "yes");
+
+    // Mockoon builds the Data Buckets first and removes the global variables after.
+    server.get("/set").await;
+    let purge = "POST /mockoon-admin/state/purge HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\
+        Authorization: Bearer test-token\r\nContent-Length: 0\r\n\r\n";
+    assert_eq!(send(server.address(), purge).await.status, 200);
+
+    assert_eq!(server.get("/greeting").await.text(), "changed");
+    assert_eq!(server.get("/seeded").await.text(), "no");
 }

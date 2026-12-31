@@ -157,7 +157,7 @@ fn send_text(status: StatusCode, mut headers: HeaderMap, json: &str) -> Response
 }
 
 fn reset(live: &Live, headers: HeaderMap) -> Response {
-    let (status, message) = match live.reset() {
+    let (status, message) = match live.purge_state() {
         Ok(()) => (
             StatusCode::OK,
             json!({ "response": "Server has been reset to its initial state" }),
