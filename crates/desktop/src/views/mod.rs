@@ -99,10 +99,15 @@ pub(crate) fn root(window: &Window, cx: &mut Cx<Window>) -> El {
     cx.help_look(TooltipStyle::from_kit(k, TooltipAppearance::Standard).help_look());
     // Menus, open selects, dialogs and notices above the window.
     let mut layer = Vec::new();
-    // The code editors need their height in points, and both kinds of tabs their width.
+    // The code editors need their height in points, and both kinds of tabs their width. Asking for
+    // what the view does not have would lay out the whole window twice when the view changes.
+    let view = window.workspace.view;
+    let edits = matches!(view, View::Routes | View::Data | View::Callbacks);
     let room = (
-        cx.layout_size(widgets::BOX),
-        cx.layout_size("route"),
+        edits.then(|| cx.layout_size(widgets::BOX)).flatten(),
+        (view == View::Routes)
+            .then(|| cx.layout_size("route"))
+            .flatten(),
         cx.layout_size("header"),
     );
     let columns = SplitPane::horizontal(
