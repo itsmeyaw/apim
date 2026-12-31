@@ -7,7 +7,7 @@ mod ui;
 
 use common::{Folder, wait, window};
 use mockaw_desktop::Window;
-use rune::{Key, Mods, Runtime};
+use rune::{A11yAuditRule, Key, Mods, QuitReason, Runtime};
 use serde_json::{Value, json};
 use ui::{click, loaded, press, step, tap, view};
 
@@ -55,6 +55,11 @@ const CMD: Mods = Mods {
     ..Mods::NONE
 };
 
+fn read(file: &std::path::Path) -> Value {
+    let text = std::fs::read_to_string(file).expect("the file");
+    serde_json::from_str(&text).expect("JSON")
+}
+
 /// Fails on a control without a name, or anything else Rune finds wrong, in both themes.
 fn audit(rt: &mut Runtime<Window>, what: &str) {
     for dark in [true, false] {
@@ -65,6 +70,10 @@ fn audit(rt: &mut Runtime<Window>, what: &str) {
             .into_iter()
             // Dividers to drag are thin, and also take the arrow keys.
             .filter(|issue| issue.role != "splitter")
+            // Rune's button that closes a notice has a fixed size of 20 points.
+            .filter(|issue| {
+                issue.rule != A11yAuditRule::SmallTarget || issue.key.as_deref() != Some("close")
+            })
             .collect();
         assert!(issues.is_empty(), "{what}: {issues:#?}");
         assert_eq!(rt.duplicate_keys(), [] as [rune::DuplicateKey; 0], "{what}");
@@ -163,6 +172,68 @@ fn the_dialogs_have_names_and_keep_the_keyboard() {
     click(&mut rt, "menuitem", "File");
     audit(&mut rt, "menu");
     close(&mut rt);
+}
+
+#[test]
+fn the_questions_menus_and_notices_have_names() {
+    let folder = Folder::new();
+    let file = folder.environment("shop.json", &everything());
+    // Written by hand, so that opening it has more repairs than the notice shows.
+    let mut broken: Value = read(&file);
+    let lost = broken.as_object_mut().expect("an object");
+    for field in [
+        "latency",
+        "cors",
+        "proxyMode",
+        "proxyHost",
+        "proxyRemovePrefix",
+    ] {
+        lost.remove(field);
+    }
+    std::fs::write(&file, broken.to_string()).expect("written");
+    let mut rt = window(&folder, &[&file]);
+    wait(&mut rt, "the file", loaded);
+    step(&mut rt);
+    let escape = |rt: &mut Runtime<Window>| press(rt, Key::Escape, Mods::NONE);
+
+    click(&mut rt, "button", "Show all repairs");
+    audit(&mut rt, "all repairs");
+    walk(&mut rt, "all repairs");
+    escape(&mut rt);
+
+    click(&mut rt, "button", "Import, export and settings");
+    audit(&mut rt, "files menu");
+    escape(&mut rt);
+    click(&mut rt, "button", "Actions for GET /hello");
+    audit(&mut rt, "Route menu");
+    escape(&mut rt);
+
+    click(&mut rt, "button", "Delete Route");
+    audit(&mut rt, "delete question");
+    walk(&mut rt, "delete question");
+    press(&mut rt, Key::Enter, Mods::NONE);
+    escape(&mut rt);
+    audit(&mut rt, "after the delete question");
+
+    // A folder in the file's place cannot be written over.
+    std::fs::remove_file(&file).expect("removed");
+    std::fs::create_dir(&file).expect("a folder");
+    tap(&mut rt, "start");
+    press(&mut rt, Key::Command('r'), Mods { shift: true, ..CMD });
+    wait(&mut rt, "the failure", |w| {
+        common::named(w, "Shop").save.problem.is_some()
+    });
+    step(&mut rt);
+    audit(&mut rt, "not saved");
+    rt.request_quit(QuitReason::User);
+    wait(&mut rt, "the question", |w| w.workspace.quitting);
+    step(&mut rt);
+    audit(&mut rt, "quit without saving");
+    walk(&mut rt, "quit without saving");
+    escape(&mut rt);
+    click(&mut rt, "button", "Close Shop");
+    audit(&mut rt, "close without saving");
+    walk(&mut rt, "close without saving");
 }
 
 #[test]
