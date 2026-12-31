@@ -285,6 +285,7 @@ pub(super) fn welcome(theme: &Theme) -> El {
             .variant(variant)
             .on_press(run)
             .build(k)
+            .w(200.0)
             .key(key)
     };
     let buttons = col()
@@ -329,5 +330,6 @@ pub(super) fn welcome(theme: &Theme) -> El {
             theme,
         ))
         .child(buttons)
-        .child(muted("You can also drop files on this window.", theme))
+        // With the gap of the column, 16 under the buttons.
+        .child(muted("You can also drop files on this window.", theme).mt(6.0))
 }

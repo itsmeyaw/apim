@@ -4,12 +4,44 @@
 //! Everything in the command comes from a request that anyone may have sent, so each argument is
 //! in single quotes, where a shell reads nothing.
 
+use mockaw_core::{Method, Route, RouteType};
 use mockaw_server::{MAX_STORED_BODY, Transaction};
 
 use super::logs::readable;
 
 fn quoted(argument: &str) -> String {
     format!("'{}'", argument.replace('\'', r"'\''"))
+}
+
+/// A command that sends a Mock Server at `address` a request: to `route`, or to the address alone.
+pub(super) fn sample(address: &str, route: Option<&Route>) -> String {
+    let mut command = "curl".to_owned();
+    // The app's certificate is its own, which cURL does not trust.
+    if address.starts_with("https:") {
+        command.push_str(" -k");
+    }
+    let mut url = address.to_owned();
+    if let Some(route) = route {
+        match route.method {
+            _ if route.kind != RouteType::Http => {}
+            Method::Get | Method::All => {}
+            Method::Head => command.push_str(" --head"),
+            method => {
+                command.push_str(" -X ");
+                command.push_str(&method.as_str().to_uppercase());
+            }
+        }
+        if !url.ends_with('/') {
+            url.push('/');
+        }
+        url.push_str(&route.endpoint);
+    }
+    // A shell reads nothing into these. The address comes from the file, so anything else is quoted.
+    let bare = |c: char| c.is_ascii_alphanumeric() || "/:._-".contains(c);
+    if !url.chars().all(bare) {
+        url = quoted(&url);
+    }
+    format!("{command} {url}")
 }
 
 /// The command that sends the request of `transaction` to `origin`, such as

@@ -5,7 +5,7 @@ use std::borrow::Cow;
 
 use mockaw_core::Method;
 use mockaw_server::{Headers, Transaction};
-use rune::{Color, El, Key, KeyEvent, LiveRegion, ScrollSpec, Tx, col, row, text};
+use rune::{Color, El, Key, KeyEvent, LiveRegion, ScrollSpec, TextStyle, Tx, col, row, text};
 use rune_kit::code_editor::CodeEditor;
 use rune_kit::shell::SplitPane;
 use rune_kit::{Button, ButtonVariant};
@@ -18,7 +18,7 @@ use crate::state::{
 };
 use crate::theme::Theme;
 use crate::views::widgets::{Confirm, confirm, input, toggle};
-use crate::views::{centered, muted, send, socket_log};
+use crate::views::{centered, muted, send, socket_log, title};
 
 const LIST: &str = "log-list";
 const ROW_HEIGHT: f32 = 44.0;
@@ -382,19 +382,24 @@ pub(super) fn body(
     Some(block.child(head).children(cut).child(content))
 }
 
-/// What answered, with a way to the Route.
-fn answered_by(document: Option<&Document>, transaction: &Transaction, theme: &Theme) -> El {
+/// What answered, and a way to its Route while that is there.
+fn answered_by(
+    document: Option<&Document>,
+    transaction: &Transaction,
+    theme: &Theme,
+) -> (El, Option<El>) {
     let line = row().key("answered-by").w_full().gap(8.0).items_center();
     let Some(matched) = &transaction.route else {
         if let Some(name) = &transaction.callback {
-            return line.child(muted(format!("Sent by the Callback {name}"), theme));
+            let line = line.child(muted(format!("Sent by the Callback {name}"), theme));
+            return (line, None);
         }
         let words = if transaction.proxied {
             "Answered by the proxy target"
         } else {
             "No Route answered"
         };
-        return line.child(muted(words, theme));
+        return (line.child(muted(words, theme)), None);
     };
     let route = document.and_then(|d| {
         let routes = &d.environment.routes;
@@ -425,13 +430,12 @@ fn answered_by(document: Option<&Document>, transaction: &Transaction, theme: &T
         button(
             "Go to Route",
             "go-to-route",
-            ButtonVariant::Ghost,
+            ButtonVariant::Neutral,
             action,
             theme,
         )
     });
-    line.child(col().min_w(0.0).child(muted(words, theme)))
-        .children(go)
+    (line.child(col().min_w(0.0).child(muted(words, theme))), go)
 }
 
 /// The status, the time and how long it took.
@@ -550,12 +554,19 @@ fn transaction_detail(
     theme: &Theme,
 ) -> Vec<El> {
     let k = &theme.kit;
+    let (answered, go) = answered_by(environment.document(), transaction, theme);
+    // The likely next step is the solid button: to the Route that answered, or to make one.
+    let variant = if go.is_some() {
+        ButtonVariant::Ghost
+    } else {
+        ButtonVariant::Contrast
+    };
     // A Callback was sent by the Mock Server: no Route takes it.
     let create = transaction.callback.is_none().then(|| {
         button(
             "Create a Route",
             "create-route",
-            ButtonVariant::Contrast,
+            variant,
             || LogsAction::CreateRoute,
             theme,
         )
@@ -569,22 +580,34 @@ fn transaction_detail(
     );
     let request = text(format!("{} {}", transaction.method, target(transaction)))
         .key("request-line")
-        .font(k.ty.mono)
+        .font(TextStyle {
+            size: 14.0,
+            weight: 600.0,
+            line_height: 21.0,
+            ..k.ty.mono
+        })
         .color(k.c.text_base)
         .wrap()
         .selectable(true);
-    let actions = row().key("actions").gap(8.0).children(create).child(curl);
+    let actions = row()
+        .key("actions")
+        .gap(8.0)
+        .children(go)
+        .children(create)
+        .child(curl);
+    let head = col()
+        .key("head")
+        .w_full()
+        .gap(4.0)
+        .child(request)
+        .child(summary(transaction, theme))
+        .child(answered)
+        .child(actions);
     let logs = &environment.logs;
-    [
-        request,
-        summary(transaction, theme),
-        answered_by(environment.document(), transaction, theme),
-        actions,
-    ]
-    .into_iter()
-    .chain(logs.notice.as_ref().map(|n| notice_line(n, theme)))
-    .chain(exchange(window, transaction, theme))
-    .collect()
+    std::iter::once(head)
+        .chain(logs.notice.as_ref().map(|n| notice_line(n, theme)))
+        .chain(exchange(window, transaction, theme))
+        .collect()
 }
 
 fn detail(window: &Window, environment: &OpenEnvironment, theme: &Theme) -> El {
@@ -608,6 +631,51 @@ fn detail(window: &Window, environment: &OpenEnvironment, theme: &Theme) -> El {
         .children(parts)
 }
 
+/// What to do for a first request: start the Mock Server, or send it this.
+fn first_step(environment: &OpenEnvironment, theme: &Theme) -> Option<El> {
+    let k = &theme.kit;
+    let id = environment.id;
+    match environment.server {
+        Server::Stopped | Server::Failed(_) => {
+            let start = Button::new("Start")
+                .variant(ButtonVariant::Neutral)
+                .on_press(send(move || Action::Start(id)))
+                .build(k)
+                .label("Start the Mock Server")
+                .key("start-from-logs");
+            Some(start)
+        }
+        Server::Running { .. } => {
+            let command = environment.sample_command()?;
+            let shown = text(command.clone())
+                .key("sample-command")
+                .font(k.ty.mono)
+                .color(k.c.text_base)
+                .selectable(true)
+                .wrap();
+            let copy = Button::new("Copy")
+                .variant(ButtonVariant::Neutral)
+                .on_press(move |_: &mut Window, tx: &mut Tx| {
+                    tx.copy(command.clone());
+                    tx.announce("Copied", LiveRegion::Polite);
+                })
+                .build(k)
+                .label("Copy the command")
+                .key("copy-command");
+            let line = row()
+                .gap(12.0)
+                .padding(8.0)
+                .items_center()
+                .radius(k.radius.md)
+                .fill(k.c.layer_01)
+                .child(col().min_w(0.0).shrink().child(shown))
+                .child(copy);
+            Some(line)
+        }
+        Server::Starting | Server::Stopping => None,
+    }
+}
+
 pub(super) fn view(window: &Window, environment: &OpenEnvironment, theme: &Theme) -> El {
     let k = &theme.kit;
     let logs = &environment.logs;
@@ -622,8 +690,9 @@ pub(super) fn view(window: &Window, environment: &OpenEnvironment, theme: &Theme
         };
         centered()
             .key("no-requests")
-            .child(muted("No requests yet", theme))
+            .child(title("No requests yet", theme))
             .child(muted(hint, theme))
+            .children(first_step(environment, theme))
     } else {
         let mut rows = col()
             .key("log-column")

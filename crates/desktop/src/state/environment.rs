@@ -2,10 +2,10 @@
 
 use std::path::{Path, PathBuf};
 
-use mockaw_core::TlsOptions;
+use mockaw_core::{RouteType, TlsOptions};
 
 use super::preferences::Served;
-use super::{Disk, Document, EnvironmentId, Logs, Save};
+use super::{Disk, Document, EnvironmentId, Logs, Save, curl};
 
 #[derive(Debug)]
 pub struct OpenEnvironment {
@@ -168,6 +168,20 @@ impl OpenEnvironment {
             .endpoint_prefix
             .trim_matches('/');
         Some(format!("{origin}/{prefix}"))
+    }
+
+    /// A command that sends the Mock Server a first request: to the first Route that is on and
+    /// whose path stands for itself, else to the address alone.
+    pub fn sample_command(&self) -> Option<String> {
+        let address = self.address()?;
+        let document = self.document()?;
+        let plain = |c: char| c.is_ascii_alphanumeric() || "/._-~%".contains(c);
+        let route = document.environment.routes.iter().find(|route| {
+            route.kind != RouteType::Ws
+                && !document.disabled.contains(&route.uuid)
+                && route.endpoint.chars().all(plain)
+        });
+        Some(curl::sample(&address, route))
     }
 
     /// The scheme, host and port of the Mock Server.
