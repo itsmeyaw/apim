@@ -73,10 +73,10 @@ impl Check<'_> {
         }
     }
 
-    /// The text of a Data Bucket that is no Template and looks like JSON must be that, as the
+    /// The text of a Data Bucket that is no Template and starts like JSON must be that, as the
     /// server otherwise serves it as text.
     fn json(&mut self, path: &str, value: &str) {
-        if value.contains("{{") || !value.trim_start().starts_with(['{', '[']) {
+        if value.contains("{{") || !starts_like_json(value) {
             return;
         }
         if let Err(error) = serde_json::from_str::<Value>(value) {
@@ -252,6 +252,23 @@ impl Check<'_> {
 
 fn uuids(list: &Value) -> HashSet<&str> {
     items(list).map(|(_, item)| text(&item["uuid"])).collect()
+}
+
+/// The first bracket alone does not tell: `[a](b)` and `{note}` are text.
+fn starts_like_json(value: &str) -> bool {
+    let value = value.trim_start();
+    if let Some(rest) = value.strip_prefix('{') {
+        rest.trim_start().starts_with(['"', '}'])
+    } else if let Some(rest) = value.strip_prefix('[') {
+        let rest = rest.trim_start();
+        rest.starts_with(['{', '[', '"', ']', '-'])
+            || rest.starts_with(|c: char| c.is_ascii_digit())
+            || ["true", "false", "null"]
+                .iter()
+                .any(|word| rest.starts_with(word))
+    } else {
+        false
+    }
 }
 
 /// What `validate` reports of the text of a file and, if `strict`, what that adds.
