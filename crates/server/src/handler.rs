@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use http_body_util::Full;
 use hyper::body::{Body, Bytes};
+use hyper::header::HeaderValue;
 use hyper::http::request::Parts;
 use hyper::{HeaderMap, Method, Request, StatusCode};
 use mockaw_core::{BodyType, Environment, RouteResponse};
@@ -16,6 +17,7 @@ use tokio::time::sleep;
 
 use crate::admin;
 use crate::cors;
+use crate::crud;
 use crate::data_bucket::{Bucket, body_text};
 use crate::events::{Event, Events, RouteRef};
 use crate::file::{self, FileAccess};
@@ -24,7 +26,7 @@ use crate::record::{Copied, Tee, record};
 use crate::request::{dedup_slashes, read_body, streamed_body, undecodable_segment};
 use crate::request_data::RequestData;
 use crate::response::{self, BoxError, Response};
-use crate::routing::{Compiled, Routes};
+use crate::routing::{Compiled, Hit, Routes};
 use crate::rules::{Counters, Looked};
 use crate::server::{Live, Options};
 use crate::template::{Rendered, Scope, Templates};
@@ -136,6 +138,39 @@ impl Shared {
             response: true,
         };
         self.templates.render(&response.body, scope)
+    }
+
+    /// What a CRUD Route does with its Data Bucket: the status if the operation has one of its
+    /// own, and the body. `None` if the Response is served as any other.
+    fn crud(
+        &self,
+        hit: &Hit<'_>,
+        (number, chosen): (usize, &RouteResponse),
+        request: &RequestData,
+        headers: &mut HeaderMap,
+    ) -> Option<Result<CrudAnswer, (StatusCode, String)>> {
+        let operation = hit.operation?;
+        let bucket = data_bucket_of(&self.templates, chosen, request)?;
+        response::set_content_type(headers, "application/json");
+        let call = crud::Call {
+            templates: &self.templates,
+            request,
+            bucket: &bucket,
+            key: hit.route.crud_key(),
+            id_template: hit.id_template(number),
+        };
+        let answer = call.answer(operation);
+        if let Some((total, filtered)) = answer.counts {
+            headers.insert("x-total-count", HeaderValue::from(total));
+            headers.insert("x-filtered-count", HeaderValue::from(filtered));
+        }
+        Some(match body_text(&answer.body) {
+            Ok(body) => Ok((answer.status, Cow::Owned(body.into_owned()))),
+            Err(error) => Err((
+                StatusCode::INTERNAL_SERVER_ERROR,
+                unservable(&error.to_string()),
+            )),
+        })
     }
 
     async fn wait(&self, latency: u64) {
@@ -258,15 +293,15 @@ async fn answer(shared: &Shared, forwards: bool, request: &mut RequestData) -> O
         let status = StatusCode::INTERNAL_SERVER_ERROR;
         return Some(response::text(status, headers, &message));
     }
-    for route in shared.routes.matching(method.as_str(), &path) {
-        request.set_params(route.template_params(&path));
-        match choose(shared, route, request) {
+    for hit in shared.routes.matching(method.as_str(), &path) {
+        request.set_params(hit.template_params(&path));
+        match choose(shared, hit.route, request) {
             Ok(Some(chosen)) => {
-                return Some(serve_route(shared, route, chosen, headers, request).await);
+                return Some(serve_route(shared, hit, chosen, headers, request).await);
             }
             Ok(None) => {}
             Err(message) => {
-                shared.report_route(route, message.clone());
+                shared.report_route(hit.route, message.clone());
                 let status = StatusCode::INTERNAL_SERVER_ERROR;
                 return Some(response::text(status, headers, &message));
             }
@@ -302,11 +337,12 @@ fn choose<'a>(
 
 async fn serve_route(
     shared: &Shared,
-    route: &Compiled,
+    hit: Hit<'_>,
     (number, chosen): (usize, &RouteResponse),
     mut headers: HeaderMap,
     request: &RequestData,
 ) -> Response {
+    let route = hit.route;
     shared.wait(chosen.latency).await;
     response::add_headers(&mut headers, &chosen.headers, |value| {
         shared.parse_header(value, request)
@@ -319,7 +355,7 @@ async fn serve_route(
             route_uuid: route.uuid().to_owned(),
             response_uuid: chosen.uuid.clone(),
             path: route.path().to_owned(),
-            params: route.params(&dedup_slashes(request.head.uri.path())),
+            params: hit.params(&dedup_slashes(request.head.uri.path())),
         });
         response
     };
@@ -332,7 +368,12 @@ async fn serve_route(
         Some(status) if chosen.body_type == BodyType::File && !chosen.file_path.is_empty() => {
             file::respond(shared, chosen, request, status, &mut headers).await
         }
-        Some(status) => inline(shared, chosen, request, status)
+        Some(status) => shared
+            .crud(&hit, (number, chosen), request, &mut headers)
+            .map_or_else(
+                || inline(shared, chosen, request, status),
+                |answer| answer.map(|(own, body)| (own.unwrap_or(status), body)),
+            )
             .map(|(status, body)| response::send(status, std::mem::take(&mut headers), &body)),
     };
     let (status, message) = match answered {
@@ -342,6 +383,9 @@ async fn serve_route(
     shared.report_route(route, message.clone());
     matched(response::text(status, headers, &message))
 }
+
+/// The status a CRUD operation sets, if any, and the body.
+type CrudAnswer = (Option<StatusCode>, Cow<'static, str>);
 
 /// The Data Bucket a Response takes its body from.
 fn data_bucket_of(

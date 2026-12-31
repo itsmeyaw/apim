@@ -5,6 +5,7 @@
 mod admin;
 mod client;
 mod cors;
+mod crud;
 mod data_bucket;
 mod date;
 mod env_vars;
