@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use indexmap::IndexMap;
 
+use super::fake::Rng;
 use super::helpers::{self, Args, Block};
 use super::lexer::Path;
 use super::parser::{Call, Expression, Node};
@@ -23,7 +24,8 @@ pub(super) struct Render<'a> {
     pub(super) request: Option<&'a RequestData>,
     pub(super) response: bool,
     pub(super) status: Option<u16>,
-    pub(super) rng: fastrand::Rng,
+    /// Taken at the first random value, so that other renderings do not use up the seed.
+    rng: Option<Rng>,
     /// Data Buckets before this one can be read.
     pub(super) visible_buckets: usize,
     /// Data Buckets being parsed inside each other.
@@ -76,7 +78,7 @@ impl<'a> Render<'a> {
             request: scope.request,
             response: scope.response,
             status: None,
-            rng: fastrand::Rng::new(),
+            rng: None,
             visible_buckets: usize::MAX,
             bucket_depth: 0,
             frames: vec![Frame {
@@ -88,6 +90,11 @@ impl<'a> Render<'a> {
             steps: 0,
             work: 0,
         }
+    }
+
+    pub(super) fn rng(&mut self) -> &mut Rng {
+        let seeds = &self.templates.seeds;
+        self.rng.get_or_insert_with(|| seeds.next_rng())
     }
 
     pub(super) fn step(&mut self) -> Result<(), Error> {

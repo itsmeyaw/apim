@@ -253,6 +253,28 @@ fn legacy(text: &str) -> Option<f64> {
         .map(from_local)
 }
 
+/// `strftime` of the time in UTC; `None` for an invalid date.
+pub(crate) fn utc(time: f64, format: &str) -> Option<String> {
+    let time = clip(time);
+    #[expect(clippy::cast_possible_truncation, reason = "within MAX_TIME")]
+    let instant = Timestamp::from_millisecond((!time.is_nan()).then_some(time as i64)?);
+    Some(instant.ok()?.strftime(format).to_string())
+}
+
+/// `setUTCFullYear`: the same day and time of `year`, where 29 February may become 1 March.
+pub(crate) fn with_utc_year(time: f64, year: f64) -> f64 {
+    let moved = || {
+        let shown = SignedDuration::try_from_secs_f64(clip(time) / 1000.0).ok()?;
+        let at = EPOCH.checked_add(shown).ok()?;
+        #[expect(clippy::cast_possible_truncation, reason = "`as` saturates")]
+        let year = i16::try_from(year as i64).ok()?;
+        let first = Date::new(year, at.month(), 1).ok()?.to_datetime(at.time());
+        let day = SignedDuration::from_secs(i64::from(at.day() - 1) * 24 * 60 * 60);
+        Some(millis(since_epoch(first.checked_add(day).ok()?)))
+    };
+    moved().map_or(f64::NAN, clip)
+}
+
 pub(crate) fn to_js_string(time: f64) -> String {
     format(time, "EEE MMM dd yyyy HH:mm:ss 'GMT'xx").unwrap_or_else(|_| "Invalid Date".to_owned())
 }

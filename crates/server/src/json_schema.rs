@@ -171,6 +171,10 @@ fn canonical(value: &Value, out: &mut String) {
         Value::Undefined | Value::Null => out.push_str("null"),
         Value::Bool(value) => out.push_str(if *value { "true" } else { "false" }),
         Value::Number(number) => out.push_str(&number.to_string()),
+        Value::Date(time) => {
+            out.push('d');
+            out.push_str(&time.to_string());
+        }
     }
 }
 
@@ -186,7 +190,7 @@ fn has_type(data: &Value, name: &str) -> bool {
         "number" => matches!(data, Value::Number(_)),
         "integer" => matches!(data, Value::Number(number) if number.fract() == 0.0),
         "boolean" => matches!(data, Value::Bool(_)),
-        "object" => matches!(data, Value::Object(_)),
+        "object" => matches!(data, Value::Object(_) | Value::Date(_)),
         "array" => matches!(data, Value::Array(_)),
         _ => matches!(data, Value::Null),
     }

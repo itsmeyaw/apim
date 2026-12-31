@@ -48,7 +48,7 @@ fn random_time(render: &mut Render<'_>, from: f64, to: f64) -> Result<f64, Error
     if to < from {
         return Err(Error::new("Max should be greater than min"));
     }
-    Ok((from + render.rng.f64() * (to - from)).floor())
+    Ok((from + render.rng().f64() * (to - from)).floor())
 }
 
 fn date_between(render: &mut Render<'_>, args: &Args<'_>) -> Result<Value, Error> {
@@ -83,7 +83,7 @@ fn time_between(render: &mut Render<'_>, args: &Args<'_>) -> Result<Value, Error
 fn date_format(args: &Args<'_>) -> Result<Value, Error> {
     let date = args.plain(0);
     match args.plain(1) {
-        Value::String(pattern) if matches!(date, Value::String(_)) => {
+        Value::String(pattern) if matches!(date, Value::String(_) | Value::Date(_)) => {
             date::format(time_of(&date), &pattern)
                 .map(Value::string)
                 .map_err(Error::new)

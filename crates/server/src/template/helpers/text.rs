@@ -255,7 +255,7 @@ fn encoded(
 
 const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
-fn encode(text: &str, url: bool) -> String {
+pub(crate) fn encode(text: &str, url: bool) -> String {
     let mut out = String::with_capacity(text.len() / 3 * 4 + 4);
     for chunk in text.as_bytes().chunks(3) {
         let mut group = [0; 4];

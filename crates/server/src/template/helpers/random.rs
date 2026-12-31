@@ -1,35 +1,13 @@
-//! Helpers whose result is random. Those that need word lists, and `faker`, come with the fake
-//! data ticket: add them here, in place of [`LATER`].
+//! Helpers whose result is random and needs no word list; those that do are in `fake`.
 
 use super::{Args, Helper};
 use crate::template::render::Render;
 use crate::template::value::Value;
 use crate::template::{Error, MAX_OUTPUT};
 
-/// Mockoon's fake data Helpers that are not written yet.
-const LATER: [&str; 17] = [
-    "faker",
-    "city",
-    "color",
-    "company",
-    "country",
-    "countryCode",
-    "domain",
-    "email",
-    "firstName",
-    "lastName",
-    "lorem",
-    "phone",
-    "postcode",
-    "street",
-    "title",
-    "tld",
-    "zipcode",
-];
-
 pub(super) fn find(name: &str) -> Option<Helper> {
     Some(match name {
-        "boolean" => |render, _| Ok(Value::Bool(render.rng.bool())),
+        "boolean" => |render, _| Ok(Value::Bool(render.rng().chance(0.5))),
         "int" => |render, args| int(render, &args),
         "float" => |render, args| float(render, &args),
         "lat" => |render, _| Ok(decimal(render, -90.0, 90.0, 1e4)),
@@ -41,10 +19,6 @@ pub(super) fn find(name: &str) -> Option<Helper> {
         "ipv6" => |render, _| Ok(Value::string(ipv6(render))),
         "oneOf" => |render, args| one_of(render, &args),
         "someOf" => |render, args| some_of(render, &args),
-        name if LATER.contains(&name) => |_, args| {
-            let message = format!("the `{}` helper is not supported yet", args.name);
-            Err(Error::new(message))
-        },
         _ => return None,
     })
 }
@@ -66,7 +40,7 @@ fn bounds(args: &Args<'_>, default: (f64, f64)) -> Result<(f64, f64), Error> {
 /// A random integer from `min` to `max`, both included.
 fn between(render: &mut Render<'_>, min: f64, max: f64) -> f64 {
     let (min, max) = (min.ceil(), max.floor());
-    (min + render.rng.f64() * (max - min + 1.0))
+    (min + render.rng().f64() * (max - min + 1.0))
         .floor()
         .min(max)
 }
@@ -88,12 +62,13 @@ fn float(render: &mut Render<'_>, args: &Args<'_>) -> Result<Value, Error> {
 }
 
 fn hex(render: &mut Render<'_>, length: usize) -> String {
-    let digit = |_| char::from_digit(render.rng.u32(0..16), 16);
+    let digit = |_| char::from_digit(u32::try_from(render.rng().below(16)).ok()?, 16);
     (0..length).filter_map(digit).collect()
 }
 
-fn uuid(render: &mut Render<'_>) -> String {
-    let mut bits = render.rng.u128(..);
+pub(crate) fn uuid(render: &mut Render<'_>) -> String {
+    let rng = render.rng();
+    let mut bits = u128::from(rng.next()) << 64 | u128::from(rng.next());
     // Version 4, variant 1.
     bits = (bits & !(0xf << 76)) | (0x4 << 76);
     bits = (bits & !(0x3 << 62)) | (0x2 << 62);
@@ -109,18 +84,18 @@ fn uuid(render: &mut Render<'_>) -> String {
 }
 
 fn ipv4(render: &mut Render<'_>) -> String {
-    let [a, b, c, d] = render.rng.u32(..).to_be_bytes();
+    let [a, b, c, d, ..] = render.rng().next().to_be_bytes();
     format!("{a}.{b}.{c}.{d}")
 }
 
 fn ipv6(render: &mut Render<'_>) -> String {
-    let group = |_| format!("{:04x}", render.rng.u16(..));
+    let group = |_| format!("{:04x}", render.rng().below(65536));
     (0..8).map(group).collect::<Vec<_>>().join(":")
 }
 
 /// A position in a list of `length` items.
 fn pick(render: &mut Render<'_>, length: usize) -> usize {
-    render.rng.usize(..length.max(1))
+    render.rng().below(length)
 }
 
 fn one_of(render: &mut Render<'_>, args: &Args<'_>) -> Result<Value, Error> {
@@ -147,7 +122,7 @@ fn some_of(render: &mut Render<'_>, args: &Args<'_>) -> Result<Value, Error> {
         return Err(Error::new("someOf requires an array"));
     };
     let mut items = array.items.clone();
-    render.rng.shuffle(&mut items);
+    render.rng().shuffle(&mut items);
     let (min, max) = (args.get(1).to_number(), args.get(2).to_number());
     let count = between(render, min.min(max), min.max(max));
     let count = super::text::bound(count, items.len(), false);

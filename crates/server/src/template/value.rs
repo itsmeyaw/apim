@@ -5,6 +5,7 @@ use std::sync::Arc;
 use indexmap::IndexMap;
 
 use super::{Error, MAX_VALUE_DEPTH};
+use crate::date;
 
 /// Properties in the order they were added.
 pub(crate) type Object = IndexMap<Arc<str>, Value>;
@@ -22,6 +23,8 @@ pub(crate) enum Value {
     Safe(Arc<str>),
     Array(Arc<Compound<Vec<Value>>>),
     Object(Arc<Compound<Object>>),
+    /// A JavaScript `Date`, in milliseconds since 1970.
+    Date(f64),
 }
 
 /// An array or object, with how deep it nests so that no recursion can exhaust the stack.
@@ -106,7 +109,7 @@ impl Value {
     pub(crate) fn is_object_type(&self) -> bool {
         matches!(
             self,
-            Self::Null | Self::Safe(_) | Self::Array(_) | Self::Object(_)
+            Self::Null | Self::Safe(_) | Self::Array(_) | Self::Object(_) | Self::Date(_)
         )
     }
 
@@ -199,7 +202,7 @@ impl Value {
             Self::Undefined | Self::Object(_) => f64::NAN,
             Self::Null => 0.0,
             Self::Bool(value) => f64::from(u8::from(*value)),
-            Self::Number(number) => *number,
+            Self::Number(number) | Self::Date(number) => *number,
             Self::String(text) | Self::Safe(text) => parse_number(text),
             // As the joined text, which is a number only for an empty or single element array.
             Self::Array(array) => match array.items.as_slice() {
@@ -225,6 +228,7 @@ impl Value {
             Self::Number(number) => push(out, &number_text(*number), limit),
             Self::String(text) | Self::Safe(text) => push(out, text, limit),
             Self::Object(_) => push(out, "[object Object]", limit),
+            Self::Date(time) => push(out, &date::to_js_string(*time), limit),
             Self::Array(array) => {
                 for (index, item) in array.items.iter().enumerate() {
                     if index > 0 {
@@ -375,6 +379,10 @@ impl Json {
             Value::Number(number) if number.is_finite() => self.push(&number_text(*number)),
             Value::String(text) | Value::Safe(text) => self.string(text),
             Value::Array(array) => self.array(&array.items, level),
+            Value::Date(time) => match date::utc(*time, "%Y-%m-%dT%H:%M:%S%.3fZ") {
+                Some(written) => self.string(&written),
+                None => self.push("null"),
+            },
             Value::Object(object) => self.object(&object.items, level),
             // Also Infinity and NaN.
             Value::Undefined | Value::Null | Value::Number(_) => self.push("null"),

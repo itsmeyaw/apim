@@ -81,6 +81,18 @@ pub(crate) struct Args {
     /// What the `baseUrl` Helper gives instead of the server's address, in the order of the files
     #[arg(long, value_name = "URL", num_args = 1..)]
     public_base_url: Vec<String>,
+    /// Locale of the fake data, as Mockoon names them. Only `en` is available; the others give
+    /// English and a warning
+    #[arg(short = 'c', long, value_name = "LOCALE", default_value = "en", value_parser = locale)]
+    faker_locale: String,
+    /// Number that makes random values repeat after every start
+    #[arg(
+        short = 's',
+        long,
+        value_name = "NUMBER",
+        allow_negative_numbers = true
+    )]
+    faker_seed: Option<i64>,
     /// Restart a server when its local file changes
     #[arg(short, long)]
     watch: bool,
@@ -103,6 +115,19 @@ pub(crate) struct Args {
 enum Switch {
     Enabled,
     Disabled,
+}
+
+/// The locales Mockoon accepts.
+const LOCALES: &str = "af_ZA ar az cs_CZ da de de_AT de_CH dv el en en_AU en_AU_ocker en_BORK \
+    en_CA en_GB en_GH en_IE en_IN en_NG en_US en_ZA eo es es_MX fa fi fr fr_BE fr_CA fr_CH fr_LU \
+    he hr hu hy id_ID it ja ka_GE ko lv mk nb_NO ne nl nl_BE pl pt_BR pt_PT ro ro_MD ru sk \
+    sr_RS_latin sv tr uk ur vi yo_NG zh_CN zh_TW zu_ZA";
+
+fn locale(text: &str) -> Result<String, String> {
+    if LOCALES.split_whitespace().any(|locale| locale == text) {
+        return Ok(text.to_owned());
+    }
+    Err("Invalid Faker.js locale. See documentation for supported locales".to_owned())
 }
 
 /// Mockoon's byte sizes: `1024`, `100MB`, `1.5 kb`.
@@ -280,6 +305,8 @@ impl Args {
             proxy_verify_tls: self.proxy_verify_tls,
             env_vars_prefix: self.env_vars_prefix.clone(),
             public_base_url: self.public_base_url.get(index).cloned(),
+            faker_seed: self.faker_seed.map(i64::cast_unsigned),
+            faker_locale: self.faker_locale.clone(),
             ..Options::default()
         };
         let events = Arc::clone(&log);

@@ -1,2 +1,4 @@
 # Tests compare these byte for byte, so no line ending conversion on Windows.
 crates/*/tests/data/** -text
+# Read line by line, so no carriage returns.
+crates/server/src/template/fake/words.txt -text
