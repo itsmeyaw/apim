@@ -55,11 +55,6 @@ const CMD: Mods = Mods {
     ..Mods::NONE
 };
 
-fn read(file: &std::path::Path) -> Value {
-    let text = std::fs::read_to_string(file).expect("the file");
-    serde_json::from_str(&text).expect("JSON")
-}
-
 /// Fails on a control without a name, or anything else Rune finds wrong, in both themes.
 fn audit(rt: &mut Runtime<Window>, what: &str) {
     for dark in [true, false] {
@@ -179,7 +174,8 @@ fn the_questions_menus_and_notices_have_names() {
     let folder = Folder::new();
     let file = folder.environment("shop.json", &everything());
     // Written by hand, so that opening it has more repairs than the notice shows.
-    let mut broken: Value = read(&file);
+    let text = std::fs::read_to_string(&file).expect("the file");
+    let mut broken: Value = serde_json::from_str(&text).expect("JSON");
     let lost = broken.as_object_mut().expect("an object");
     for field in [
         "latency",
