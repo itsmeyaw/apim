@@ -49,7 +49,6 @@
   followed, and such a schema is never valid. A schema may nest 64 deep, and one check applies at
   most 200,000 schemas.
 - The text after `Invalid regular expression: /…/:` is our own.
-- Rules of WebSocket Routes are not supported yet.
 
 ## Data Buckets and CRUD Routes
 
@@ -90,8 +89,8 @@
   message for a minute, is dropped. Mockoon keeps it.
 - A client that reads too slowly gets fewer messages of a streaming Route: the ticks it misses on a
   `UNICAST` Route are not made up for, and on a `BROADCAST` Route it misses messages once it is 16
-  behind. At most 64 replies wait for their latency before more messages are read. Mockoon queues
-  without limit.
+  behind. While 64 replies, or replies to 16 MiB of messages, wait for their latency, no more
+  messages are read. Mockoon queues without limit.
 - A message larger than `--max-request-body-size` closes the connection with code 1009. Mockoon's
   limit is always 100 MiB.
 - A `BROADCAST` Route pauses while it has no client and then goes on; the next message is made for
@@ -166,6 +165,8 @@ Mockoon has none: it ignores `streamingMode` on an HTTP Route. Mockaw streams it
   Mockoon reports it for every Response.
 - Callbacks without a `User-Agent` are sent as `mockaw`, and no `Accept-Encoding` is sent, so
   targets answer uncompressed unless they compress anyway.
+- `Accept-Language`, `Sec-Fetch-Mode` and `Connection: keep-alive`, which Node's `fetch` adds, are
+  not sent.
 - A header that HTTP cannot carry is left out; in Mockoon the whole Callback fails.
 - A host name with characters that are not ASCII is not converted, so the Callback fails.
 - A user name or password in a URL is replaced by `[REDACTED]` in the record.
@@ -229,7 +230,10 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
 ## `start`
 
 - Logs name the app `mockaw-server`, and log files are in `~/.mockaw/logs/`.
-- With `--watch`, a file that cannot be loaded is reported and the server keeps running.
+- With `--watch`, a file that cannot be loaded is reported and the server keeps running. So is one
+  that cannot be served, such as for a port in use: the content before it is served again. Mockoon
+  exits.
+- A new log file, and the folder made for it, can be read by their owner only.
 - The token for data URLs is read from `MOCKAW_TOKEN`, or else from `MOCKOON_PRO_TOKEN`.
 - Cloud features and their flags are left out.
 
@@ -284,6 +288,7 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
 - There is one more tool, `get_mock`, which gives the content of a mock file.
 - Ports in messages are the ones really listened on.
 - The tool descriptions are our own.
+- A message of more than 4 MiB ends the program.
 - Cloud tools are left out.
 
 ## Docker image
