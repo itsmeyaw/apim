@@ -62,8 +62,9 @@ pub struct Update {
     pub step: Step,
     /// Whether the dialog is open.
     pub open: bool,
-    /// Whether the notice was closed.
-    pub hidden: bool,
+    /// The newer version that was found last. It still waits when a later check or its download
+    /// fails.
+    pub waiting: Option<Release>,
     /// Counts the downloads, so that a cancelled one says nothing more.
     attempt: u64,
 }
@@ -82,7 +83,6 @@ pub enum UpdateAction {
     },
     Show,
     Close,
-    HideNotice,
     Download,
     Progress(u64, u8),
     Downloaded(u64, Result<Release, String>),
@@ -105,6 +105,21 @@ pub enum UpdateEffect {
     Download(u64),
     Cancel,
     HandOff,
+}
+
+impl Update {
+    /// What waits for the user, in words, if anything does.
+    pub(crate) fn said(&self) -> Option<String> {
+        Some(match &self.step {
+            Step::Downloading(release, _) => format!("Downloading Mockaw {}", release.version),
+            Step::Ready(release) => format!("Mockaw {} is ready to install", release.version),
+            Step::Installing(release) => format!("Installing Mockaw {}", release.version),
+            Step::Available(release) => format!("Mockaw {} is available", release.version),
+            Step::Idle | Step::Checking | Step::Current | Step::Failed(_) => {
+                format!("Mockaw {} is available", self.waiting.as_ref()?.version)
+            }
+        })
+    }
 }
 
 fn found(found: Result<UpdateFound, String>) -> Step {
@@ -138,24 +153,33 @@ impl Workspace {
         due.then_some(Effect::AppUpdate(UpdateEffect::Check { manual: false }))
     }
 
-    fn checked(&mut self, manual: bool, result: Result<UpdateFound, String>) {
+    fn checked(&mut self, manual: bool, result: Result<UpdateFound, String>) -> Vec<Effect> {
         let update = &mut self.update;
-        if manual {
-            if update.step == Step::Checking {
-                update.step = found(result);
-            }
-            return;
+        let wanted = if manual {
+            update.step == Step::Checking
+        } else {
+            // Silent unless there is news, and never in the way of what the user started.
+            let quiet = matches!(
+                update.step,
+                Step::Idle | Step::Current | Step::Failed(_) | Step::Available(_)
+            );
+            quiet && matches!(result, Ok(UpdateFound::Newer(_)))
+        };
+        if !wanted {
+            return Vec::new();
         }
-        // Silent unless there is news, and never in the way of what the user started.
-        let quiet = matches!(
-            update.step,
-            Step::Idle | Step::Current | Step::Failed(_) | Step::Available(_)
-        );
-        if quiet && let Ok(UpdateFound::Newer(release)) = result {
-            let next = Step::Available(release);
-            update.hidden &= update.step == next;
-            update.step = next;
+        let answered = result.is_ok();
+        update.step = found(result);
+        let release = match &update.step {
+            Step::Available(release) => Some(release.clone()),
+            _ => None,
+        };
+        let new = release.is_some() && release != update.waiting;
+        if answered {
+            update.waiting = release;
         }
+        let said = update.said().filter(|_| new);
+        said.map(Effect::Announce).into_iter().collect()
     }
 
     fn ask(&mut self) -> Vec<Effect> {
@@ -185,19 +209,20 @@ impl Workspace {
         vec![Effect::AppUpdate(UpdateEffect::Download(update.attempt))]
     }
 
-    fn downloaded(&mut self, attempt: u64, result: Result<Release, String>) {
+    fn downloaded(&mut self, attempt: u64, result: Result<Release, String>) -> Vec<Effect> {
         let update = &mut self.update;
         if attempt != update.attempt || !matches!(update.step, Step::Downloading(..)) {
-            return;
+            return Vec::new();
         }
         match result {
             Ok(release) => {
                 update.step = Step::Ready(release);
-                update.hidden = false;
+                update.said().map(Effect::Announce).into_iter().collect()
             }
             Err(reason) => {
                 update.step = Step::Failed(reason);
                 update.open = true;
+                Vec::new()
             }
         }
     }
@@ -265,20 +290,17 @@ impl Workspace {
                 effects
             }
             A::Ask => self.ask(),
-            A::Checked { manual, found } => {
-                self.checked(manual, found);
-                Vec::new()
-            }
+            A::Checked { manual, found } => self.checked(manual, found),
             A::Show => {
-                self.update.open = true;
+                let update = &mut self.update;
+                if let (Step::Failed(_), Some(release)) = (&update.step, &update.waiting) {
+                    update.step = Step::Available(release.clone());
+                }
+                update.open = true;
                 Vec::new()
             }
             A::Close => {
                 self.update.open = false;
-                Vec::new()
-            }
-            A::HideNotice => {
-                self.update.hidden = true;
                 Vec::new()
             }
             A::Download => self.download(),
@@ -290,10 +312,7 @@ impl Workspace {
                 }
                 Vec::new()
             }
-            A::Downloaded(attempt, result) => {
-                self.downloaded(attempt, result);
-                Vec::new()
-            }
+            A::Downloaded(attempt, result) => self.downloaded(attempt, result),
             A::Cancel => self.cancel(),
             A::Install => self.install(),
             A::HandedOff(result) => self.handed_off(result),

@@ -239,8 +239,8 @@ musl (MIT) and mimalloc (MIT). Their licence texts, versions and sources are in
 ## Lucide
 
 The icons in `crates/desktop/src/views/widgets/lucide.rs` are from [Lucide](https://lucide.dev)
-1.98.0, drawn with a thinner line. Of these, `arrow-up-right`, `database`, `ellipsis`,
-`external-link`, `link`, `monitor`, `power`, `square` and `trash-2` come from
+1.98.0, drawn with a thinner line. Of these, `arrow-up-right`, `database`, `download`,
+`ellipsis`, `external-link`, `link`, `monitor`, `power`, `square` and `trash-2` come from
 [Feather](https://feathericons.com).
 
 ISC License
