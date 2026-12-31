@@ -4,6 +4,7 @@
 //! Both kinds of client are served: those that open with `initialize` (up to 2025-11-25) and those
 //! that name the version with each request (2026-07-28). Only protocol messages go to stdout.
 
+mod definitions;
 mod tools;
 
 use std::io::{self, BufRead as _, IsTerminal as _, Read as _, Write as _};
@@ -114,17 +115,25 @@ async fn dispatch(mocks: &mut Mocks, method: &str, params: &Value) -> Result<Val
             "supportedVersions": versions(),
             "capabilities": { "tools": {} },
         }))),
-        "tools/list" => Ok(cached(json!({ "tools": tools::definitions() }))),
+        "tools/list" => Ok(cached(json!({ "tools": definitions::definitions() }))),
         "tools/call" => {
             let name = params["name"].as_str().unwrap_or_default();
             let outcome = mocks.call(name, &params["arguments"]).await;
             let outcome = outcome
                 .ok_or_else(|| Refused::new(INVALID_PARAMS, format!("Unknown tool: {name}")))?;
-            let failed = outcome.is_err();
-            let (Ok(text) | Err(text)) = outcome;
-            let mut result = json!({ "content": [{ "type": "text", "text": text }] });
-            if failed {
-                result["isError"] = true.into();
+            let (text, data) = match outcome {
+                Ok(done) => (done.text, Some(done.data)),
+                Err(message) => (vec![message], None),
+            };
+            let content = text
+                .into_iter()
+                .map(|text| json!({ "type": "text", "text": text }))
+                .collect::<Vec<_>>();
+            let mut result = json!({ "content": content });
+            // Older clients ignore it.
+            match data {
+                Some(data) => result["structuredContent"] = data,
+                None => result["isError"] = true.into(),
             }
             Ok(result)
         }

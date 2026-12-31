@@ -163,6 +163,29 @@ impl Client {
         (text.to_owned(), result["isError"] == true)
     }
 
+    /// The result of a tool call, as sent.
+    fn result(&mut self, tool: &str, arguments: &Value) -> Value {
+        let params = json!({ "name": tool, "arguments": arguments });
+        self.request("tools/call", &params)["result"].take()
+    }
+
+    /// Calls a tool that must work and gives its structured result, which must be as the tool's
+    /// `outputSchema` says.
+    fn structured(&mut self, tool: &str, arguments: &Value) -> Value {
+        let tools = self.request("tools/list", &json!({}))["result"]["tools"].take();
+        let mut result = self.result(tool, arguments);
+        assert_ne!(result["isError"], true, "{result}");
+        let found = tools.as_array().into_iter().flatten();
+        let schema = found
+            .filter(|one| one["name"] == tool)
+            .map(|one| &one["outputSchema"])
+            .next();
+        let structured = result["structuredContent"].take();
+        assert!(structured.is_object(), "{tool}: {structured}");
+        assert_conforms(schema.unwrap_or(&Value::Null), &structured, tool);
+        structured
+    }
+
     fn list(&mut self) -> String {
         let (text, failed) = self.call("list_mocks", &json!({}));
         assert!(!failed, "{text}");
@@ -204,6 +227,117 @@ impl Drop for Client {
         drop(self.child.kill());
         drop(self.child.wait());
     }
+}
+
+/// The parts of JSON Schema that the tools use. A property that the schema does not name is a
+/// fault too, so that nothing is sent that a client was not told of.
+fn assert_conforms(schema: &Value, value: &Value, at: &str) {
+    let fits = match schema["type"].as_str() {
+        Some("object") => value.is_object(),
+        Some("array") => value.is_array(),
+        Some("string") => value.is_string(),
+        Some("integer") => value.is_u64() || value.is_i64(),
+        Some("boolean") => value.is_boolean(),
+        _ => false,
+    };
+    assert!(fits, "{at}: {value} is not as {schema}");
+    for name in schema["required"].as_array().into_iter().flatten() {
+        let name = name.as_str().unwrap_or_default();
+        assert!(value.get(name).is_some(), "{at}: no {name} in {value}");
+    }
+    if let (Some(properties), Some(object)) = (schema["properties"].as_object(), value.as_object())
+    {
+        for (name, value) in object {
+            let property = properties.get(name).unwrap_or(&Value::Null);
+            assert_conforms(property, value, &format!("{at}.{name}"));
+        }
+    }
+    if let Some(items) = value.as_array() {
+        for item in items {
+            assert_conforms(&schema["items"], item, at);
+        }
+    }
+}
+
+#[test]
+fn every_tool_says_what_it_does_and_what_it_gives() {
+    let home = Home::new("annotations");
+    let mut client = Client::new(home.command(&[]));
+
+    let tools = client.request("tools/list", &json!({}))["result"]["tools"].take();
+
+    let said: Vec<_> = tools
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|tool| {
+            assert_eq!(tool["outputSchema"]["type"], "object", "{tool}");
+            let hint = |name: &str| tool["annotations"][name].as_bool();
+            (
+                tool["name"].as_str().unwrap_or_default().to_owned(),
+                [
+                    hint("readOnlyHint"),
+                    hint("destructiveHint"),
+                    hint("idempotentHint"),
+                    hint("openWorldHint"),
+                ],
+            )
+        })
+        .collect();
+    let hints = |read, destructive, repeatable, open| {
+        [Some(read), Some(destructive), Some(repeatable), Some(open)]
+    };
+    let expected = [
+        ("list_mocks", hints(true, false, true, false)),
+        // Proxy Mode, Callbacks and the references of an OpenAPI file reach other hosts.
+        ("start_mock", hints(false, false, true, true)),
+        ("list_running_mocks", hints(true, false, true, false)),
+        // What the mock holds in memory is lost.
+        ("stop_mock", hints(false, true, true, false)),
+        ("get_mock", hints(true, false, true, true)),
+    ];
+    let expected: Vec<_> = expected
+        .into_iter()
+        .map(|(name, hints)| (name.to_owned(), hints))
+        .collect();
+    assert_eq!(said, expected);
+    client.close();
+}
+
+#[test]
+fn the_lifecycle_tools_give_their_results_as_data_too() {
+    let home = Home::new("structured");
+    let file = home.write("named/first.json", &environment(FIRST, "First").to_string());
+    let mut client = Client::new(home.command(&["--data-dir", "named"]));
+
+    let listed = client.structured("list_mocks", &json!({}));
+    assert_eq!(
+        listed["mocks"],
+        json!([{ "uuid": FIRST, "name": "First", "port": 3000, "file": file }])
+    );
+    let started = client.structured("start_mock", &json!({ "data": file, "port": 0 }));
+    let port = started["port"].as_u64().and_then(|p| u16::try_from(p).ok());
+    let port = port.unwrap_or_default();
+    let address = format!("http://127.0.0.1:{port}");
+    assert_eq!(
+        started,
+        json!({ "uuid": FIRST, "name": "First", "address": address, "port": port })
+    );
+    assert!(get(port).is_ok_and(|answer| answer.ends_with("First")));
+    let running = client.structured("list_running_mocks", &json!({}));
+    assert_eq!(running["mocks"], json!([started]));
+    let stopped = client.structured("stop_mock", &json!({ "uuid": FIRST }));
+    assert_eq!(stopped, json!({ "uuid": FIRST, "name": "First" }));
+
+    // A client without structured results reads the same from the text.
+    let result = client.result("start_mock", &json!({ "data": file, "port": 0 }));
+    let text = result["content"][1]["text"].as_str().unwrap_or_default();
+    assert!(text.starts_with(&format!("UUID: {FIRST}\nAddress: http://127.0.0.1:")));
+    // A failure has no data.
+    let failed = client.result("start_mock", &json!({ "data": file }));
+    assert_eq!(failed["isError"], true);
+    assert_eq!(failed["structuredContent"], Value::Null);
+    client.close();
 }
 
 #[test]

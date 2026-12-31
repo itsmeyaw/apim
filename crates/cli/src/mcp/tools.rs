@@ -18,61 +18,6 @@ use crate::start::STOP_LIMIT;
 /// The largest file that `list_mocks` reads.
 const MAX_LISTED: u64 = 64 << 20;
 
-/// What `tools/list` answers.
-pub(super) fn definitions() -> Value {
-    let tool = |name: &str, description: &str, properties: Value, required: &[&str]| {
-        json!({
-            "name": name,
-            "description": description,
-            "inputSchema": { "type": "object", "properties": properties, "required": required },
-        })
-    };
-    let data = json!({
-        "type": "string",
-        "description": "Absolute path of the Environment or OpenAPI file, as list_mocks gives it",
-    });
-    json!([
-        tool(
-            "list_mocks",
-            "Lists the local mock files (Environment Files) with their UUID, name, port and path. \
-             Looks in the Mockaw app's data folder and the folders given with --data-dir.",
-            json!({}),
-            &[],
-        ),
-        tool(
-            "start_mock",
-            "Starts a mock server from a local mock file. It listens on this computer only, unless \
-             the file names a hostname, and stops when this session ends.",
-            json!({
-                "data": data,
-                "port": { "type": "integer", "description": "Port to use instead of the file's" },
-            }),
-            &["data"],
-        ),
-        tool(
-            "list_running_mocks",
-            "Lists the mock servers started in this session, with their UUID, name and port.",
-            json!({}),
-            &[],
-        ),
-        tool(
-            "stop_mock",
-            "Stops a mock server started in this session.",
-            json!({
-                "uuid": { "type": "string", "description": "UUID as list_running_mocks gives it" },
-            }),
-            &["uuid"],
-        ),
-        tool(
-            "get_mock",
-            "Gives the whole content of a local mock file as Environment JSON: routes, responses, \
-             rules and data. An OpenAPI file is given as the Environment it becomes.",
-            json!({ "data": data }),
-            &["data"],
-        ),
-    ])
-}
-
 #[derive(Deserialize)]
 struct Start {
     data: String,
@@ -89,15 +34,39 @@ struct Get {
     data: String,
 }
 
+/// What a tool that worked gives: text for every client, and the same as data for newer ones.
+pub(super) struct Done {
+    pub(super) text: Vec<String>,
+    pub(super) data: Value,
+}
+
+impl Done {
+    fn new(text: String, data: Value) -> Self {
+        Self {
+            text: vec![text],
+            data,
+        }
+    }
+}
+
 fn arguments<'a, T: Deserialize<'a>>(given: &'a Value) -> Result<T, String> {
     T::deserialize(given).map_err(|error| format!("Invalid arguments: {error}"))
 }
 
 struct Running {
     uuid: String,
+    /// `http://` or `https://` and where it listens.
+    address: String,
     name: String,
     server: MockServer,
     log: Arc<Log>,
+}
+
+struct Listed {
+    uuid: String,
+    name: String,
+    /// As the file says, which may not be a number.
+    port: Value,
 }
 
 /// The folders that may be read and the mock servers of this session.
@@ -114,12 +83,9 @@ impl Mocks {
         }
     }
 
-    /// The text of a tool's result, `Err` if it failed. `None` for a tool we do not have.
-    pub(super) async fn call(
-        &mut self,
-        name: &str,
-        given: &Value,
-    ) -> Option<Result<String, String>> {
+    /// The result of a tool, `Err` with what to say if it failed. `None` for a tool we do not
+    /// have.
+    pub(super) async fn call(&mut self, name: &str, given: &Value) -> Option<Result<Done, String>> {
         // A call without arguments is one with none.
         let none = json!({});
         let given = if given.is_null() { &none } else { given };
@@ -151,40 +117,52 @@ impl Mocks {
         folders.join(", ")
     }
 
-    fn list(&self) -> String {
+    fn list(&self) -> Done {
         let mut seen = HashSet::new();
         let mut lines = Vec::new();
+        let mut mocks = Vec::new();
         for file in self.folders.iter().flat_map(|folder| json_files(folder)) {
-            if let Some((uuid, line)) = self.describe(&file)
-                && seen.insert(uuid)
+            if let Some(mock) = self.describe(&file)
+                && seen.insert(mock.uuid.clone())
             {
-                lines.push(line);
+                lines.push(format!(
+                    "- [{}] {} (port: {}, file: {})",
+                    mock.uuid,
+                    mock.name,
+                    mock.port,
+                    file.display()
+                ));
+                let mut data =
+                    json!({ "uuid": mock.uuid, "name": mock.name, "file": file.to_string_lossy() });
+                if mock.port.is_u64() {
+                    data["port"] = mock.port;
+                }
+                mocks.push(data);
             }
         }
-        if lines.is_empty() {
+        let text = if lines.is_empty() {
             let folders = self.list_folders();
-            return format!("No mocks found. Searched directories: {folders}");
-        }
-        lines.join("\n")
+            format!("No mocks found. Searched directories: {folders}")
+        } else {
+            lines.join("\n")
+        };
+        Done::new(text, json!({ "mocks": mocks }))
     }
 
-    /// The UUID of a mock file and its line in the list. `None` if it is not one, or too large to
-    /// read for a list.
-    fn describe(&self, file: &Path) -> Option<(String, String)> {
+    /// What a list says of a mock file. `None` if it is not one, or too large to read for a list.
+    fn describe(&self, file: &Path) -> Option<Listed> {
         let found = file_within(&self.folders, file)?;
         if fs::metadata(&found).ok()?.len() > MAX_LISTED {
             return None;
         }
         let text = fs::read_to_string(found).ok()?;
-        let mock: Value = serde_json::from_str(&text).ok()?;
+        let mut mock: Value = serde_json::from_str(&text).ok()?;
         let uuid = mock["uuid"].as_str().filter(|uuid| !uuid.is_empty())?;
-        let name = mock["name"].as_str().unwrap_or_default();
-        let line = format!(
-            "- [{uuid}] {name} (port: {}, file: {})",
-            mock["port"],
-            file.display()
-        );
-        Some((uuid.to_owned(), line))
+        Some(Listed {
+            uuid: uuid.to_owned(),
+            name: mock["name"].as_str().unwrap_or_default().to_owned(),
+            port: mock["port"].take(),
+        })
     }
 
     /// The Environment in `data`, and the folder its relative paths start at.
@@ -204,7 +182,7 @@ impl Mocks {
         Ok((environment, folder))
     }
 
-    async fn start(&mut self, start: Start) -> Result<String, String> {
+    async fn start(&mut self, start: Start) -> Result<Done, String> {
         let failed = |error: String| format!("Failed to start mock server: {error}");
         let (mut environment, folder) = self.load(&start.data).await.map_err(failed)?;
         let name = environment.name.clone();
@@ -220,6 +198,11 @@ impl Mocks {
         if environment.hostname.is_empty() {
             "127.0.0.1".clone_into(&mut environment.hostname);
         }
+        let scheme = if environment.tls_options.enabled {
+            "https"
+        } else {
+            "http"
+        };
         let log = Arc::new(Log::new(&environment, true, false, Console::Errors));
         let options = Options {
             folder,
@@ -237,19 +220,32 @@ impl Mocks {
         })?;
         let port = server.address().port();
         log.info(&format!("Server started on port {port}"));
-        let started = format!("Mock server '{name}' started on port {port}.");
-        self.running.push(Running {
+        let address = format!("{scheme}://{}", server.address());
+        let running = Running {
             uuid,
+            address,
             name,
             server,
             log,
-        });
-        Ok(started)
+        };
+        let mut done = Done::new(
+            format!("Mock server '{}' started on port {port}.", running.name),
+            running.data(),
+        );
+        // A block of its own: clients read the port from the first one.
+        done.text.push(format!(
+            "UUID: {}\nAddress: {}",
+            running.uuid, running.address
+        ));
+        self.running.push(running);
+        Ok(done)
     }
 
-    fn list_running(&self) -> String {
+    fn list_running(&self) -> Done {
+        let data = self.running.iter().map(Running::data).collect::<Vec<_>>();
+        let data = json!({ "mocks": data });
         if self.running.is_empty() {
-            return "No mock servers are currently running.".to_owned();
+            return Done::new("No mock servers are currently running.".to_owned(), data);
         }
         let lines: Vec<_> = self
             .running
@@ -259,16 +255,19 @@ impl Mocks {
                 format!("- [{}] {} (port: {port})", running.uuid, running.name)
             })
             .collect();
-        lines.join("\n")
+        Done::new(lines.join("\n"), data)
     }
 
-    async fn stop(&mut self, stop: Stop) -> Result<String, String> {
+    async fn stop(&mut self, stop: Stop) -> Result<Done, String> {
         let uuid = stop.uuid;
         let index = self.running.iter().position(|running| running.uuid == uuid);
         let index =
             index.ok_or_else(|| format!("No running mock server found with UUID '{uuid}'."))?;
         let running = self.running.remove(index);
-        let stopped = format!("Mock server '{}' stopped.", running.name);
+        let stopped = Done::new(
+            format!("Mock server '{}' stopped.", running.name),
+            json!({ "uuid": running.uuid, "name": running.name }),
+        );
         stop_server(running).await;
         Ok(stopped)
     }
@@ -279,9 +278,22 @@ impl Mocks {
         }
     }
 
-    async fn get(&self, data: &str) -> Result<String, String> {
+    async fn get(&self, data: &str) -> Result<Done, String> {
         let (environment, _) = self.load(data).await?;
-        environment.to_json().map_err(|error| error.to_string())
+        let text = environment.to_json().map_err(|error| error.to_string())?;
+        let data = serde_json::to_value(&environment).map_err(|error| error.to_string())?;
+        Ok(Done::new(text, json!({ "environment": data })))
+    }
+}
+
+impl Running {
+    fn data(&self) -> Value {
+        json!({
+            "uuid": self.uuid,
+            "name": self.name,
+            "address": self.address,
+            "port": self.server.address().port(),
+        })
     }
 }
 
