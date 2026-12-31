@@ -105,7 +105,11 @@ try {
     Add-LocalGroupMember -Group Users -Member $name
     $user = [pscredential]::new("$env:COMPUTERNAME\$name", $password)
     Copy-Item $setup "$env:PUBLIC\mockaw-setup.exe"
-    $asUser = @{ Credential = $user; LoadUserProfile = $true; WorkingDirectory = $env:PUBLIC; PassThru = $true }
+    # The user's own environment: otherwise LOCALAPPDATA is still the administrator's.
+    $asUser = @{
+        Credential = $user; LoadUserProfile = $true; UseNewEnvironment = $true
+        WorkingDirectory = $env:PUBLIC; PassThru = $true
+    }
     $process = Start-Process "$env:PUBLIC\mockaw-setup.exe" -ArgumentList '--quiet', '--no-launch' @asUser
     $null = $process.Handle
     $process.WaitForExit()
