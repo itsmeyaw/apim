@@ -19,6 +19,7 @@ With the tools of `mockaw mcp` you need no shell. `get_guide` with `topic` gives
 
 | To | Use the tool |
 |---|---|
+| make a mock file with the example of `init` | `create_mock` |
 | find a mock file, and read it | `list_mocks`, `get_mock` |
 | start it (an OpenAPI file too), see what runs, stop it | `start_mock`, `list_running_mocks`, `stop_mock` |
 | see what arrived | `get_requests` (these mocks have no Admin API) |

@@ -334,6 +334,7 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
 - The requests of a mock are logged to `~/.mockaw/logs/` only; errors also go to stderr.
 - `start_mock` lists what `validate --strict` reports of the file, and starts it all the same.
   `list_mocks` lists every mock file, marking a UUID that several have, and OpenAPI specifications.
+  `create_mock` writes the example of `mockaw init` to a new file.
 - There are more tools. `get_mock` gives the content of a mock file, one Route or a summary,
   without the TLS passphrase and the credentials of the proxy URL. `get_requests` gives the newest
   requests a mock received, with secret headers hidden; each mock keeps 100. `reset_mock` puts a

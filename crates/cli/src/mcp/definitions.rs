@@ -347,6 +347,38 @@ fn set_response() -> Tool {
     }
 }
 
+fn create_mock() -> Tool {
+    Tool {
+        name: "create_mock",
+        description: "Creates a new mock file with a small working example: GET /users and \
+                      /users/:id from a Data Bucket, POST /users that needs a name, and a \
+                      CRUD Route /todos. Change it with set_response. A file that exists is \
+                      never overwritten.",
+        input: object(
+            json!({
+                "data": told(
+                    "string",
+                    "Absolute path of the new .json file, in a folder that exists inside the \
+                     Mockaw app's data folder or one given with --data-dir",
+                ),
+                "name": told("string", "Name of the mock"),
+                "port": told("integer", "Port the file names; 3000 without it"),
+            }),
+            &["data", "name"],
+        ),
+        output: object(
+            json!({
+                "uuid": kind("string"),
+                "name": kind("string"),
+                "port": kind("integer"),
+                "file": kind("string"),
+            }),
+            &["uuid", "name", "port", "file"],
+        ),
+        annotations: changes(false, false),
+    }
+}
+
 fn get_guide() -> Tool {
     Tool {
         name: "get_guide",
@@ -378,6 +410,7 @@ pub(super) fn definitions() -> Value {
         get_requests(),
         reset_mock(),
         set_response(),
+        create_mock(),
         get_guide(),
     ];
     tools

@@ -299,6 +299,7 @@ fn every_tool_says_what_it_does_and_what_it_gives() {
         ("get_requests", hints(true, false, true, false)),
         ("reset_mock", hints(false, true, true, false)),
         ("set_response", hints(false, true, true, false)),
+        ("create_mock", hints(false, false, true, false)),
         ("get_guide", hints(true, false, true, false)),
     ];
     let expected: Vec<_> = expected
@@ -598,6 +599,7 @@ fn a_client_initializes_and_sees_the_tools() {
             "get_requests",
             "reset_mock",
             "set_response",
+            "create_mock",
             "get_guide"
         ]
     );
@@ -858,6 +860,66 @@ fn a_started_mock_says_what_is_wrong_with_its_file() {
         let started = client.structured("start_mock", &json!({ "data": file, "port": 0 }));
         assert_eq!(started["problemCount"], Value::Null, "{started}");
     }
+    client.close();
+}
+
+#[test]
+fn a_new_mock_is_made_where_it_is_allowed_and_over_nothing() {
+    let home = Home::new("create");
+    let kept = home.write("named/kept.json", "mine");
+    home.write("elsewhere/x.json", "{}");
+    let mut outside = vec![
+        home.path("elsewhere/new.json"),
+        home.path("named/../new.json"),
+        PathBuf::from("new.json"),
+    ];
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        assert!(symlink(home.path("elsewhere"), home.path("named/up")).is_ok());
+        assert!(symlink(home.path("gone.json"), home.path("named/dangling.json")).is_ok());
+        outside.push(home.path("named/up/new.json"));
+        outside.push(home.path("named/dangling.json"));
+    }
+    let mut client = Client::new(home.command(&["--data-dir", "named"]));
+
+    for data in &outside {
+        let (text, failed) = client.call("create_mock", &json!({ "data": data, "name": "New" }));
+        assert!(failed, "{}: {text}", data.display());
+        assert!(!data.is_file(), "{}", data.display());
+    }
+    assert!(!home.path("gone.json").exists());
+    for (data, why) in [
+        (kept.clone(), "exists already"),
+        (home.path("named/new.txt"), ".json"),
+        (home.path("named/absent/new.json"), "allowed folders"),
+    ] {
+        let (text, failed) = client.call("create_mock", &json!({ "data": data, "name": "New" }));
+        assert!(failed && text.contains(why), "{}: {text}", data.display());
+    }
+    assert_eq!(std::fs::read_to_string(&kept).ok().as_deref(), Some("mine"));
+
+    let file = home.path("named/shop.json");
+    let arguments = json!({ "data": file, "name": "Shop", "port": 4100 });
+    let made = client.structured("create_mock", &arguments);
+
+    assert_eq!(
+        (&made["name"], &made["port"]),
+        (&json!("Shop"), &json!(4100))
+    );
+    let saved = json_in(&file);
+    assert_eq!(
+        (&saved["name"], &saved["uuid"]),
+        (&json!("Shop"), &made["uuid"])
+    );
+    let started = client.structured("start_mock", &json!({ "data": file, "port": 0 }));
+    assert_eq!(started["problemCount"], Value::Null, "{started}");
+    let port = started["port"].as_u64().and_then(|p| u16::try_from(p).ok());
+    assert!(
+        parts(send(port.unwrap_or_default(), "GET /users", "", ""))
+            .0
+            .contains("200")
+    );
     client.close();
 }
 
