@@ -766,6 +766,33 @@ fn a_file_over_64_mib_is_not_read() {
 }
 
 #[test]
+fn the_running_mocks_fit_in_one_result() {
+    let home = Home::new("running-long");
+    let mut client = Client::new(home.command(&["--data-dir", "mocks"]));
+    // Short enough to name a log file with.
+    let mut mock = environment(FIRST, &"long ".repeat(48));
+    for number in 0..200 {
+        mock["uuid"] = format!("{number:08}-ef20-4d52-9749-c47d9ffc5c67").into();
+        let file = home.write(format!("mocks/{number:03}.json"), &mock.to_string());
+        client.start(&file);
+    }
+
+    let result = client.result("list_running_mocks", &json!({}));
+
+    let size = result.to_string().len();
+    assert!(size < 200_000, "{size}");
+    let found = &result["structuredContent"];
+    let listed = found["mocks"].as_array().map_or(0, Vec::len);
+    assert!(listed > 100 && listed < 200, "{listed}");
+    let cut = found["cut"].as_str().unwrap_or_default();
+    assert!(cut.contains("of the 200 running mocks"), "{cut}");
+    let text = result["content"][0]["text"].as_str().unwrap_or_default();
+    assert_eq!(text.lines().count(), listed);
+    assert_eq!(result["content"][1]["text"], cut);
+    client.close();
+}
+
+#[test]
 fn a_list_too_long_for_one_result_is_cut_and_says_so() {
     let home = Home::new("list-long");
     let mut mock = environment(FIRST, &"long ".repeat(100));

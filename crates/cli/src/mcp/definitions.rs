@@ -146,7 +146,13 @@ fn list_running_mocks() -> Tool {
         description: "Lists the mock servers started in this session, with their UUID, name \
                       and port.",
         input: object(json!({}), &[]),
-        output: object(json!({ "mocks": array(&running()) }), &["mocks"]),
+        output: object(
+            json!({
+                "mocks": array(&running()),
+                "cut": told("string", "What was left out and why"),
+            }),
+            &["mocks"],
+        ),
         annotations: reads(false),
     }
 }

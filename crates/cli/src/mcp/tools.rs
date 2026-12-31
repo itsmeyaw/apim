@@ -331,20 +331,40 @@ impl Mocks {
     }
 
     fn list_running(&self) -> Done {
-        let data = self.running.iter().map(Running::data).collect::<Vec<_>>();
-        let data = json!({ "mocks": data });
         if self.running.is_empty() {
-            return Done::new("No mock servers are currently running.".to_owned(), data);
+            let text = "No mock servers are currently running.".to_owned();
+            return Done::new(text, json!({ "mocks": [] }));
         }
-        let lines: Vec<_> = self
-            .running
-            .iter()
-            .map(|running| {
-                let port = running.server.address().port();
-                format!("- [{}] {} (port: {port})", running.uuid, running.name)
-            })
-            .collect();
-        Done::new(lines.join("\n"), data)
+        let mut lines = Vec::new();
+        let mut mocks = Vec::new();
+        let mut size = 0;
+        for running in &self.running {
+            let mut data = running.data();
+            // So that a long name does not push other mocks out.
+            limit::cut_strings(&mut data, 256);
+            size += limit::size(&data);
+            if size > limit::RESULT {
+                break;
+            }
+            lines.push(format!(
+                "- [{}] {} (port: {})",
+                running.uuid,
+                data["name"].as_str().unwrap_or_default(),
+                data["port"]
+            ));
+            mocks.push(data);
+        }
+        let mut done = Done::new(lines.join("\n"), json!({ "mocks": mocks }));
+        if lines.len() < self.running.len() {
+            let cut = format!(
+                "Only {} of the {} running mocks are listed.",
+                lines.len(),
+                self.running.len()
+            );
+            done.data["cut"] = cut.as_str().into();
+            done.text.push(cut);
+        }
+        done
     }
 
     /// Where the mock server with this UUID is in the list of the running ones.
