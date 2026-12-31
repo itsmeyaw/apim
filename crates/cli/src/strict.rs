@@ -1,5 +1,8 @@
 //! What `validate --strict` adds: what the format allows but a Mock Server would stumble over.
 
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
+
 use mockaw_core::{Problem, did_you_mean};
 use serde_json::Value;
 
@@ -11,7 +14,10 @@ struct Check<'a> {
     file: &'a Value,
     /// Id and name of each Data Bucket.
     buckets: Vec<(&'a str, &'a str)>,
-    callbacks: Vec<&'a str>,
+    /// The UUIDs of each kind.
+    callbacks: HashSet<&'a str>,
+    routes: HashSet<&'a str>,
+    folders: HashSet<&'a str>,
     found: Vec<Found>,
 }
 
@@ -82,7 +88,9 @@ impl Check<'_> {
     }
 
     fn no_data_bucket(&mut self, path: String, name: &str) {
-        let message = format!("reads the Data Bucket \"{name}\", which does not exist");
+        let known = self.buckets.iter().flat_map(|&(id, name)| [id, name]);
+        let meant = did_you_mean(name, known);
+        let message = format!("reads the Data Bucket \"{name}\", which does not exist{meant}");
         self.report("reference", path, message);
     }
 
@@ -100,7 +108,9 @@ impl Check<'_> {
         match text(&of["bodyType"]) {
             "DATABUCKET" if self.buckets.iter().any(|&(id, _)| id == bucket) => return,
             "DATABUCKET" => {
-                let message = "names no Data Bucket of this Environment".to_owned();
+                let meant = did_you_mean(bucket, self.buckets.iter().map(|&(id, _)| id));
+                let message =
+                    format!("names no Data Bucket \"{bucket}\" of this Environment{meant}");
                 self.report("reference", format!("{path}.databucketID"), message);
                 return;
             }
@@ -143,9 +153,11 @@ impl Check<'_> {
         let templated = response["disableTemplating"] != true;
         self.body(path, response, templated);
         for (index, sent) in items(&response["callbacks"]) {
-            if !self.callbacks.contains(&text(&sent["uuid"])) {
+            let uuid = text(&sent["uuid"]);
+            if !self.callbacks.contains(uuid) {
                 let path = format!("{path}.callbacks[{index}].uuid");
-                let message = "names no Callback of this Environment".to_owned();
+                let meant = did_you_mean(uuid, self.callbacks.iter().copied());
+                let message = format!("names no Callback \"{uuid}\" of this Environment{meant}");
                 self.report("reference", path, message);
             }
         }
@@ -200,34 +212,72 @@ impl Check<'_> {
     /// The UUIDs that list Routes and Folders must be of one.
     fn listed(&mut self, path: &str, children: &Value) {
         for (index, child) in items(children) {
-            let (kind, list) = match text(&child["type"]) {
-                "folder" => ("Folder", "folders"),
-                _ => ("Route", "routes"),
+            let (kind, known) = match text(&child["type"]) {
+                "folder" => ("Folder", &self.folders),
+                _ => ("Route", &self.routes),
             };
-            if !items(&self.file[list]).any(|(_, item)| item["uuid"] == child["uuid"]) {
+            let uuid = text(&child["uuid"]);
+            if !known.contains(uuid) {
                 let path = format!("{path}[{index}].uuid");
-                let message = format!("names no {kind} of this Environment");
+                let meant = did_you_mean(uuid, known.iter().copied());
+                let message = format!("names no {kind} \"{uuid}\" of this Environment{meant}");
                 self.report("reference", path, message);
+            }
+        }
+    }
+
+    /// A UUID tells one thing from another, so no two may share one.
+    fn used_twice(&mut self) {
+        let file = self.file;
+        let mut all = vec![("uuid".to_owned(), &file["uuid"])];
+        for list in ["data", "routes", "folders", "callbacks"] {
+            for (index, item) in items(&file[list]) {
+                all.push((format!("{list}[{index}].uuid"), &item["uuid"]));
+                for (at, response) in items(&item["responses"]) {
+                    let path = format!("{list}[{index}].responses[{at}].uuid");
+                    all.push((path, &response["uuid"]));
+                }
+            }
+        }
+        let mut holders = HashMap::new();
+        for (path, uuid) in all {
+            match holders.entry(text(uuid)) {
+                // One that is missing is told by the schema.
+                Entry::Occupied(first) if !first.key().is_empty() => {
+                    let (uuid, first) = (first.key(), first.get());
+                    let message = format!("is \"{uuid}\", which is used already, by \"{first}\"");
+                    self.report("duplicate-uuid", path, message);
+                }
+                Entry::Occupied(_) => {}
+                Entry::Vacant(free) => {
+                    free.insert(path);
+                }
             }
         }
     }
 }
 
+fn uuids(list: &Value) -> HashSet<&str> {
+    items(list).map(|(_, item)| text(&item["uuid"])).collect()
+}
+
 pub(crate) fn check(file: &Value) -> Vec<Found> {
     let unknown = mockaw_core::unknown_properties(file);
     let buckets = items(&file["data"]);
-    let callbacks = items(&file["callbacks"]);
     let mut check = Check {
         file,
         buckets: buckets
             .map(|(_, bucket)| (text(&bucket["id"]), text(&bucket["name"])))
             .collect(),
-        callbacks: callbacks.map(|(_, one)| text(&one["uuid"])).collect(),
+        callbacks: uuids(&file["callbacks"]),
+        routes: uuids(&file["routes"]),
+        folders: uuids(&file["folders"]),
         found: unknown
             .into_iter()
             .map(|problem| ("unknown-property", problem))
             .collect(),
     };
+    check.used_twice();
     check.listed("rootChildren", &file["rootChildren"]);
     for (index, folder) in items(&file["folders"]) {
         check.listed(&format!("folders[{index}].children"), &folder["children"]);

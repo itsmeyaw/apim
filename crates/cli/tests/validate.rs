@@ -188,10 +188,10 @@ fn only_strict_reports_what_the_server_would_stumble_over() {
             "  ⨯ \"routes[0].responses[0].body\" reads the Data Bucket \"nobody\", which does not exist",
             "  ⨯ \"routes[1].endpoint\" cannot be served: Unexpected ( at index 7",
             "  ⨯ \"routes[1].responses[0].body\" is not a Template: Parse error on line 1: unclosed tag",
-            "  ⨯ \"routes[1].responses[0].callbacks[0].uuid\" names no Callback of this Environment",
+            "  ⨯ \"routes[1].responses[0].callbacks[0].uuid\" names no Callback \"00000000-0000-4000-8000-000000000000\" of this Environment",
             "  ⨯ \"routes[2].responses[0].rules[0].modifier\" reads the Data Bucket \"nothing\", which \
              does not exist",
-            "  ⨯ \"routes[3].responses[0].databucketID\" names no Data Bucket of this Environment",
+            "  ⨯ \"routes[3].responses[0].databucketID\" names no Data Bucket \"gone\" of this Environment",
         ]
     );
     assert_eq!(strict.stderr, FAILED);
@@ -417,4 +417,51 @@ fn strict_accepts_data_buckets_of_text_and_templates() {
 
         assert_eq!(lines, [""; 0], "{value}");
     }
+}
+
+#[test]
+fn strict_names_a_missing_reference_and_the_closest_one() {
+    let route = "d9673255-9321-47dd-872c-b1bbdb4f5d4";
+    let lines = strict_lines("close.json", |file| {
+        file["rootChildren"][0]["uuid"] = json!(format!("{route}1"));
+        file["routes"][0]["responses"][0]["databucketID"] = json!("userz");
+        file["routes"][2]["responses"][0]["body"] = json!("{{dataRaw 'todoz'}}");
+    });
+
+    assert_eq!(
+        lines,
+        [
+            format!(
+                "\"rootChildren[0].uuid\" names no Route \"{route}1\" of this Environment; \
+                 did you mean \"{route}0\"?"
+            ),
+            "\"routes[0].responses[0].databucketID\" names no Data Bucket \"userz\" of this \
+             Environment; did you mean \"users\"?"
+                .to_owned(),
+            "\"routes[2].responses[0].body\" reads the Data Bucket \"todoz\", which does not exist; \
+             did you mean \"todos\"?"
+                .to_owned(),
+        ]
+    );
+}
+
+#[test]
+fn strict_reports_a_uuid_used_twice() {
+    let first = "d9673255-9321-47dd-872c-b1bbdb4f5d40";
+    let lines = strict_lines("twice.json", |file| {
+        file["routes"][1]["uuid"] = json!(first);
+        file["rootChildren"][1]["uuid"] = json!(first);
+        file["data"][0]["uuid"] = file["uuid"].clone();
+    });
+
+    let once = "which is used already, by";
+    assert_eq!(
+        lines,
+        [
+            format!(
+                "\"data[0].uuid\" is \"b7dffe30-2939-4414-9f77-6ca015687501\", {once} \"uuid\""
+            ),
+            format!("\"routes[1].uuid\" is \"{first}\", {once} \"routes[0].uuid\""),
+        ]
+    );
 }
