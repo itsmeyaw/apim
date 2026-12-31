@@ -830,3 +830,44 @@ fn proxy_flags_override_the_environment_and_check_certificates() {
     let server = start("on.json", &["--proxy-verify-tls"], Some(&certificate));
     assert_eq!(get(server.started(), "/away"), (200, "secure".to_owned()));
 }
+
+#[test]
+fn callbacks_are_logged_and_limited_by_the_depth_flag() {
+    let folder = folder("callbacks");
+    let mut calling = environment("calling", "served");
+    calling["routes"][0]["responses"][0]["callbacks"] =
+        json!([{ "uuid": "5b0e6a1d-3c40-4f2b-9a53-1f0f6c6d2a11", "latency": 0 }]);
+    calling["callbacks"] = json!([{
+        "uuid": "5b0e6a1d-3c40-4f2b-9a53-1f0f6c6d2a11",
+        "id": "abcd", "name": "again", "documentation": "", "method": "get",
+        "uri": "/test", "headers": [], "bodyType": "INLINE", "body": "",
+    }]);
+    write(&folder, "env.json", &calling);
+    let args = ["start", "-d", "env.json", "-p", "0", "-t"];
+    let server = Running::new(
+        &folder,
+        &[&args[..], &["--max-callback-depth", "1"]].concat(),
+    );
+
+    get_with(server.started(), "/api/test", "");
+    // The request, the Callback's own request, its answer and why it goes no further.
+    let lines: Vec<Value> = std::iter::repeat_with(|| server.line())
+        .filter(|line| line["level"] != "warn")
+        .take(4)
+        .collect();
+
+    let invoked = lines
+        .iter()
+        .find(|line| line["message"] == "Callback invoked")
+        .expect("invoked");
+    assert_eq!(invoked["callbackName"], "again");
+    assert_eq!(invoked["callbackMethod"], "get");
+    assert_eq!(invoked["callbackStatus"], 200);
+    let url = invoked["callbackUrl"].as_str().expect("url");
+    assert!(url.ends_with("/api/test"), "{url}");
+    assert_eq!(invoked["callback"]["responseBody"], "served");
+    assert!(lines.iter().any(|line| {
+        let message = line["message"].as_str();
+        message.is_some_and(|message| message.contains("Max callback depth reached (1)"))
+    }));
+}

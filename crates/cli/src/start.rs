@@ -60,6 +60,9 @@ pub(crate) struct Args {
     /// How many Transactions to keep for the Admin API
     #[arg(long, value_name = "NUMBER", default_value_t = MAX_TRANSACTIONS)]
     max_transaction_logs: usize,
+    /// How many Callbacks may lead to one another before they stop; 0 sends none
+    #[arg(long, value_name = "NUMBER", default_value_t = Options::default().max_callback_depth)]
+    max_callback_depth: u32,
     /// Serve plain HTTP even when an Environment enables TLS
     #[arg(long)]
     disable_tls: bool,
@@ -307,6 +310,7 @@ impl Args {
             public_base_url: self.public_base_url.get(index).cloned(),
             faker_seed: self.faker_seed.map(i64::cast_unsigned),
             faker_locale: self.faker_locale.clone(),
+            max_callback_depth: self.max_callback_depth,
             ..Options::default()
         };
         let events = Arc::clone(&log);

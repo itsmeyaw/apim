@@ -16,11 +16,12 @@ use mockaw_core::{BodyType, Environment, RouteResponse};
 use tokio::time::sleep;
 
 use crate::admin;
+use crate::callback::{self, Triggered};
 use crate::cors;
 use crate::crud;
 use crate::data_bucket::{Bucket, body_text};
 use crate::events::{Event, Events, RouteRef};
-use crate::file::{self, FileAccess};
+use crate::file::{self, FileAccess, Unserved};
 use crate::proxy::Proxy;
 use crate::record::{Copied, Tee, record};
 use crate::request::{dedup_slashes, read_body, streamed_body, undecodable_segment};
@@ -110,7 +111,7 @@ impl Shared {
     }
 
     /// A header's value with its Template rendered. A failure is reported and said in its place.
-    fn parse_header<'a>(&self, value: &'a str, request: &RequestData) -> Cow<'a, str> {
+    pub(crate) fn parse_header<'a>(&self, value: &'a str, request: &RequestData) -> Cow<'a, str> {
         let scope = Scope {
             request: Some(request),
             response: false,
@@ -237,7 +238,7 @@ where
 /// Answers a request that was read in full, and says whether it was forwarded after all.
 async fn serve(
     live: &Arc<Live>,
-    shared: &Shared,
+    shared: &Arc<Shared>,
     request: &mut RequestData,
     own: bool,
 ) -> (Response, bool) {
@@ -258,7 +259,12 @@ async fn serve(
         });
     }
     match (answered, proxy) {
-        (Some(response), _) => (response, false),
+        (Some(mut response), _) => {
+            if let Some(triggered) = response.extensions_mut().remove::<Triggered>() {
+                callback::send(live, shared, &triggered, request);
+            }
+            (response, false)
+        }
         // The `FALLBACK` Routes it matched passed it on.
         (None, Some(proxy)) => {
             let parse = |value| shared.parse_header(value, request);
@@ -348,14 +354,7 @@ async fn serve_route(
 ) -> Response {
     let route = hit.route;
     shared.wait(chosen.latency).await;
-    let written = as_written(chosen);
-    if written {
-        response::add_as_written(&mut headers, &chosen.headers);
-    } else {
-        response::add_headers(&mut headers, &chosen.headers, |value| {
-            shared.parse_header(value, request)
-        });
-    }
+    let written = add_response_headers(shared, chosen, request, &mut headers);
     if shared.route_metadata_headers {
         response::add_route_metadata(&mut headers, route.uuid(), number, &chosen.uuid);
     }
@@ -394,21 +393,41 @@ async fn serve_route(
             }),
     };
     let (status, message) = match answered {
-        Ok(response) => return matched(response),
+        Ok(mut response) => {
+            let served = response.extensions().get::<Unserved>().is_none();
+            if served && !chosen.callbacks.is_empty() {
+                response.extensions_mut().insert(Triggered {
+                    invocations: chosen.callbacks.clone(),
+                    templating: !chosen.disable_templating,
+                });
+            }
+            return matched(response);
+        }
         Err(failed) => failed,
     };
     shared.report_route(route, message.clone());
     matched(response::text(status, headers, &message))
 }
 
-/// Whether a Response is sent exactly as written. Templating has to be off too, so that switching
-/// it on gives the usual Response again.
-fn as_written(response: &RouteResponse) -> bool {
-    let marked = response
-        .extra
-        .get(AS_WRITTEN)
-        .and_then(serde_json::Value::as_bool);
-    response.disable_templating && marked == Some(true)
+/// Adds the headers of a Response. Returns whether it is sent exactly as written: templating has to
+/// be off too, so that switching it on gives the usual Response again.
+fn add_response_headers(
+    shared: &Shared,
+    chosen: &RouteResponse,
+    request: &RequestData,
+    headers: &mut HeaderMap,
+) -> bool {
+    let marked = chosen.extra.get(AS_WRITTEN);
+    let written =
+        chosen.disable_templating && marked.and_then(serde_json::Value::as_bool) == Some(true);
+    if written {
+        response::add_as_written(headers, &chosen.headers);
+    } else {
+        response::add_headers(headers, &chosen.headers, |value| {
+            shared.parse_header(value, request)
+        });
+    }
+    written
 }
 
 /// The status a CRUD operation sets, if any, and the body.

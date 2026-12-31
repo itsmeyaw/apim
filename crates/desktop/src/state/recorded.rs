@@ -161,6 +161,9 @@ pub(super) fn recorded(
     transaction: &Transaction,
     environment: &Environment,
 ) -> Result<Recorded, String> {
+    if transaction.callback.is_some() {
+        return Err("A Callback was sent by the Mock Server, so no Route takes it.".to_owned());
+    }
     let (method, endpoint) = target(transaction, environment)?;
     if transaction.status < 200 {
         let status = transaction.status;

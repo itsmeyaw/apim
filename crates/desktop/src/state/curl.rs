@@ -48,10 +48,14 @@ pub(super) fn command(transaction: &Transaction, origin: &str) -> Result<String,
     } else {
         command.push(format!("--request {}", quoted(&transaction.method)));
     }
-    let mut url = format!("{origin}{}", transaction.path);
-    if !transaction.query.is_empty() {
-        url.push('?');
-        url.push_str(&transaction.query);
+    // A Callback's path is the whole URL it was sent to, with its query.
+    let mut url = transaction.path.clone();
+    if transaction.callback.is_none() {
+        url.insert_str(0, origin);
+        if !transaction.query.is_empty() {
+            url.push('?');
+            url.push_str(&transaction.query);
+        }
     }
     command.push(quoted(&url));
     for (name, value) in &headers {

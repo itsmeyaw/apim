@@ -9,8 +9,8 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use mockaw_core::Environment;
-use mockaw_server::Event;
-use serde_json::Value;
+use mockaw_server::{Event, Transaction};
+use serde_json::{Value, json};
 
 /// What of the log is shown besides the file.
 #[derive(Clone, Copy)]
@@ -84,6 +84,9 @@ impl Log {
 
     pub(crate) fn event(&self, event: Event) {
         match event {
+            Event::Transaction(transaction) if transaction.callback.is_some() => {
+                self.callback(&transaction);
+            }
             Event::Transaction(transaction) => {
                 let method = transaction.method.to_ascii_uppercase();
                 let full = self.full_transactions.then(|| {
@@ -115,6 +118,39 @@ impl Log {
                 self.write("error", &message, route.into_iter().flatten());
             }
         }
+    }
+
+    /// Mockoon's line for a Callback that was answered. One that failed is an error line.
+    fn callback(&self, transaction: &Transaction) {
+        let Some(name) = transaction.callback.as_deref() else {
+            return;
+        };
+        if transaction.status == 0 {
+            return;
+        }
+        let method = transaction.method.to_ascii_lowercase();
+        let full = self.full_transactions.then(|| {
+            let entry = transaction.log_entry();
+            let (request, response) = (&entry["request"], &entry["response"]);
+            let callback = json!({
+                "name": name,
+                "url": transaction.path,
+                "method": method,
+                "requestBody": request["body"],
+                "requestHeaders": request["headers"],
+                "status": transaction.status,
+                "responseBody": response["body"],
+                "responseHeaders": response["headers"],
+            });
+            ("callback", callback)
+        });
+        let fields = [
+            ("callbackName", name.into()),
+            ("callbackMethod", method.as_str().into()),
+            ("callbackUrl", transaction.path.as_str().into()),
+            ("callbackStatus", transaction.status.into()),
+        ];
+        self.write("info", "Callback invoked", fields.into_iter().chain(full));
     }
 
     fn write(

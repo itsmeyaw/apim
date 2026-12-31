@@ -121,8 +121,10 @@ pub fn readable(bytes: &[u8], cut: bool) -> Option<&str> {
 /// Everything of a Transaction that the filter looks at, in lower case.
 fn searched(transaction: &Transaction) -> String {
     let proxied = if transaction.proxied { "proxied" } else { "" };
+    let callback = transaction.callback.as_ref();
+    let callback = callback.map_or_else(String::new, |name| format!("callback {name}"));
     let mut text = format!(
-        "{} {}?{} {} {} {} {proxied}",
+        "{} {}?{} {} {} {} {proxied} {callback}",
         transaction.method,
         transaction.path,
         transaction.query,
@@ -342,7 +344,8 @@ impl Workspace {
         let Some(document) = entry.document_mut() else {
             return Vec::new();
         };
-        for transaction in new.iter().filter(|t| t.route.is_none()) {
+        let received = new.iter().filter(|t| t.callback.is_none());
+        for transaction in received.filter(|t| t.route.is_none()) {
             let environment = &mut document.environment;
             // Checked before the bodies are decompressed.
             let route = target(transaction, environment).and_then(|(method, endpoint)| {

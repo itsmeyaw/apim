@@ -59,7 +59,8 @@ fn status_color(status: u16, theme: &Theme) -> Color {
 }
 
 fn target(transaction: &Transaction) -> String {
-    if transaction.query.is_empty() {
+    // A Callback's path already has its query.
+    if transaction.query.is_empty() || transaction.callback.is_some() {
         transaction.path.clone()
     } else {
         format!("{}?{}", transaction.path, transaction.query)
@@ -105,7 +106,9 @@ fn second_line(transaction: &Transaction, theme: &Theme) -> El {
         .child(small(time, k.c.text_muted))
         .child(small(status, status_color(transaction.status, theme)))
         .child(small(took, k.c.text_muted));
-    if transaction.proxied {
+    if transaction.callback.is_some() {
+        line.child(small("Callback".to_owned(), k.c.info.fg))
+    } else if transaction.proxied {
         line.child(small("Proxied".to_owned(), k.c.info.fg))
     } else if transaction.route.is_none() {
         line.child(small("No Route".to_owned(), k.c.text_muted))
@@ -354,6 +357,9 @@ fn body(
 fn answered_by(document: Option<&Document>, transaction: &Transaction, theme: &Theme) -> El {
     let line = row().key("answered-by").w_full().gap(8.0).items_center();
     let Some(matched) = &transaction.route else {
+        if let Some(name) = &transaction.callback {
+            return line.child(muted(format!("Sent by the Callback {name}"), theme));
+        }
         let words = if transaction.proxied {
             "Answered by the proxy target"
         } else {
@@ -512,13 +518,16 @@ fn detail(window: &Window, environment: &OpenEnvironment, theme: &Theme) -> El {
         return centered().child(muted("No request is selected.", theme));
     };
     let transaction = &selected.transaction;
-    let create = button(
-        "Create a Route",
-        "create-route",
-        ButtonVariant::Contrast,
-        || LogsAction::CreateRoute,
-        theme,
-    );
+    // A Callback was sent by the Mock Server: no Route takes it.
+    let create = transaction.callback.is_none().then(|| {
+        button(
+            "Create a Route",
+            "create-route",
+            ButtonVariant::Contrast,
+            || LogsAction::CreateRoute,
+            theme,
+        )
+    });
     let curl = button(
         "Copy as cURL",
         "copy-curl",
@@ -545,7 +554,7 @@ fn detail(window: &Window, environment: &OpenEnvironment, theme: &Theme) -> El {
         .child(request)
         .child(summary(transaction, theme))
         .child(answered_by(environment.document(), transaction, theme))
-        .child(row().key("actions").gap(8.0).child(create).child(curl))
+        .child(row().key("actions").gap(8.0).children(create).child(curl))
         .children(logs.notice.as_ref().map(|n| notice_line(n, theme)))
         .children(exchange(window, transaction, theme))
 }

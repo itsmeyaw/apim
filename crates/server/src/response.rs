@@ -334,7 +334,7 @@ pub fn not_found_page(method: &str, path: &str) -> String {
 }
 
 /// Percent-encodes what may not stand in a URL, keeping what is already encoded.
-fn encode_url(path: &str) -> String {
+pub(crate) fn encode_url(path: &str) -> String {
     let bytes = path.as_bytes();
     let mut encoded = String::with_capacity(path.len());
     for (index, &byte) in bytes.iter().enumerate() {
