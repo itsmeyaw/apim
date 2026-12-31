@@ -8,6 +8,7 @@ use mockaw_server::{AdminApi, Event, MockServer, Options, StartError, fetch_text
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
+use tokio::task::spawn_blocking;
 use tokio::time::timeout;
 
 const SOON: Duration = Duration::from_secs(5);
@@ -349,4 +350,37 @@ async fn a_reset_starts_over_but_the_admin_api_purges_as_mockoon_does() {
 
     assert_eq!(server.get("/greeting").await.text(), "changed");
     assert_eq!(server.get("/seeded").await.text(), "no");
+}
+
+#[tokio::test]
+async fn a_request_from_before_a_reset_leaves_nothing_after_it() {
+    let target = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let host = format!("http://{}", target.local_addr().expect("address"));
+    let routes = [route("get", "who", "{{getGlobalVar 'who'}}")];
+    let server = start(
+        &routes,
+        json!({
+            "proxyMode": true,
+            "proxyHost": host,
+            "proxyResHeaders": [{ "key": "X-Who", "value": "{{setGlobalVar 'who' 'late'}}x" }],
+        }),
+    )
+    .await;
+    let address = server.address();
+    let request = "GET /slow HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\r\n";
+    let waiting = tokio::spawn(async move { send(address, request).await });
+    let (mut forwarded, _) = spawn_blocking(move || target.accept())
+        .await
+        .expect("joins")
+        .expect("forwarded");
+
+    assert!(server.server.reset().is_ok());
+    let answer = b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nslow";
+    std::io::Write::write_all(&mut forwarded, answer).expect("answers");
+    assert_eq!(waiting.await.expect("joins").text(), "slow");
+
+    assert!(server.server.transactions().list().is_empty());
+    assert_eq!(server.get("/who").await.text(), "");
+    // What comes after the reset is kept.
+    assert_eq!(server.server.transactions().list().len(), 1);
 }

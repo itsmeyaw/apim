@@ -134,6 +134,8 @@ impl<B> Drop for Tee<B> {
 pub(crate) fn record(
     live: Arc<Live>,
     shared: Arc<Shared>,
+    // Of the Transactions, when the request arrived.
+    resets: usize,
     mut transaction: Transaction,
     sent: Option<Copy>,
     response: Response,
@@ -150,7 +152,8 @@ pub(crate) fn record(
         transaction.time = SystemTime::now();
         transaction.duration += answered.elapsed();
         let transaction = Arc::new(transaction);
-        live.transactions.push(Arc::clone(&transaction));
+        live.transactions
+            .push_since(resets, Arc::clone(&transaction));
         shared.report(Event::Transaction(transaction));
     };
     if !streamed {
