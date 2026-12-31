@@ -3,32 +3,6 @@
 version = 4
 
 [[package]]
-name = "apim-cli"
-version = "0.1.0"
-
-[[package]]
-name = "apim-core"
-version = "0.1.0"
-dependencies = [
- "regress",
- "serde",
- "serde_json",
- "thiserror",
- "uuid",
-]
-
-[[package]]
-name = "apim-desktop"
-version = "0.1.0"
-dependencies = [
- "rune",
-]
-
-[[package]]
-name = "apim-server"
-version = "0.1.0"
-
-[[package]]
 name = "bumpalo"
 version = "3.20.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -138,6 +112,32 @@ name = "memchr"
 version = "2.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
+
+[[package]]
+name = "mockaw-cli"
+version = "0.1.0"
+
+[[package]]
+name = "mockaw-core"
+version = "0.1.0"
+dependencies = [
+ "regress",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "uuid",
+]
+
+[[package]]
+name = "mockaw-desktop"
+version = "0.1.0"
+dependencies = [
+ "rune",
+]
+
+[[package]]
+name = "mockaw-server"
+version = "0.1.0"
 
 [[package]]
 name = "pin-project-lite"

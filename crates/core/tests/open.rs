@@ -1,6 +1,6 @@
 //! What opening a file refuses, and what it says about it.
 
-use apim_core::{Environment, OpenError};
+use mockaw_core::{Environment, OpenError};
 
 fn refusal(file: &str) -> String {
     Environment::parse(file).expect_err("refused").to_string()
@@ -14,7 +14,7 @@ fn a_file_newer_than_mockoon_migration_33_is_refused() {
     assert_eq!(
         refusal(&file),
         "this file is from a newer version (lastMigration 34, newest supported is 33); \
-         update apim to open it"
+         update mockaw to open it"
     );
     // Mockoon compares with JavaScript's `>`, which also reads numbers in strings.
     assert!(matches!(

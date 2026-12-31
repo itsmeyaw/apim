@@ -1,6 +1,6 @@
 //! Repairing damaged files, as Mockoon's schema does.
 
-use apim_core::{ChildType, Environment, Method, Opened, RouteType};
+use mockaw_core::{ChildType, Environment, Method, Opened, RouteType};
 use serde_json::{Value, json};
 
 fn open(file: &Value) -> Opened {

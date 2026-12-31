@@ -29,7 +29,7 @@ pub enum OpenError {
     NotAnObject,
     #[error(
         "this file is from a newer version (lastMigration {0}, newest supported is \
-         {NEWEST}); update apim to open it"
+         {NEWEST}); update mockaw to open it"
     )]
     TooNew(f64),
     #[error("no lastMigration: this is not an Environment File, or it is too old or damaged")]

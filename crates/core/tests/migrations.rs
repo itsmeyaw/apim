@@ -6,7 +6,7 @@
 //! The schema repair that follows the migrations fills in the same defaults many of them add, but
 //! it reports what it fills in. So "added by the migration" is checked as "not reported".
 
-use apim_core::{Environment, Opened};
+use mockaw_core::{Environment, Opened};
 use serde_json::{Value, json};
 
 struct Upgraded {

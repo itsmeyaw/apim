@@ -1,5 +1,5 @@
 [package]
-name = "apim-core"
+name = "mockaw-core"
 description = "Data model, environment files and migrations."
 version.workspace = true
 edition.workspace = true

@@ -25,12 +25,12 @@ jobs:
       # Installs the channel and components pinned in rust-toolchain.toml.
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      # Headers and libraries Rune needs to build `apim-desktop` on Linux.
+      # Headers and libraries Rune needs to build `mockaw-desktop` on Linux.
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libxkbcommon-dev libwayland-dev
-      - name: Only apim-desktop uses Rune
+      - name: Only mockaw-desktop uses Rune
         shell: bash
         run: |
-          tree=$(cargo tree --locked --all-features --target all -p apim-core -p apim-server -p apim-cli)
+          tree=$(cargo tree --locked --all-features --target all -p mockaw-core -p mockaw-server -p mockaw-cli)
           ! grep anomalyco/rune <<<"$tree"
       - run: scripts/quality.sh
       - run: node --test .opencode/tests/*.test.js
@@ -59,7 +59,7 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      # Headers and libraries Rune needs to build `apim-desktop` on Linux.
+      # Headers and libraries Rune needs to build `mockaw-desktop` on Linux.
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libxkbcommon-dev libwayland-dev
       - run: cargo test --locked --workspace
