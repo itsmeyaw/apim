@@ -830,3 +830,58 @@ fn proxy_flags_override_the_environment_and_check_certificates() {
     let server = start("on.json", &["--proxy-verify-tls"], Some(&certificate));
     assert_eq!(get(server.started(), "/away"), (200, "secure".to_owned()));
 }
+
+/// Opens a WebSocket, sends one message, reads the reply and closes without a code.
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+fn talk(port: u16, path: &str, message: &str) {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connects");
+    stream.set_read_timeout(Some(PATIENCE)).expect("sets");
+    let request = format!(
+        "GET {path} HTTP/1.1\r\nHost: t\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\
+         Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+    );
+    stream.write_all(request.as_bytes()).expect("sends");
+    let mut head = Vec::new();
+    while !head.ends_with(b"\r\n\r\n") {
+        let mut byte = [0];
+        stream.read_exact(&mut byte).expect("reads");
+        head.push(byte[0]);
+    }
+    // A client masks what it sends; a mask of zeros changes nothing.
+    let length = u8::try_from(message.len()).expect("short");
+    let frame = [&[0x81, 0x80 | length, 0, 0, 0, 0], message.as_bytes()].concat();
+    stream.write_all(&frame).expect("sends");
+    let mut reply = vec![0; 2 + message.len()];
+    stream.read_exact(&mut reply).expect("reads");
+    stream.write_all(&[0x88, 0x80, 0, 0, 0, 0]).expect("closes");
+    drop(stream.read_to_end(&mut Vec::new()));
+}
+
+#[test]
+fn web_socket_traffic_is_logged_as_mockoon_logs_it() {
+    let folder = folder("web-socket");
+    let mut file = environment("socket", "{{bodyRaw}}");
+    file["routes"][0]["type"] = "ws".into();
+    write(&folder, "env.json", &file);
+    for full in [false, true] {
+        let mut args = vec!["start", "-d", "env.json", "-p", "0", "--disable-admin-api"];
+        args.extend(full.then_some("--log-transaction"));
+        let server = Running::new(&folder, &args);
+        talk(server.started(), "/api/test", "hello");
+
+        let [opened, received, closed] = [server.line(), server.line(), server.line()];
+        assert_eq!(opened["message"], "New WebSocket connection");
+        assert_eq!(opened["url"], "/api/test");
+        assert_eq!(opened["routeUUID"], "61ec2669-447e-4b55-a22b-2a1fda1e8da3");
+        assert_eq!(received["message"], "WebSocket message received");
+        assert_eq!(received["websocketUuid"], opened["websocketUuid"]);
+        assert_eq!(closed["message"], "WebSocket closed");
+        assert_eq!(closed["code"], 1005);
+        assert_eq!(closed["reason"], "");
+        assert_eq!(received["messageData"] == "hello", full);
+        assert_eq!(
+            closed["inflightRequest"]["request"]["urlPath"] == "/api/test",
+            full
+        );
+    }
+}
