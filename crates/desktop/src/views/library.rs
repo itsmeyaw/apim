@@ -337,7 +337,7 @@ pub(super) fn welcome(theme: &Theme) -> El {
         .key("nothing-open")
         .child(title("No Environment is open", theme))
         .child(muted(
-            "An Environment is one mock API: its Routes and what they answer.",
+            "An Environment is one mock API with its Routes and Responses.",
             theme,
         ))
         .child(buttons.py(space::NEAR))

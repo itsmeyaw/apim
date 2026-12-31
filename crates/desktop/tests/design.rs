@@ -644,6 +644,11 @@ fn long_words_do_not_run_into_each_other_at_either_size() {
         click(&mut rt, "button", LONG);
         // The view of the last window is remembered.
         view(&mut rt, "Routes");
+        // What is cut is all there under the pointer.
+        for words in ["/warehouses/", LONG] {
+            assert!(worded(&rt, words).help.is_some(), "no tooltip for {words}");
+        }
+        assert!(keyed(&rt, "environment-name").help.is_some() || size.0 > 900.0);
         for part in ["Body", "Headers", "Rules", "Callbacks", "Settings"] {
             tab(&mut rt, "response-tabs", part);
             settle(&mut rt);

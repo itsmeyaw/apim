@@ -153,7 +153,8 @@ pub(super) fn view(environment: &OpenEnvironment, shown: View, theme: &Theme) ->
                 .key("environment-name")
                 .font(leading())
                 .color(k.c.text_strong)
-                .truncate(),
+                .truncate()
+                .help_when_truncated(environment.name()),
         )
         .child(server);
     let tabs = environment.document().map(|document| {

@@ -252,7 +252,7 @@ fn self_signed(environment: &Environment, theme: &Theme) -> Option<El> {
         .label("Copy the certificate path")
         .key("copy-certificate");
     let words = "Without files of your own, Mockaw serves a self-signed certificate. Import this \
-                 file into clients to make them trust it. It is made at the first start with TLS.";
+                 file into clients to make them trust it. Mockaw makes it at the first start with TLS.";
     Some(
         col()
             .key("self-signed")

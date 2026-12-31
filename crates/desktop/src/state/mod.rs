@@ -396,7 +396,7 @@ impl Workspace {
         if *asked_for == self.selection() {
             return self.carry_out(action);
         }
-        let message = "The file you chose was not used: something else is selected now.";
+        let message = "The file you chose was not used, because something else is selected now.";
         self.messages.push(message.to_owned());
         Vec::new()
     }

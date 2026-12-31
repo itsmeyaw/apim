@@ -336,7 +336,7 @@ pub(super) fn body(
     let field = field?;
     let head = body_head(title, key, field, edit, theme);
     let cut = field.cut.then(|| {
-        text("Cut short: only the first 64 KiB are kept")
+        text("Only the first 64 KiB are kept")
             .font(k.ty.small_medium)
             .color(k.c.warning.fg)
             .wrap()

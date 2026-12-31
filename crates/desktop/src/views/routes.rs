@@ -119,7 +119,8 @@ fn folder_item(window: &Window, row_: &Row, name: &str, open: bool, theme: &Them
         None => text(name.to_owned())
             .font(k.ty.small_medium)
             .color(k.c.text_base)
-            .truncate(),
+            .truncate()
+            .help_when_truncated(name.to_owned()),
     };
     row()
         .w_full()
@@ -211,6 +212,7 @@ fn route_item(document: &Document, route: &Route, selected: bool, theme: &Theme)
                     k.c.text_base
                 })
                 .truncate()
+                .help_when_truncated(path.clone())
                 .grow(1.0),
         )
         // Read out as the row's description, not as part of its name.

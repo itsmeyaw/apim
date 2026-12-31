@@ -335,7 +335,7 @@ fn a_cut_body_is_refused_with_the_reason_and_an_unmatched_request_gives_the_404_
 
     let said = create_route(&mut rt, "GET /long 200");
     assert!(said.contains("64 KiB"), "{said}");
-    assert!(shown(&rt).contains("Cut short"));
+    assert!(shown(&rt).contains("Only the first 64 KiB"));
 
     let said = create_route(&mut rt, "GET /a%20b/(c) 404");
     assert!(said.ends_with("created"), "{said}");
