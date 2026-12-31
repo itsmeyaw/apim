@@ -1,0 +1,310 @@
+//! From tags to the tree that is rendered.
+
+use std::collections::VecDeque;
+use std::sync::Arc;
+use std::vec::IntoIter;
+
+use super::lexer::{self, Kind, Path, Piece, Tag, Token};
+use super::value::{Value, number_text};
+use super::{Error, MAX_NESTING};
+
+/// A parsed Template.
+#[derive(Debug, Default)]
+pub(crate) struct Template(pub(super) Vec<Node>);
+
+#[derive(Debug)]
+pub(super) enum Node {
+    Text(Box<str>),
+    Mustache {
+        call: Call,
+        escaped: bool,
+    },
+    Block {
+        call: Call,
+        params: Vec<Arc<str>>,
+        program: Vec<Node>,
+        inverse: Vec<Node>,
+    },
+}
+
+#[derive(Debug)]
+pub(super) struct Call {
+    pub(super) path: Path,
+    pub(super) args: Vec<Expression>,
+    /// Last written first, the order Handlebars builds the object in.
+    pub(super) hash: Vec<(Arc<str>, Expression)>,
+    pub(super) line: usize,
+}
+
+impl Call {
+    /// A lone name without `this.`, `../` or `@` may be a Helper.
+    pub(super) fn helper_name(&self) -> Option<&str> {
+        match self.path.parts.as_slice() {
+            [name] if !self.path.scoped && !self.path.data => Some(name),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(super) enum Expression {
+    Literal(Value),
+    Path(Path),
+    Call(Box<Call>),
+}
+
+impl Template {
+    pub(crate) fn parse(source: &str) -> Result<Self, Error> {
+        let mut parser = Parser {
+            pieces: lexer::pieces(source)?.into_iter(),
+            depth: 0,
+        };
+        let (nodes, end) = parser.program()?;
+        match end {
+            None => Ok(Self(nodes)),
+            Some(tag) => Err(at(tag.line, "nothing is open here")),
+        }
+    }
+
+    /// Whether any part calls one of these Helpers.
+    pub(super) fn calls(&self, names: &[&str]) -> bool {
+        nodes_call(&self.0, names)
+    }
+}
+
+fn nodes_call(nodes: &[Node], names: &[&str]) -> bool {
+    nodes.iter().any(|node| match node {
+        Node::Text(_) => false,
+        Node::Mustache { call, .. } => call_calls(call, names),
+        Node::Block {
+            call,
+            program,
+            inverse,
+            ..
+        } => call_calls(call, names) || nodes_call(program, names) || nodes_call(inverse, names),
+    })
+}
+
+fn call_calls(call: &Call, names: &[&str]) -> bool {
+    call.helper_name().is_some_and(|name| names.contains(&name))
+        || call
+            .args
+            .iter()
+            .chain(call.hash.iter().map(|(_, value)| value))
+            .any(|value| matches!(value, Expression::Call(call) if call_calls(call, names)))
+}
+
+fn at(line: usize, message: &str) -> Error {
+    Error::new(format!("Parse error on line {line}: {message}"))
+}
+
+struct Parser {
+    pieces: IntoIter<Piece>,
+    depth: usize,
+}
+
+type Tokens = VecDeque<Token>;
+
+impl Parser {
+    fn enter(&mut self, line: usize) -> Result<(), Error> {
+        self.depth += 1;
+        if self.depth > MAX_NESTING {
+            return Err(at(line, &format!("nested more than {MAX_NESTING} deep")));
+        }
+        Ok(())
+    }
+
+    /// The nodes up to the `{{else}}`, `{{/…}}` or end that follows them.
+    fn program(&mut self) -> Result<(Vec<Node>, Option<Tag>), Error> {
+        let mut nodes = Vec::new();
+        while let Some(piece) = self.pieces.next() {
+            let tag = match piece {
+                Piece::Text(text) => {
+                    if !text.is_empty() {
+                        nodes.push(Node::Text(text.into()));
+                    }
+                    continue;
+                }
+                Piece::Tag(tag) => tag,
+            };
+            match tag.kind {
+                Kind::Comment => {}
+                Kind::Mustache { escaped } => {
+                    let line = tag.line;
+                    let call = self.call(&mut tag.tokens.into(), line)?;
+                    nodes.push(Node::Mustache { call, escaped });
+                }
+                Kind::Raw => nodes.push(self.raw(tag)?),
+                Kind::Open | Kind::OpenInverse => nodes.push(self.block(tag)?.0),
+                Kind::Else | Kind::Close => return Ok((nodes, Some(tag))),
+            }
+        }
+        Ok((nodes, None))
+    }
+
+    fn raw(&mut self, tag: Tag) -> Result<Node, Error> {
+        let call = self.call(&mut tag.tokens.into(), tag.line)?;
+        Ok(Node::Block {
+            call,
+            params: Vec::new(),
+            program: vec![Node::Text(tag.raw)],
+            inverse: Vec::new(),
+        })
+    }
+
+    /// The block `tag` opens, and the name its `{{/…}}` gave.
+    fn block(&mut self, tag: Tag) -> Result<(Node, Box<str>), Error> {
+        let line = tag.line;
+        self.enter(line)?;
+        let inverted = tag.kind == Kind::OpenInverse;
+        let mut tokens = Tokens::from(tag.tokens);
+        let call = self.head(&mut tokens, line)?;
+        let params = block_params(&mut tokens, line)?;
+        let name = call.path.original.clone();
+        let (first, end) = self.program()?;
+        let (second, close) = match end {
+            Some(tag) if tag.kind == Kind::Else && !tag.tokens.is_empty() => {
+                // `{{else if x}}` opens a block that shares this one's close.
+                let mut chained = tag;
+                chained.kind = Kind::Open;
+                let (node, close) = self.block(chained)?;
+                (vec![node], close)
+            }
+            Some(tag) if tag.kind == Kind::Else => {
+                let (second, end) = self.program()?;
+                (second, close_name(end, &name, line)?)
+            }
+            end => (Vec::new(), close_name(end, &name, line)?),
+        };
+        self.depth -= 1;
+        let (program, inverse) = if inverted {
+            (second, first)
+        } else {
+            (first, second)
+        };
+        let node = Node::Block {
+            call,
+            params,
+            program,
+            inverse,
+        };
+        Ok((node, close))
+    }
+
+    /// A call that must end its tag.
+    fn call(&mut self, tokens: &mut Tokens, line: usize) -> Result<Call, Error> {
+        let call = self.head(tokens, line)?;
+        match tokens.pop_front() {
+            None => Ok(call),
+            Some(_) => Err(at(line, "unexpected text after the expression")),
+        }
+    }
+
+    /// A name, its arguments and `key=value` pairs.
+    fn head(&mut self, tokens: &mut Tokens, line: usize) -> Result<Call, Error> {
+        let literal = |text: String| Path {
+            parts: vec![text.as_str().into()],
+            original: text.into(),
+            ..Path::default()
+        };
+        let path = match tokens.pop_front() {
+            Some(Token::Path(path)) => path,
+            Some(Token::Text(text)) => literal(text),
+            Some(Token::Number(number)) => literal(number_text(number)),
+            _ => return Err(at(line, "expected a name")),
+        };
+        let mut call = Call {
+            path,
+            args: Vec::new(),
+            hash: Vec::new(),
+            line,
+        };
+        while let Some(token) = tokens.front() {
+            if matches!(token, Token::Close | Token::Pipe) || is_block_params(tokens) {
+                break;
+            }
+            let value = self.expression(tokens, line)?;
+            if tokens
+                .pop_front_if(|token| *token == Token::Equals)
+                .is_some()
+            {
+                let Expression::Path(key) = value else {
+                    return Err(at(line, "expected a name before `=`"));
+                };
+                let value = self.expression(tokens, line)?;
+                call.hash.insert(0, (key.original.into(), value));
+            } else if call.hash.is_empty() {
+                call.args.push(value);
+            } else {
+                return Err(at(line, "expected `key=value`"));
+            }
+        }
+        Ok(call)
+    }
+
+    fn expression(&mut self, tokens: &mut Tokens, line: usize) -> Result<Expression, Error> {
+        Ok(match tokens.pop_front() {
+            Some(Token::Text(text)) => Expression::Literal(Value::string(text)),
+            Some(Token::Number(number)) => Expression::Literal(Value::Number(number)),
+            Some(Token::Path(path)) => {
+                keyword(&path.original).map_or(Expression::Path(path), Expression::Literal)
+            }
+            Some(Token::Open) => {
+                self.enter(line)?;
+                let call = self.head(tokens, line)?;
+                if tokens.pop_front() != Some(Token::Close) {
+                    return Err(at(line, "expected `)`"));
+                }
+                self.depth -= 1;
+                Expression::Call(Box::new(call))
+            }
+            _ => return Err(at(line, "expected a value")),
+        })
+    }
+}
+
+fn keyword(word: &str) -> Option<Value> {
+    Some(match word {
+        "true" => Value::Bool(true),
+        "false" => Value::Bool(false),
+        "null" => Value::Null,
+        "undefined" => Value::Undefined,
+        _ => return None,
+    })
+}
+
+/// Whether what follows is `as |a b|`.
+fn is_block_params(tokens: &Tokens) -> bool {
+    matches!(tokens.front(), Some(Token::Path(path)) if &*path.original == "as")
+        && tokens.get(1) == Some(&Token::Pipe)
+}
+
+fn block_params(tokens: &mut Tokens, line: usize) -> Result<Vec<Arc<str>>, Error> {
+    let mut params = Vec::new();
+    if tokens.is_empty() {
+        return Ok(params);
+    }
+    if is_block_params(tokens) {
+        for token in tokens.drain(..).skip(2) {
+            match token {
+                Token::Path(path) => params.push(path.original.into()),
+                Token::Pipe if !params.is_empty() => return Ok(params),
+                _ => break,
+            }
+        }
+    }
+    Err(at(line, "expected `as |name|`"))
+}
+
+fn close_name(end: Option<Tag>, open: &str, line: usize) -> Result<Box<str>, Error> {
+    match end {
+        Some(tag) if tag.kind == Kind::Close => match tag.tokens.into_iter().next() {
+            Some(Token::Path(path)) if &*path.original == open => Ok(path.original),
+            Some(Token::Path(path)) => {
+                Err(at(line, &format!("{open} doesn't match {}", path.original)))
+            }
+            _ => Err(at(tag.line, "expected a name")),
+        },
+        _ => Err(at(line, &format!("{open} is not closed"))),
+    }
+}
