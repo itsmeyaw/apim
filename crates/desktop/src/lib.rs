@@ -9,13 +9,11 @@ mod views;
 
 use std::path::PathBuf;
 
+pub use mockaw_core::APP_ID;
 use rune::{App, AppSpec, LiveRegion, Tx};
 
 use crate::background::Background;
 use crate::state::{Action, Effect, Workspace};
-
-/// Names the app's folder for its own files.
-pub const APP_ID: &str = "id.itsmeyaw.mockaw";
 
 const SIZE: (f32, f32) = (1100.0, 720.0);
 const MIN_SIZE: (f32, f32) = (900.0, 560.0);
