@@ -11,6 +11,8 @@ pub(crate) struct Combo<'a> {
     /// The accessible name.
     pub(crate) label: &'a str,
     pub(crate) options: &'a [ComboboxOption],
+    /// Which options what was typed leaves, in the order they are listed.
+    pub(crate) rank: fn(&[ComboboxOption], &str) -> Vec<usize>,
     /// The id of the chosen one.
     pub(crate) current: &'a str,
     pub(crate) width: Option<f32>,
@@ -46,6 +48,7 @@ pub(crate) fn combo(
     let built = Combobox::new(key, &state, combo.options, access)
         .current(Some(combo.current))
         .label(combo.label)
+        .filter_with(combo.rank)
         .max_height(320.0)
         .on_choose(move |window: &mut Window, id: &str, tx: &mut Tx| {
             if let Some(action) = change(id) {

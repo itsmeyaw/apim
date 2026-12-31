@@ -2,6 +2,7 @@
 
 use mockaw_core::{Route, RouteResponse, RouteType};
 use rune::{El, ScrollSpec, col, row};
+use rune_kit::headless::filter_combobox_options;
 use rune_kit::{ComboboxOption, glyphs};
 
 use super::{callbacks, rules, settings};
@@ -127,6 +128,7 @@ pub(super) fn picker(
         key: "response",
         label: "Response",
         options: &choices,
+        rank: filter_combobox_options,
         current: document.response.as_deref().unwrap_or(""),
         width: None,
         menu_width: None,
@@ -164,6 +166,22 @@ fn status_choices(current: u16, typed: &str) -> Vec<ComboboxOption> {
     choices
 }
 
+/// The codes that begin with what was typed, lowest first, then what only holds its letters. The
+/// kit alone ranks a short name above a lower code.
+fn status_order(options: &[ComboboxOption], typed: &str) -> Vec<usize> {
+    let typed = typed.trim();
+    let begins = |index: usize| {
+        let option = options.get(index);
+        !typed.is_empty() && option.is_some_and(|option| option.id.starts_with(typed))
+    };
+    let mut order = filter_combobox_options(options, typed);
+    order.sort_by_key(|&index| {
+        let begins = begins(index);
+        (!begins, if begins { index } else { 0 })
+    });
+    order
+}
+
 fn status(window: &Window, current: u16, theme: &Theme, layer: &mut Vec<El>) -> El {
     let choices = status_choices(current, query(window, "status"));
     let current = current.to_string();
@@ -171,6 +189,7 @@ fn status(window: &Window, current: u16, theme: &Theme, layer: &mut Vec<El>) -> 
         key: "status",
         label: "Status",
         options: &choices,
+        rank: status_order,
         current: &current,
         width: Some(200.0),
         menu_width: Some(320.0),
