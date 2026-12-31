@@ -17,7 +17,10 @@ Mockaw is **not affiliated with Mockoon**.
 
 - a desktop app for macOS (Apple Silicon), Windows (x64) and Linux (x64, `.deb` and AppImage),
 - the `mockaw` command for macOS, Windows and Linux (x64 and arm64),
-- a container image, `ghcr.io/itsmeyaw/mockaw`.
+- a container image, `ghcr.io/itsmeyaw/mockaw`,
+- both with [Homebrew](https://github.com/itsmeyaw/homebrew-tap) on macOS and
+  [Scoop](https://github.com/itsmeyaw/scoop-bucket) on Windows, and the command with Homebrew on
+  Linux.
 
 The packages are not signed, so macOS and Windows warn at the first start; the release notes say what
 to do.

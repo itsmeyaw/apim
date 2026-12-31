@@ -75,6 +75,10 @@ not a secret, as 64 hexadecimal digits. Note it down:
   updates.
 - The feed goes to the draft release as `latest.json`. Apps see it once you publish the draft as the
   latest release.
+- Homebrew and Scoop take over a published release within a day. To do it at once:
+  `gh workflow run update.yml -R itsmeyaw/homebrew-tap` and the same for `itsmeyaw/scoop-bucket`.
+  GitHub switches the daily run off after 60 days without a commit there; `gh workflow enable
+  update.yml` with the same `-R` switches it on again.
 - A feed is written only for versions `MAJOR.MINOR.PATCH` with minor and patch up to 999. A
   prerelease gets none, so it reaches nobody.
 - Versions only go up. To take a bad release back, publish a higher version with the fix.
