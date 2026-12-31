@@ -252,7 +252,6 @@ fn started(rt: &mut Runtime<Window>) -> u16 {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a test fails")]
 fn the_solid_button_in_logs_is_the_likely_next_step() {
     let folder = Folder::new();
     let mut rt = open(&folder);
@@ -318,7 +317,6 @@ fn a_port_in_use_offers_to_change_it() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a test fails")]
 fn the_buttons_of_a_file_notice_are_inside_it() {
     let folder = Folder::new();
     let file = folder.environment("shop.json", &environment("Shop"));
@@ -336,7 +334,6 @@ fn the_buttons_of_a_file_notice_are_inside_it() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a test fails")]
 fn empty_logs_show_a_request_to_copy_or_the_start_button() {
     let folder = Folder::new();
     let mut rt = open(&folder);
@@ -453,7 +450,6 @@ fn searching_a_status_for_40_lists_400_first() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a test fails")]
 fn repairs_are_worded_for_a_person() {
     let folder = Folder::new();
     let file = folder.environment("shop.json", &environment("Shop"));

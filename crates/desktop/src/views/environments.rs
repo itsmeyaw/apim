@@ -68,6 +68,40 @@ pub(super) fn dot(color: Color) -> El {
 /// The width of an entry's menu and close buttons.
 const BUTTONS: f32 = 60.0;
 
+/// An entry's menu and close buttons. Away from the selected row they show on hover and on focus;
+/// they are always there for the keyboard and for assistive technology.
+fn buttons(id: EnvironmentId, name: &str, selected: bool, theme: &Theme) -> El {
+    let k = &theme.kit;
+    let close = IconButton::new(k.glyph.close)
+        .variant(IconButtonVariant::GhostMuted)
+        .label(format!("Close {name}"))
+        .on_press(send(move || Action::Close(id)))
+        .build(k)
+        .key("close");
+    let actions = Button::new("⋯")
+        .variant(ButtonVariant::GhostMuted)
+        .on_press(move |window: &mut Window, tx: &mut Tx| {
+            window.environment_menu = Some((id, pressed_at(tx)));
+        })
+        .build(k)
+        .label(format!("Actions for {name}"))
+        .key("actions");
+    let shown = |button: El| {
+        if selected {
+            button
+        } else {
+            button.group_opacity(0.0, 1.0)
+        }
+    };
+    // On the line of the name, taking no width from the status under it, which must not wrap.
+    row()
+        .ml(-BUTTONS)
+        .self_start()
+        .items_center()
+        .child(shown(actions))
+        .child(shown(close))
+}
+
 fn entry(environment: &OpenEnvironment, selected: bool, theme: &Theme) -> El {
     let k = &theme.kit;
     let id = environment.id;
@@ -99,36 +133,7 @@ fn entry(environment: &OpenEnvironment, selected: bool, theme: &Theme) -> El {
     if environment.disk.is_some() {
         detail.push_str(" · Changed on disk");
     }
-    let close = IconButton::new(k.glyph.close)
-        .variant(IconButtonVariant::GhostMuted)
-        .label(format!("Close {name}"))
-        .on_press(send(move || Action::Close(id)))
-        .build(k)
-        .key("close");
-    let actions = Button::new("⋯")
-        .variant(ButtonVariant::GhostMuted)
-        .on_press(move |window: &mut Window, tx: &mut Tx| {
-            window.environment_menu = Some((id, pressed_at(tx)));
-        })
-        .build(k)
-        .label(format!("Actions for {name}"))
-        .key("actions");
-    // Away from the selected row they show on hover and on focus; they are always there for the
-    // keyboard and for assistive technology.
-    let shown = |button: El| {
-        if selected {
-            button
-        } else {
-            button.group_opacity(0.0, 1.0)
-        }
-    };
-    // On the line of the name, taking no width from the status under it, which must not wrap.
-    let buttons = row()
-        .ml(-BUTTONS)
-        .self_start()
-        .items_center()
-        .child(shown(actions))
-        .child(shown(close));
+    let buttons = buttons(id, &name, selected, theme);
     let title = name.clone();
     ListRow::new(name)
         .title_with(move |font, color| {
