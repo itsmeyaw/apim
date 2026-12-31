@@ -14,11 +14,11 @@ use serde_json::Value;
 use crate::Window;
 use crate::form::BodyField;
 use crate::state::{
-    Action, Document, LogRow, Logs, LogsAction, Notice, OpenEnvironment, Server, local_time,
+    Action, Document, Entry, LogRow, Logs, LogsAction, Notice, OpenEnvironment, Server, local_time,
 };
 use crate::theme::Theme;
 use crate::views::widgets::{Confirm, confirm, input, toggle};
-use crate::views::{centered, muted, send};
+use crate::views::{centered, muted, send, socket_log};
 
 const LIST: &str = "log-list";
 const ROW_HEIGHT: f32 = 44.0;
@@ -29,7 +29,7 @@ fn logs_action(action: LogsAction) -> Action {
     Action::Logs(action)
 }
 
-fn button(
+pub(super) fn button(
     label: &str,
     key: &str,
     variant: ButtonVariant,
@@ -53,7 +53,8 @@ fn status_color(status: u16, theme: &Theme) -> Color {
     match status {
         200..300 => c.success.fg,
         400..500 => c.warning.fg,
-        500.. => c.danger.fg,
+        // 0: a Callback that got no answer.
+        0 | 500.. => c.danger.fg,
         _ => c.text_muted,
     }
 }
@@ -97,7 +98,10 @@ fn second_line(transaction: &Transaction, theme: &Theme) -> El {
     let k = &theme.kit;
     let small = |words: String, color: Color| text(words).font(k.ty.small).color(color);
     let time = local_time(transaction.time, "%H:%M:%S%.3f");
-    let status = transaction.status.to_string();
+    let status = match transaction.status {
+        0 => "Failed".to_owned(),
+        status => status.to_string(),
+    };
     let took = took(transaction);
     let line = row()
         .w_full()
@@ -106,8 +110,8 @@ fn second_line(transaction: &Transaction, theme: &Theme) -> El {
         .child(small(time, k.c.text_muted))
         .child(small(status, status_color(transaction.status, theme)))
         .child(small(took, k.c.text_muted));
-    if transaction.callback.is_some() {
-        line.child(small("Callback".to_owned(), k.c.info.fg))
+    if let Some(name) = &transaction.callback {
+        line.child(small(format!("Callback {name}"), k.c.info.fg))
     } else if transaction.proxied {
         line.child(small("Proxied".to_owned(), k.c.info.fg))
     } else if transaction.route.is_none() {
@@ -124,8 +128,15 @@ fn item(window: &Window, index: usize, theme: &Theme) -> El {
     let Some((logs, listed)) = logs.and_then(|logs| Some((logs, logs.rows.get(index)?))) else {
         return col().w_full().h(ROW_HEIGHT);
     };
-    let transaction = &listed.transaction;
     let selected = logs.selected().is_some_and(|row| row.id == listed.id);
+    let (label, first, second) = match &listed.entry {
+        Entry::Http(t) => (
+            format!("{} {} {}", t.method, t.path, t.status),
+            first_line(t, theme),
+            second_line(t, theme),
+        ),
+        Entry::Socket(socket) => socket_log::row_lines(socket, theme),
+    };
     let id = listed.id.clone();
     let content = col()
         .w_full()
@@ -135,15 +146,12 @@ fn item(window: &Window, index: usize, theme: &Theme) -> El {
         .gap(2.0)
         .radius(k.radius.md)
         .role("option")
-        .label(format!(
-            "{} {} {}",
-            transaction.method, transaction.path, transaction.status
-        ))
+        .label(label)
         .focusable(true)
         .focus_selected(selected)
         .on_press(send(move || logs_action(LogsAction::Select(id.clone()))))
-        .child(first_line(transaction, theme))
-        .child(second_line(transaction, theme));
+        .child(first)
+        .child(second);
     if selected {
         content.fill(k.c.surface_raised_hover)
     } else {
@@ -200,9 +208,15 @@ fn toolbar(window: &Window, logs: &Logs, theme: &Theme) -> El {
     .width(None)
     .build(k)
     .key("log-filter");
+    let sockets = logs
+        .rows
+        .iter()
+        .any(|row| matches!(row.entry, Entry::Socket(_)));
+    let noun = if sockets { "entries" } else { "requests" };
     let count = match logs.rows.len() {
+        1 if sockets => "1 entry".to_owned(),
         1 => "1 request".to_owned(),
-        count => format!("{count} requests"),
+        count => format!("{count} {noun}"),
     };
     let record = toggle(
         "Record",
@@ -242,7 +256,12 @@ fn section(title: impl Into<String>, theme: &Theme) -> El {
 type Edit = fn(&mut Window) -> Option<&mut BodyField>;
 
 /// Names and their values, which can be selected and copied.
-fn pairs(title: &str, key: &str, pairs: Vec<(String, String)>, theme: &Theme) -> Option<El> {
+pub(super) fn pairs(
+    title: &str,
+    key: &str,
+    pairs: Vec<(String, String)>,
+    theme: &Theme,
+) -> Option<El> {
     let k = &theme.kit;
     if pairs.is_empty() {
         return None;
@@ -271,7 +290,7 @@ fn pairs(title: &str, key: &str, pairs: Vec<(String, String)>, theme: &Theme) ->
     Some(block.child(section(title, theme)).children(lines))
 }
 
-fn headers(title: &str, key: &str, headers: &Headers, theme: &Theme) -> Option<El> {
+pub(super) fn headers(title: &str, key: &str, headers: &Headers, theme: &Theme) -> Option<El> {
     pairs(title, key, headers.pairs().collect(), theme)
 }
 
@@ -303,7 +322,7 @@ fn body_head(title: &'static str, key: &str, field: &BodyField, edit: Edit, them
     head
 }
 
-fn body(
+pub(super) fn body(
     title: &'static str,
     key: &'static str,
     field: Option<&BodyField>,
@@ -412,10 +431,12 @@ fn summary(transaction: &Transaction, theme: &Theme) -> El {
     } else {
         ""
     };
+    let status = match transaction.status {
+        0 => transaction.status_message().to_owned(),
+        status => format!("{status} {}", transaction.status_message()),
+    };
     let words = format!(
-        "{} {} · {} · {}{proxied}",
-        transaction.status,
-        transaction.status_message(),
+        "{status} · {} · {}{proxied}",
         local_time(transaction.time, "%Y-%m-%d %H:%M:%S%.3f"),
         took(transaction),
     );
@@ -511,13 +532,14 @@ fn exchange(window: &Window, transaction: &Transaction, theme: &Theme) -> Vec<El
         .collect()
 }
 
-fn detail(window: &Window, environment: &OpenEnvironment, theme: &Theme) -> El {
+/// What the detail of a Transaction is made of, from the top.
+fn transaction_detail(
+    window: &Window,
+    environment: &OpenEnvironment,
+    transaction: &Transaction,
+    theme: &Theme,
+) -> Vec<El> {
     let k = &theme.kit;
-    let logs = &environment.logs;
-    let Some(selected) = logs.selected() else {
-        return centered().child(muted("No request is selected.", theme));
-    };
-    let transaction = &selected.transaction;
     // A Callback was sent by the Mock Server: no Route takes it.
     let create = transaction.callback.is_none().then(|| {
         button(
@@ -541,6 +563,28 @@ fn detail(window: &Window, environment: &OpenEnvironment, theme: &Theme) -> El {
         .color(k.c.text_base)
         .wrap()
         .selectable(true);
+    let actions = row().key("actions").gap(8.0).children(create).child(curl);
+    let logs = &environment.logs;
+    [
+        request,
+        summary(transaction, theme),
+        answered_by(environment.document(), transaction, theme),
+        actions,
+    ]
+    .into_iter()
+    .chain(logs.notice.as_ref().map(|n| notice_line(n, theme)))
+    .chain(exchange(window, transaction, theme))
+    .collect()
+}
+
+fn detail(window: &Window, environment: &OpenEnvironment, theme: &Theme) -> El {
+    let Some(selected) = environment.logs.selected() else {
+        return centered().child(muted("Nothing is selected.", theme));
+    };
+    let parts = match &selected.entry {
+        Entry::Http(t) => transaction_detail(window, environment, t, theme),
+        Entry::Socket(s) => socket_log::detail(window, environment.document(), s, theme),
+    };
     col()
         .key(format!("detail-{}", selected.id))
         .w_full()
@@ -551,12 +595,7 @@ fn detail(window: &Window, environment: &OpenEnvironment, theme: &Theme) -> El {
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
-        .child(request)
-        .child(summary(transaction, theme))
-        .child(answered_by(environment.document(), transaction, theme))
-        .child(row().key("actions").gap(8.0).children(create).child(curl))
-        .children(logs.notice.as_ref().map(|n| notice_line(n, theme)))
-        .children(exchange(window, transaction, theme))
+        .children(parts)
 }
 
 pub(super) fn view(window: &Window, environment: &OpenEnvironment, theme: &Theme) -> El {

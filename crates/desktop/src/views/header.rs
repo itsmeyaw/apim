@@ -4,7 +4,7 @@ use rune::{Color, El, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, SegmentedControl};
 
 use crate::Window;
-use crate::state::{Action, OpenEnvironment, Server, View};
+use crate::state::{Action, OpenEnvironment, Problem, Server, View};
 use crate::theme::Theme;
 use crate::views::{environments, send};
 
@@ -59,6 +59,8 @@ fn server_buttons(environment: &OpenEnvironment, theme: &Theme) -> Vec<El> {
 fn saving(environment: &OpenEnvironment, theme: &Theme) -> Option<(&'static str, Color)> {
     let c = &theme.kit.c;
     match environment.save.problem {
+        // Only the file is different, which the notice below says.
+        Some(Problem::Changed) if !environment.save.dirty() => None,
         Some(_) => Some(("Not saved", c.danger.fg)),
         None if environment.save.dirty() => Some(("Saving…", c.text_muted)),
         None => None,

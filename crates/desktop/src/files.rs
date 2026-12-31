@@ -7,29 +7,57 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::{fs, io};
 
-use mockaw_core::{Environment, Opened, replace_file};
+use mockaw_core::{Environment, Opened, replace_file_if};
 
-use crate::state::Problem;
+use crate::state::{MISSING, OnDisk, Problem, Stamp};
 
 /// What a file held when it was last read or written, to notice that another program changed it.
 #[derive(Clone, Default)]
-pub(crate) struct Files(Arc<Mutex<HashMap<PathBuf, (usize, u64)>>>);
+pub(crate) struct Files(Arc<Mutex<HashMap<PathBuf, Stamp>>>);
 
-fn fingerprint(content: &[u8]) -> (usize, u64) {
+fn fingerprint(content: &[u8]) -> Stamp {
     let mut hasher = DefaultHasher::new();
     hasher.write(content);
     (content.len(), hasher.finish())
 }
 
 impl Files {
-    fn known(&self, path: &Path) -> Option<(usize, u64)> {
+    fn known(&self, path: &Path) -> Option<Stamp> {
         let files = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         files.get(path).copied()
     }
 
-    fn remember(&self, path: &Path, content: &[u8]) {
+    pub(crate) fn expect(&self, path: &Path, stamp: Stamp) {
         let mut files = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        files.insert(path.to_owned(), fingerprint(content));
+        files.insert(path.to_owned(), stamp);
+    }
+
+    pub(crate) fn forget(&self, path: &Path) {
+        let mut files = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        files.remove(path);
+    }
+
+    fn remember(&self, path: &Path, content: &[u8]) {
+        self.expect(path, fingerprint(content));
+    }
+
+    /// Compares a file with what was last read or written, without taking the new content as
+    /// seen. `None` if the file cannot be read now: a later change or the next save tells more.
+    pub(crate) fn check(&self, path: &Path) -> Option<OnDisk> {
+        let content = match fs::read(path) {
+            Ok(content) => content,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Some(OnDisk::Gone),
+            Err(_) => return None,
+        };
+        let stamp = fingerprint(&content);
+        if self.known(path) == Some(stamp) {
+            return Some(OnDisk::Same);
+        }
+        let read = match str::from_utf8(&content) {
+            Ok(text) => Environment::parse(text).map_err(|error| error.to_string()),
+            Err(error) => Err(format!("cannot read the file: {error}")),
+        };
+        Some(OnDisk::Changed(stamp, read.map(Box::new)))
     }
 
     pub(crate) fn load(&self, path: &Path) -> Result<Opened, String> {
@@ -46,18 +74,27 @@ impl Files {
         force: bool,
     ) -> Result<(), Problem> {
         let failed = |error: &dyn std::fmt::Display| Problem::Failed(error.to_string());
-        if !force && let Some(known) = self.known(path) {
+        let expected = self.known(path).filter(|_| !force);
+        let unchanged = || {
+            let Some(expected) = expected else {
+                return Ok(true);
+            };
             match fs::read(path) {
-                Ok(content) if fingerprint(&content) == known => {}
-                Ok(_) => return Err(Problem::Changed),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                    return Err(Problem::Changed);
-                }
-                Err(error) => return Err(failed(&error)),
+                Ok(content) => Ok(fingerprint(&content) == expected),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(expected == MISSING),
+                Err(error) => Err(error),
             }
+        };
+        if !unchanged().map_err(|error| failed(&error))? {
+            return Err(Problem::Changed);
         }
         let text = environment.to_json().map_err(|error| failed(&error))?;
-        replace_file(path, text.as_bytes()).map_err(|error| failed(&error))?;
+        // Asked again, as writing the new content takes a while.
+        // shortcut: a write by another program between this look and the rename is still lost; file
+        // systems have no "replace only if unchanged".
+        if !replace_file_if(path, text.as_bytes(), unchanged).map_err(|error| failed(&error))? {
+            return Err(Problem::Changed);
+        }
         self.remember(path, text.as_bytes());
         Ok(())
     }

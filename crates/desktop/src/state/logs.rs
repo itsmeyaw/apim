@@ -1,7 +1,8 @@
 //! The Transactions of each Environment: which are listed, which one is looked at, and turning them
 //! into Routes and cURL commands. They stay in the server crate's list; only references are held.
 
-use std::collections::HashMap;
+use std::cmp::Reverse;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::SystemTime;
 
@@ -10,13 +11,13 @@ use jiff::tz::TimeZone;
 use mockaw_server::{BINARY_BODY, Headers, MAX_TRANSACTIONS, Transaction, Transactions};
 
 use super::recorded::{File, known, recorded, target};
-use super::{Action, Effect, EnvironmentId, MAX_PROBLEMS, View, Workspace, curl};
+use super::{Action, Effect, EnvironmentId, MAX_PROBLEMS, SocketEntry, View, Workspace, curl};
 
-/// Something done in the Logs view, or what a Mock Server reports about its Transactions.
-#[derive(Clone, Debug)]
+/// Something done in the Logs view, or what a Mock Server reports about what it received.
+#[derive(Debug)]
 pub enum LogsAction {
     /// There are new Transactions. Sent at most once in a while, however many there are.
-    Arrived(EnvironmentId),
+    Arrived(EnvironmentId, Vec<SocketEntry>),
     /// The Admin API emptied the list.
     Purged(EnvironmentId),
     Filter(String),
@@ -33,18 +34,39 @@ pub enum LogsAction {
     },
 }
 
-/// One listed Transaction.
+/// One line of the list.
 #[derive(Clone, Debug)]
 pub struct LogRow {
     pub id: String,
-    pub transaction: Arc<Transaction>,
+    pub entry: Entry,
+}
+
+#[derive(Clone, Debug)]
+pub enum Entry {
+    /// A request and its answer, or a Callback.
+    Http(Arc<Transaction>),
+    Socket(Arc<SocketEntry>),
 }
 
 impl LogRow {
     fn new(transaction: Arc<Transaction>) -> Self {
         Self {
             id: transaction.uuid.to_string(),
-            transaction,
+            entry: Entry::Http(transaction),
+        }
+    }
+
+    fn time(&self) -> SystemTime {
+        match &self.entry {
+            Entry::Http(transaction) => transaction.time,
+            Entry::Socket(socket) => socket.time,
+        }
+    }
+
+    pub fn transaction(&self) -> Option<&Arc<Transaction>> {
+        match &self.entry {
+            Entry::Http(transaction) => Some(transaction),
+            Entry::Socket(_) => None,
         }
     }
 }
@@ -62,6 +84,10 @@ pub struct Logs {
     /// What the Mock Servers of this Environment received. Kept until it is closed.
     pub store: Arc<Transactions>,
     pub filter: String,
+    /// What the WebSocket Routes told of, oldest first, at most as many as `store` keeps.
+    sockets: VecDeque<LogRow>,
+    /// Counts them, for their ids.
+    socket_number: u64,
     /// The listed ones, newest first. Empty while the list is not shown.
     pub rows: Vec<LogRow>,
     /// Counts the changes to `rows`.
@@ -82,6 +108,8 @@ impl Default for Logs {
         Self {
             store: Arc::new(Transactions::new(MAX_TRANSACTIONS)),
             filter: String::new(),
+            sockets: VecDeque::new(),
+            socket_number: 0,
             rows: Vec::new(),
             version: 0,
             selected: None,
@@ -144,9 +172,12 @@ fn searched(transaction: &Transaction) -> String {
     text.to_lowercase()
 }
 
-/// Whether every word of `filter` is in the Transaction.
-fn matches(transaction: &Transaction, filter: &str) -> bool {
-    let text = searched(transaction);
+/// Whether every word of `filter` is in the row.
+fn matches(row: &LogRow, filter: &str) -> bool {
+    let text = match &row.entry {
+        Entry::Http(transaction) => searched(transaction),
+        Entry::Socket(socket) => socket.searched().to_lowercase(),
+    };
     filter
         .split_whitespace()
         .all(|word| text.contains(&word.to_lowercase()))
@@ -160,18 +191,29 @@ impl Logs {
         (!hidden).then_some(selected)
     }
 
-    /// Lists what the store holds now.
+    /// Every entry kept, newest first, and no more than the limit of the list.
+    fn kept(&self) -> Vec<LogRow> {
+        let transactions = self.store.list().into_iter().rev().map(LogRow::new);
+        let mut kept: Vec<LogRow> = transactions.collect();
+        if !self.sockets.is_empty() {
+            kept.extend(self.sockets.iter().rev().cloned());
+            kept.sort_by_key(|row| Reverse(row.time()));
+            kept.truncate(self.store.limit());
+        }
+        kept
+    }
+
+    /// Lists what is kept now.
     fn refresh(&mut self) {
-        let kept = self.store.list();
+        let kept = self.kept();
         let filtered = !self.filter.trim().is_empty();
         let mut known = std::mem::take(&mut self.matches);
         self.rows.clear();
-        for transaction in kept.into_iter().rev() {
-            let row = LogRow::new(transaction);
+        for row in kept {
             if filtered {
                 let found = known
                     .remove(&row.id)
-                    .unwrap_or_else(|| matches(&row.transaction, &self.filter));
+                    .unwrap_or_else(|| matches(&row, &self.filter));
                 self.matches.insert(row.id.clone(), found);
                 if !found {
                     continue;
@@ -183,13 +225,36 @@ impl Logs {
         if let Some(selected) = self.selected.as_ref().filter(|_| filtered)
             && !self.matches.contains_key(&selected.id)
         {
-            let found = matches(&selected.transaction, &self.filter);
+            let found = matches(selected, &self.filter);
             self.matches.insert(selected.id.clone(), found);
         }
         if self.selected.is_none() {
             self.selected = self.rows.first().cloned();
         }
         self.version += 1;
+    }
+
+    /// Takes what WebSocket Routes told of.
+    fn receive(&mut self, entries: Vec<SocketEntry>) {
+        for entry in entries {
+            self.socket_number += 1;
+            self.sockets.push_back(LogRow {
+                id: format!("ws-{}", self.socket_number),
+                entry: Entry::Socket(Arc::new(entry)),
+            });
+        }
+        self.drop_old_sockets();
+    }
+
+    fn drop_old_sockets(&mut self) {
+        let over = self.sockets.len().saturating_sub(self.store.limit());
+        self.sockets.drain(..over);
+    }
+
+    /// Keeps at most `limit` of each kind from now on.
+    pub(super) fn keep(&mut self, limit: usize) {
+        self.store.set_limit(limit);
+        self.drop_old_sockets();
     }
 
     fn hide(&mut self) {
@@ -212,6 +277,7 @@ impl Logs {
     }
 
     fn forget(&mut self) {
+        self.sockets.clear();
         self.selected = None;
         self.recorded = None;
         self.notice = None;
@@ -244,7 +310,7 @@ impl Workspace {
 
     /// Whether `action` changes anything that is on screen.
     pub fn changes_the_window(&self, action: &Action) -> bool {
-        let Action::Logs(LogsAction::Arrived(id)) = *action else {
+        let Action::Logs(LogsAction::Arrived(id, _)) = *action else {
             return true;
         };
         let shown = self.selected == Some(id) && self.view == View::Logs;
@@ -253,7 +319,12 @@ impl Workspace {
 
     pub(super) fn logs(&mut self, action: LogsAction) -> Vec<Effect> {
         let effects = match action {
-            LogsAction::Arrived(id) => self.record_new(id),
+            LogsAction::Arrived(id, sockets) => {
+                if let Some(entry) = self.environment_mut(id) {
+                    entry.logs.receive(sockets);
+                }
+                self.record_new(id)
+            }
             LogsAction::Purged(id) => {
                 if let Some(entry) = self.environment_mut(id) {
                     entry.logs.forget();
@@ -397,7 +468,9 @@ impl Workspace {
         let Some(document) = entry.document_mut() else {
             return Vec::new();
         };
-        let transaction = &selected.transaction;
+        let Some(transaction) = selected.transaction() else {
+            return Vec::new();
+        };
         let made = recorded(transaction, &document.environment);
         let (notice, file) = match made {
             Ok(route) => {
@@ -434,10 +507,11 @@ impl Workspace {
         let Some(entry) = self.environment_mut(id) else {
             return Vec::new();
         };
-        let (Some(origin), Some(selected)) = (entry.origin(), entry.logs.selected()) else {
+        let transaction = entry.logs.selected().and_then(LogRow::transaction);
+        let (Some(origin), Some(transaction)) = (entry.origin(), transaction) else {
             return Vec::new();
         };
-        let (words, copy) = match curl::command(&selected.transaction, &origin) {
+        let (words, copy) = match curl::command(transaction, &origin) {
             Ok(command) => ("Copied as cURL".to_owned(), Some(Effect::Copy(command))),
             Err(reason) => (reason, None),
         };

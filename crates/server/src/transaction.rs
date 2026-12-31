@@ -5,6 +5,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, VecDeque};
 use std::io::Read;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -368,7 +369,7 @@ pub(crate) fn redacted(headers: &Headers) -> Value {
 #[derive(Debug)]
 pub struct Transactions {
     kept: Mutex<VecDeque<Arc<Transaction>>>,
-    limit: usize,
+    limit: AtomicUsize,
     added: broadcast::Sender<Arc<Transaction>>,
 }
 
@@ -377,7 +378,7 @@ impl Transactions {
     pub fn new(limit: usize) -> Self {
         Self {
             kept: Mutex::default(),
-            limit,
+            limit: AtomicUsize::new(limit),
             added: broadcast::Sender::new(BACKLOG),
         }
     }
@@ -385,6 +386,21 @@ impl Transactions {
     fn kept(&self) -> MutexGuard<'_, VecDeque<Arc<Transaction>>> {
         // No step under the lock can leave the list half changed.
         self.kept.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn limit(&self) -> usize {
+        self.limit.load(Ordering::Relaxed)
+    }
+
+    /// Keeps at most `limit` from now on, and drops the oldest over it.
+    pub fn set_limit(&self, limit: usize) {
+        let mut kept = self.kept();
+        self.limit.store(limit, Ordering::Relaxed);
+        let over = kept.len().saturating_sub(limit);
+        let evicted: Vec<_> = kept.drain(..over).collect();
+        drop(kept);
+        // Freed only now, as in `push`.
+        drop(evicted);
     }
 
     pub fn list(&self) -> Vec<Arc<Transaction>> {
@@ -401,10 +417,11 @@ impl Transactions {
 
     pub(crate) fn push(&self, transaction: Arc<Transaction>) {
         let mut kept = self.kept();
-        let evicted = (self.limit > 0 && kept.len() >= self.limit)
+        let limit = self.limit();
+        let evicted = (limit > 0 && kept.len() >= limit)
             .then(|| kept.pop_front())
             .flatten();
-        if self.limit > 0 {
+        if limit > 0 {
             kept.push_back(Arc::clone(&transaction));
         }
         // An error means that nobody is listening.

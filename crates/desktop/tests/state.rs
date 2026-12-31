@@ -130,7 +130,7 @@ fn a_start_is_asked_for_once_and_closing_stops_the_server() {
     let effects = workspace.apply(Action::Close(id));
     assert!(matches!(
         effects[..],
-        [Effect::Stop(_), Effect::SaveList(_)]
+        [Effect::Stop(_), Effect::Forget(..), Effect::SaveList(_)]
     ));
     assert_eq!(open_paths(&workspace), paths(&["/b"]));
     assert_eq!(workspace.selected, Some(workspace.environments[0].id));

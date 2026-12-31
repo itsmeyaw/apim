@@ -8,8 +8,8 @@ use std::time::Duration;
 use std::{fs, thread};
 
 use mockaw_core::Environment;
-use mockaw_desktop::Window;
 use mockaw_desktop::state::{OpenEnvironment, Server};
+use mockaw_desktop::{Places, Window};
 use rune::{Env, Runtime};
 use serde_json::{Value, json};
 
@@ -63,8 +63,18 @@ pub fn shop(name: &str, port: u16) -> Value {
 
 /// A window that keeps its files in `data` and was asked to open `files`.
 pub fn window(data: &Folder, files: &[&Path]) -> Runtime<Window> {
-    let files: Vec<PathBuf> = files.iter().map(|f| f.to_path_buf()).collect();
-    let app = mockaw_desktop::app(Some(data.0.clone()), move || files);
+    window_beside(data, &[], files)
+}
+
+/// Like [`window`], on a computer where Mockoon keeps its data in the `mockoon` folders.
+pub fn window_beside(data: &Folder, mockoon: &[&Path], files: &[&Path]) -> Runtime<Window> {
+    let owned = |paths: &[&Path]| paths.iter().map(|p| p.to_path_buf()).collect::<Vec<_>>();
+    let files = owned(files);
+    let places = Places {
+        data: Some(data.0.clone()),
+        mockoon: owned(mockoon),
+    };
+    let app = mockaw_desktop::app(places, move || files);
     let mut rt = app.headless_runtime(SIZE, Env::new(true, 1.0));
     rt.frame(0.0);
     rt

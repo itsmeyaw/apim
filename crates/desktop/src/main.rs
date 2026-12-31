@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use mockaw_desktop::{Places, mockoon_folders};
 use rune::dirs::AppDirs;
 
 /// The files named on the command line, without the options the system or Rune adds.
@@ -14,6 +15,9 @@ fn files() -> Vec<PathBuf> {
 }
 
 fn main() {
-    let folder = AppDirs::new(mockaw_desktop::APP_ID).map(|dirs| dirs.data().to_path_buf());
-    mockaw_desktop::app(folder, files).run();
+    let places = Places {
+        data: AppDirs::new(mockaw_desktop::APP_ID).map(|dirs| dirs.data().to_path_buf()),
+        mockoon: mockoon_folders(std::env::consts::OS, |name| std::env::var_os(name)),
+    };
+    mockaw_desktop::app(places, files).run();
 }

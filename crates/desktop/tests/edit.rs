@@ -118,21 +118,20 @@ fn a_failed_save_is_shown_keeps_the_edits_and_can_be_tried_again() {
 fn a_file_changed_by_another_program_is_not_written_over() {
     let folder = Folder::new();
     let (mut rt, file) = shop_window(&folder);
-    let mut theirs = fs::read_to_string(&file).expect("the file");
-    theirs.push('\n');
-    fs::write(&file, &theirs).expect("their change");
+    let theirs = fs::read_to_string(&file)
+        .expect("the file")
+        .replace("\"hello\"", "\"theirs\"");
 
     retype(&mut rt, "path", "mine");
-    wait(&mut rt, "the notice", |w| {
-        named(w, "Shop").save.problem.is_some()
-    });
+    fs::write(&file, &theirs).expect("their change");
+    wait(&mut rt, "the notice", |w| named(w, "Shop").disk.is_some());
     assert!(shown(&rt).contains("The file was changed by another program"));
     retype(&mut rt, "path", "mine-too");
     assert_eq!(fs::read_to_string(&file).expect("the file"), theirs);
 
-    click(&mut rt, "button", "Overwrite the file");
+    click(&mut rt, "button", "Keep mine, overwrite the file");
     assert_eq!(fs::read_to_string(&file).expect("the file"), theirs);
-    click(&mut rt, "button", "Confirm: Overwrite the file");
+    click(&mut rt, "button", "Confirm: Keep mine, overwrite the file");
     saved(&mut rt, &file, |f| f["routes"][0]["endpoint"] == "mine-too");
 }
 

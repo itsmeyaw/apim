@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use common::{Folder, named, port, shown, wait, window};
 use mockaw_desktop::Window;
-use mockaw_desktop::state::{Content, LogsAction, Server, View};
+use mockaw_desktop::state::{Action, Content, LogsAction, Server, Settings, View};
 use rune::Runtime;
 use serde_json::{Value, json};
 
@@ -388,7 +388,7 @@ fn requests_can_be_filtered_copied_and_cleared_and_stay_after_the_stop() {
 
     // The filter looks at headers too, and hides the detail of what it hides.
     rt.state.form.logs.filter.replace_text("it's");
-    let filter = |text: &str| mockaw_desktop::state::Action::Logs(LogsAction::Filter(text.into()));
+    let filter = |text: &str| Action::Logs(LogsAction::Filter(text.into()));
     rt.state.workspace.apply(filter("it's"));
     assert_eq!(listed(&rt.state), 1);
     rt.state.workspace.apply(filter("other"));
@@ -497,7 +497,7 @@ fn frames_of_a_full_list(rt: &mut Runtime<Window>) -> Vec<Duration> {
     let id = rt.state.workspace.selected_environment().map(|e| e.id);
     let arrived = |rt: &mut Runtime<Window>| {
         if let Some(id) = id {
-            let action = mockaw_desktop::state::Action::Logs(LogsAction::Arrived(id));
+            let action = Action::Logs(LogsAction::Arrived(id, Vec::new()));
             rt.state.workspace.apply(action);
         }
         let started = Instant::now();
@@ -572,4 +572,139 @@ fn a_thousand_requests_and_a_burst_are_listed_without_a_frame_for_each() {
     thread::sleep(Duration::from_millis(200));
     rt.frame(1.0 / 60.0);
     assert_eq!(version(&rt.state), settled);
+}
+
+/// Connects to a WebSocket Route, says `hello` and closes.
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+fn chat(port: u16) {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connects");
+    let limit = Some(Duration::from_secs(10));
+    stream.set_read_timeout(limit).expect("a timeout");
+    let upgrade = "GET /chat HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\n\
+                   Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\n\
+                   Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
+    stream.write_all(upgrade.as_bytes()).expect("asks");
+    let mut head = Vec::new();
+    let mut byte = [0];
+    while !head.ends_with(b"\r\n\r\n") {
+        stream.read_exact(&mut byte).expect("an answer");
+        head.push(byte[0]);
+    }
+    assert!(head.starts_with(b"HTTP/1.1 101"));
+    // Frames of a client carry a mask; one of zeros leaves the content as it is.
+    stream
+        .write_all(b"\x81\x85\0\0\0\0hello")
+        .expect("a message");
+    let mut answered = [0; 4];
+    stream.read_exact(&mut answered).expect("a reply");
+    stream
+        .write_all(b"\x88\x82\0\0\0\0\x03\xe8")
+        .expect("a close");
+    let mut rest = Vec::new();
+    stream.read_to_end(&mut rest).expect("the end");
+}
+
+/// `GET /go` sends a Callback that is answered and one that is not. `/chat` is a WebSocket Route.
+fn callbacks_and_a_web_socket(dead: u16) -> Value {
+    let callback = |number: char, name: &str, uri: &str| {
+        json!({
+            "uuid": format!("44444444-4444-4444-8444-44444444444{number}"),
+            "id": format!("abc{number}"), "name": name, "documentation": "", "method": "get",
+            "uri": uri, "headers": [], "bodyType": "INLINE", "body": "", "databucketID": "",
+            "filePath": "", "sendFileAsBody": false,
+        })
+    };
+    let sent: Vec<Value> = ['1', '2']
+        .map(|n| json!({ "uuid": format!("44444444-4444-4444-8444-44444444444{n}"), "latency": 0 }))
+        .into();
+    let mut socket = route(3, "get", "chat", json!({ "body": "hi" }));
+    socket["type"] = "ws".into();
+    let mut environment = environment(
+        "Mock",
+        0,
+        &[
+            route(
+                1,
+                "get",
+                "go",
+                json!({ "body": "going", "callbacks": sent }),
+            ),
+            route(2, "get", "heard", json!({ "body": "heard" })),
+            socket,
+        ],
+    );
+    environment["callbacks"] = json!([
+        callback('1', "answered", "/heard"),
+        callback('2', "unheard", &format!("http://127.0.0.1:{dead}/")),
+    ]);
+    environment
+}
+
+#[test]
+fn callbacks_and_web_sockets_are_listed_within_the_limit() {
+    let folder = Folder::new();
+    let dead = free_port();
+    let file = folder.environment("mock.json", &callbacks_and_a_web_socket(dead));
+    let mut rt = started(&folder, &[&file], &["Mock"]);
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    let port = port(&rt.state, "Mock");
+    show_logs(&mut rt);
+    get(port, "/go");
+    // The request, both Callbacks and what the first one asked for.
+    wait(&mut rt, "the Callbacks", |w| listed(w) == 4);
+
+    click(
+        &mut rt,
+        "option",
+        &format!("GET http://127.0.0.1:{dead}/ 0"),
+    );
+    let text = shown(&rt);
+    for expected in ["Sent by the Callback unheard", "Callback failed"] {
+        assert!(text.contains(expected), "{expected}: {text}");
+    }
+    assert!(rt.find_by_role("button", "Create a Route").is_err());
+    click(
+        &mut rt,
+        "option",
+        &format!("GET http://127.0.0.1:{port}/heard 200"),
+    );
+    click(&mut rt, "button", "Copy as cURL");
+    let copied = clipboard.text().map_or_else(String::new, |t| t.to_string());
+    let url = format!("--request 'GET' 'http://127.0.0.1:{port}/heard'");
+    assert!(copied.contains(&url), "{copied}");
+
+    chat(port);
+    wait(&mut rt, "the WebSocket", |w| listed(w) == 7);
+    let text = shown(&rt);
+    assert!(text.contains("7 entries"), "{text}");
+    click(&mut rt, "option", "WS /chat Message");
+    let text = shown(&rt);
+    for expected in ["Message from the client", "hello", "Route /chat"] {
+        assert!(text.contains(expected), "{expected}: {text}");
+    }
+    click(&mut rt, "option", "WS /chat Closed 1000");
+    assert!(shown(&rt).contains("Closed with code 1000"));
+
+    let settings = Settings {
+        max_transactions: 2,
+        ..rt.state.workspace.settings.clone()
+    };
+    rt.update(move |window, tx| window.dispatch(Action::Prefer(Box::new(settings)), tx));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(listed(&rt.state), 2);
+    assert!(!named(&rt.state, "Mock").needs_restart);
+    // The running Mock Server keeps to it too.
+    get(port, "/heard");
+    get(port, "/heard");
+    get(port, "/heard");
+    wait(&mut rt, "the requests", |w| {
+        let rows = w.workspace.selected_environment().map(|e| &e.logs.rows);
+        rows.is_some_and(|rows| {
+            rows.len() == 2
+                && rows
+                    .iter()
+                    .all(|r| r.transaction().is_some_and(|t| t.path == "/heard"))
+        })
+    });
 }

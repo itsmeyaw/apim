@@ -24,7 +24,7 @@ impl Workspace {
         }
     }
 
-    fn start(&mut self, id: EnvironmentId, restart: bool) -> Vec<Effect> {
+    pub(super) fn start(&mut self, id: EnvironmentId, restart: bool) -> Vec<Effect> {
         let Some(entry) = self.environment_mut(id) else {
             return Vec::new();
         };
@@ -40,13 +40,9 @@ impl Workspace {
             return Vec::new();
         }
         let folder = entry.folder();
-        let start = Effect::Start {
-            id,
-            environment: Box::new(document.environment.clone()),
-            folder,
-            disabled_routes: document.disabled.iter().cloned().collect(),
-            transactions: Arc::clone(&entry.logs.store),
-        };
+        let transactions = Arc::clone(&entry.logs.store);
+        let environment = Box::new(document.environment.clone());
+        let disabled: Vec<String> = document.disabled.iter().cloned().collect();
         entry.started_on = (
             document.environment.hostname.clone(),
             document.environment.tls_options.enabled,
@@ -55,7 +51,14 @@ impl Workspace {
         entry.needs_restart = false;
         entry.stale = false;
         entry.problems.clear();
-        vec![start]
+        let options = Box::new(self.server_options(folder, disabled));
+        transactions.set_limit(options.max_transactions);
+        vec![Effect::Start {
+            id,
+            environment,
+            options,
+            transactions,
+        }]
     }
 
     fn stop(&mut self, id: EnvironmentId) -> Vec<Effect> {

@@ -6,7 +6,9 @@ use mockaw_server::{Body, Headers, MAX_STORED_BODY};
 use rune::TextEdit;
 use rune_kit::NumberFieldState;
 
-use crate::state::{Document, EnvironmentId, HeaderList, Logs, Workspace, readable};
+use crate::state::{
+    Document, Entry, EnvironmentId, HeaderList, Logs, SocketEvent, Workspace, readable,
+};
 use crate::views::pretty;
 
 /// The name and value fields of each row of a header list.
@@ -89,7 +91,7 @@ pub struct BodyField {
 }
 
 impl BodyField {
-    /// `None` for no body. JSON is shown indented, as Mockoon shows it.
+    /// `None` for no body.
     fn new(body: Option<&Body>, headers: &Headers) -> Option<Self> {
         let decoded = body?.decode(MAX_STORED_BODY);
         if decoded.bytes.is_empty() {
@@ -103,20 +105,36 @@ impl BodyField {
             .into_iter()
             .find(|language| content_type.contains(language))
             .unwrap_or("text");
-        let text = readable(&decoded.bytes, decoded.cut).map(|text| {
-            let indented = (language == "json" && !decoded.cut)
-                .then(|| pretty(text).ok())
-                .flatten();
-            TextEdit::new(indented.as_deref().unwrap_or(text))
-        });
+        let text = readable(&decoded.bytes, decoded.cut);
         Some(Self {
-            edit: text,
+            edit: text.map(|text| shown(text, language, decoded.cut)),
             bytes: decoded.bytes.len(),
             cut: decoded.cut,
             decompressed: decoded.decompressed,
             language,
         })
     }
+
+    /// A WebSocket message, which has no `Content-Type` to say what it is.
+    fn message(text: &str, cut: bool) -> Self {
+        let json = text.starts_with(['{', '[']);
+        let language = if json { "json" } else { "text" };
+        Self {
+            edit: Some(shown(text, language, cut)),
+            bytes: text.len(),
+            cut,
+            decompressed: false,
+            language,
+        }
+    }
+}
+
+/// JSON is shown indented, as Mockoon shows it.
+fn shown(text: &str, language: &str, cut: bool) -> TextEdit {
+    let indented = (language == "json" && !cut)
+        .then(|| pretty(text).ok())
+        .flatten();
+    TextEdit::new(indented.as_deref().unwrap_or(text))
 }
 
 /// Fields of the Logs view.
@@ -259,11 +277,19 @@ impl Form {
             return;
         }
         fields.shows = selected.map(|row| row.id.clone());
-        let transaction = selected.map(|row| &row.transaction);
-        fields.request_body =
-            transaction.and_then(|t| BodyField::new(t.request_body.as_ref(), &t.request_headers));
-        fields.response_body =
-            transaction.and_then(|t| BodyField::new(t.response_body.as_ref(), &t.response_headers));
+        (fields.request_body, fields.response_body) = match selected.map(|row| &row.entry) {
+            Some(Entry::Http(t)) => (
+                BodyField::new(t.request_body.as_ref(), &t.request_headers),
+                BodyField::new(t.response_body.as_ref(), &t.response_headers),
+            ),
+            Some(Entry::Socket(socket)) => match &socket.event {
+                SocketEvent::Message { text, truncated } => {
+                    (Some(BodyField::message(text, *truncated)), None)
+                }
+                _ => (None, None),
+            },
+            None => (None, None),
+        };
     }
 
     fn sync_route(&mut self, document: &Document) {

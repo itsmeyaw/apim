@@ -309,9 +309,19 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
 - A running Mock Server has a Restart button and a Stop button. Mockoon has one button that becomes
   "restart" only after a change that needs it.
 - A disabled Route says "Disabled" instead of being dimmed.
-- A file that another program changed is not saved over: saving stops until the user overwrites it,
-  or closes the Environment and opens it again. By default Mockoon writes over the change. There is
-  no file watcher, so the change is noticed at the next save.
+- Open files are watched by default. A change by another program is loaded when there are no
+  unsaved edits; otherwise, or when the file was deleted or cannot be read, the user chooses, and
+  nothing is written before that. Mockoon's watcher is off by default, and its automatic reload
+  drops unsaved edits. With watching off, the change is noticed at the next save.
+- Mockaw keeps its own copies of Mockoon's Environments. It offers to copy them at the first start
+  and from the "⋯" menu, and never writes to Mockoon's files. In a copy, relative paths of body and
+  certificate files are made absolute, so that they still point to the files beside Mockoon's. A copy
+  whose name is taken gets a number: `name-2.json`.
+- New Environments go to `environments/` in the app's data folder, or to the folder chosen in
+  Settings. The file dialog still lets the user pick any place.
+- The Admin API is off by default. Mockoon has it on. When switched on, it needs the token shown in
+  Settings, which is new at each start of the app.
+- Certificates of HTTPS proxy targets are not checked by default, as in Mockoon.
 - Quitting or closing with changes that cannot be saved asks first.
 - A Folder's add menu also offers a WebSocket Route. Mockoon's leaves it out.
 - A new Environment takes the port after the selected one, or 3000. It does not try random ports.
@@ -346,3 +356,7 @@ A Route made from a Transaction gives the same status, headers and body again.
 - "Copy as cURL" quotes for a POSIX shell, and refuses a binary or cut request body.
 - The list shows each request's time and duration. There is no HAR export, and no filter by kind.
 - A Callback in the list offers no "Create a Route", as it was sent, not received.
+- A WebSocket connection is listed when it opens, for each message from its client, and when it
+  ends. Mockoon lists the connection only. What a Route sends is not listed. The limit on
+  Transactions also limits these entries, and the two together in the list. They are not part of the
+  Admin API's logs.

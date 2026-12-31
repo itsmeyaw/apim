@@ -12,7 +12,7 @@ jiff = { version = "1", default-features = false, features = ["std", "tz-system"
 mockaw-core = { workspace = true }
 mockaw-server = { workspace = true }
 serde_json = { workspace = true }
-tokio = { workspace = true, features = ["rt-multi-thread", "sync"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time"] }
 # Features are chosen one by one to keep the app small. Notably absent: bundled fonts (the system's
 # are used), media, image codecs, spell checking, the runtime shader compiler and developer tools.
 rune = { workspace = true, features = [
@@ -34,6 +34,7 @@ rune = { workspace = true, features = [
     "virtual-list",
     "x11",
 ] }
+rune-fs-watch = { workspace = true }
 rune-kit = { workspace = true, features = ["code-editor", "menu", "shell-layout", "sortable", "syntax"] }
 
 [dev-dependencies]

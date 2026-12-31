@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use mockaw_core::TlsOptions;
 
-use super::{Document, EnvironmentId, Logs, Save};
+use super::{Disk, Document, EnvironmentId, Logs, Save};
 
 #[derive(Debug)]
 pub struct OpenEnvironment {
@@ -13,6 +13,8 @@ pub struct OpenEnvironment {
     pub content: Content,
     pub server: Server,
     pub save: Save,
+    /// What the file holds instead of what is shown, until the user decides.
+    pub disk: Option<Disk>,
     /// The running Mock Server listens differently from what the Environment now says.
     pub needs_restart: bool,
     /// Host and whether TLS, as the Mock Server was last started with.
@@ -92,6 +94,7 @@ impl OpenEnvironment {
             content: Content::Loading,
             server: Server::Stopped,
             save: Save::default(),
+            disk: None,
             needs_restart: false,
             started_on: (String::new(), false),
             stale: false,
