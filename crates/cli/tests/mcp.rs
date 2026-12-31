@@ -1212,6 +1212,37 @@ fn a_route_that_is_not_there_is_added() {
 }
 
 #[test]
+fn an_earlier_route_that_takes_a_method_of_a_crud_route_is_named() {
+    let home = Home::new("shadow-crud");
+    let mut mock = environment(FIRST, "First");
+    add_route(&mut mock, SECOND, "delete", "items/:id");
+    for (uuid, endpoint) in [(THIRD, "test"), (FOURTH, "items"), (FIFTH, "other")] {
+        add_route(&mut mock, uuid, "get", endpoint);
+        let at = mock["routes"].as_array().map_or(0, Vec::len) - 1;
+        mock["routes"][at]["type"] = "crud".into();
+        mock["routes"][at]["method"] = "".into();
+    }
+    let file = whole_environment(&home, "named/first.json", &mock);
+    let mut client = Client::new(home.command(&["--data-dir", "named"]));
+
+    for (path, first) in [
+        ("/test", Some("GET /test")),
+        ("/items", Some("DELETE /items/:id")),
+        ("/other", None),
+    ] {
+        let arguments = json!({ "data": file, "method": "crud", "path": path, "latency": 1 });
+        let done = client.structured("set_response", &arguments);
+        let note = done["note"].as_str();
+        assert_eq!(note.is_some(), first.is_some(), "{path}: {note:?}");
+        assert!(
+            note.unwrap_or_default().contains(first.unwrap_or_default()),
+            "{path}: {note:?}"
+        );
+    }
+    client.close();
+}
+
+#[test]
 fn a_choice_that_is_not_made_is_not_guessed() {
     let home = Home::new("choose");
     let mut mock = environment(FIRST, "First");

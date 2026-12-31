@@ -23,12 +23,34 @@ pub(super) fn title(environment: &Environment, route: &Route) -> String {
     format!("{method} {}", path(environment, route))
 }
 
-/// The Route that is tried before this one for a request to this one's path, if there is one.
+/// What a CRUD Route serves: a method, and whether it is on an item under the path.
+const CRUD: [(&str, bool); 9] = [
+    ("get", false),
+    ("post", false),
+    ("put", false),
+    ("patch", false),
+    ("delete", false),
+    ("get", true),
+    ("put", true),
+    ("patch", true),
+    ("delete", true),
+];
+
+/// A Route that is tried before this one for some request that this one is for, if there is one.
 pub(super) fn answering_first(environment: &Environment, route: &Route) -> Option<String> {
     let path = path(environment, route);
-    let first = first_route(environment, route.method.as_str(), &path)?;
-    let first = environment.routes.iter().find(|one| one.uuid == first)?;
-    (first.uuid != route.uuid).then(|| title(environment, first))
+    let served = if route.kind == RouteType::Crud {
+        let item = route_path(&path, ":id");
+        let on = |one: bool| if one { item.clone() } else { path.clone() };
+        CRUD.map(|(method, one)| (method, on(one))).to_vec()
+    } else {
+        vec![(route.method.as_str(), path)]
+    };
+    served.iter().find_map(|(method, path)| {
+        let first = first_route(environment, method, path)?;
+        let first = environment.routes.iter().find(|one| one.uuid == first)?;
+        (first.uuid != route.uuid).then(|| title(environment, first))
+    })
 }
 
 /// The Routes with this method and path, with or without the Environment's prefix.
