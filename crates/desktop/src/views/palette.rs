@@ -3,7 +3,7 @@
 
 use std::cmp::Reverse;
 
-use rune::{El, Key, KeyEvent, Shortcut, TextEdit, Tx, col, text};
+use rune::{AutoComplete, El, Key, KeyEvent, Shortcut, TextEdit, Tx, col, text};
 use rune_kit::{Dialog, PopupItem, PopupList, TextInput};
 
 use super::commands::{self, COMMANDS, Command};
@@ -167,7 +167,13 @@ fn row(index: usize, hit: &Hit, theme: &Theme) -> PopupItem {
     let item = PopupItem::new(index.to_string(), hit.label.clone());
     let k = &theme.kit;
     match &hit.keys {
-        Some(keys) => item.trailing(text(keys.clone()).font(k.ty.small).color(k.c.text_muted)),
+        // Not part of the name; the menus tell screen readers the shortcuts.
+        Some(keys) => item.trailing(
+            text(keys.clone())
+                .font(k.ty.small)
+                .color(k.c.text_muted)
+                .a11y_hidden(),
+        ),
         None => item,
     }
 }
@@ -215,6 +221,9 @@ pub(super) fn view(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
             }
         })
         .on_key(keys)
+        // The keyboard stays here while the arrows mark a row, so screen readers are told which.
+        .auto_complete(AutoComplete::List)
+        .active_descendant((!hits.is_empty()).then(|| format!("palette-list-option-{active}")))
         .width(None)
         .autofocus()
         .build(k)

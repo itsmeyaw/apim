@@ -1,0 +1,216 @@
+//! Names, the keyboard and what is said aloud.
+
+#[expect(dead_code, reason = "shared with the other tests")]
+mod common;
+#[expect(dead_code, reason = "shared with the other tests")]
+mod ui;
+
+use common::{Folder, wait, window};
+use mockaw_desktop::Window;
+use rune::{Key, Mods, Runtime};
+use serde_json::{Value, json};
+use ui::{click, loaded, press, step, tap, view};
+
+/// One of everything, so that each view has its controls.
+fn everything() -> Value {
+    let header = json!([{ "key": "X-A", "value": "1" }]);
+    let rule = json!({
+        "target": "body", "modifier": "a", "value": "1", "invert": false, "operator": "equals",
+    });
+    json!({
+        "name": "Shop",
+        "hostname": "127.0.0.1",
+        "port": 0,
+        "headers": header,
+        "proxyReqHeaders": header,
+        "proxyResHeaders": header,
+        "tlsOptions": { "enabled": true },
+        "data": [{ "id": "abcd", "name": "Things", "value": "[]" }],
+        "callbacks": [{
+            "uuid": "22222222-2222-4222-8222-222222222222", "id": "cb01", "name": "Notify",
+            "uri": "http://a.test", "method": "post", "headers": header,
+        }],
+        "routes": [{
+            "uuid": "11111111-1111-4111-8111-111111111111",
+            "type": "http", "method": "get", "endpoint": "hello",
+            "responses": [{
+                "default": true, "headers": header, "rules": [rule],
+                "callbacks": [{ "uuid": "22222222-2222-4222-8222-222222222222", "latency": 0 }],
+            }, { "statusCode": 404 }],
+        }],
+    })
+}
+
+fn open(folder: &Folder) -> Runtime<Window> {
+    let file = folder.environment("shop.json", &everything());
+    let bank = folder.environment("bank.json", &common::shop("Bank", 0));
+    let mut rt = window(folder, &[&file, &bank]);
+    wait(&mut rt, "the files", loaded);
+    step(&mut rt);
+    rt
+}
+
+const CMD: Mods = Mods {
+    cmd: true,
+    ..Mods::NONE
+};
+
+/// Fails on a control without a name, or anything else Rune finds wrong, in both themes.
+fn audit(rt: &mut Runtime<Window>, what: &str) {
+    for dark in [true, false] {
+        rt.set_system_dark(dark);
+        step(rt);
+        let issues: Vec<_> = rt
+            .a11y_audit()
+            .into_iter()
+            // Dividers to drag are thin, and also take the arrow keys.
+            .filter(|issue| issue.role != "splitter")
+            .collect();
+        assert!(issues.is_empty(), "{what}: {issues:#?}");
+        assert_eq!(rt.duplicate_keys(), [] as [rune::DuplicateKey; 0], "{what}");
+    }
+}
+
+/// Roles where one of a group is in the Tab order and the arrows move among them.
+const ROVING: [&str; 5] = ["tab", "option", "treeitem", "menuitem", "radio"];
+
+/// Presses Tab until the keyboard is back where it was after the first press. Fails if it never
+/// is, if it stays somewhere, or if a control is passed over.
+#[expect(clippy::panic, reason = "a test helper fails the test")]
+fn walk(rt: &mut Runtime<Window>, what: &str) {
+    let focused = |rt: &Runtime<Window>| rt.elements().into_iter().find(|e| e.focused);
+    let mut seen: Vec<(String, &str)> = Vec::new();
+    for _ in 0..300 {
+        press(rt, Key::Tab, Mods::NONE);
+        let Some(at) = focused(rt) else {
+            panic!("{what}: Tab lost the keyboard after {seen:#?}");
+        };
+        assert!(
+            at.focus_visible,
+            "{what}: nothing shows the focus on {}",
+            at.path
+        );
+        if seen.first().is_some_and(|(first, _)| *first == at.path) {
+            break;
+        }
+        assert!(
+            seen.iter().all(|(path, _)| *path != at.path),
+            "{what}: Tab goes round before the start at {}",
+            at.path
+        );
+        seen.push((at.path, at.role));
+    }
+    let missed: Vec<String> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| e.focusable && !e.inert && !e.disabled)
+        .filter(|e| seen.iter().all(|(path, _)| *path != e.path))
+        .filter(|e| !(ROVING.contains(&e.role) && seen.iter().any(|(_, role)| *role == e.role)))
+        .map(|e| format!("{} {:?} {}", e.role, e.accessible_name, e.path))
+        .collect();
+    assert!(missed.is_empty(), "{what}: Tab does not reach {missed:#?}");
+}
+
+#[test]
+fn every_view_has_names_and_is_walked_by_tab() {
+    let folder = Folder::new();
+    let mut rt = open(&folder);
+    for part in [
+        "Body",
+        "Headers (1)",
+        "Rules (1)",
+        "Callbacks (1)",
+        "Settings",
+    ] {
+        rt.click_by_role_in("response-tabs", "tab", part);
+        step(&mut rt);
+        audit(&mut rt, part);
+        walk(&mut rt, part);
+    }
+    for name in ["Data", "Headers", "Callbacks", "Logs", "Proxy", "Settings"] {
+        view(&mut rt, name);
+        audit(&mut rt, name);
+        walk(&mut rt, name);
+    }
+}
+
+#[test]
+fn the_dialogs_have_names_and_keep_the_keyboard() {
+    let folder = Folder::new();
+    let mut rt = open(&folder);
+    let close = |rt: &mut Runtime<Window>| press(rt, Key::Escape, Mods::NONE);
+
+    press(&mut rt, Key::Command(','), CMD);
+    audit(&mut rt, "settings");
+    walk(&mut rt, "settings");
+    close(&mut rt);
+
+    press(&mut rt, Key::Command('p'), CMD);
+    audit(&mut rt, "palette");
+    walk(&mut rt, "palette");
+    close(&mut rt);
+
+    tap(&mut rt, "path");
+    press(&mut rt, Key::Command('p'), CMD);
+    ui::type_text(&mut rt, "duplicate route to");
+    press(&mut rt, Key::Enter, Mods::NONE);
+    step(&mut rt);
+    audit(&mut rt, "duplicate to");
+    walk(&mut rt, "duplicate to");
+    close(&mut rt);
+
+    click(&mut rt, "menuitem", "File");
+    audit(&mut rt, "menu");
+    close(&mut rt);
+}
+
+#[test]
+fn the_first_screen_has_names_and_is_walked_by_tab() {
+    let folder = Folder::new();
+    let mut rt = window(&folder, &[]);
+    click(&mut rt, "button", "Copy from Mockoon…");
+    wait(&mut rt, "the search", |w| {
+        w.workspace.offer.as_ref().is_some_and(|o| !o.searching)
+    });
+    step(&mut rt);
+    audit(&mut rt, "offer");
+    walk(&mut rt, "offer");
+    press(&mut rt, Key::Escape, Mods::NONE);
+    step(&mut rt);
+    audit(&mut rt, "welcome");
+    walk(&mut rt, "welcome");
+}
+
+#[test]
+fn focus_returns_after_a_dialog_and_a_start_is_said_aloud() {
+    let folder = Folder::new();
+    let mut rt = open(&folder);
+    let focused = |rt: &Runtime<Window>| {
+        let at = rt.elements().into_iter().find(|e| e.focused);
+        at.and_then(|e| e.accessible_name)
+    };
+    tap(&mut rt, "start");
+    wait(&mut rt, "the start", |w| {
+        w.workspace
+            .selected_environment()
+            .is_some_and(|e| matches!(e.server, mockaw_desktop::state::Server::Running { .. }))
+    });
+    let said: Vec<String> = rt.take_announcements().into_iter().map(|a| a.0).collect();
+    assert!(said.iter().any(|words| words.contains("Shop")), "{said:?}");
+
+    tap(&mut rt, "path");
+    press(&mut rt, Key::Command(','), CMD);
+    assert_ne!(focused(&rt).as_deref(), Some("Path"));
+    press(&mut rt, Key::Escape, Mods::NONE);
+    step(&mut rt);
+    assert_eq!(focused(&rt).as_deref(), Some("Path"));
+}
+
+#[test]
+fn the_systems_wish_for_less_motion_is_followed() {
+    let folder = Folder::new();
+    let mut rt = open(&folder);
+    rt.set_system_reduced_motion(true);
+    step(&mut rt);
+    assert!(rt.reduced_motion());
+}

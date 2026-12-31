@@ -28,7 +28,7 @@ pub(crate) use widgets::pretty;
 
 use rune::{Cx, El, KeyPlatform, Tx, col, el, row, text};
 use rune_kit::shell::SplitPane;
-use rune_kit::{Button, ButtonVariant, native_menu_bar, root as with_overlays};
+use rune_kit::{Button, ButtonVariant, Kit, native_menu_bar, root as with_overlays};
 
 use crate::Window;
 use crate::state::{Action, Columns, Content, OpenEnvironment, ThemeChoice, View};
@@ -42,6 +42,22 @@ type Room = (Option<[f32; 2]>, Option<[f32; 2]>);
 /// A handler that sends an [`Action`] to the state.
 fn send(action: impl Fn() -> Action + 'static) -> impl Fn(&mut Window, &mut Tx) + 'static {
     move |window: &mut Window, tx: &mut Tx| window.dispatch(action(), tx)
+}
+
+/// The menu bar in the window, only where the system shows none, as on most Linux desktops.
+fn menu_bar(window: &Window, cx: &mut Cx<Window>, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
+    let items = commands::menu_items(KeyPlatform::current(), &window.workspace);
+    let bar = native_menu_bar(
+        "menubar",
+        &items,
+        &window.menubar,
+        |window: &mut Window| &mut window.menubar,
+        cx,
+        k,
+        layer,
+    )?;
+    let divider = el().w_full().h(1.0).fill(k.c.border_muted);
+    Some(col().key("menubar-row").w_full().child(bar).child(divider))
 }
 
 pub(crate) fn root(window: &Window, cx: &mut Cx<Window>) -> El {
@@ -76,23 +92,7 @@ pub(crate) fn root(window: &Window, cx: &mut Cx<Window>) -> El {
         window.dispatch(Action::Resize(columns), tx);
     })
     .build(k);
-    // Only where the system shows no menu bar, as on most Linux desktops.
-    let items = commands::menu_items(KeyPlatform::current(), &window.workspace);
-    let bar = native_menu_bar(
-        "menubar",
-        &items,
-        &window.menubar,
-        |window: &mut Window| &mut window.menubar,
-        cx,
-        k,
-        &mut layer,
-    )
-    .map(|bar| {
-        col()
-            .w_full()
-            .child(bar)
-            .child(el().w_full().h(1.0).fill(k.c.border_muted))
-    });
+    let bar = menu_bar(window, cx, k, &mut layer);
     let page = col()
         .w_full()
         .h_full()
@@ -101,8 +101,15 @@ pub(crate) fn root(window: &Window, cx: &mut Cx<Window>) -> El {
             window.dispatch(Action::Open(files.to_vec()), tx);
         })
         .children(bar)
-        .child(col().w_full().grow(1.0).min_h(0.0).child(columns))
-        .child(footer::view(&window.workspace, &theme));
+        .child(
+            col()
+                .key("panes")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .child(columns),
+        )
+        .child(footer::view(&window.workspace, &theme).key("foot"));
     library::offer(window, &theme, &mut layer);
     preferences::view(window, &theme, &mut layer);
     dialogs::views(window, &theme, &mut layer);
