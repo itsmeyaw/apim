@@ -181,7 +181,8 @@ pub(crate) fn read_settings(folder: Option<&Path>) -> (Settings, Option<String>)
 pub(crate) fn write_settings(folder: &Path, settings: &Settings) -> Result<(), String> {
     let failed = |error: &dyn std::fmt::Display| format!("Cannot save the settings: {error}");
     let path = folder.join(SETTINGS);
-    let mut object = object_in(&path).unwrap_or_else(|_| Map::new());
+    // A file that cannot be read now may hold what the user wrote by hand: it is left as it is.
+    let mut object = object_in(&path).map_err(|reason| failed(&reason))?;
     let known = [
         ("theme", json!(settings.theme.name())),
         ("fileWatching", json!(settings.watch.name())),
