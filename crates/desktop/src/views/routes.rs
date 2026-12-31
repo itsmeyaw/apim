@@ -6,13 +6,13 @@ use std::borrow::Cow;
 use mockaw_core::{Environment, Place, ResponseMode, Route, RouteType};
 use rune::{El, Key, KeyEvent, PointerPress, TextEdit, Tx, col, el, icon, row, text};
 use rune_kit::{
-    Badge, Button, ButtonVariant, Menu, MenuItem, SortableDropOnto, SortableItem,
+    Badge, Button, ButtonVariant, Kit, Menu, MenuItem, SortableDropOnto, SortableItem,
     SortableKeyboardMode, SortableList, SortableMove, context_menu, glyphs,
 };
 
 use crate::state::{Action, Document, Edit, Row, RowItem};
 use crate::theme::{Theme, space};
-use crate::views::widgets::{input, lens, more};
+use crate::views::widgets::{beside, input, lens, lucide, mark, more};
 use crate::views::{ROW_PADDING, column_title, muted, send};
 use crate::{MenuTarget, Renaming, RowMenu, Window};
 
@@ -149,19 +149,20 @@ fn note<'a>(document: &Document, route: &'a Route) -> Option<&'a str> {
 
 /// How a Route picks its Response if not by the Rules, or else how many it has: as shown on its
 /// row and as said.
-fn mark(route: &Route) -> Option<(String, String)> {
-    let (shown, said) = match route.response_mode {
-        // Short, as the path beside it needs the room.
-        Some(ResponseMode::Random) => ("rand", "Random Responses"),
-        Some(ResponseMode::Sequential) => ("seq", "Sequential Responses"),
-        Some(ResponseMode::DisableRules) => ("no rules", "Rules off"),
-        Some(ResponseMode::Fallback) => ("fallback", "Fallback mode"),
+fn picks(route: &Route, theme: &Theme) -> Option<(El, String)> {
+    let k = &theme.kit;
+    let (glyph, said) = match route.response_mode {
+        Some(ResponseMode::Random) => (&lucide::SHUFFLE, "Random Responses"),
+        Some(ResponseMode::Sequential) => (&lucide::REPEAT, "Sequential Responses"),
+        Some(ResponseMode::DisableRules) => (&lucide::LIST_X, "Rules off"),
+        Some(ResponseMode::Fallback) => (&lucide::LIST_END, "Fallback mode"),
         None => {
             let count = route.responses.len();
-            return (count > 1).then(|| (count.to_string(), format!("{count} Responses")));
+            let badge = || Badge::new(count.to_string()).build(k).a11y_hidden();
+            return (count > 1).then(|| (badge(), format!("{count} Responses")));
         }
     };
-    Some((shown.to_owned(), said.to_owned()))
+    Some((mark(glyph, said, k.c.text_muted), said.to_owned()))
 }
 
 fn row_height(document: &Document, row_: &Row) -> f32 {
@@ -176,16 +177,23 @@ fn row_height(document: &Document, row_: &Row) -> f32 {
 
 fn note_line(note: &str, theme: &Theme) -> El {
     let k = &theme.kit;
-    let color = if note == DUPLICATE {
+    let duplicate = note == DUPLICATE;
+    let color = if duplicate {
         k.c.warning.fg
     } else {
         k.c.text_muted
     };
-    text(note.to_owned())
+    let words = text(note.to_owned())
         .font(k.ty.small)
         .color(color)
         .truncate()
+        .min_w(0.0);
+    row()
         .w_full()
+        .gap(space::TIGHT)
+        .items_center()
+        .children(duplicate.then(|| beside(&glyphs::WARNING, color).key("duplicate")))
+        .child(words)
 }
 
 fn route_item(document: &Document, route: &Route, selected: bool, theme: &Theme) -> El {
@@ -216,7 +224,7 @@ fn route_item(document: &Document, route: &Route, selected: bool, theme: &Theme)
                 .grow(1.0),
         )
         // Read out as the row's description, not as part of its name.
-        .children(mark(route).map(|(shown, _)| Badge::new(shown).build(k).a11y_hidden()))
+        .children(picks(route, theme).map(|(shown, _)| shown))
         .child(actions_button(
             &route.uuid,
             &format!("{} {path}", method_label(route)),
@@ -258,7 +266,7 @@ fn item(window: &Window, index: usize, theme: &Theme) -> SortableItem {
         RowItem::Route { index } => {
             let route = &document.environment.routes[index];
             let label = format!("{} /{}", method_label(route), route.endpoint);
-            said = mark(route).map(|(_, said)| said);
+            said = picks(route, theme).map(|(_, said)| said);
             (label, route_item(document, route, selected, theme), None)
         }
     };
@@ -405,9 +413,12 @@ fn delete_choice(window: &Window, uuid: &str) -> MenuItem {
     let key = format!("delete-{uuid}");
     if window.workspace.armed(&key) {
         let edit = Edit::Delete(uuid.to_owned());
-        return edit_choice("Confirm delete", edit).danger(true);
+        return edit_choice("Confirm delete", edit)
+            .icon(&lucide::TRASH_2)
+            .danger(true);
     }
     MenuItem::new("Delete")
+        .icon(&lucide::TRASH_2)
         .danger(true)
         .close_on_select(false)
         .on_select_tx(move |window: &mut Window, tx: &mut Tx| {
@@ -421,17 +432,17 @@ fn move_choices(environment: &Environment, uuid: &str) -> Vec<MenuItem> {
         down,
     };
     let mut choices = vec![
-        edit_choice("Move up", step(false)),
-        edit_choice("Move down", step(true)),
+        edit_choice("Move up", step(false)).icon(&glyphs::CHEVRON_UP),
+        edit_choice("Move down", step(true)).icon(&glyphs::CHEVRON_DOWN),
     ];
     let before = environment.sibling_before(uuid);
     if before.is_some_and(|before| environment.folders.iter().any(|f| f.uuid == before)) {
         let edit = Edit::MoveIn(uuid.to_owned());
-        choices.push(edit_choice("Move into the Folder above", edit));
+        choices.push(edit_choice("Move into the Folder above", edit).icon(&lucide::FOLDER_INPUT));
     }
     if environment.folder_of(uuid).is_some() {
         let edit = Edit::MoveOut(uuid.to_owned());
-        choices.push(edit_choice("Move out of its Folder", edit));
+        choices.push(edit_choice("Move out of its Folder", edit).icon(&lucide::FOLDER_OUTPUT));
     }
     choices
 }
@@ -446,25 +457,32 @@ fn entries(window: &Window, document: &Document, target: &MenuTarget) -> Vec<Vec
     if let Some(folder) = environment.folders.iter().find(|f| &f.uuid == uuid) {
         let original = folder.name.clone();
         let target = uuid.clone();
-        let rename = MenuItem::new("Rename").on_select_tx(move |window: &mut Window, tx| {
-            window.menu = None;
-            window.renaming = Some(Renaming {
-                uuid: target.clone(),
-                edit: TextEdit::new(&original),
-                original: original.clone(),
-            });
-            tx.focus_when_shown("folder-name", true);
-        });
-        let toggle = edit_choice("Toggle its Routes", Edit::ToggleRoutesIn(uuid.clone()));
+        let rename = MenuItem::new("Rename").icon(&lucide::PENCIL).on_select_tx(
+            move |window: &mut Window, tx| {
+                window.menu = None;
+                window.renaming = Some(Renaming {
+                    uuid: target.clone(),
+                    edit: TextEdit::new(&original),
+                    original: original.clone(),
+                });
+                tx.focus_when_shown("folder-name", true);
+            },
+        );
+        let toggle = edit_choice("Toggle its Routes", Edit::ToggleRoutesIn(uuid.clone()))
+            .icon(&lucide::POWER);
         let delete = if folder.children.is_empty() {
             delete_choice(window, uuid)
         } else {
             MenuItem::new("Delete")
+                .icon(&lucide::TRASH_2)
                 .description("Only an empty Folder can be deleted")
                 .aria_disabled(true)
         };
         return vec![
-            add_choices(Some(uuid), "Add "),
+            add_choices(Some(uuid), "Add ")
+                .into_iter()
+                .map(|choice| choice.icon(&glyphs::PLUS))
+                .collect(),
             vec![rename, toggle],
             move_choices(environment, uuid),
             vec![delete],
@@ -477,8 +495,8 @@ fn entries(window: &Window, document: &Document, target: &MenuTarget) -> Vec<Vec
     };
     vec![
         vec![
-            edit_choice("Duplicate", Edit::Duplicate(uuid.clone())),
-            edit_choice(toggle, Edit::ToggleRoute(uuid.clone())),
+            edit_choice("Duplicate", Edit::Duplicate(uuid.clone())).icon(&lucide::COPY_PLUS),
+            edit_choice(toggle, Edit::ToggleRoute(uuid.clone())).icon(&lucide::POWER),
         ],
         move_choices(environment, uuid),
         vec![delete_choice(window, uuid)],
@@ -494,6 +512,23 @@ fn clear_filter(window: &mut Window, event: &KeyEvent, tx: &mut Tx) -> bool {
     clears
 }
 
+fn filter_field(window: &Window, k: &Kit) -> El {
+    input(
+        &window.form.environment.filter,
+        |window: &mut Window| Some(&mut window.form.environment.filter),
+        |window: &mut Window, filter, tx| window.dispatch(Action::Filter(filter), tx),
+    )
+    .label("Filter the Routes")
+    .placeholder("Filter")
+    .leading_icon(&glyphs::SEARCH)
+    .clear_button()
+    .on_action(|window: &mut Window, tx| window.dispatch(Action::Filter(String::new()), tx))
+    .on_key(clear_filter)
+    .width(None)
+    .build(k)
+    .key("filter")
+}
+
 pub(super) fn view(window: &Window, document: &Document, theme: &Theme, layer: &mut Vec<El>) -> El {
     let k = &theme.kit;
     let title = row()
@@ -504,6 +539,7 @@ pub(super) fn view(window: &Window, document: &Document, theme: &Theme, layer: &
         .child(column_title("Routes", theme))
         .child(
             Button::new("Add")
+                .icon(&glyphs::PLUS)
                 .variant(ButtonVariant::Neutral)
                 .on_press(|window: &mut Window, tx: &mut Tx| {
                     open_menu(window, MenuTarget::Add, pressed_at(tx));
@@ -512,19 +548,6 @@ pub(super) fn view(window: &Window, document: &Document, theme: &Theme, layer: &
                 .label("Add a Route or Folder")
                 .key("add-route"),
         );
-    let filter = input(
-        &window.form.environment.filter,
-        |window: &mut Window| Some(&mut window.form.environment.filter),
-        |window: &mut Window, filter, tx| window.dispatch(Action::Filter(filter), tx),
-    )
-    .label("Filter the Routes")
-    .placeholder("Filter")
-    .clear_button()
-    .on_action(|window: &mut Window, tx| window.dispatch(Action::Filter(String::new()), tx))
-    .on_key(clear_filter)
-    .width(None)
-    .build(k)
-    .key("filter");
     let empty = document.rows.is_empty().then(|| {
         let words = if document.filter.trim().is_empty() {
             "No Routes"
@@ -540,7 +563,12 @@ pub(super) fn view(window: &Window, document: &Document, theme: &Theme, layer: &
         .pt(space::FIELD)
         .gap(space::NEAR)
         .child(title)
-        .child(col().w_full().px(space::EDGE).child(filter))
+        .child(
+            col()
+                .w_full()
+                .px(space::EDGE)
+                .child(filter_field(window, k)),
+        )
         .children(empty)
         .child(list(window, document, theme));
     let menu = window.menu.as_ref();
