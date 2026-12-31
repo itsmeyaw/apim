@@ -384,3 +384,37 @@ fn strict_accepts_lookups() {
 
     assert_eq!(lines, [""; 0]);
 }
+
+#[test]
+fn strict_reports_a_data_bucket_of_broken_json() {
+    let lines = strict_lines("broken-bucket.json", |file| {
+        file["data"][0]["value"] = json!("[{\"id\": 1,}]");
+        file["data"][1]["value"] = json!(" {oops");
+    });
+
+    let why = "starts like JSON but does not parse, so it is served as text:";
+    assert_eq!(
+        lines,
+        [
+            format!("\"data[0].value\" {why} trailing comma at line 1 column 11"),
+            format!("\"data[1].value\" {why} key must be a string at line 1 column 3"),
+        ]
+    );
+}
+
+/// A Template may only give JSON once it has run, and other text is meant as text.
+#[test]
+fn strict_accepts_data_buckets_of_text_and_templates() {
+    for value in [
+        "",
+        "hello, {world}",
+        " [1, {\"a\": null}] ",
+        "[{{#repeat 2}}1{{/repeat}}]",
+    ] {
+        let lines = strict_lines("text-bucket.json", |file| {
+            file["data"][0]["value"] = json!(value);
+        });
+
+        assert_eq!(lines, [""; 0], "{value}");
+    }
+}

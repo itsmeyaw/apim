@@ -68,6 +68,19 @@ impl Check<'_> {
         }
     }
 
+    /// The text of a Data Bucket that is no Template and looks like JSON must be that, as the
+    /// server otherwise serves it as text.
+    fn json(&mut self, path: &str, value: &str) {
+        if value.contains("{{") || !value.trim_start().starts_with(['{', '[']) {
+            return;
+        }
+        if let Err(error) = serde_json::from_str::<Value>(value) {
+            let message =
+                format!("starts like JSON but does not parse, so it is served as text: {error}");
+            self.report("json", path.to_owned(), message);
+        }
+    }
+
     fn no_data_bucket(&mut self, path: String, name: &str) {
         let message = format!("reads the Data Bucket \"{name}\", which does not exist");
         self.report("reference", path, message);
@@ -223,7 +236,9 @@ pub(crate) fn check(file: &Value) -> Vec<Found> {
         check.header_values(list, &file[list]);
     }
     for (index, bucket) in items(&file["data"]) {
-        check.template(format!("data[{index}].value"), &bucket["value"]);
+        let path = format!("data[{index}].value");
+        check.json(&path, text(&bucket["value"]));
+        check.template(path, &bucket["value"]);
     }
     check.callbacks();
     check.routes();
