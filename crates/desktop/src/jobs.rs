@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 
 use mockaw_core::openapi;
 use mockaw_core::{Environment, replace_file};
+use mockaw_server::{fetch_text, is_url, reference_loader};
+use tokio::runtime::Handle;
 
 use crate::mockoon;
 use crate::state::{Candidate, Job, Report};
@@ -86,10 +88,21 @@ fn complete(example: &str) -> Result<Vec<u8>, String> {
         .map_err(|error| error.to_string())
 }
 
-fn import(specification: &Path, into: &Path) -> Result<(), String> {
-    let text = fs::read_to_string(specification).map_err(|error| error.to_string())?;
-    let mut load = openapi::file_loader(specification);
-    let environment = openapi::import(&text, Some(&mut load)).map_err(|error| error.to_string())?;
+/// The Environment that the specification at a path or a URL describes. Waits, so it is called on
+/// a thread of the runtime that may.
+fn read_specification(from: &str) -> Result<Environment, String> {
+    let text = if is_url(from) {
+        let fetched = Handle::current().block_on(fetch_text(from, None));
+        fetched.map_err(|error| error.to_string())?
+    } else {
+        fs::read_to_string(from).map_err(|error| error.to_string())?
+    };
+    let mut load = reference_loader(from);
+    openapi::import(&text, Some(&mut load)).map_err(|error| error.to_string())
+}
+
+fn import(specification: &str, into: &Path) -> Result<(), String> {
+    let environment = read_specification(specification)?;
     let json = environment.to_json().map_err(|error| error.to_string())?;
     replace_file(into, json.as_bytes()).map_err(|error| error.to_string())
 }
@@ -120,10 +133,19 @@ pub(crate) fn run(job: Job, mockoon: &[PathBuf]) -> Report {
         } => match import(&specification, &into) {
             Ok(()) => added(vec![into], Vec::new(), Vec::new()),
             Err(error) => {
-                let problem = format!("Cannot import {}: {error}", specification.display());
+                let problem = format!("Cannot import {specification}: {error}");
                 added(Vec::new(), Vec::new(), vec![problem])
             }
         },
+        Job::Reimport {
+            specification,
+            number,
+        } => {
+            let found = read_specification(&specification)
+                .map(Box::new)
+                .map_err(|error| format!("Cannot reimport {specification}: {error}"));
+            Report::Reimport { number, found }
+        }
         Job::Export {
             environment,
             to,

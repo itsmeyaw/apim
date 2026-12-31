@@ -30,6 +30,7 @@ use crate::form::Form;
 use crate::state::{Action, Effect, EnvironmentId, ThemeChoice, WatchMode, Workspace};
 use crate::views::Tab;
 use crate::views::commands::{self, COMMANDS};
+use crate::views::openapi::Source;
 use crate::views::palette::Palette;
 use crate::views::preferences::PreferenceFields;
 
@@ -91,6 +92,8 @@ pub struct Window {
     files_menu: Option<PointerPress>,
     /// The Environment whose menu is open, and where.
     environment_menu: Option<(EnvironmentId, PointerPress)>,
+    /// Where an `OpenAPI` specification is to be read from, while that is asked.
+    specification: Option<Source>,
     /// The fields of the settings dialog, while it is open.
     preferences: Option<PreferenceFields>,
     /// Width of the list of requests, as a share of the Logs view.
@@ -123,6 +126,7 @@ impl Window {
             repairs_open: false,
             files_menu: None,
             environment_menu: None,
+            specification: None,
             preferences: None,
             logs_width: 0.4,
             menubar: MenubarState::default(),

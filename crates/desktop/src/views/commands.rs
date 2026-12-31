@@ -13,7 +13,7 @@ use crate::state::{
     View, Workspace,
 };
 use crate::views::palette::Palette;
-use crate::views::{environments, library, preferences};
+use crate::views::{environments, library, openapi, preferences};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Command {
@@ -25,6 +25,8 @@ pub(crate) enum Command {
     CloseEnvironment,
     CopyFromMockoon,
     ImportOpenApi,
+    ImportOpenApiUrl,
+    ReimportOpenApi,
     ExportJson,
     ExportYaml,
     AddExample,
@@ -122,6 +124,13 @@ pub(crate) const COMMANDS: &[Entry] = {
             None,
         )),
         entry("File", C::ImportOpenApi, "Import OpenAPI…", None),
+        entry(
+            "File",
+            C::ImportOpenApiUrl,
+            "Import OpenAPI from a URL…",
+            None,
+        ),
+        entry("File", C::ReimportOpenApi, "Reimport OpenAPI…", None),
         entry("File", C::ExportJson, "Export as OpenAPI (JSON)…", None),
         entry("File", C::ExportYaml, "Export as OpenAPI (YAML)…", None),
         entry("File", C::AddExample, "Add the Example", None),
@@ -193,6 +202,8 @@ pub(crate) fn modal_open(window: &Window) -> bool {
     window.palette.is_some()
         || window.preferences.is_some()
         || window.duplicating
+        || window.specification.is_some()
+        || workspace.reimport.is_some()
         || window.repairs_open
         || workspace.offer.is_some()
         || workspace
@@ -220,6 +231,7 @@ pub(crate) fn available(workspace: &Workspace, command: Command) -> bool {
         | C::OpenEnvironment
         | C::CopyFromMockoon
         | C::ImportOpenApi
+        | C::ImportOpenApiUrl
         | C::AddExample
         | C::Settings
         | C::Quit
@@ -234,6 +246,7 @@ pub(crate) fn available(workspace: &Workspace, command: Command) -> bool {
         C::DuplicateRouteTo => route.is_some() && targets(workspace).next().is_some(),
         C::Filter => loaded.is_some() && matches!(workspace.view, View::Routes | View::Logs),
         C::DuplicateEnvironment
+        | C::ReimportOpenApi
         | C::ExportJson
         | C::ExportYaml
         | C::AddHttpRoute
@@ -380,6 +393,12 @@ fn on_files(window: &mut Window, command: Command, tx: &mut Tx) {
             window.dispatch(find, tx);
         }
         C::ImportOpenApi => library::choose_specification(window, tx),
+        C::ImportOpenApiUrl => openapi::ask(window, None, tx),
+        C::ReimportOpenApi => {
+            if let Some(id) = window.workspace.selected {
+                openapi::ask(window, Some(id), tx);
+            }
+        }
         C::ExportJson => library::choose_export(window, Format::PrettyJson, tx),
         C::ExportYaml => library::choose_export(window, Format::Yaml, tx),
         C::AddExample => window.dispatch(Action::Library(LibraryAction::Example), tx),
@@ -409,6 +428,8 @@ pub(crate) fn run(window: &mut Window, command: Command, tx: &mut Tx) {
         | C::CloseEnvironment
         | C::CopyFromMockoon
         | C::ImportOpenApi
+        | C::ImportOpenApiUrl
+        | C::ReimportOpenApi
         | C::ExportJson
         | C::ExportYaml
         | C::AddExample => on_files(window, command, tx),
@@ -485,6 +506,8 @@ mod tests {
             "-",
             "Copy from Mockoon…",
             "Import OpenAPI…",
+            "Import OpenAPI from a URL…",
+            "Reimport OpenAPI…",
             "Export as OpenAPI (JSON)…",
             "Export as OpenAPI (YAML)…",
             "Add the Example",

@@ -7,6 +7,7 @@ mod ui;
 
 use common::{Folder, wait, window};
 use mockaw_desktop::Window;
+use mockaw_desktop::state::{Action, LibraryAction};
 use rune::{A11yAuditRule, Key, Mods, QuitReason, Runtime};
 use serde_json::{Value, json};
 use ui::{click, loaded, press, step, tap, view};
@@ -150,6 +151,14 @@ fn the_dialogs_have_names_and_keep_the_keyboard() {
     walk(&mut rt, "settings");
     close(&mut rt);
 
+    for item in ["Import OpenAPI from a URL…", "Reimport OpenAPI…"] {
+        click(&mut rt, "button", "Import, export and settings");
+        click(&mut rt, "menuitem", item);
+        audit(&mut rt, item);
+        walk(&mut rt, item);
+        close(&mut rt);
+    }
+
     press(&mut rt, Key::Command('p'), CMD);
     audit(&mut rt, "palette");
     walk(&mut rt, "palette");
@@ -286,4 +295,31 @@ fn the_systems_wish_for_less_motion_is_followed() {
     rt.set_system_reduced_motion(true);
     step(&mut rt);
     assert!(rt.reduced_motion());
+}
+
+#[test]
+fn the_open_button_and_the_reimport_preview_have_names() {
+    let folder = Folder::new();
+    let mut rt = open(&folder);
+    tap(&mut rt, "start");
+    wait(&mut rt, "the start", |w| w.workspace.route_url().is_some());
+    step(&mut rt);
+    audit(&mut rt, "running Route");
+    walk(&mut rt, "running Route");
+
+    let specification = folder.0.join("pets.yaml");
+    let pets = "openapi: 3.0.0\npaths:\n  /pets:\n    get:\n      responses: {}\n";
+    std::fs::write(&specification, pets).expect("written");
+    let id = rt.state.workspace.selected.expect("an Environment");
+    let reimport = LibraryAction::Reimport(id, specification.display().to_string());
+    rt.update(move |window, tx| window.dispatch(Action::Library(reimport), tx));
+    wait(&mut rt, "the specification", |w| {
+        w.workspace
+            .reimport
+            .as_ref()
+            .is_some_and(|r| r.found.is_some())
+    });
+    step(&mut rt);
+    audit(&mut rt, "reimport preview");
+    walk(&mut rt, "reimport preview");
 }

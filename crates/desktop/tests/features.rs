@@ -7,13 +7,17 @@ mod common;
 mod ui;
 
 use std::fs;
+use std::io::{Read as _, Write as _};
+use std::net::TcpListener;
 use std::path::PathBuf;
+use std::thread;
 
 use common::{Folder, port, shown, wait, window};
 use mockaw_desktop::Window;
+use mockaw_desktop::state::{Action, LibraryAction};
 use rune::Runtime;
 use serde_json::{Value, json};
-use ui::{click, loaded, retype, step};
+use ui::{click, loaded, on_disk, retype, saved, step, type_text};
 
 fn open(folder: &Folder, environment: &Value) -> (Runtime<Window>, PathBuf) {
     let file = folder.environment("shop.json", environment);
@@ -149,4 +153,102 @@ fn an_environments_menu_copies_shows_moves_and_closes_it() {
 
     choose_for(&mut rt, "Bank", "Close");
     assert_eq!(names(&rt), ["Shop"]);
+}
+
+/// Answers one request on a port of its own with `body`, and returns the URL.
+fn serve(body: &'static str) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+    let address = listener.local_addr().expect("an address");
+    thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("a connection");
+        let mut request = [0; 1024];
+        drop(stream.read(&mut request));
+        let head = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        drop(stream.write_all(format!("{head}{body}").as_bytes()));
+    });
+    format!("http://{address}/pets.yaml")
+}
+
+const PETS: &str = r#"
+openapi: 3.0.0
+info: { title: Pets, version: "1" }
+paths:
+  /hello:
+    get:
+      responses:
+        "200": { description: fine }
+        "404": { description: gone }
+  /pets:
+    get:
+      responses:
+        "200": { description: fine }
+"#;
+
+#[test]
+fn a_specification_from_a_url_is_previewed_and_added_to_an_environment() {
+    let folder = Folder::new();
+    let (mut rt, file) = open(&folder, &shop(&[route(1, "get", "hello", 1)]));
+    let reimport = |rt: &mut Runtime<Window>, url: &str| {
+        click(rt, "button", "Import, export and settings");
+        click(rt, "menuitem", "Reimport OpenAPI…");
+        type_text(rt, url);
+        click(rt, "button", "Preview");
+        wait(rt, "the specification", |w| {
+            w.workspace
+                .reimport
+                .as_ref()
+                .is_none_or(|r| r.found.is_some())
+        });
+        step(rt);
+    };
+
+    // Looked at and given up: nothing changes.
+    reimport(&mut rt, &serve(PETS));
+    let text = shown(&rt);
+    assert!(text.contains("New Route GET /pets"), "{text}");
+    assert!(text.contains("New Response 404 for GET /hello"), "{text}");
+    click(&mut rt, "button", "Cancel");
+    assert_eq!(rt.state.workspace.document().map(|d| d.rows.len()), Some(1));
+
+    reimport(&mut rt, &serve(PETS));
+    click(&mut rt, "button", "Add");
+    saved(&mut rt, &file, |f| {
+        f["routes"].as_array().is_some_and(|r| r.len() == 2)
+            && f["routes"][0]["responses"]
+                .as_array()
+                .is_some_and(|r| r.len() == 2)
+    });
+    assert!(shown(&rt).contains("Added 1 Route and 1 Response"));
+
+    reimport(&mut rt, &serve(PETS));
+    assert!(shown(&rt).contains("nothing new"));
+}
+
+#[test]
+fn a_new_environment_is_made_from_a_url_only() {
+    let folder = Folder::new();
+    let (mut rt, _) = open(&folder, &shop(&[]));
+    click(&mut rt, "button", "Import, export and settings");
+    click(&mut rt, "menuitem", "Import OpenAPI from a URL…");
+    let go = |rt: &Runtime<Window>| {
+        let found = rt.elements().into_iter();
+        let go = found.filter(|e| e.accessible_name.as_deref() == Some("Import…"));
+        go.map(|e| e.disabled).next()
+    };
+    type_text(&mut rt, "pets.yaml");
+    assert_eq!(go(&rt), Some(true));
+
+    let into = folder.0.join("pets.json");
+    let action = Action::Library(LibraryAction::Import {
+        specification: serve(PETS),
+        into: into.clone(),
+    });
+    rt.update(move |window, tx| window.dispatch(action, tx));
+    wait(&mut rt, "the import", |w| {
+        w.workspace.environments.len() == 2 && loaded(w)
+    });
+    assert_eq!(on_disk(&into)["routes"].as_array().map(Vec::len), Some(2));
 }

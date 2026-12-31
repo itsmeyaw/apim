@@ -14,6 +14,7 @@ mod library;
 mod logs;
 mod master;
 mod notices;
+pub(crate) mod openapi;
 pub(crate) mod palette;
 pub(crate) mod preferences;
 mod proxy;
@@ -113,6 +114,7 @@ pub(crate) fn root(window: &Window, cx: &mut Cx<Window>) -> El {
         )
         .child(footer::view(&window.workspace, &theme).key("foot"));
     library::offer(window, &theme, &mut layer);
+    openapi::view(window, &theme, &mut layer);
     preferences::view(window, &theme, &mut layer);
     dialogs::views(window, &theme, &mut layer);
     palette::view(window, &theme, &mut layer);

@@ -29,7 +29,7 @@ pub use disk::{Disk, DiskAction, MISSING, OnDisk, Stamp};
 pub use document::{Document, Row, RowItem};
 pub use edit::{Edit, HeaderChange, HeaderList, ResponseField, RouteField, Setting, clean_path};
 pub use environment::{Content, OpenEnvironment, Server, View};
-pub use library::{Candidate, Job, LibraryAction, Note, Offer, Report};
+pub use library::{Candidate, Found, Job, LibraryAction, Note, Offer, Reimporting, Report};
 pub use logs::{Entry, LogRow, Logs, LogsAction, Notice, local_time, readable};
 pub use parts::{BucketChange, CallbackChange, RuleChange, SendChange, TlsChange};
 pub use preferences::{Settings, ThemeChoice, WatchMode};
@@ -273,6 +273,8 @@ pub struct Workspace {
     pub note: Option<Note>,
     /// The question whether to copy Mockoon's Environments, while it is asked.
     pub offer: Option<Offer>,
+    pub reimport: Option<Reimporting>,
+    reimports: u64,
     pub columns: Columns,
     resizes: u64,
     searches: u64,

@@ -523,7 +523,7 @@ fn an_environment_is_duplicated_exported_and_imported() {
     send(
         &mut rt,
         Action::Library(LibraryAction::Import {
-            specification,
+            specification: specification.display().to_string(),
             into: into.clone(),
         }),
     );
