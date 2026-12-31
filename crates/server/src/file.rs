@@ -135,8 +135,8 @@ async fn open(
         .unwrap_or_else(|error| Ok(Err(io::Error::other(error))))
 }
 
-/// The whole file a Callback names, under the same rules as a Response's, and its content type.
-/// It may hold as much as a file that is a Template.
+/// The whole file a Callback or a message names, under the same rules as a Response's, and its
+/// content type. It may hold as much as a file that is a Template.
 pub(crate) async fn read(
     shared: &Shared,
     file_path: &str,

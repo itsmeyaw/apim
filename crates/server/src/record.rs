@@ -11,7 +11,7 @@ use hyper::header;
 
 use crate::events::Event;
 use crate::handler::Shared;
-use crate::response::Response;
+use crate::response::{Response, Streamed};
 use crate::server::Live;
 use crate::transaction::{self, MAX_STORED_BODY, Transaction};
 
@@ -138,7 +138,8 @@ pub(crate) fn record(
     sent: Option<Copy>,
     response: Response,
 ) -> Response {
-    let streamed = transaction.proxied && transaction.response_body.is_none();
+    let made_while_sent = response.extensions().get::<Streamed>().is_some();
+    let streamed = (transaction.proxied || made_while_sent) && transaction.response_body.is_none();
     let encoding = response.headers().get(header::CONTENT_ENCODING).cloned();
     let answered = Instant::now();
     let keep = move |received: Option<Copy>| {

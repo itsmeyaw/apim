@@ -8,6 +8,7 @@ use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use futures_util::{SinkExt as _, StreamExt as _};
 use mockaw_server::{Event, MockServer, Options};
 use rcgen::{
     BasicConstraints, CertificateParams, CertifiedIssuer, DistinguishedName, DnType, IsCa, KeyPair,
@@ -19,6 +20,8 @@ use rustls::{ClientConfig, DigitallySignedStruct, RootCertStore, SignatureScheme
 use serde_json::{Value, json};
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
+use tokio_tungstenite::client_async;
+use tokio_tungstenite::tungstenite::Message;
 
 use crate::support::{Reply, Server, environment, exchange, route, start_with};
 
@@ -641,4 +644,27 @@ async fn a_failed_or_silent_client_holds_nobody_up() {
         "the silent client"
     );
     drop(silent);
+}
+
+#[tokio::test]
+async fn web_socket_routes_are_served_over_tls_too() {
+    let folder = folder("web-socket");
+    let mut echo = route("get", "ws", "{{bodyRaw}} {{baseUrl}}");
+    echo["type"] = json!("ws");
+    let environment = environment(&[echo], tls(json!({})));
+    let server = start_with(environment, options(&folder)).await;
+    let address = server.address();
+    let name = ServerName::try_from("localhost").expect("a name");
+    let stream = TcpStream::connect(address).await.expect("connects");
+    let connector = TlsConnector::from(Arc::new(trusting(&[generated(&folder)])));
+    let stream = connector.connect(name, stream).await.expect("handshake");
+    let url = format!("wss://localhost:{}/ws", address.port());
+    let (mut client, _) = client_async(url, stream).await.expect("upgrades");
+
+    client.send(Message::text("secure")).await.expect("sends");
+    let reply = client.next().await.expect("open").expect("reads");
+    assert_eq!(
+        reply.into_text().expect("text").as_str(),
+        format!("secure https://localhost:{}", address.port())
+    );
 }

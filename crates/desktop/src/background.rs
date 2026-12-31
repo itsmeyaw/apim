@@ -311,6 +311,10 @@ fn events(id: EnvironmentId, deliver: Deliver) -> impl Fn(Event) + Send + Sync +
             }
             Event::Cleared => return deliver(Action::Logs(LogsAction::Purged(id))),
             Event::Error { message, route } => (message, route),
+            // Not Transactions, so the Logs view has nothing to show for them.
+            Event::WebSocketOpened(_)
+            | Event::WebSocketMessage { .. }
+            | Event::WebSocketClosed { .. } => return,
         };
         let problem = match route {
             Some(route) => format!("{}: {message}", route.path),

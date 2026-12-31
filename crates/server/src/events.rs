@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use crate::transaction::Transaction;
+use crate::websocket::WebSocketConnection;
 
 #[derive(Clone, Debug)]
 pub enum Event {
@@ -10,6 +11,23 @@ pub enum Event {
     Transaction(Arc<Transaction>),
     /// The Admin API emptied the Transactions.
     Cleared,
+    /// A WebSocket Route accepted a connection.
+    WebSocketOpened(Arc<WebSocketConnection>),
+    /// A WebSocket client sent a message that a Route replies to. Streaming Routes do not read
+    /// messages.
+    WebSocketMessage {
+        connection: Arc<WebSocketConnection>,
+        /// At most [`crate::MAX_STORED_BODY`] bytes of it.
+        message: String,
+        truncated: bool,
+    },
+    /// A WebSocket connection is over. Not told of one cut off by a stop that ran out of time.
+    WebSocketClosed {
+        connection: Arc<WebSocketConnection>,
+        /// 1005: closed without a code. 1006: lost.
+        code: u16,
+        reason: String,
+    },
     /// Something went wrong. The Mock Server keeps running.
     Error {
         message: String,

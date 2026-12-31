@@ -347,6 +347,7 @@ async fn every_request_and_failure_is_reported() {
             Event::Error { message, route } => {
                 format!("{message} @ {}", route.as_ref().expect("route").path)
             }
+            other => format!("{other:?}"),
         })
         .collect();
     assert_eq!(

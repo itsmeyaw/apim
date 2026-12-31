@@ -154,7 +154,8 @@ fn base_url(render: &mut Render<'_>) -> Result<Value, Error> {
         public.clone()
     } else {
         let protocol = if templates.https { "https" } else { "http" };
-        let host = request(render)?.hostname();
+        // Mockoon writes the port twice on a WebSocket; we do not.
+        let host = request(render)?.host_name();
         format!("{protocol}://{host}:{}", templates.port)
     };
     Ok(Value::string(base + &prefix))

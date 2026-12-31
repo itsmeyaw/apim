@@ -9,7 +9,7 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use mockaw_core::Environment;
-use mockaw_server::{Event, Transaction};
+use mockaw_server::{Event, Transaction, WebSocketConnection};
 use serde_json::{Value, json};
 
 /// What of the log is shown besides the file.
@@ -108,6 +108,32 @@ impl Log {
             }
             // Only asked for over the Admin API, which logs nothing.
             Event::Cleared => {}
+            Event::WebSocketOpened(connection) => {
+                let message = "New WebSocket connection";
+                self.web_socket(message, &connection, Self::of_route(&connection));
+            }
+            Event::WebSocketMessage {
+                connection,
+                message,
+                truncated,
+            } => {
+                let data = self.full_transactions.then(|| {
+                    let data = ("messageData", message.into());
+                    let cut = truncated.then(|| ("truncated", true.into()));
+                    [Some(data), cut].into_iter().flatten()
+                });
+                let fields = Self::of_route(&connection).into_iter();
+                let fields = fields.chain(data.into_iter().flatten());
+                self.web_socket("WebSocket message received", &connection, fields);
+            }
+            Event::WebSocketClosed {
+                connection,
+                code,
+                reason,
+            } => {
+                let fields = [("code", code.into()), ("reason", reason.into())];
+                self.web_socket("WebSocket closed", &connection, fields);
+            }
             Event::Error { message, route } => {
                 let route = route.map(|route| {
                     [
@@ -118,6 +144,28 @@ impl Log {
                 self.write("error", &message, route.into_iter().flatten());
             }
         }
+    }
+
+    fn of_route(connection: &WebSocketConnection) -> [(&'static str, Value); 2] {
+        [
+            ("url", connection.path.as_str().into()),
+            ("routeUUID", connection.route_uuid.as_str().into()),
+        ]
+    }
+
+    /// A line about a WebSocket, with the upgrade request if Transactions are logged in full.
+    fn web_socket(
+        &self,
+        message: &str,
+        connection: &WebSocketConnection,
+        fields: impl IntoIterator<Item = (&'static str, Value)>,
+    ) {
+        let full = self
+            .full_transactions
+            .then(|| ("inflightRequest", connection.log_entry()));
+        let uuid = ("websocketUuid", connection.uuid.to_string().into());
+        let fields = fields.into_iter().chain([uuid]).chain(full);
+        self.write("info", message, fields);
     }
 
     /// Mockoon's line for a Callback that was answered. One that failed is an error line.

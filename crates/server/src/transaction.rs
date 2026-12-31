@@ -347,7 +347,7 @@ fn add_body(target: &mut Map<String, Value>, body: Option<&Body>) {
 }
 
 /// Mockoon's list of headers that hold secrets.
-fn redacted(headers: &Headers) -> Value {
+pub(crate) fn redacted(headers: &Headers) -> Value {
     let headers = headers.list().into_iter().map(|(key, value)| {
         let value = match key.as_str() {
             "authorization" | "proxy-authorization" => match value.split_once(' ') {
