@@ -65,28 +65,31 @@ pub(super) fn notice(window: &Window, theme: &Theme) -> Option<El> {
 }
 
 /// Who updates a copy that the app must not replace, and the command or address for that.
-fn how(install: Install, version: &str) -> (&'static str, String) {
+fn how(install: Install, version: &str) -> (String, String) {
     match install {
         Install::Homebrew => (
-            "Homebrew installed Mockaw, so Homebrew updates it. Quit Mockaw, then run:",
+            "Homebrew installed Mockaw, so Homebrew updates it. Quit Mockaw, then run:".to_owned(),
             "brew upgrade --cask mockaw".to_owned(),
         ),
         Install::Scoop => (
-            "Scoop installed Mockaw, so Scoop updates it. Quit Mockaw, then run:",
+            "Scoop installed Mockaw, so Scoop updates it. Quit Mockaw, then run:".to_owned(),
             "scoop update mockaw".to_owned(),
         ),
         Install::Deb => (
-            "A package installed Mockaw. Download the new .deb, then install it in the folder it \
-             is in:",
+            format!(
+                "A package installed Mockaw. Download the new .deb from {RELEASES}, then run this \
+                 in the folder it is in:"
+            ),
             format!("sudo apt install ./mockaw-desktop_{version}_amd64.deb"),
         ),
         Install::Unwritable => (
             "Mockaw cannot replace itself where it is. Move it to a folder you can write to, such \
-             as Applications, and open it from there. Or download the new version from:",
+             as Applications, and open it from there. Or download the new version from:"
+                .to_owned(),
             RELEASES.to_owned(),
         ),
         Install::Manual | Install::Itself => (
-            "Download the new version and replace this one with it:",
+            "Download the new version and replace this one with it:".to_owned(),
             RELEASES.to_owned(),
         ),
     }

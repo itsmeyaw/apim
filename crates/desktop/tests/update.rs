@@ -323,6 +323,12 @@ fn an_install_of_another_tool_only_shows_how_to_update() {
         assert!(dialog.contains(command), "{install:?}: {dialog}");
         assert!(!dialog.contains("Download Update"), "{install:?}");
         assert!(!dialog.contains("Install and Restart"), "{install:?}");
+        if install == Install::Deb {
+            assert!(
+                dialog.contains(mockaw_desktop::update::RELEASES),
+                "{dialog}"
+            );
+        }
     }
 }
 
