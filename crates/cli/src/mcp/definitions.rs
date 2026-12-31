@@ -372,8 +372,8 @@ fn create_mock() -> Tool {
         name: "create_mock",
         description: "Creates a new mock file with a small working example: GET /users and \
                       /users/:id from a Data Bucket, POST /users that needs a name, and a \
-                      CRUD Route /todos. Change it with set_response. A file that exists is \
-                      never overwritten.",
+                      CRUD Route /todos that refuses a new todo without a title. Change it \
+                      with set_response. A file that exists is never overwritten.",
         input: object(
             json!({
                 "data": told(
