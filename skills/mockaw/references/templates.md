@@ -64,7 +64,7 @@ with its quotes, which is safe for any text:
 ```
 
 `faker` takes the method names of faker.js, such as `person.jobTitle` or `string.alphanumeric`.
-`--faker-seed 1` makes the values the same after every start.
+`--faker-seed 1` makes the values, and what `RANDOM` picks, the same after every start.
 
 ## Dates, status, choices
 

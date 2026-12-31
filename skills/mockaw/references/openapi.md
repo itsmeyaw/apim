@@ -13,19 +13,25 @@ Environment File with a Route for each operation. `start` also takes a specifica
 **`import` overwrites the output file without asking**, with any edits in it. Import once, then edit
 the Environment File.
 
-## Where bodies come from
+## What the Responses hold
 
-For each response, the first of:
+Each status code of an operation gives a Response (`default` counts as 200), and the first Response
+of a Route is its default. The body is the first of these:
 
 1. the media type's `example`
-2. its `examples`: one Response for each, the first the default (Swagger 2.0: `examples` by media
-   type)
+2. its `examples`: one Response for each `value`, at most 100 of one response (Swagger 2.0: its
+   `examples` by media type)
 3. the schema's `example`
-4. a body made from the schema
+4. a body made from the schema, for a JSON media type only
 
-An example that has `{{` is sent as written, not run as a Template. `import` and `start` say on
-stderr how many Responses have an empty body although the specification describes one, and what was
-left out, such as `externalValue`.
+`null` counts as an example. Of several media types, the one with the best of these sources is taken,
+a JSON one among equals, and sent as `Content-Type`. An example that has `{{` is sent as written, not
+run as a Template.
+
+`import` and `start` warn on stderr, one line for each kind: Responses with an empty body although
+the specification describes one; examples with `externalValue`, which is not fetched; examples
+without a value; examples over the 100; other media types with examples; and status codes that are
+not a number, such as `2XX`. Read these lines, then add what is missing to the Environment File.
 
 ## Choose between the Responses
 
@@ -34,5 +40,13 @@ Imported Responses have no Rules, so only the default one is given. Add Rules to
 
 After editing, run `mockaw validate --strict --data mock.json`.
 
+## Export
+
 `export` writes OpenAPI 3 as JSON, or YAML with `--format yaml`. It keeps paths, methods, statuses
-and headers, but not Rules, Templates, latency or most of a specification you imported before.
+(the last Response of each) and headers, but not Rules, Templates that give JSON, latency or most of
+a specification you imported before. Each `example` holds:
+
+- for a media type that is not JSON: the body text as it is
+- for a JSON one: the body, as a string when it is an object or array and templating is on. A body
+  that does not parse as JSON becomes `{}`, or stays as text with templating off.
+- for a body from a file or Data Bucket: `{}`
