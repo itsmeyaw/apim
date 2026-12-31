@@ -85,6 +85,17 @@ impl Template {
         nodes_call(&self.nodes, names)
     }
 
+    /// The lone names called with arguments, which only a Helper can be.
+    pub(super) fn called(&self) -> Vec<&str> {
+        let mut names = Vec::new();
+        visit(&self.nodes, &mut |call| {
+            if !call.args.is_empty() || !call.hash.is_empty() {
+                names.extend(call.helper_name());
+            }
+        });
+        names
+    }
+
     /// The Data Buckets that `data`, `dataRaw` and `setData` name in writing.
     pub(super) fn data_buckets(&self) -> Vec<Arc<str>> {
         let mut named = Vec::new();
@@ -120,7 +131,7 @@ fn nodes_loop(nodes: &[Node]) -> bool {
 }
 
 /// Gives `seen` every call of these nodes, subexpressions included.
-fn visit(nodes: &[Node], seen: &mut dyn FnMut(&Call)) {
+fn visit<'a>(nodes: &'a [Node], seen: &mut dyn FnMut(&'a Call)) {
     for node in nodes {
         match node {
             Node::Text(_) => {}
@@ -139,7 +150,7 @@ fn visit(nodes: &[Node], seen: &mut dyn FnMut(&Call)) {
     }
 }
 
-fn visit_call(call: &Call, seen: &mut dyn FnMut(&Call)) {
+fn visit_call<'a>(call: &'a Call, seen: &mut dyn FnMut(&'a Call)) {
     seen(call);
     let values = call.hash.iter().map(|(_, value)| value);
     for value in call.args.iter().chain(values) {

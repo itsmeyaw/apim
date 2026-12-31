@@ -1,6 +1,6 @@
 //! What `validate --strict` adds: what the format allows but a Mock Server would stumble over.
 
-use mockaw_core::Problem;
+use mockaw_core::{Problem, did_you_mean};
 use serde_json::Value;
 
 /// A problem and its kind, as `--json` names it.
@@ -53,10 +53,15 @@ impl Check<'_> {
     }
 
     fn template(&mut self, path: String, source: &Value) {
-        match mockaw_server::missing_data_buckets(text(source), &self.buckets) {
-            Ok(missing) => {
-                for name in missing {
+        match mockaw_server::unknown_in_template(text(source), &self.buckets) {
+            Ok(unknown) => {
+                for name in unknown.data_buckets {
                     self.no_data_bucket(path.clone(), &name);
+                }
+                for name in unknown.helpers {
+                    let meant = did_you_mean(&name, mockaw_server::HELPER_NAMES);
+                    let message = format!("calls \"{name}\", which is not a helper{meant}");
+                    self.report("template", path.clone(), message);
                 }
             }
             Err(error) => self.report("template", path, format!("is not a Template: {error}")),

@@ -43,7 +43,7 @@ pub use response::{BINARY_BODY, not_found_page};
 pub use routing::path_problem;
 pub use server::{MockServer, Options, StartError};
 pub use specification::{is_url, reference_loader};
-pub use template::missing_data_buckets;
+pub use template::{HELPER_NAMES, Unknown, unknown_in_template};
 pub use transaction::{
     Body, Decoded, Headers, MAX_STORED_BODY, MAX_TRANSACTIONS, Matched, Transaction, Transactions,
 };

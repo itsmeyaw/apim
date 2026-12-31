@@ -23,4 +23,4 @@ pub use model::{
 };
 pub use reimport::Reimport;
 pub use save::{replace_file, replace_file_if};
-pub use schema::{AS_WRITTEN, Problem, json_schema, unknown_properties};
+pub use schema::{AS_WRITTEN, Problem, did_you_mean, json_schema, unknown_properties};

@@ -226,8 +226,7 @@ fn unknown(value: &Value, fields: Fields, path: &str, problems: &mut Vec<Problem
         let path = joined(path, key);
         let Some(&(_, kind)) = fields.iter().find(|(known, _)| known == key) else {
             if key != AS_WRITTEN {
-                let meant = likely(key, fields)
-                    .map_or_else(String::new, |name| format!("; did you mean \"{name}\"?"));
+                let meant = did_you_mean(key, fields.iter().map(|&(name, _)| name));
                 let message = format!("is not a known property{meant}");
                 problems.push(Problem { path, message });
             }
@@ -247,9 +246,14 @@ fn unknown(value: &Value, fields: Fields, path: &str, problems: &mut Vec<Problem
     }
 }
 
-/// The property `key` was most likely meant to be: two letters off at most, or one letter off the
-/// start of a longer name, as `staus` is of `statusCode`.
-fn likely(key: &str, fields: Fields) -> Option<&'static str> {
+/// `; did you mean "…"?`, if one of `names` is close to `wrong`: two letters off at most, or one
+/// letter off the start of a longer name, as `staus` is of `statusCode`.
+pub fn did_you_mean<'a>(wrong: &str, names: impl IntoIterator<Item = &'a str>) -> String {
+    let likely = likely(wrong, names);
+    likely.map_or_else(String::new, |name| format!("; did you mean \"{name}\"?"))
+}
+
+fn likely<'a>(key: &str, names: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
     let key = key.to_lowercase();
     let length = key.chars().count();
     let near = |name: &str| {
@@ -262,9 +266,9 @@ fn likely(key: &str, fields: Fields) -> Option<&'static str> {
             (length >= 4 && distance(&key, &start) <= 1).then_some(3)
         }
     };
-    let names = fields
-        .iter()
-        .filter_map(|&(name, _)| Some((near(name)?, name)));
+    let names = names
+        .into_iter()
+        .filter_map(|name| Some((near(name)?, name)));
     names.min_by_key(|&(far, _)| far).map(|(_, name)| name)
 }
 

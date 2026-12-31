@@ -347,3 +347,40 @@ fn strict_accepts_other_optional_parts() {
 
     assert_eq!(lines, [""; 0]);
 }
+
+#[test]
+fn strict_reports_calls_of_helpers_there_are_not() {
+    let lines = strict_lines("helpers.json", |file| {
+        let response = &mut file["routes"][1]["responses"][0];
+        response["body"] = json!(
+            "{{bodyy 'x'}} {{add (lowercas 'a') 1}} {{#repaet 2}}{{/repaet}} {{bodyy 'y'}} \
+             {{zzzzzz key=1}}"
+        );
+    });
+
+    let at = "\"routes[1].responses[0].body\" calls";
+    assert_eq!(
+        lines,
+        [
+            format!("{at} \"bodyy\", which is not a helper; did you mean \"body\"?"),
+            format!("{at} \"lowercas\", which is not a helper; did you mean \"lowercase\"?"),
+            format!("{at} \"repaet\", which is not a helper; did you mean \"repeat\"?"),
+            format!("{at} \"zzzzzz\", which is not a helper"),
+        ]
+    );
+}
+
+/// A name without arguments may be a value, and a name with a dot is never a helper.
+#[test]
+fn strict_accepts_lookups() {
+    let lines = strict_lines("lookups.json", |file| {
+        let response = &mut file["routes"][1]["responses"][0];
+        response["body"] = json!(
+            "{{name}} {{user.name}} {{this.name 1}} {{@index}} {{#items}}{{/items}} \
+             {{#each (dataRaw 'users') as |one|}}{{one.name}} {{lowercase one.name}}{{/each}} \
+             {{#if true}}{{else if false}}{{/if}} \\{{nothing 1}}"
+        );
+    });
+
+    assert_eq!(lines, [""; 0]);
+}

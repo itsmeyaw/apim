@@ -12,7 +12,7 @@ mod render;
 pub(crate) mod value;
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 
@@ -120,24 +120,44 @@ pub(crate) struct Rendered<'a> {
     pub(crate) status: Option<u16>,
 }
 
-/// What is wrong with a text as a Template: why it cannot be read, or else the Data Buckets it
-/// names that none of `buckets` is.
-pub fn missing_data_buckets(source: &str, buckets: &[(&str, &str)]) -> Result<Vec<String>, String> {
+pub use helpers::NAMES as HELPER_NAMES;
+
+/// What a Template names that is not there.
+#[derive(Debug, Default)]
+pub struct Unknown {
+    /// Data Buckets that are read or written but not in the Environment.
+    pub data_buckets: Vec<String>,
+    /// Helpers that are called but do not exist, so that the call gives nothing.
+    pub helpers: Vec<String>,
+}
+
+/// What `source` names that is not there, with each Data Bucket given by its id and name. An error
+/// if it is not a Template.
+pub fn unknown_in_template(source: &str, buckets: &[(&str, &str)]) -> Result<Unknown, String> {
     if !source.contains("{{") {
-        return Ok(Vec::new());
+        return Ok(Unknown::default());
     }
     let template = Template::parse(source).map_err(|error| error.to_string())?;
-    let buckets: Vec<(&str, String)> = buckets
-        .iter()
-        .map(|&(id, name)| (id, name.to_lowercase()))
-        .collect();
     let mut missing = template.data_buckets();
-    missing.retain(|wanted| {
-        !buckets
+    if !missing.is_empty() {
+        let buckets: Vec<(&str, String)> = buckets
             .iter()
-            .any(|(id, name)| helpers::named(id, name, wanted))
-    });
-    Ok(missing.iter().map(ToString::to_string).collect())
+            .map(|&(id, name)| (id, name.to_lowercase()))
+            .collect();
+        missing.retain(|wanted| {
+            !buckets
+                .iter()
+                .any(|(id, name)| helpers::named(id, name, wanted))
+        });
+    }
+    let mut unknown = template.called();
+    unknown.retain(|name| !helpers::NAMES.contains(name));
+    let mut told = HashSet::new();
+    unknown.retain(|name| told.insert(*name));
+    Ok(Unknown {
+        data_buckets: missing.iter().map(ToString::to_string).collect(),
+        helpers: unknown.into_iter().map(str::to_owned).collect(),
+    })
 }
 
 /// The sources that will be rendered, so that each is parsed once.
