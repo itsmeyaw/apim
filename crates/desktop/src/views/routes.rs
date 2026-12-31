@@ -18,7 +18,9 @@ use crate::{MenuTarget, Renaming, RowMenu, Window};
 
 /// Points a Route moves to the right for each Folder around it.
 const INDENT: f32 = 14.0;
-const ROUTE_HEIGHT: f32 = 40.0;
+const ROUTE_HEIGHT: f32 = 30.0;
+/// Of a Route with a second line: its documentation, or that it is switched off.
+const NOTED_HEIGHT: f32 = 42.0;
 const FOLDER_HEIGHT: f32 = 28.0;
 /// The key of the list; the runtime keys each row `{LIST}-item-{uuid}`.
 const LIST: &str = "route-list";
@@ -119,15 +121,31 @@ fn folder_item(window: &Window, row_: &Row, name: &str, open: bool, theme: &Them
         .child(actions_button(&row_.uuid, name, theme))
 }
 
-fn route_item(document: &Document, route: &Route, theme: &Theme) -> El {
-    let k = &theme.kit;
-    let disabled = document.disabled.contains(&route.uuid);
-    let path = format!("/{}", route.endpoint);
-    let note = if disabled {
+/// The second line of a Route's row, if it has one.
+fn note<'a>(document: &Document, route: &'a Route) -> Option<&'a str> {
+    let note = if document.disabled.contains(&route.uuid) {
         "Disabled"
     } else {
         route.documentation.as_str()
     };
+    (!note.is_empty()).then_some(note)
+}
+
+fn row_height(document: &Document, row_: &Row) -> f32 {
+    match row_.item {
+        RowItem::Folder { .. } => FOLDER_HEIGHT,
+        RowItem::Route { index } => match note(document, &document.environment.routes[index]) {
+            Some(_) => NOTED_HEIGHT,
+            None => ROUTE_HEIGHT,
+        },
+    }
+}
+
+fn route_item(document: &Document, route: &Route, theme: &Theme) -> El {
+    let k = &theme.kit;
+    let disabled = document.disabled.contains(&route.uuid);
+    let path = format!("/{}", route.endpoint);
+    let note = note(document, route);
     let title = row()
         .w_full()
         .gap(8.0)
@@ -149,7 +167,12 @@ fn route_item(document: &Document, route: &Route, theme: &Theme) -> El {
                 .truncate()
                 .grow(1.0),
         );
-    let note = (!note.is_empty()).then(|| {
+    let height = if note.is_some() {
+        NOTED_HEIGHT
+    } else {
+        ROUTE_HEIGHT
+    };
+    let note = note.map(|note| {
         text(note.to_owned())
             .font(k.ty.small)
             .color(k.c.text_muted)
@@ -158,7 +181,7 @@ fn route_item(document: &Document, route: &Route, theme: &Theme) -> El {
     });
     row()
         .w_full()
-        .h(ROUTE_HEIGHT)
+        .h(height)
         .gap(4.0)
         .items_center()
         .child(
@@ -201,6 +224,8 @@ fn item(window: &Window, index: usize, theme: &Theme) -> SortableItem {
     let menu_target = uuid.clone();
     let content = row()
         .w_full()
+        // In line with the heading and the filter above.
+        .px(8.0)
         .child(el().w(f32::from(row_.depth) * INDENT))
         .child(col().grow(1.0).min_w(0.0).child(content))
         .on_secondary_press(move |window: &mut Window, at, _| {
@@ -261,14 +286,8 @@ fn list(window: &Window, document: &Document, theme: &Theme) -> El {
             move |window: &Window, index| item(window, index, &theme),
         )
         .virtual_row_heights(|window: &Window, index| {
-            let row_ = window
-                .workspace
-                .document()
-                .and_then(|d| d.rows.get(index))?;
-            Some(match row_.item {
-                RowItem::Folder { .. } => FOLDER_HEIGHT,
-                RowItem::Route { .. } => ROUTE_HEIGHT,
-            })
+            let document = window.workspace.document()?;
+            Some(row_height(document, document.rows.get(index)?))
         })
         .virtual_rows_version(version)
         .virtual_selected_row(selected)
@@ -411,6 +430,15 @@ fn entries(window: &Window, document: &Document, target: &MenuTarget) -> Vec<Vec
     ]
 }
 
+/// Escape empties the filter.
+fn clear_filter(window: &mut Window, event: &KeyEvent, tx: &mut Tx) -> bool {
+    let clears = event.key == Key::Escape && !window.form.environment.filter.text.is_empty();
+    if clears {
+        window.dispatch(Action::Filter(String::new()), tx);
+    }
+    clears
+}
+
 pub(super) fn view(window: &Window, document: &Document, theme: &Theme, layer: &mut Vec<El>) -> El {
     let k = &theme.kit;
     let title = row()
@@ -439,6 +467,7 @@ pub(super) fn view(window: &Window, document: &Document, theme: &Theme, layer: &
     .placeholder("Filter")
     .clear_button()
     .on_action(|window: &mut Window, tx| window.dispatch(Action::Filter(String::new()), tx))
+    .on_key(clear_filter)
     .width(None)
     .build(k)
     .key("filter");

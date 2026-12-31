@@ -5,14 +5,13 @@ use rune::{El, FileDialogOptions, TextEdit, Tx, col, row, text};
 use rune_kit::Kit;
 use rune_kit::{
     Button, ButtonVariant, Dialog, Field, NumberField, NumberFieldState, SegmentedControl,
-    SelectOption, Switch, TextInput,
+    SelectOption, TextInput,
 };
 
 use crate::Window;
 use crate::state::{Action, Settings, ThemeChoice, WatchMode};
 use crate::theme::Theme;
-use crate::views::send;
-use crate::views::widgets::{Choice, labelled, select};
+use crate::views::widgets::{Choice, labelled, select, toggle};
 
 /// What is in the fields of the dialog.
 pub(crate) struct PreferenceFields {
@@ -269,7 +268,7 @@ fn token_rows(token: &str, k: &Kit) -> [El; 2] {
     [shown, row().child(copy)]
 }
 
-/// A setting that is on or off, with its switch at the end of the line.
+/// A setting that is on or off.
 fn flag(
     settings: &Settings,
     (label, key, on): (&str, &str, bool),
@@ -282,25 +281,7 @@ fn flag(
         set(&mut settings, on);
         Action::Prefer(Box::new(settings))
     };
-    // The switch's own label is muted, which reads as disabled between the other labels.
-    let switch = Switch::new(on)
-        .label(label)
-        .hide_label()
-        .on_toggle_tx(send(move || change(!on)))
-        .build(k)
-        .key(key);
-    row()
-        .w_full()
-        .gap(12.0)
-        .items_center()
-        .child(
-            text(label.to_owned())
-                .font(k.ty.ui)
-                .color(k.c.text_base)
-                .wrap()
-                .grow(1.0),
-        )
-        .child(switch)
+    toggle(label, key, on, change, k)
 }
 
 fn switches(window: &Window, theme: &Theme) -> El {

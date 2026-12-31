@@ -27,4 +27,3 @@ depends = [
     "libfontconfig1",
     "fonts-dejavu-core | fonts-noto-core",
 ]
-recommends = ["libvulkan1", "mesa-vulkan-drivers"]

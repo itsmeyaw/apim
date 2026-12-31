@@ -241,7 +241,7 @@ fn rule(
         .padding(8.0)
         .gap(6.0)
         .radius(k.radius.md)
-        .border(1.0, k.c.border_base)
+        .border(1.0, k.c.border_muted)
         .child(first)
         .child(second)
 }

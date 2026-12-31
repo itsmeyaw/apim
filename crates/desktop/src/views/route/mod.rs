@@ -101,7 +101,9 @@ fn address(
     let k = &theme.kit;
     let uuid = route.uuid.clone();
     let method = match route.kind {
-        RouteType::Http => method_select(window, route, theme, layer),
+        RouteType::Http => col()
+            .w(110.0)
+            .child(method_select(window, route, theme, layer)),
         RouteType::Crud => text("CRUD").font(k.ty.body_medium).color(k.c.text_base),
         RouteType::Ws => text("WS").font(k.ty.body_medium).color(k.c.text_base),
     };
@@ -190,7 +192,7 @@ fn about(window: &Window, route: &Route, theme: &Theme, layer: &mut Vec<El>) -> 
         .child(response_mode(window, route, theme, layer))
 }
 
-/// The streaming settings of a WebSocket Route.
+/// The streaming settings of a WebSocket or HTTP Route.
 fn streaming(window: &Window, route: &Route, theme: &Theme, layer: &mut Vec<El>) -> El {
     let k = &theme.kit;
     let choices = options(&[
@@ -208,7 +210,9 @@ fn streaming(window: &Window, route: &Route, theme: &Theme, layer: &mut Vec<El>)
         options: &choices,
         current: route.streaming_mode.map_or("", StreamingMode::as_str),
     };
-    let mode = select(window, &choice, change, k, layer);
+    let mode = col()
+        .w(220.0)
+        .child(select(window, &choice, change, k, layer));
     let interval = route.streaming_mode.map(|_| {
         let interval = Number {
             label: "Streaming interval",
@@ -223,6 +227,11 @@ fn streaming(window: &Window, route: &Route, theme: &Theme, layer: &mut Vec<El>)
     let every = route
         .streaming_mode
         .map(|_| muted("every", theme).key("every"));
+    let ignored = (route.kind == RouteType::Http).then(|| {
+        muted("Mockoon ignores this on HTTP Routes.", theme)
+            .key("mockoon")
+            .font(k.ty.small)
+    });
     row()
         .key("streaming")
         .w_full()
@@ -231,6 +240,7 @@ fn streaming(window: &Window, route: &Route, theme: &Theme, layer: &mut Vec<El>)
         .child(mode)
         .children(every)
         .children(interval)
+        .children(ignored)
 }
 
 /// Given `width`, a long name gets more than an equal share of it rather than being cut.
@@ -270,7 +280,7 @@ pub(super) fn view(
             .wrap()
             .w_full()
     });
-    let streaming = (route.kind == RouteType::Ws).then(|| streaming(window, route, theme, layer));
+    let streaming = (route.kind != RouteType::Crud).then(|| streaming(window, route, theme, layer));
     let mut column = col()
         .key("route")
         .w_full()

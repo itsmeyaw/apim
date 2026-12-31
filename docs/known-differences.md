@@ -344,6 +344,14 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
   used it. The notice says how many did. As in Mockoon, a Callback that used a deleted Data Bucket
   and Rules that name it are left as they are.
 - A Route is flagged as a duplicate only when an earlier Route takes its requests.
+- The menus are File, Routes, Run and View; there is no Tools or Help menu. Where the system shows
+  no menu bar, as on most Linux desktops, it is in the window.
+- The shortcuts are Mockoon's, for what Mockaw has. There is no zoom, and no new Environment or
+  Route from the clipboard. A focused text field gets its keys first, so for example Cmd or Ctrl
+  with an arrow moves the cursor there instead of changing the Environment.
+- The command palette scores as Mockoon's does. It has no list of recently used commands and does
+  not highlight the matched letters. It also jumps to Callbacks. It has no commands to switch proxy
+  or recording, clear the logs, add a header, show a part of the Response, or copy to the clipboard.
 
 ## Logs and recorded Routes
 

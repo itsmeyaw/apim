@@ -152,5 +152,5 @@ pub(super) fn view(environment: &OpenEnvironment, shown: View, theme: &Theme) ->
                 .children(server_buttons(environment, theme)),
         )
         .children(tabs)
-        .child(el().w_full().h(1.0).fill(k.c.border_base))
+        .child(el().w_full().h(1.0).fill(k.c.border_muted))
 }

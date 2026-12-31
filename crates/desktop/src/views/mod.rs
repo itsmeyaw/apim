@@ -2,16 +2,19 @@
 
 mod body;
 mod callbacks;
+pub(crate) mod commands;
 mod data;
 mod dialogs;
 mod environments;
 mod footer;
+mod fuzzy;
 mod header;
 mod headers;
 mod library;
 mod logs;
 mod master;
 mod notices;
+pub(crate) mod palette;
 pub(crate) mod preferences;
 mod proxy;
 mod route;
@@ -23,9 +26,9 @@ mod widgets;
 
 pub(crate) use widgets::pretty;
 
-use rune::{Cx, El, Tx, col, row, text};
+use rune::{Cx, El, KeyPlatform, Tx, col, el, row, text};
 use rune_kit::shell::SplitPane;
-use rune_kit::{Button, ButtonVariant, root as with_overlays};
+use rune_kit::{Button, ButtonVariant, Kit, native_menu_bar, root as with_overlays};
 
 use crate::Window;
 use crate::state::{Action, Columns, Content, OpenEnvironment, ThemeChoice, View};
@@ -39,6 +42,22 @@ type Room = (Option<[f32; 2]>, Option<[f32; 2]>);
 /// A handler that sends an [`Action`] to the state.
 fn send(action: impl Fn() -> Action + 'static) -> impl Fn(&mut Window, &mut Tx) + 'static {
     move |window: &mut Window, tx: &mut Tx| window.dispatch(action(), tx)
+}
+
+/// The menu bar in the window, only where the system shows none, as on most Linux desktops.
+fn menu_bar(window: &Window, cx: &mut Cx<Window>, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
+    let items = commands::menu_items(KeyPlatform::current(), &window.workspace);
+    let bar = native_menu_bar(
+        "menubar",
+        &items,
+        &window.menubar,
+        |window: &mut Window| &mut window.menubar,
+        cx,
+        k,
+        layer,
+    )?;
+    let divider = el().w_full().h(1.0).fill(k.c.border_muted);
+    Some(col().key("menubar-row").w_full().child(bar).child(divider))
 }
 
 pub(crate) fn root(window: &Window, cx: &mut Cx<Window>) -> El {
@@ -64,7 +83,7 @@ pub(crate) fn root(window: &Window, cx: &mut Cx<Window>) -> El {
     .min_sizes(200.0, 660.0)
     .label("Resize the Environment column")
     .tab_stop(true)
-    .divider_color(k.c.border_base)
+    .divider_color(k.c.border_muted)
     .on_change_tx(|window: &mut Window, environments, tx| {
         let columns = Columns {
             environments,
@@ -73,6 +92,7 @@ pub(crate) fn root(window: &Window, cx: &mut Cx<Window>) -> El {
         window.dispatch(Action::Resize(columns), tx);
     })
     .build(k);
+    let bar = menu_bar(window, cx, k, &mut layer);
     let page = col()
         .w_full()
         .h_full()
@@ -80,11 +100,20 @@ pub(crate) fn root(window: &Window, cx: &mut Cx<Window>) -> El {
         .on_drop_files(|window: &mut Window, files, tx| {
             window.dispatch(Action::Open(files.to_vec()), tx);
         })
-        .child(col().w_full().grow(1.0).min_h(0.0).child(columns))
-        .child(footer::view(&window.workspace, &theme));
+        .children(bar)
+        .child(
+            col()
+                .key("panes")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .child(columns),
+        )
+        .child(footer::view(&window.workspace, &theme).key("foot"));
     library::offer(window, &theme, &mut layer);
     preferences::view(window, &theme, &mut layer);
     dialogs::views(window, &theme, &mut layer);
+    palette::view(window, &theme, &mut layer);
     with_overlays(page, layer)
 }
 

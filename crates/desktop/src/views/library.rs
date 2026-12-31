@@ -67,7 +67,7 @@ pub(super) fn choose_copy(window: &mut Window, id: EnvironmentId, keep_mine: boo
     });
 }
 
-fn choose_export(window: &mut Window, format: Format, tx: &mut Tx) {
+pub(super) fn choose_export(window: &mut Window, format: Format, tx: &mut Tx) {
     let Some(id) = window.workspace.selected else {
         return;
     };
@@ -84,7 +84,7 @@ fn choose_export(window: &mut Window, format: Format, tx: &mut Tx) {
     });
 }
 
-fn choose_specification(_: &mut Window, tx: &mut Tx) {
+pub(super) fn choose_specification(_: &mut Window, tx: &mut Tx) {
     let options = FileDialogOptions {
         title: "Import an OpenAPI Specification".into(),
         ..FileDialogOptions::default()

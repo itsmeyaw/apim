@@ -125,6 +125,8 @@ pub enum Action {
     Filter(String),
     /// Changes the selected Environment.
     Edit(Edit),
+    /// Copies the selected Route into this other Environment and goes there.
+    CopyRoute(EnvironmentId),
     Logs(LogsAction),
     Undo,
     DismissUndo,
@@ -350,6 +352,7 @@ impl Workspace {
             Action::Retry(id) => self.retry(id),
             Action::Loaded(id, result) => self.loaded(id, result),
             Action::Edit(edit) => self.edit(edit),
+            Action::CopyRoute(to) => self.copy_route(to),
             Action::Logs(action) => self.logs(action),
             Action::Undo => self.undo(),
             Action::ToggleFolder(uuid) => self.toggle_folder(&uuid),

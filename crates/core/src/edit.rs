@@ -173,16 +173,26 @@ impl Environment {
 
     /// Appends a copy of a Route to the Folder the original is in.
     pub fn duplicate_route(&mut self, uuid: &str) -> Option<String> {
-        let mut copy = self.routes.iter().find(|r| r.uuid == uuid)?.clone();
+        let original = self.routes.iter().find(|r| r.uuid == uuid)?.clone();
+        let folder = self.folder_of(uuid).map(str::to_owned);
+        Some(self.add_copy(original, folder.as_deref()))
+    }
+
+    /// Appends a copy of a Route, which may be of another Environment, to the root and returns its
+    /// UUID. What the Route names, such as a Data Bucket, is not copied, as in Mockoon.
+    pub fn add_route_copy(&mut self, route: &Route) -> String {
+        self.add_copy(route.clone(), None)
+    }
+
+    fn add_copy(&mut self, mut copy: Route, folder: Option<&str>) -> String {
         copy.uuid = new_uuid();
         for response in &mut copy.responses {
             response.uuid = new_uuid();
         }
         let new = copy.uuid.clone();
-        let folder = self.folder_of(uuid).map(str::to_owned);
-        self.link(ChildType::Route, &new, folder.as_deref());
+        self.link(ChildType::Route, &new, folder);
         self.routes.push(copy);
-        Some(new)
+        new
     }
 
     /// Whether `uuid` is the Folder `root` or anywhere inside it.

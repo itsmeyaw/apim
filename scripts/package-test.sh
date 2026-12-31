@@ -82,14 +82,14 @@ Darwin)
     ;;
 Linux)
     # The .deb in a clean system, with nothing it does not ask for but the display server of the
-    # test. Without Vulkan drivers, so the app draws in software.
+    # test. The app draws with the CPU on Linux, so it needs no graphics driver.
     docker run --rm -v "$PWD/dist:/dist:ro" -v "$PWD/packaging:/packaging:ro" \
         -v "$PWD/scripts:/scripts:ro" \
         ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 \
         /scripts/deb-test.sh
 
     sudo apt-get update -qq
-    sudo apt-get install -y -qq ./dist/*.deb xvfb mesa-vulkan-drivers libvulkan1 >/dev/null
+    sudo apt-get install -y -qq ./dist/*.deb xvfb >/dev/null
     Xvfb :99 -screen 0 1280x800x24 >/dev/null 2>&1 &
     xvfb=$!
     export DISPLAY=:99
@@ -110,9 +110,9 @@ Linux)
     mb=$(awk '/^Pss:/ { printf "%.1f", $2 / 1000 }' "/proc/$app/smaps_rollup")
     kill "$app"
     kill "$xvfb"
-    memory "Linux (no graphics card)" "$mb"
-    awk -v mb="$mb" -v limit="$MEMORY_LIMIT_MB" 'BEGIN { exit !(mb <= limit) }' ||
-        echo "::warning::Idle memory on Linux is $mb MB, over $MEMORY_LIMIT_MB MB without a graphics card"
+    memory Linux "$mb"
+    awk -v mb="$mb" -v limit="$MEMORY_LIMIT_MB" 'BEGIN { exit !(mb > 0 && mb <= limit) }' ||
+        fail "idle memory"
     ;;
 *)
     fail "no test for this system"

@@ -206,6 +206,46 @@ fn certificate_files(window: &Window, kind: TlsType, theme: &Theme) -> Vec<El> {
     files
 }
 
+/// The passphrase of the key or PFX file, masked until asked for.
+fn passphrase(window: &Window, theme: &Theme) -> El {
+    let k = &theme.kit;
+    let shown = window.form.environment.passphrase_shown;
+    let field = input(
+        &window.form.environment.passphrase,
+        lens(|window: &mut Window| Some(&mut window.form.environment.passphrase)),
+        |window: &mut Window, passphrase, tx| {
+            window.dispatch(tls(TlsChange::Passphrase(passphrase)), tx);
+        },
+    )
+    .label("Passphrase")
+    .placeholder("None")
+    .secure()
+    .revealed(shown)
+    .width(None)
+    .build(k)
+    .key("passphrase");
+    let (words, name) = if shown {
+        ("Hide", "Hide the passphrase")
+    } else {
+        ("Show", "Show the passphrase")
+    };
+    let show = Button::new(words)
+        .variant(ButtonVariant::Neutral)
+        .on_press(move |window: &mut Window, _: &mut Tx| {
+            window.form.environment.passphrase_shown = !shown;
+        })
+        .build(k)
+        .label(name)
+        .key("passphrase-shown");
+    let line = row()
+        .w_full()
+        .gap(8.0)
+        .items_center()
+        .child(col().grow(1.0).min_w(0.0).child(field))
+        .child(show);
+    col().w_full().child(labelled("Passphrase", line, k))
+}
+
 /// Where the certificate made by the app is, when it is the one that will be served.
 fn self_signed(environment: &Environment, theme: &Theme) -> Option<El> {
     let options = &environment.tls_options;
@@ -280,18 +320,6 @@ fn security(window: &Window, environment: &Environment, theme: &Theme, layer: &m
         tls(TlsChange::Kind(kind))
     };
     let kind = select(window, &choice, choose, k, layer);
-    let passphrase = Text {
-        key: "passphrase",
-        label: "Passphrase",
-        hint: "None",
-        edit: &window.form.environment.passphrase,
-        change: |passphrase| tls(TlsChange::Passphrase(passphrase)),
-    };
-    let passphrase = typed(
-        &passphrase,
-        lens(|window: &mut Window| Some(&mut window.form.environment.passphrase)),
-        theme,
-    );
     column
         .child(
             col()
@@ -299,7 +327,7 @@ fn security(window: &Window, environment: &Environment, theme: &Theme, layer: &m
                 .child(labelled("Certificate format", kind, k)),
         )
         .children(certificate_files(window, options_.kind, theme))
-        .child(col().w_full().child(passphrase))
+        .child(passphrase(window, theme))
         .children(self_signed(environment, theme))
 }
 
