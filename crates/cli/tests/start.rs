@@ -1072,7 +1072,7 @@ fn says_once_on_stderr_that_the_strict_check_finds_problems() {
             .for_each(|response| drop(response.remove("statusCode")));
     };
     initial(&folder, "good.json", |_| {});
-    initial(&folder, "my mock.json", misspell);
+    initial(&folder, "it's a mock.json", misspell);
     // Mockaw brings an older file up to date, so what it lacks is no fault of it.
     initial(&folder, "old.json", |file| {
         file["lastMigration"] = json!(32);
@@ -1083,7 +1083,7 @@ fn says_once_on_stderr_that_the_strict_check_finds_problems() {
         "api.json",
         &json!({ "openapi": "3.0.0", "paths": {} }),
     );
-    let files = ["good.json", "my mock.json", "old.json", "api.json"];
+    let files = ["good.json", "it's a mock.json", "old.json", "api.json"];
     let ports = ["-p", "0", "0", "0", "0"];
 
     let mut server = Running::new(&folder, &[&["start", "-d"][..], &files, &ports].concat());
@@ -1100,10 +1100,17 @@ fn says_once_on_stderr_that_the_strict_check_finds_problems() {
             drop(send.send(line));
         }
     });
+    // A shell of POSIX reads the first as the name; `cmd` and PowerShell, the second.
+    let named = if cfg!(windows) {
+        r#""it's a mock.json""#
+    } else {
+        r"'it'\''s a mock.json'"
+    };
     assert_eq!(
         lines.recv_timeout(PATIENCE).expect("a line"),
-        "Warning: 2 problems found; list them with \
-         `mockaw validate --strict --data 'my mock.json'`"
+        format!(
+            "Warning: 2 problems found; list them with `mockaw validate --strict --data {named}`"
+        )
     );
     server.child.kill().expect("kills");
     assert_eq!(lines.iter().collect::<Vec<_>>(), [""; 0]);

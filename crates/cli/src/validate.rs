@@ -117,6 +117,20 @@ fn is_current(json: &str) -> bool {
     version.is_some_and(|version| version == NEWEST_MIGRATION)
 }
 
+/// A file name as one word of a command: for a shell of POSIX, or on Windows for `cmd` and
+/// PowerShell, where no name holds `"`.
+fn quoted(file: &str) -> String {
+    let plain =
+        |c: char| c.is_ascii_alphanumeric() || "_./:-".contains(c) || (cfg!(windows) && c == '\\');
+    if file.chars().all(plain) {
+        file.to_owned()
+    } else if cfg!(windows) {
+        format!("\"{file}\"")
+    } else {
+        format!("'{}'", file.replace('\'', r"'\''"))
+    }
+}
+
 /// One line that says `validate --strict` has something to tell about these files, each given by
 /// its name and text.
 fn summary(files: &[(String, String)]) -> Option<String> {
@@ -126,9 +140,7 @@ fn summary(files: &[(String, String)]) -> Option<String> {
         let found = examine(file, json, true).map_or(0, |found| found.len());
         if found > 0 {
             count += found;
-            let plain = |c: char| c.is_ascii_alphanumeric() || "_./:\\-".contains(c);
-            let quote = if file.chars().all(plain) { "" } else { "'" };
-            listed = format!("{listed} {quote}{file}{quote}");
+            listed = format!("{listed} {}", quoted(file));
         }
     }
     let noun = if count == 1 { "problem" } else { "problems" };
