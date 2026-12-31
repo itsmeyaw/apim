@@ -49,6 +49,8 @@ pub struct HarExport {
     pub sockets: usize,
     /// One request that was picked, not all that are kept.
     pub one: bool,
+    /// All are exported while a filter is set, which may hide some of them.
+    pub filtered: bool,
 }
 
 impl HarExport {
@@ -387,6 +389,7 @@ impl Workspace {
             sensitive,
             sockets: if only.is_none() { sockets.len() } else { 0 },
             one: only.is_some(),
+            filtered: only.is_none() && !logs.filter.trim().is_empty(),
         })
     }
 

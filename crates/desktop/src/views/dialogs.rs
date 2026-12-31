@@ -215,23 +215,26 @@ fn undo(window: &Window, theme: &Theme) -> Option<El> {
 fn exporting(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
     let export = window.confirm_export.as_ref();
     let what = export.map_or_else(String::new, |export| {
-        let what = match export.transactions.len() {
-            _ if export.one => "This request is exported.".to_owned(),
-            1 => "The one request that is kept is exported.".to_owned(),
-            count => format!(
-                "All {count} requests that are kept are exported, also those the filter hides."
-            ),
+        let count = export.transactions.len();
+        let requests = match count {
+            1 => "1 request".to_owned(),
+            _ => format!("all {count} requests"),
+        };
+        let hidden = if export.filtered {
+            ", including any the filter hides"
+        } else {
+            ""
         };
         let left = match export.sockets {
             0 => String::new(),
             1 => " 1 WebSocket connection is left out.".to_owned(),
             count => format!(" {count} WebSocket connections are left out."),
         };
-        format!("{what}{left}")
+        format!("This exports {requests}{hidden}.{left}")
     });
     let words = format!(
-        "{what} The file holds tokens, cookies, query strings and bodies as they were sent. Anyone \
-         who reads it can use them."
+        "{what} The file contains tokens, cookies, query strings and bodies as they were sent. \
+         Anyone who has the file can use them."
     );
     let cancel = |window: &mut Window, _: &mut rune::Tx| window.confirm_export = None;
     let go = |window: &mut Window, tx: &mut rune::Tx| {

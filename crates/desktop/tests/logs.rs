@@ -821,15 +821,34 @@ fn sensitive_data_is_exported_only_after_a_confirmation() {
     wait(&mut rt, "the Callbacks", |w| listed(w) == 4);
     let sensitive = "Export HAR with sensitive data…";
 
+    let rest = "The file contains tokens, cookies, query strings and bodies as they were sent. \
+                Anyone who has the file can use them.";
     export(&mut rt, "Export all requests", sensitive);
     let asked = shown(&rt);
-    for expected in ["Export with sensitive data?", "All 4 requests"] {
+    let all = format!("This exports all 4 requests. {rest}");
+    for expected in ["Export with sensitive data?", &all] {
         assert!(asked.contains(expected), "{expected}: {asked}");
     }
     assert!(rt.file_dialog().is_none(), "asks first");
     click(&mut rt, "button", "Cancel");
     assert!(rt.file_dialog().is_none());
     assert!(!shown(&rt).contains("Export with sensitive data?"));
+
+    // The filter is only spoken of when it hides something from a list of all.
+    let filter = Action::Logs(LogsAction::Filter("go".into()));
+    rt.state.workspace.apply(filter);
+    rt.frame(1.0 / 60.0);
+    export(&mut rt, "Export all requests", sensitive);
+    let asked = shown(&rt);
+    let all = format!("This exports all 4 requests, including any the filter hides. {rest}");
+    assert!(asked.contains(&all), "{asked}");
+    click(&mut rt, "button", "Cancel");
+    click(&mut rt, "option", "GET /go 200");
+    export(&mut rt, "Export this request as HAR", sensitive);
+    let asked = shown(&rt);
+    let one = format!("This exports 1 request. {rest}");
+    assert!(asked.contains(&one), "{asked}");
+    click(&mut rt, "button", "Cancel");
 
     // Cancelling the save dialog writes nothing.
     export(&mut rt, "Export all requests", sensitive);
