@@ -1,4 +1,9 @@
-# Mockaw
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="packaging/brand/logo-dark.svg">
+    <img src="packaging/brand/logo-light.svg" alt="Mockaw" width="320">
+  </picture>
+</h1>
 
 Mock HTTP APIs on your own computer: a desktop app and a `mockaw` command that read and write
 [Mockoon](https://mockoon.com) environment files. Written in Rust.

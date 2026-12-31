@@ -1,7 +1,9 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<!-- Provisional icon (issue #25): a request arrow and a response arrow. -->
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <rect x="96" y="96" width="832" height="832" rx="184" fill="#1f2a44"/>
-  <path fill="#f4b740" d="M256 340h320v-92l192 144-192 144v-92H256z"/>
-  <path fill="#f7f5ef" d="M768 580H448v-92L256 632l192 144v-92h320z"/>
+  <title>Mockaw</title>
+  <rect x="96" y="96" width="832" height="832" rx="184" fill="#14233c"/>
+  <path fill="#2859a6" d="M412 238L556 238L612 680C604 746 560 786 490 786L224 786L224 426C224 322 308 238 412 238Z"/>
+  <path fill="#f8f9fb" d="M572 290C444 284 348 360 348 464C348 574 436 662 566 698L600 626Z"/>
+  <path fill="#d9911f" d="M524 600L560 540L650 560L692 632C676 688 624 714 566 698C549 662 536 630 524 600Z"/>
+  <path fill="#f8cb5b" d="M552 238C708 238 800 356 800 486C800 598 760 686 674 750C682 678 668 610 612 588C582 578 552 584 524 600C476 478 486 348 552 238Z"/>
+  <circle cx="444" cy="432" r="34" fill="#14233c"/>
 </svg>
