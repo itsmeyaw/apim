@@ -5,6 +5,8 @@
 mod admin;
 mod client;
 mod cors;
+mod crud;
+mod data_bucket;
 mod date;
 mod env_vars;
 mod events;
@@ -33,6 +35,7 @@ pub use admin::AdminApi;
 pub use client::{FetchError, HttpClient, fetch_text, http_client, resolve_url};
 pub use events::{Event, RouteRef};
 pub use response::{AS_WRITTEN, BINARY_BODY, not_found_page};
+pub use routing::path_problem;
 pub use server::{MockServer, Options, StartError};
 pub use transaction::{
     Body, Decoded, Headers, MAX_STORED_BODY, MAX_TRANSACTIONS, Matched, Transaction, Transactions,

@@ -7,6 +7,7 @@ mod document;
 mod edit;
 mod environment;
 mod logs;
+mod parts;
 mod recorded;
 mod save;
 mod server;
@@ -24,6 +25,7 @@ pub use document::{Document, Row, RowItem};
 pub use edit::{Edit, HeaderChange, HeaderList, ResponseField, RouteField, Setting, clean_path};
 pub use environment::{Content, OpenEnvironment, Server, View};
 pub use logs::{LogRow, Logs, LogsAction, Notice, local_time, readable};
+pub use parts::{BucketChange, CallbackChange, RuleChange, SendChange, TlsChange};
 pub use save::{Problem, Save};
 
 /// How many server problems one Environment keeps.
@@ -56,6 +58,8 @@ pub struct Undo {
     pub id: EnvironmentId,
     /// What was deleted, for the user.
     pub words: String,
+    /// What the deletion did to the things that used it.
+    pub note: Option<String>,
     /// Counts the deletions, to tell one from the next.
     pub number: u64,
     removed: Removed,
@@ -80,6 +84,8 @@ pub enum Action {
     Show(View),
     SelectRoute(String),
     SelectResponse(String),
+    SelectBucket(String),
+    SelectCallback(String),
     ToggleFolder(String),
     /// Shows only the Routes that match.
     Filter(String),
@@ -256,10 +262,7 @@ impl Workspace {
         self.disarm_for(&action);
         match action {
             Action::Arm(key) => self.arm(key),
-            Action::Launch(paths) => {
-                self.requested = paths;
-                vec![Effect::ReadList]
-            }
+            Action::Launch(paths) => self.launch(paths),
             Action::ListRead {
                 remembered,
                 problem,
@@ -296,6 +299,8 @@ impl Workspace {
             | Action::Show(_)
             | Action::SelectRoute(_)
             | Action::SelectResponse(_)
+            | Action::SelectBucket(_)
+            | Action::SelectCallback(_)
             | Action::Filter(_) => {
                 self.navigate(action);
                 Vec::new()
@@ -312,6 +317,12 @@ impl Workspace {
                 Vec::new()
             }
         }
+    }
+
+    /// Reads the list first, and opens `paths` after what it names.
+    fn launch(&mut self, paths: Vec<PathBuf>) -> Vec<Effect> {
+        self.requested = paths;
+        vec![Effect::ReadList]
     }
 
     fn selected_mut(&mut self) -> Option<&mut Document> {
@@ -331,6 +342,16 @@ impl Workspace {
             Action::SelectResponse(uuid) => {
                 if let Some(document) = self.selected_mut() {
                     document.response = Some(uuid);
+                }
+            }
+            Action::SelectBucket(uuid) => {
+                if let Some(document) = self.selected_mut() {
+                    document.bucket = Some(uuid);
+                }
+            }
+            Action::SelectCallback(uuid) => {
+                if let Some(document) = self.selected_mut() {
+                    document.callback = Some(uuid);
                 }
             }
             Action::Filter(filter) => {

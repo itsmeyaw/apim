@@ -137,7 +137,12 @@ fn undo(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
         return;
     };
     let k = &theme.kit;
-    let toast = Toast::new(format!("undo-{}", undo.number), undo.words.clone())
+    let toast = Toast::new(format!("undo-{}", undo.number), undo.words.clone());
+    let toast = match &undo.note {
+        Some(note) => toast.description(note.clone()),
+        None => toast,
+    };
+    let toast = toast
         .closable()
         .on_close(|window: &mut Window| {
             // Nothing follows from it.

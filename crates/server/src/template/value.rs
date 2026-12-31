@@ -4,7 +4,8 @@ use std::sync::Arc;
 
 use indexmap::IndexMap;
 
-use super::{Error, MAX_VALUE_DEPTH};
+use super::Error;
+use super::MAX_VALUE_DEPTH;
 use crate::date;
 
 /// Properties in the order they were added.
@@ -28,7 +29,7 @@ pub(crate) enum Value {
 }
 
 /// An array or object, with how deep it nests so that no recursion can exhaust the stack.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Compound<T> {
     pub(crate) items: T,
     depth: usize,
@@ -81,7 +82,28 @@ impl Value {
         Self::Object(Arc::new(Compound { items, depth }))
     }
 
-    fn depth(&self) -> usize {
+    /// The items of an array to change, copied first if something else shares them. `holds` is
+    /// how deep what is put in nests.
+    pub(crate) fn items_mut(&mut self, holds: usize) -> Option<&mut Vec<Value>> {
+        let Self::Array(array) = self else {
+            return None;
+        };
+        let array = Arc::make_mut(array);
+        array.depth = array.depth.max(holds + 1);
+        Some(&mut array.items)
+    }
+
+    /// [`Value::items_mut`] for the properties of an object.
+    pub(crate) fn properties_mut(&mut self, holds: usize) -> Option<&mut Object> {
+        let Self::Object(object) = self else {
+            return None;
+        };
+        let object = Arc::make_mut(object);
+        object.depth = object.depth.max(holds + 1);
+        Some(&mut object.items)
+    }
+
+    pub(crate) fn depth(&self) -> usize {
         match self {
             Self::Array(array) => array.depth,
             Self::Object(object) => object.depth,
@@ -367,6 +389,15 @@ impl Json {
         // Escaping never makes a string shorter.
         if self.out.len().saturating_add(text.len()) > self.limit {
             return Err(Error::too_large());
+        }
+        // Most strings need no escaping, so no copy of their own.
+        if text
+            .bytes()
+            .all(|byte| byte >= 0x20 && byte != b'"' && byte != b'\\')
+        {
+            self.push("\"")?;
+            self.push(text)?;
+            return self.push("\"");
         }
         let quoted = serde_json::to_string(text)
             .map_err(|error| Error::new(format!("cannot write JSON: {error}")))?;

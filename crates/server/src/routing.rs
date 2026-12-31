@@ -8,8 +8,9 @@ use mockaw_core::{
     ChildType, Environment, Folder, FolderChild, Method, Route, RouteResponse, RouteType,
 };
 
+use crate::crud::{self, Operation};
 use crate::events::{Event, RouteRef};
-use crate::pattern::Pattern;
+use crate::pattern::{Pattern, PatternError};
 use crate::request::dedup_slashes;
 use crate::rules::{Counters, Looked, Selector};
 use crate::template::value::{Object, Value};
@@ -18,7 +19,12 @@ use crate::template::value::{Object, Value};
 pub(crate) struct Routes(Vec<Compiled>);
 
 pub(crate) struct Compiled {
+    /// Of an HTTP Route, or of the list of a CRUD Route.
     pattern: Pattern,
+    /// Of an item of a CRUD Route.
+    item: Option<Pattern>,
+    /// For each Response of a CRUD Route, how its Data Bucket makes ids.
+    id_templates: Vec<Option<String>>,
     route: Route,
     path: String,
     selector: Selector,
@@ -33,6 +39,82 @@ impl Compiled {
         &self.path
     }
 
+    /// The property that identifies an item of a CRUD Route.
+    pub(crate) fn crud_key(&self) -> &str {
+        let first = self.route.responses.first();
+        first.map_or("id", |response| &response.crud_key)
+    }
+
+    /// The Response for this request and its number in the list, counted from 1. `None` when
+    /// the request goes on to the next Route.
+    pub(crate) fn choose(
+        &self,
+        looked: &Looked<'_>,
+    ) -> Result<Option<(usize, &RouteResponse)>, String> {
+        let chosen = self.selector.choose(&self.route, looked)?;
+        let found = chosen.and_then(|index| Some((index + 1, self.route.responses.get(index)?)));
+        Ok(found)
+    }
+
+    fn new(
+        route: &Route,
+        environment: &Environment,
+        counters: &Counters,
+        path: &str,
+    ) -> Result<Self, PatternError> {
+        let crud = route.kind == RouteType::Crud;
+        let item = crud.then(|| Pattern::new(&dedup_slashes(&format!("{path}/:id"))));
+        let mut compiled = Self {
+            pattern: Pattern::new(path)?,
+            item: item.transpose()?,
+            id_templates: Vec::new(),
+            selector: Selector::new(route, counters.of(&route.uuid)),
+            route: route.clone(),
+            path: path.to_owned(),
+        };
+        if crud {
+            let key = compiled.crud_key();
+            let id_template = |response: &RouteResponse| {
+                let mut buckets = environment.data.iter();
+                let bucket = buckets.find(|bucket| bucket.id == response.data_bucket_id)?;
+                crud::id_template(&bucket.value, key)
+            };
+            compiled.id_templates = route.responses.iter().map(id_template).collect();
+        }
+        Ok(compiled)
+    }
+
+    /// The ways this request matches: a CRUD Route has one for its list and one for an item.
+    fn hits<'a>(&'a self, method: &str, path: &str) -> [Option<Hit<'a>>; 2] {
+        let hit = |pattern: &'a Pattern, operation| {
+            pattern.matches(path).then_some(Hit {
+                route: self,
+                pattern,
+                operation,
+            })
+        };
+        let Some(item) = &self.item else {
+            let wanted = self.route.method;
+            let answers = wanted == Method::All || wanted.as_str().eq_ignore_ascii_case(method);
+            return [answers.then(|| hit(&self.pattern, None)).flatten(), None];
+        };
+        let of = |pattern, one| {
+            Operation::of(method, one).and_then(|operation| hit(pattern, Some(operation)))
+        };
+        [of(&self.pattern, false), of(item, true)]
+    }
+}
+
+/// A Route whose path and method a request matches.
+#[derive(Clone, Copy)]
+pub(crate) struct Hit<'a> {
+    pub(crate) route: &'a Compiled,
+    pattern: &'a Pattern,
+    /// What it asks of a CRUD Route.
+    pub(crate) operation: Option<Operation>,
+}
+
+impl<'a> Hit<'a> {
     pub(crate) fn params(&self, path: &str) -> Vec<(String, String)> {
         self.pattern.params(path)
     }
@@ -45,15 +127,10 @@ impl Compiled {
             .collect()
     }
 
-    /// The Response for this request and its number in the list, counted from 1. `None` when
-    /// the request goes on to the next Route.
-    pub(crate) fn choose(
-        &self,
-        looked: &Looked<'_>,
-    ) -> Result<Option<(usize, &RouteResponse)>, String> {
-        let chosen = self.selector.choose(&self.route, looked)?;
-        let found = chosen.and_then(|index| Some((index + 1, self.route.responses.get(index)?)));
-        Ok(found)
+    /// How the Data Bucket of the Response at `number`, counted from 1, makes ids.
+    pub(crate) fn id_template(&self, number: usize) -> Option<&'a str> {
+        let found = self.route.id_templates.get(number.checked_sub(1)?)?;
+        found.as_deref()
     }
 }
 
@@ -68,18 +145,13 @@ impl Routes {
         let compiled = Listing::new(environment, disabled)
             .routes(&environment.root_children)
             .into_iter()
-            .filter(|route| route.kind == RouteType::Http && !route.responses.is_empty())
+            .filter(|route| route.kind != RouteType::Ws && !route.responses.is_empty())
             .filter_map(|route| {
                 let endpoint = route.endpoint.replace(' ', "%20");
                 let path = dedup_slashes(&format!("/{}/{endpoint}", environment.endpoint_prefix))
                     .into_owned();
-                match Pattern::new(&path) {
-                    Ok(pattern) => Some(Compiled {
-                        pattern,
-                        selector: Selector::new(route, counters.of(&route.uuid)),
-                        route: route.clone(),
-                        path,
-                    }),
+                match Compiled::new(route, environment, counters, &path) {
+                    Ok(compiled) => Some(compiled),
                     Err(error) => {
                         report(Event::Error {
                             message: format!("Invalid route path: {error}"),
@@ -100,14 +172,17 @@ impl Routes {
         &'a self,
         method: &'a str,
         path: &'a str,
-    ) -> impl Iterator<Item = &'a Compiled> {
-        let answers = move |wanted: Method| {
-            wanted == Method::All || wanted.as_str().eq_ignore_ascii_case(method)
-        };
-        self.0.iter().filter(move |compiled| {
-            answers(compiled.route.method) && compiled.pattern.matches(path)
-        })
+    ) -> impl Iterator<Item = Hit<'a>> {
+        let hits = move |compiled: &'a Compiled| compiled.hits(method, path);
+        self.0.iter().flat_map(hits).flatten()
     }
+}
+
+/// Why a Route with this path is never served, if so.
+pub fn path_problem(endpoint: &str) -> Option<String> {
+    let path = format!("/{}", endpoint.replace(' ', "%20"));
+    let error = Pattern::new(&path).err()?;
+    Some(format!("Invalid route path: {error}"))
 }
 
 /// Walks the Folders in the order they are listed.

@@ -1,0 +1,117 @@
+//! Driving the headless window as a user would, shared by the tests that edit.
+
+use std::fs;
+use std::path::Path;
+
+use crate::common::wait;
+use mockaw_desktop::Window;
+use mockaw_desktop::state::Content;
+use rune::{Key, KeyEvent, Mods, Runtime};
+use serde_json::Value;
+
+pub fn step(rt: &mut Runtime<Window>) {
+    for _ in 0..3 {
+        rt.frame(1.0 / 60.0);
+    }
+}
+
+pub fn click(rt: &mut Runtime<Window>, role: &str, name: &str) {
+    rt.click_by_role(role, name);
+    step(rt);
+}
+
+/// Shows a view of the Environment.
+pub fn view(rt: &mut Runtime<Window>, name: &str) {
+    rt.click_by_role_in("views", "tab", name);
+    step(rt);
+}
+
+/// Shows a part of the selected Response. Its name may be followed by a count.
+#[expect(clippy::panic, reason = "a test helper fails the test")]
+pub fn tab(rt: &mut Runtime<Window>, within: &str, name: &str) {
+    let full = rt
+        .elements()
+        .into_iter()
+        .filter(|e| e.role == "tab" && e.path.contains(within))
+        .filter_map(|e| e.accessible_name)
+        .find(|full| full == name || full.starts_with(&format!("{name} (")));
+    let Some(full) = full else {
+        panic!("no tab {name} in {within}");
+    };
+    rt.click_by_role_in(within, "tab", &full);
+    step(rt);
+}
+
+pub fn tap(rt: &mut Runtime<Window>, key: &str) {
+    let target = key.to_owned();
+    rt.update(move |_, tx| tx.scroll_into_view(target));
+    step(rt);
+    rt.click(key);
+    step(rt);
+}
+
+pub fn press(rt: &mut Runtime<Window>, key: Key, mods: Mods) {
+    rt.key(KeyEvent { key, mods });
+    step(rt);
+}
+
+pub fn type_text(rt: &mut Runtime<Window>, text: &str) {
+    for c in text.chars() {
+        press(rt, Key::Text(c.to_string()), Mods::default());
+    }
+}
+
+/// Replaces what is in the field keyed `key` by typing `text`.
+pub fn retype(rt: &mut Runtime<Window>, key: &str, text: &str) {
+    tap(rt, key);
+    let cmd = Mods {
+        cmd: true,
+        ..Mods::default()
+    };
+    press(rt, Key::Command('a'), cmd);
+    press(rt, Key::Backspace, Mods::default());
+    type_text(rt, text);
+}
+
+/// Opens the list keyed `key` and picks the choice named `choice`.
+pub fn choose(rt: &mut Runtime<Window>, key: &str, choice: &str) {
+    tap(rt, &format!("{key}-trigger"));
+    click(rt, "option", choice);
+}
+
+/// Opens the searchable list keyed `key`, types `query` and picks the choice named `choice`.
+pub fn search(rt: &mut Runtime<Window>, key: &str, query: &str, choice: &str) {
+    tap(rt, &format!("{key}-trigger"));
+    type_text(rt, query);
+    click(rt, "option", choice);
+}
+
+/// Presses the button named `name` twice, as deleting asks.
+pub fn confirm(rt: &mut Runtime<Window>, name: &str) {
+    click(rt, "button", name);
+    click(rt, "button", &format!("Confirm: {name}"));
+}
+
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+pub fn on_disk(file: &Path) -> Value {
+    let text = fs::read_to_string(file).expect("the file");
+    serde_json::from_str(&text).expect("JSON")
+}
+
+/// Waits for the autosave to bring `file` to what `done` wants.
+pub fn saved(rt: &mut Runtime<Window>, file: &Path, done: impl Fn(&Value) -> bool) -> Value {
+    let read = || {
+        let text = fs::read_to_string(file).ok()?;
+        serde_json::from_str::<Value>(&text).ok()
+    };
+    wait(rt, "the save", |_| read().is_some_and(|file| done(&file)));
+    on_disk(file)
+}
+
+pub fn loaded(window: &Window) -> bool {
+    let entries = &window.workspace.environments;
+    !entries.is_empty()
+        && entries
+            .iter()
+            .all(|e| !matches!(e.content, Content::Loading))
+}

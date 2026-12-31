@@ -212,7 +212,7 @@ fn toolbar(window: &Window, logs: &Logs, theme: &Theme) -> El {
     let clear = some.then(|| {
         let button = Confirm {
             key: "clear-logs".to_owned(),
-            label: "Clear",
+            label: Some("Clear"),
             name: "Clear the requests",
         };
         confirm(window, button, || logs_action(LogsAction::Clear), k)

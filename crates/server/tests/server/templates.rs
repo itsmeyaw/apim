@@ -364,17 +364,3 @@ async fn random_helpers_keep_their_shape() {
         [8, 4, 4, 4, 12]
     );
 }
-
-#[tokio::test]
-async fn set_data_says_that_it_is_not_supported() {
-    let text = render("{{setData 'set' 'id' 'path' 1}}").await;
-
-    assert!(
-        text.starts_with("Error while serving the content: "),
-        "{text}"
-    );
-    assert!(
-        text.contains("`setData` helper is not supported yet"),
-        "{text}"
-    );
-}

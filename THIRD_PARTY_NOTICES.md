@@ -4,10 +4,12 @@
 
 Parts of this repository are derived from [Mockoon](https://github.com/mockoon/mockoon): the file
 format's schema, its migrations, the faker rename table, route matching, response behaviour,
-proxying, the Admin API, the Transaction format, the Template helpers, the OpenAPI converter, test
+proxying, the Admin API, the Transaction format, the Template helpers, Data Buckets and CRUD
+Routes, the OpenAPI converter, test
 cases and test data. Files that are derived from it say so at the top; the test data is in
 `crates/core/tests/data/`, `crates/cli/tests/data/` and
-`crates/server/tests/server/template_cases.json` and `rule_cases.json` next to it.
+`crates/server/tests/server/template_cases.json`, with `rule_cases.json` and `crud_cases.json` next
+to it.
 
 The MIT License (MIT)
 
@@ -40,6 +42,30 @@ The MIT License (MIT)
 Copyright (c) 2014 Jonathan Ong <me@jongleberry.com>
 Copyright (c) 2015-2022 Douglas Christopher Wilson <doug@somethingdoug.com>
 Copyright (c) 2012-2014 TJ Holowaychuk <tj@vision-media.ca>
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
+associated documentation files (the "Software"), to deal in the Software without restriction,
+including without limitation the rights to use, copy, modify, merge, publish, distribute,
+sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial
+portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
+NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
+OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+## object-path
+
+Changing a Data Bucket by a path, in `crates/server/src/data_bucket.rs`, follows
+[object-path](https://github.com/mariocasciaro/object-path) 0.11.8.
+
+The MIT License (MIT)
+
+Copyright (c) 2015 Mario Casciaro
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
 associated documentation files (the "Software"), to deal in the Software without restriction,

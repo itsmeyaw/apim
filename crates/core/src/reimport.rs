@@ -18,14 +18,16 @@ impl Reimport {
     }
 }
 
-/// Whether requests for `new` already go to `route`.
-fn covers(route: &Route, new: &Route) -> bool {
-    route.kind == new.kind
-        && route.endpoint == new.endpoint
-        && (route.kind != RouteType::Http
-            || route.method == new.method
-            || route.method == Method::All)
-        && route.response_mode != Some(ResponseMode::Fallback)
+impl Route {
+    /// Whether requests meant for `later`, listed after this Route, go to this one.
+    pub fn covers(&self, later: &Route) -> bool {
+        self.kind == later.kind
+            && self.endpoint == later.endpoint
+            && (self.kind != RouteType::Http
+                || self.method == later.method
+                || self.method == Method::All)
+            && self.response_mode != Some(ResponseMode::Fallback)
+    }
 }
 
 impl Environment {
@@ -34,7 +36,7 @@ impl Environment {
     pub fn plan_reimport(&self, imported: Environment) -> Reimport {
         let mut plan = Reimport::default();
         for new in imported.routes {
-            match self.routes.iter().find(|route| covers(route, &new)) {
+            match self.routes.iter().find(|route| route.covers(&new)) {
                 None => plan.routes.push(new),
                 Some(route) => {
                     let known = |status| route.responses.iter().any(|r| r.status_code == status);

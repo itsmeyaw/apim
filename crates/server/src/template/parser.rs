@@ -10,7 +10,11 @@ use super::{Error, MAX_NESTING};
 
 /// A parsed Template.
 #[derive(Debug, Default)]
-pub(crate) struct Template(pub(super) Vec<Node>);
+pub(crate) struct Template {
+    pub(super) nodes: Vec<Node>,
+    /// Whether it can change a Data Bucket.
+    pub(super) writes: bool,
+}
 
 #[derive(Debug)]
 pub(super) enum Node {
@@ -61,14 +65,17 @@ impl Template {
         };
         let (nodes, end) = parser.program()?;
         match end {
-            None => Ok(Self(nodes)),
+            None => {
+                let writes = nodes_call(&nodes, &["setData"]);
+                Ok(Self { nodes, writes })
+            }
             Some(tag) => Err(at(tag.line, "nothing is open here")),
         }
     }
 
     /// Whether any part calls one of these Helpers.
     pub(super) fn calls(&self, names: &[&str]) -> bool {
-        nodes_call(&self.0, names)
+        nodes_call(&self.nodes, names)
     }
 }
 

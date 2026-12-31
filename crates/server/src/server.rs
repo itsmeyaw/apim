@@ -85,6 +85,15 @@ impl Default for Options {
     }
 }
 
+impl Options {
+    /// The file to trust for Environments without a certificate of their own. It is there once a
+    /// Mock Server has used it.
+    pub fn self_signed_certificate(&self) -> Option<PathBuf> {
+        let folder = self.certificate_folder.as_ref()?;
+        Some(folder.join(crate::tls::CERTIFICATE))
+    }
+}
+
 /// Why a Mock Server did not start, in Mockoon's words.
 #[derive(Debug, thiserror::Error)]
 pub enum StartError {
@@ -103,8 +112,15 @@ pub enum StartError {
     Other(#[source] io::Error),
 }
 
-fn settings(options: &Options, port: u16, globals: Arc<Globals>, seeds: Arc<Seeds>) -> Settings {
+fn settings(
+    options: &Options,
+    port: u16,
+    globals: Arc<Globals>,
+    seeds: Arc<Seeds>,
+    processed: Arc<watch::Sender<()>>,
+) -> Settings {
     Settings {
+        processed,
         env_vars_prefix: options.env_vars_prefix.clone(),
         public_base_url: options.public_base_url.clone(),
         port,
@@ -182,6 +198,8 @@ pub(crate) struct Live {
     /// Whether the port is served over TLS.
     tls: bool,
     counters: Counters,
+    /// Told when a Data Bucket is rendered, or all of them again.
+    pub(crate) processed: Arc<watch::Sender<()>>,
     pub(crate) options: Options,
     events: Events,
     pub(crate) transactions: Arc<Transactions>,
@@ -194,23 +212,46 @@ impl Live {
         Arc::clone(&self.current.read().unwrap_or_else(PoisonError::into_inner))
     }
 
-    /// Serves `environment` from the next request on, on the same port.
-    pub(crate) fn update(&self, environment: Environment) -> io::Result<()> {
-        self.replace(environment, &self.options)
+    /// What it was started with, except for the Routes that are disabled now.
+    fn options(&self) -> Options {
+        Options {
+            disabled_routes: self.current().disabled_routes.clone(),
+            ..self.options.clone()
+        }
     }
 
-    fn replace(&self, mut environment: Environment, options: &Options) -> io::Result<()> {
+    /// Serves `environment` from the next request on, on the same port. Data Buckets that it
+    /// does not change keep what they hold.
+    pub(crate) fn update(&self, environment: Environment) -> io::Result<()> {
+        self.replace(environment, &self.options(), true)
+    }
+
+    /// Renders every Data Bucket again.
+    pub(crate) fn reset_data_buckets(&self) -> io::Result<()> {
+        let environment = self.current().environment.clone();
+        self.replace(environment, &self.options(), false)
+    }
+
+    fn replace(
+        &self,
+        mut environment: Environment,
+        options: &Options,
+        keep_buckets: bool,
+    ) -> io::Result<()> {
         // The listener stays as it is.
         environment.tls_options.enabled = self.tls;
         let old = self.current();
         let globals = Arc::clone(&old.templates.globals);
         let seeds = Arc::clone(&old.templates.seeds);
-        let settings = settings(options, old.templates.port, globals, seeds);
-        let templates = Templates::new(&environment, settings);
+        let processed = Arc::clone(&self.processed);
+        let settings = settings(options, old.templates.port, globals, seeds, processed);
+        let previous = keep_buckets.then_some(&old.templates);
+        let templates = Templates::new(&environment, settings, previous);
         let events = Arc::clone(&self.events);
         let counters = &self.counters;
         let shared = Shared::new(environment, options, counters, templates, events)?;
         *self.current.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(shared);
+        self.processed.send_replace(());
         Ok(())
     }
 
@@ -219,7 +260,7 @@ impl Live {
     pub(crate) fn reset(&self) -> io::Result<()> {
         let current = self.current();
         self.counters.clear();
-        self.update(current.environment.clone())?;
+        self.reset_data_buckets()?;
         // After the Data Buckets, as they may set some.
         current.templates.globals.clear();
         self.clear_transactions();
@@ -272,8 +313,15 @@ impl MockServer {
         // Everything after this asks the Environment whether it serves TLS.
         environment.tls_options.enabled &= !options.disable_tls;
         let seeds = Arc::new(Seeds::new(options.faker_seed));
-        let settings = settings(&options, environment.port, Arc::default(), seeds);
-        let mut templates = Templates::new(&environment, settings);
+        let processed = Arc::new(watch::Sender::new(()));
+        let settings = settings(
+            &options,
+            environment.port,
+            Arc::default(),
+            seeds,
+            Arc::clone(&processed),
+        );
+        let mut templates = Templates::new(&environment, settings, None);
         let tls = load_tls(&environment, &options, &templates).map_err(StartError::Tls)?;
         let listener = listener::bind(&environment.hostname, environment.port).await?;
         let address = listener.local_addr().map_err(StartError::Other)?;
@@ -307,6 +355,7 @@ impl MockServer {
             tls: acceptor.is_some(),
             current: RwLock::new(shared),
             counters,
+            processed,
             options,
             events,
             transactions,
@@ -334,7 +383,7 @@ impl MockServer {
             disabled_routes,
             ..self.live.options.clone()
         };
-        self.live.replace(environment, &options)
+        self.live.replace(environment, &options, true)
     }
 
     /// The bearer token of the Admin API, given or generated. `None` if the API is disabled.

@@ -14,9 +14,10 @@ pub(crate) mod value;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use mockaw_core::{Environment, Header};
+use tokio::sync::watch;
 
 pub(crate) use self::fake::Seeds;
 pub(crate) use self::globals::Globals;
@@ -24,12 +25,13 @@ pub(crate) use self::helpers::object_path;
 use self::parser::Template;
 use self::render::Render;
 use self::value::Value;
+use crate::data_bucket::{Bucket, Content};
 use crate::request_data::RequestData;
 
 /// Blocks and subexpressions inside each other.
 const MAX_NESTING: usize = 100;
 /// Arrays and objects inside each other.
-const MAX_VALUE_DEPTH: usize = 200;
+pub(crate) const MAX_VALUE_DEPTH: usize = 200;
 /// Nodes rendered, Helpers called and loop iterations, in one Template.
 const MAX_STEPS: usize = 2_000_000;
 /// Bytes of one rendered Template, or of one value made while rendering it.
@@ -83,23 +85,18 @@ pub(crate) struct Settings {
     pub(crate) port: u16,
     pub(crate) globals: Arc<Globals>,
     pub(crate) seeds: Arc<Seeds>,
-}
-
-struct Bucket {
-    id: String,
-    name: String,
-    /// As written, for Rules.
-    title: String,
-    source: String,
-    /// Read from the request, so parsed at the first request that asks for it.
-    per_request: bool,
-    value: OnceLock<Value>,
+    /// Told when a Data Bucket is rendered, or all of them again.
+    pub(crate) processed: Arc<watch::Sender<()>>,
 }
 
 /// The Templates of one running Environment and the state they share.
 pub(crate) struct Templates {
     parsed: HashMap<String, Result<Template, Error>>,
-    buckets: Vec<Bucket>,
+    pub(crate) buckets: Vec<Arc<Bucket>>,
+    /// Held by what changes Data Buckets, so that one change cannot undo another made between
+    /// its read and its write.
+    writers: Arc<Mutex<()>>,
+    processed: Arc<watch::Sender<()>>,
     pub(crate) globals: Arc<Globals>,
     pub(crate) seeds: Arc<Seeds>,
     env_vars_prefix: String,
@@ -143,25 +140,35 @@ fn sources(environment: &Environment) -> impl Iterator<Item = &String> {
 }
 
 impl Templates {
-    pub(crate) fn new(environment: &Environment, settings: Settings) -> Self {
+    /// Renders the Data Buckets. Those of `previous` that the Environment still describes are
+    /// kept with their changes.
+    pub(crate) fn new(
+        environment: &Environment,
+        settings: Settings,
+        previous: Option<&Templates>,
+    ) -> Self {
         let parsed: HashMap<_, _> = sources(environment)
             .filter(|source| source.contains("{{"))
             .map(|source| (source.clone(), Template::parse(source)))
             .collect();
-        let buckets = environment.data.iter().map(|bucket| Bucket {
-            id: bucket.id.clone(),
-            name: bucket.name.to_lowercase(),
-            title: bucket.name.clone(),
-            source: bucket.value.clone(),
-            per_request: matches!(
-                parsed.get(&bucket.value),
-                Some(Ok(template)) if template.calls(&helpers::REQUEST_NAMES)
-            ),
-            value: OnceLock::new(),
+        let buckets = environment.data.iter().map(|bucket| {
+            let kept = previous.and_then(|old| old.buckets.iter().find(|old| old.is(bucket)));
+            kept.map_or_else(
+                || {
+                    let per_request = matches!(
+                        parsed.get(&bucket.value),
+                        Some(Ok(template)) if template.calls(&helpers::REQUEST_NAMES)
+                    );
+                    Arc::new(Bucket::new(bucket, per_request))
+                },
+                Arc::clone,
+            )
         });
         let templates = Self {
             buckets: buckets.collect(),
             parsed,
+            writers: previous.map_or_else(Arc::default, |old| Arc::clone(&old.writers)),
+            processed: settings.processed,
             globals: settings.globals,
             seeds: settings.seeds,
             env_vars_prefix: settings.env_vars_prefix,
@@ -170,29 +177,54 @@ impl Templates {
             https: environment.tls_options.enabled,
             port: settings.port,
         };
-        // In order, so that a Data Bucket can read the ones before it.
-        for (index, bucket) in templates.buckets.iter().enumerate() {
-            if !bucket.per_request {
-                let mut render = Render::new(&templates, Scope::default());
+        templates.render_buckets();
+        templates
+    }
+
+    /// Renders those that do not read the request, in order, so that a Data Bucket can read the
+    /// ones before it.
+    fn render_buckets(&self) {
+        for (index, bucket) in self.buckets.iter().enumerate() {
+            if !bucket.per_request && bucket.content().is_none() {
+                let mut render = Render::new(self, Scope::default());
                 render.visible_buckets = index;
-                let value = templates.parse_bucket(bucket, &mut render);
-                // Each is set once, here.
-                drop(bucket.value.set(value));
+                bucket.fill(self.parse_bucket(bucket, &mut render));
             }
         }
-        templates
     }
 
     /// A Data Bucket's content: its Template rendered and read as JSON, or else as text. A
     /// Template that fails leaves the error message.
-    fn parse_bucket(&self, bucket: &Bucket, render: &mut Render<'_>) -> Value {
-        match self.run(&bucket.source, render) {
+    fn parse_bucket(&self, bucket: &Bucket, render: &mut Render<'_>) -> Content {
+        let rendered = match self.parsed.get(&bucket.source) {
+            Some(template) => run(template, render),
+            // One without a tag is its own result.
+            None => Ok(bucket.source.clone()),
+        };
+        let text = match rendered {
             Ok(text) => match serde_json::from_str::<serde_json::Value>(&text) {
-                Ok(json) => Value::from(json),
-                Err(_not_json) => Value::string(text),
+                Ok(json) => {
+                    return Content {
+                        value: Value::from(json),
+                        valid_json: true,
+                        highest: None,
+                    };
+                }
+                Err(_not_json) => text,
             },
-            Err(error) => Value::string(error.to_string()),
+            Err(error) => error.to_string(),
+        };
+        Content {
+            value: Value::string(text),
+            valid_json: false,
+            highest: None,
         }
+    }
+
+    /// Keeps other changes of Data Buckets waiting. Never held over an `await`.
+    pub(crate) fn writing(&self) -> MutexGuard<'_, ()> {
+        // It guards no data of its own.
+        self.writers.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub(crate) fn render<'a>(&self, source: &'a str, scope: Scope<'_>) -> Rendered<'a> {
@@ -202,20 +234,29 @@ impl Templates {
                 status: None,
             };
         }
+        let made;
+        let template = if let Some(template) = self.parsed.get(source) {
+            template
+        } else {
+            // A file, or a setting that is not kept parsed.
+            made = Template::parse(source);
+            &made
+        };
         let mut render = Render::new(self, scope);
-        let text = self.run(source, &mut render).map(Cow::Owned);
+        // A whole Template at a time, as `{{setData 'set' 'n' '' (add (data 'n') 1)}}` needs.
+        let writing = matches!(template, Ok(template) if template.writes).then(|| self.writing());
+        let text = run(template, &mut render).map(Cow::Owned);
+        drop(writing);
         Rendered {
             text,
             status: render.status,
         }
     }
+}
 
-    fn run(&self, source: &str, render: &mut Render<'_>) -> Result<String, Error> {
-        match self.parsed.get(source) {
-            Some(Ok(template)) => render.program(&template.0),
-            Some(Err(error)) => Err(error.clone()),
-            // A file, or a setting that is not kept parsed.
-            None => render.program(&Template::parse(source)?.0),
-        }
+fn run(template: &Result<Template, Error>, render: &mut Render<'_>) -> Result<String, Error> {
+    match template {
+        Ok(template) => render.program(&template.nodes),
+        Err(error) => Err(error.clone()),
     }
 }
