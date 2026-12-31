@@ -392,24 +392,76 @@ fn a_file_without_a_version_is_repaired_only_on_request() {
     old.as_object_mut().expect("object").remove("lastMigration");
     write(&folder, "env.json", &old);
 
-    let (code, stdout, stderr) = run(&folder, &["start", "-d", "env.json", "-p", "0"], "n\n");
+    // Without a terminal nobody is asked, even while stdin stays open.
+    let mut child = command(&folder, &["start", "-d", "env.json", "-p", "0"])
+        .spawn()
+        .expect("runs");
+    let open = child.stdin.take();
+    let (send, ended) = channel();
+    thread::spawn(move || send.send(child.wait_with_output()));
+    let output = ended.recv_timeout(PATIENCE).expect("ends");
+    let output = output.expect("output");
+    drop(open);
 
-    assert_eq!(code, Some(2));
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "");
     assert_eq!(
-        stdout,
-        "? \"old\" does not seem to be a valid Mockoon environment or is too old. \
-         Let mockaw attempt to repair it? (y/n) "
+        String::from_utf8_lossy(&output.stderr),
+        "Error: env.json does not seem to be a valid Mockoon environment or is too old. \
+         Add --repair to let mockaw attempt to repair it.\n"
     );
-    assert!(stderr.contains("too old or damaged"), "{stderr}");
 
-    for (flag, answer) in [("--repair", ""), ("-X", "yes\n")] {
-        let mut server = Running::new(&folder, &["start", "-d", "env.json", "-p", "0", flag]);
-        let mut stdin = server.child.stdin.take().expect("piped");
-        stdin.write_all(answer.as_bytes()).expect("answer");
-        drop(stdin);
-        // The question and the first log line share a line.
-        let line = server.lines.recv_timeout(PATIENCE).expect("a line");
-        assert!(line.contains("Server started on port "), "{line}");
+    let server = Running::new(&folder, &["start", "-d", "env.json", "-p", "0", "--repair"]);
+    assert_eq!(get(server.started(), "/api/test").1, "repaired");
+}
+
+#[test]
+fn a_specification_is_served_with_its_examples_and_warns_on_stderr() {
+    let folder = folder("examples");
+    let content = |media: Value| json!({ "get": { "responses": { "200": { "content": media } } } });
+    let specification = json!({
+        "openapi": "3.0.0",
+        "paths": {
+            "/whole": content(json!({ "application/json": { "example": { "a": "{{ b" } } })),
+            "/part": content(json!({ "application/json": { "schema": {
+                "type": "object",
+                "properties": { "a": { "type": "string", "example": "{{{x}}} {{{{y" } },
+            } } })),
+            "/none": content(json!({ "application/xml": { "schema": { "type": "object" } } })),
+        },
+    });
+    write(&folder, "api.json", &specification);
+
+    let mut server = Running::new(&folder, &["start", "-d", "api.json", "-p", "0"]);
+    let port = server.started();
+
+    assert_eq!(get(port, "/whole").1, "{\n  \"a\": \"{{ b\"\n}");
+    assert_eq!(get(port, "/part").1, "{\n  \"a\": \"{{{x}}} {{{{y\"\n}");
+    server.child.kill().expect("kills");
+    let mut stderr = String::new();
+    let pipe = server.child.stderr.as_mut().expect("piped");
+    pipe.read_to_string(&mut stderr).expect("reads");
+    assert_eq!(
+        stderr,
+        "Warning: 1 Response(s) with an empty body although the specification describes one: \
+         GET /none 200\n"
+    );
+}
+
+#[test]
+fn the_help_answers_the_usual_questions() {
+    let folder = folder("help");
+
+    let (code, stdout, _) = run(&folder, &["start", "--help"], "");
+
+    assert_eq!(code, Some(0));
+    for said in [
+        "0 picks a free port, named by the \"Server started on port\" log line",
+        "with their bodies",
+        "GET /mockoon-admin/logs lists the requests, oldest first, 10 a page",
+        "RANDOM response mode",
+    ] {
+        assert!(stdout.contains(said), "{said}: {stdout}");
     }
 }
 

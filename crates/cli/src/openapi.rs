@@ -1,13 +1,14 @@
 //! `mockaw import` and `mockaw export`, with the flags of Mockoon's commands.
 
 use std::fs;
+use std::io::{self, Write as _};
 use std::path::Path;
 use std::time::Instant;
 
 use mockaw_core::openapi::{self, Format};
 use mockaw_core::{Environment, OpenError, replace_file};
 
-use crate::data;
+use crate::{data, unless_closed};
 
 #[derive(clap::Subcommand)]
 pub(crate) enum Command {
@@ -56,12 +57,13 @@ const INVALID: &str = "This file is not a valid OpenAPI specification (JSON or Y
                        v3.0.0) or Mockoon environment";
 
 /// Reads a specification or an Environment File, as Mockoon's commands accept either. `token` is
-/// sent to a URL. `repair` is asked about a file without a version.
+/// sent to a URL. `repair` is asked about a file without a version. What an import leaves out is
+/// said on stderr.
 pub(crate) async fn load(
     file: &str,
     token: Option<&str>,
     external_refs: bool,
-    repair: impl FnOnce(&str) -> bool,
+    repair: impl FnOnce(&str) -> Result<bool, String>,
 ) -> Result<Environment, String> {
     let started = Instant::now();
     let text = data::load(file, token).await?;
@@ -71,7 +73,13 @@ pub(crate) async fn load(
     let load: Option<&mut openapi::LoadReference<'_>> =
         external_refs.then_some(&mut references as _);
     let error = match openapi::import(&text, load) {
-        Ok(imported) => return Ok(imported.environment),
+        Ok(imported) => {
+            for warning in imported.warnings {
+                // Nothing is left to tell the user if stderr cannot be written.
+                drop(writeln!(io::stderr(), "Warning: {warning}"));
+            }
+            return Ok(imported.environment);
+        }
         Err(error) => format!("{INVALID}:\nOpenAPI parser: {error}"),
     };
     // Only a JSON file can be an Environment File.
@@ -79,7 +87,7 @@ pub(crate) async fn load(
         return Err(error);
     }
     let opened = match Environment::parse(&text) {
-        Err(OpenError::NoVersion) if repair(&text) => Environment::parse_or_repair(&text),
+        Err(OpenError::NoVersion) if repair(&text)? => Environment::parse_or_repair(&text),
         opened => opened,
     };
     let opened = opened.map_err(|reason| format!("{error}\nMockoon parser: {reason}"))?;
@@ -91,7 +99,7 @@ fn write(file: &str, content: &str) -> Result<(), String> {
     // A device or a pipe, such as `/dev/stdout`, cannot be replaced.
     let special = fs::metadata(path).is_ok_and(|found| !found.is_file() && !found.is_dir());
     let written = if special {
-        fs::write(path, content)
+        unless_closed(fs::write(path, content))
     } else {
         replace_file(path, content.as_bytes())
     };
@@ -102,7 +110,7 @@ pub(crate) async fn run(command: &Command) -> Result<(), String> {
     match command {
         Command::Import(args) => {
             let external_refs = !args.disable_external_refs;
-            let environment = load(&args.input, None, external_refs, |_| false).await?;
+            let environment = load(&args.input, None, external_refs, |_| Ok(false)).await?;
             let json = if args.prettify {
                 environment.to_json()
             } else {
@@ -111,7 +119,7 @@ pub(crate) async fn run(command: &Command) -> Result<(), String> {
             write(&args.output, &json.map_err(|error| error.to_string())?)
         }
         Command::Export(args) => {
-            let environment = load(&args.input, None, true, |_| false).await?;
+            let environment = load(&args.input, None, true, |_| Ok(false)).await?;
             let format = match args.format.as_str() {
                 "yaml" => Format::Yaml,
                 _ if args.prettify => Format::PrettyJson,

@@ -239,6 +239,8 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
 - A new log file, and the folder made for it, can be read by their owner only.
 - The token for data URLs is read from `MOCKAW_TOKEN`, or else from `MOCKOON_PRO_TOKEN`.
 - Cloud features and their flags are left out.
+- A file that needs repair is only asked about when stdin is a terminal. Otherwise `start` fails at
+  once and names `--repair`. Mockoon asks and waits for the answer.
 
 ## OpenAPI import
 
