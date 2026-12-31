@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Provisional icon (issue #25): a request arrow and a response arrow. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <rect x="96" y="96" width="832" height="832" rx="184" fill="#1f2a44"/>
+  <path fill="#f4b740" d="M256 340h320v-92l192 144-192 144v-92H256z"/>
+  <path fill="#f7f5ef" d="M768 580H448v-92L256 632l192 144v-92h320z"/>
+</svg>
