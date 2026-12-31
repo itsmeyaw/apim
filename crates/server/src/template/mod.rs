@@ -120,14 +120,6 @@ pub(crate) struct Rendered<'a> {
     pub(crate) status: Option<u16>,
 }
 
-/// Why a text cannot be read as a Template, if it cannot.
-pub fn template_problem(source: &str) -> Option<String> {
-    if !source.contains("{{") {
-        return None;
-    }
-    Template::parse(source).err().map(|error| error.to_string())
-}
-
 /// What is wrong with a text as a Template: why it cannot be read, or else the Data Buckets it
 /// names that none of `buckets` is.
 pub fn missing_data_buckets(source: &str, buckets: &[(&str, &str)]) -> Result<Vec<String>, String> {

@@ -338,6 +338,8 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
   mock back to how it was at its start and clears its requests. `set_response`
   changes one Response in the file, or with `add: true` adds a Route, and the running mock answers
   that way at once.
+- `set_response` refuses a change that adds something `validate --strict` reports. What the file
+  had before does not stop it.
 - `set_response` writes nothing if the file changed on disk since it was last read, is from an
   older version, or would lose or change something else when saved. A saved file is formatted as
   the app writes it.

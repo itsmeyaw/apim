@@ -6,13 +6,14 @@ use std::hash::{DefaultHasher, Hasher as _};
 use std::path::Path;
 
 use mockaw_core::{
-    BodyType, Environment, Header, Method, RouteResponse, RouteType, replace_file_if,
+    BodyType, Environment, Header, Method, Problem, RouteResponse, RouteType, replace_file_if,
 };
-use mockaw_server::{path_problem, route_path, sendable_header, sendable_status, template_problem};
+use mockaw_server::{route_path, sendable_header, sendable_status};
 use serde::{Deserialize, de::IntoDeserializer as _};
 use serde_json::{Value, json};
 
 use super::{Done, Mocks, read, routes};
+use crate::strict;
 
 /// The Routes named when the one asked for is not there.
 const CLOSEST: usize = 5;
@@ -216,9 +217,6 @@ impl Set {
         // The path may be given with the prefix or without; the file has it without.
         let under = path.strip_prefix(&prefix).filter(|_| prefix != "/");
         let endpoint = under.unwrap_or_else(|| path.trim_start_matches('/'));
-        if let Some(problem) = path_problem(endpoint) {
-            return Err(problem);
-        }
         let uuid = environment.add_route(RouteType::Http, None);
         if let Some(route) = environment.route_mut(&uuid) {
             route.method = method;
@@ -240,22 +238,6 @@ impl Set {
                     "A Mock Server cannot send the header `{}` with that value: HTTP does not \
                      allow the name or the value, or one of them is empty.",
                     key.escape_debug()
-                ));
-            }
-        }
-        Ok(())
-    }
-
-    /// The texts given must be Templates that parse, where they are read as Templates.
-    fn check_templates(&self, response: &RouteResponse) -> Result<(), String> {
-        let body = self.body.as_ref().filter(|_| !response.disable_templating);
-        let body = body.map(|body| ("body", body));
-        let headers = self.headers.iter().flatten();
-        let headers = headers.map(|header| (header.key.as_str(), &header.value));
-        for (name, text) in body.into_iter().chain(headers) {
-            if let Some(problem) = template_problem(text) {
-                return Err(format!(
-                    "`{name}` is not a Template that can be read: {problem}"
                 ));
             }
         }
@@ -307,7 +289,6 @@ impl Set {
             response.headers = replaced(&response.headers, headers);
         }
         self.check_sendable(response)?;
-        self.check_templates(response)?;
         Ok(Applied {
             added,
             response: response.uuid.clone(),
@@ -316,17 +297,55 @@ impl Set {
     }
 }
 
-/// The content to save, once it has passed the check that `validate` makes.
-fn checked(environment: &Environment) -> Result<String, String> {
+/// What tells one problem of a file from another: its kind, place, message and, for a Template
+/// that cannot be read, the text. A header may move in its list, so its number does not count.
+type Key = (&'static str, String, String, Option<Value>);
+
+/// A path without the numbers of headers.
+fn any_header(path: &str) -> String {
+    let mut parts = path.split("headers[");
+    let mut any = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        any.push_str("headers[");
+        any.push_str(part.trim_start_matches(|c: char| c.is_ascii_digit()));
+    }
+    any
+}
+
+/// What `validate --strict` reports of a file.
+fn problems(json: &str) -> Result<Vec<(Key, Problem)>, String> {
+    let file: Value = serde_json::from_str(json).map_err(|error| error.to_string())?;
+    let schema = mockaw_core::check(json).map_err(|error| error.to_string())?;
+    let schema = schema.into_iter().map(|problem| ("schema", problem));
+    let found = schema.chain(strict::check(&file)).map(|(kind, problem)| {
+        let pointer = problem.path.replace(['.', '['], "/").replace(']', "");
+        let text = (kind == "template")
+            .then(|| file.pointer(&format!("/{pointer}")).cloned())
+            .flatten();
+        let place = any_header(&problem.path);
+        ((kind, place, problem.message.clone(), text), problem)
+    });
+    Ok(found.collect())
+}
+
+/// The content to save, unless it has a problem that the content `before` did not have.
+fn checked(before: &str, environment: &Environment) -> Result<String, String> {
     let json = environment.to_json().map_err(|error| error.to_string())?;
-    let problems = mockaw_core::check(&json).map_err(|error| error.to_string())?;
-    if problems.is_empty() {
+    let mut had: Vec<Key> = problems(before)?.into_iter().map(|(key, _)| key).collect();
+    let added: Vec<_> = problems(&json)?
+        .into_iter()
+        .filter(|(key, _)| {
+            let known = had.iter().position(|one| one == key);
+            known.map(|at| had.swap_remove(at)).is_none()
+        })
+        .map(|(_, problem)| problem.to_string())
+        .collect();
+    if added.is_empty() {
         Ok(json)
     } else {
-        let problems: Vec<_> = problems.iter().map(ToString::to_string).collect();
         Err(format!(
-            "The result would not be a valid Environment File: {}",
-            problems.join("; ")
+            "The change would add what `validate --strict` reports: {}",
+            added.join("; ")
         ))
     }
 }
@@ -349,8 +368,11 @@ impl Mocks {
             return Err(changed());
         }
         let mut environment = editable(&old).map_err(failed)?;
+        let before = environment
+            .to_json()
+            .map_err(|error| failed(error.to_string()))?;
         let applied = asked.apply(&mut environment)?;
-        let new = checked(&environment)?;
+        let new = checked(&before, &environment)?;
         // Nor if a link has taken its place, which could lead out of the allowed folders.
         let unchanged =
             || Ok(fs::canonicalize(&file)? == file && read(&file).is_ok_and(|now| now == old));

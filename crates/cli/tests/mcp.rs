@@ -1402,7 +1402,7 @@ fn a_change_that_cannot_be_served_is_not_saved() {
         ("get", "/ok", json!({}), "at least one"),
         ("fetch", "/new", json!({ "add": true }), "not a method"),
         ("crud", "/new", json!({ "add": true }), "not a method"),
-        ("get", "/a)(", json!({ "add": true }), "Invalid route path"),
+        ("get", "/a)(", json!({ "add": true }), "cannot be served"),
         ("get", "/ok", json!({ "body": "{{#if}" }), "Template"),
         ("crud", "/test", json!({ "body": "x" }), "Data Bucket"),
         (
@@ -1422,6 +1422,74 @@ fn a_change_that_cannot_be_served_is_not_saved() {
     // A CRUD Route's headers can change.
     let arguments = json!({ "data": file, "method": "crud", "path": "/test", "latency": 1 });
     client.structured("set_response", &arguments);
+    client.close();
+}
+
+#[test]
+fn only_problems_that_a_change_adds_are_refused() {
+    let home = Home::new("strict");
+    let mut mock = environment(FIRST, "First");
+    // What `validate --strict` reports of the file as it is.
+    mock["routes"][0]["responses"][0]["body"] = "{{data 'gone'}}".into();
+    mock["routes"][0]["responses"][0]["headers"] =
+        json!([{ "key": "X-Data", "value": "{{data 'gone'}}" }]);
+    add_route(&mut mock, SECOND, "get", "broken");
+    mock["routes"][1]["responses"][0]["body"] = "{{#if}".into();
+    add_route(&mut mock, THIRD, "get", "search?q=1");
+    let file = whole_environment(&home, "named/first.json", &mock);
+    let mut client = Client::new(home.command(&["--data-dir", "named"]));
+    // The header that was wrong before, moved down by a new one.
+    let moved = json!([
+        { "key": "X-New", "value": "1" },
+        { "key": "X-Data", "value": "{{data 'gone'}}" },
+    ]);
+
+    for change in [
+        json!({ "latency": 1 }),
+        json!({ "headers": moved }),
+        // It still reads what is not there, as it did.
+        json!({ "body": "[{{data 'gone'}}]" }),
+    ] {
+        let mut arguments = json!({ "data": file, "method": "get", "path": "/test" });
+        for (name, value) in change.as_object().into_iter().flatten() {
+            arguments[name] = value.clone();
+        }
+        client.structured("set_response", &arguments);
+    }
+    let again = json!([
+        { "key": "X-Data", "value": "{{data 'gone'}}" },
+        { "key": "X-More", "value": "{{data 'gone'}}" },
+    ]);
+    let cases = [
+        (
+            "get",
+            "/test",
+            json!({ "body": "{{data 'other'}}" }),
+            "Data Bucket \"other\"",
+        ),
+        (
+            "get",
+            "/test",
+            json!({ "body": "{{#if}" }),
+            "not a Template",
+        ),
+        // Another text that cannot be read in the place of one.
+        (
+            "get",
+            "/broken",
+            json!({ "body": "a {{#if}" }),
+            "not a Template",
+        ),
+        // The same mistake in one more place is one more problem.
+        ("get", "/test", json!({ "headers": again }), "headers[1]"),
+        (
+            "get",
+            "/new?x=1",
+            json!({ "add": true }),
+            "starts no query string",
+        ),
+    ];
+    refuses(&mut client, &file, &cases);
     client.close();
 }
 
