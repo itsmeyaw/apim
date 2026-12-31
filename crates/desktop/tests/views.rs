@@ -560,9 +560,12 @@ fn an_http_route_can_stream_and_a_passphrase_is_masked() {
     let mut environment = everything();
     environment["tlsOptions"] = json!({ "enabled": true, "passphrase": "hunter2" });
     let (mut rt, file) = open(&folder, &environment);
+    assert!(rt.find("streaming-mode-trigger").is_none());
+    tab(&mut rt, "response-tabs", "Settings");
     choose(&mut rt, "streaming-mode", "Stream to each client");
     retype(&mut rt, "interval", "250");
     assert!(shown(&rt).contains("Mockoon ignores this"));
+    assert!(shown(&rt).contains("Settings (streaming)"));
     saved(&mut rt, &file, |f| {
         let route = &f["routes"][0];
         route["streamingMode"] == "UNICAST" && route["streamingInterval"] == 250

@@ -246,7 +246,14 @@ pub(super) fn tabs_of(
             let sent = response.callbacks.len();
             tabs.push((Tab::Callbacks, counted("Callbacks", sent)));
         }
-        tabs.push((Tab::Settings, "Settings".to_owned()));
+        // A streaming HTTP Route answers differently, which should be seen from any tab.
+        let streams = route.kind == RouteType::Http && route.streaming_mode.is_some();
+        let settings = if streams {
+            "Settings (streaming)"
+        } else {
+            "Settings"
+        };
+        tabs.push((Tab::Settings, settings.to_owned()));
     }
     tabs
 }
@@ -359,7 +366,7 @@ pub(super) fn content(
         Tab::Headers => scrolled(headers(window, HeaderList::Response, k)),
         Tab::Rules => scrolled(rules::view(window, route, response, theme, layer)),
         Tab::Callbacks => scrolled(callbacks::view(window, document, response, theme, layer)),
-        Tab::Settings => scrolled(settings::view(route, response, theme)),
+        Tab::Settings => scrolled(settings::view(window, route, response, theme, layer)),
     }
 }
 

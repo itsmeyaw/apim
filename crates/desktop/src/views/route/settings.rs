@@ -1,14 +1,22 @@
-//! The switches of a Response.
+//! The switches of a Response, and the streaming of an HTTP Route.
 
 use mockaw_core::{Route, RouteResponse, RouteType};
 use rune::{El, col};
 
 use super::response::response_edit;
+use super::streaming;
+use crate::Window;
 use crate::state::ResponseField;
 use crate::theme::Theme;
-use crate::views::widgets::toggle;
+use crate::views::widgets::{labelled, toggle};
 
-pub(super) fn view(route: &Route, response: &RouteResponse, theme: &Theme) -> El {
+pub(super) fn view(
+    window: &Window,
+    route: &Route,
+    response: &RouteResponse,
+    theme: &Theme,
+    layer: &mut Vec<El>,
+) -> El {
     let k = &theme.kit;
     let templating = toggle(
         "Disable templating in the body and file",
@@ -26,6 +34,10 @@ pub(super) fn view(route: &Route, response: &RouteResponse, theme: &Theme) -> El
             k,
         )
     });
+    let streaming = (route.kind == RouteType::Http).then(|| {
+        let controls = streaming(window, route, theme, layer);
+        labelled("Streaming of this Route", controls, k).key("route-streaming")
+    });
     col()
         .key("response-settings")
         .w_full()
@@ -33,4 +45,5 @@ pub(super) fn view(route: &Route, response: &RouteResponse, theme: &Theme) -> El
         .items_start()
         .child(templating)
         .children(fallback)
+        .children(streaming)
 }

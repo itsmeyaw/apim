@@ -222,6 +222,7 @@ fn item(window: &Window, index: usize, theme: &Theme) -> SortableItem {
         }
     };
     let menu_target = uuid.clone();
+    let k = &theme.kit;
     let content = row()
         .w_full()
         // In line with the heading and the filter above.
@@ -231,6 +232,12 @@ fn item(window: &Window, index: usize, theme: &Theme) -> SortableItem {
         .on_secondary_press(move |window: &mut Window, at, _| {
             open_menu(window, MenuTarget::Row(menu_target.clone()), at);
         });
+    // The list only says which row is selected, it does not paint it.
+    let content = if selected {
+        content.radius(k.radius.md).fill(k.c.surface_raised_hover)
+    } else {
+        content
+    };
     let pressed = uuid.clone();
     let action = move || match folder {
         Some(_) => Action::ToggleFolder(pressed.clone()),

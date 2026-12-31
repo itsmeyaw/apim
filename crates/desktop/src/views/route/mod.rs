@@ -280,7 +280,8 @@ pub(super) fn view(
             .wrap()
             .w_full()
     });
-    let streaming = (route.kind != RouteType::Crud).then(|| streaming(window, route, theme, layer));
+    // An HTTP Route seldom streams, so its setting is in the Settings tab.
+    let streaming = (route.kind == RouteType::Ws).then(|| streaming(window, route, theme, layer));
     let mut column = col()
         .key("route")
         .w_full()
