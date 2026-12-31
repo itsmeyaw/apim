@@ -50,6 +50,9 @@ pub struct Options {
     pub max_connections: usize,
     /// How many Transactions are kept. 0 keeps none.
     pub max_transactions: usize,
+    /// Whether the Callbacks it sends are kept as Transactions, beside the requests it received.
+    /// Events tell of them either way.
+    pub keep_callbacks: bool,
     /// Serves plain HTTP even when the Environment enables TLS.
     pub disable_tls: bool,
     /// Where the self-signed certificate is kept: `~/.mockaw/tls`. Without a folder, each start
@@ -87,6 +90,7 @@ impl Default for Options {
             admin_api: Some(AdminApi::default()),
             max_connections: 1024,
             max_transactions: MAX_TRANSACTIONS,
+            keep_callbacks: true,
             disable_tls: false,
             certificate_folder: std::env::home_dir().map(|home| home.join(".mockaw").join("tls")),
             proxy_verify_tls: false,

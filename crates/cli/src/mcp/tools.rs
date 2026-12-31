@@ -487,6 +487,8 @@ impl Mocks {
             // What a tool does with a mock, it does here, not over the network.
             admin_api: None,
             max_transactions: requests::KEPT,
+            // No tool shows them, and they would push received requests out.
+            keep_callbacks: false,
             ..Options::default()
         };
         let events = Arc::clone(&log);

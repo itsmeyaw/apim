@@ -455,6 +455,35 @@ fn the_requests_a_mock_received_are_given_newest_first_and_without_secrets() {
 }
 
 #[test]
+fn callbacks_do_not_push_received_requests_out() {
+    let home = Home::new("requests-callbacks");
+    let mut mock = environment(FIRST, "First");
+    mock["callbacks"] = json!([{
+        "uuid": THIRD, "id": "abcd", "name": "nowhere", "documentation": "", "method": "post",
+        "uri": "http://127.0.0.1:1/", "headers": [], "bodyType": "INLINE", "body": "",
+        "databucketID": "", "filePath": "", "sendFileAsBody": false,
+    }]);
+    mock["routes"][0]["method"] = "all".into();
+    mock["routes"][0]["responses"][0]["callbacks"] = json!([{ "uuid": THIRD, "latency": 0 }]);
+    let file = home.write("named/first.json", &mock.to_string());
+    let mut command = home.command(&["--data-dir", "named"]);
+    // Each Callback fails, which is said there, and nothing reads it.
+    command.stderr(Stdio::null());
+    let mut client = Client::new(command);
+    let port = client.start(&file);
+    for number in 1..=100 {
+        assert!(send(port, &format!("GET /test?n={number}"), "", "").is_ok());
+    }
+
+    let found = client.structured("get_requests", &json!({ "uuid": FIRST, "limit": 100 }));
+
+    assert_eq!(
+        (&found["matching"], &found["kept"]),
+        (&json!(100), &json!(100))
+    );
+}
+
+#[test]
 fn only_the_newest_requests_are_kept_and_long_ones_are_cut() {
     let home = Home::new("requests-many");
     let mut mock = environment(FIRST, "First");

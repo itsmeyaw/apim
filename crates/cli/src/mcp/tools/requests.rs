@@ -49,9 +49,7 @@ fn entry(request: &Transaction) -> Value {
 impl Mocks {
     pub(super) fn requests(&self, asked: &Requests) -> Result<Done, String> {
         let kept = self.find(&asked.uuid)?.server.transactions().list();
-        // A Callback is a request the mock sent.
-        let received = kept.iter().filter(|request| request.callback.is_none());
-        let matching: Vec<_> = received.clone().filter(|one| asked.wants(one)).collect();
+        let matching: Vec<_> = kept.iter().filter(|one| asked.wants(one)).collect();
         let wanted = asked.limit.unwrap_or(10).clamp(1, KEPT);
         let wanted = wanted.min(matching.len());
 
@@ -80,7 +78,7 @@ impl Mocks {
         let mut data = json!({
             "requests": entries,
             "matching": matching.len(),
-            "kept": received.count(),
+            "kept": kept.len(),
         });
         if !cut.is_empty() {
             data["cut"] = cut.join(" ").into();
