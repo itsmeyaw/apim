@@ -11,10 +11,13 @@ use mockaw_server::{Event, Options};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
+use tokio::runtime::Handle;
+use tokio::task::yield_now;
 use tokio::time::timeout;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
 use tokio_tungstenite::tungstenite::http::{HeaderName, HeaderValue};
+use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::{WebSocketStream, client_async};
 
 use crate::support::{Server, environment, response, route, send, start, start_with, uuid};
@@ -224,6 +227,8 @@ async fn closed(client: &mut Client) -> Option<u16> {
     let Message::Close(frame) = message else {
         panic!("not a close: {message:?}");
     };
+    // Reading on sends the answer to the close.
+    while let Some(Ok(_)) = client.next().await {}
     frame.map(|frame| frame.code.into())
 }
 
@@ -377,4 +382,319 @@ async fn upgrades_that_are_not_for_a_web_socket_route_are_ordinary_requests() {
     let server = start(&[route("get", "h", "http")], json!({})).await;
     let answer = head(server.address(), &upgrade("GET", "/h", "13", KEY)).await;
     assert!(answer.starts_with("http/1.1 200 ok"), "{answer}");
+}
+
+fn streaming(mode: &str) -> Value {
+    json!({ "streamingMode": mode, "streamingInterval": 10, "responseMode": "SEQUENTIAL" })
+}
+
+async fn hears(client: &mut Client, count: usize) -> Vec<String> {
+    let mut heard = Vec::new();
+    for _ in 0..count {
+        heard.push(hear(client).await);
+    }
+    heard
+}
+
+#[tokio::test]
+async fn unicast_streams_to_each_client_on_its_own() {
+    let responses = [
+        response("a {{queryParam 'x'}}{{bodyRaw}}"),
+        response(""),
+        response("c"),
+    ];
+    let route = socket("uni", &responses, streaming("UNICAST"));
+    let server = start(&[route], json!({})).await;
+    let mut first = connect(server.address(), "/uni?x=1").await;
+    say(&mut first, "ignored").await;
+    assert_eq!(hears(&mut first, 3).await, ["a 1", "c", "a 1"]);
+    // The second client starts at the first Response, whatever the first one has had.
+    let mut second = connect(server.address(), "/uni?x=2").await;
+    assert_eq!(hears(&mut second, 2).await, ["a 2", "c"]);
+    assert_eq!(errors(&server), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn broadcast_sends_every_client_the_same_messages() {
+    // `global` counts how often the Template is rendered.
+    let body =
+        "{{setGlobalVar 'n' (add (getGlobalVar 'n') 1)}}{{getGlobalVar 'n'}} {{queryParam 'x'}}";
+    let route = socket("br", &[response(body)], streaming("BROADCAST"));
+    let server = start(&[route], json!({})).await;
+    let mut first = connect(server.address(), "/br?x=A").await;
+    assert_eq!(hears(&mut first, 2).await, ["1 A", "2 A"]);
+
+    let mut second = connect(server.address(), "/br?x=B").await;
+    let later = hears(&mut second, 3).await;
+    // Rendered for the first client's request, once for both.
+    assert!(
+        later.iter().all(|message| message.ends_with(" A")),
+        "{later:?}"
+    );
+    let mut seen = hear(&mut first).await;
+    while seen != later[0] {
+        seen = hear(&mut first).await;
+    }
+    assert_eq!(hears(&mut first, 2).await, later[1..]);
+}
+
+#[tokio::test]
+async fn a_broadcast_waits_for_clients_and_then_goes_on() {
+    let body =
+        "{{setGlobalVar 'n' (add (getGlobalVar 'n') 1)}}{{getGlobalVar 'n'}} {{queryParam 'x'}}";
+    let route = socket("br", &[response(body)], streaming("BROADCAST"));
+    let server = start(&[route], json!({})).await;
+    let idle = tasks();
+    let mut first = connect(server.address(), "/br?x=A").await;
+    hear(&mut first).await;
+    drop(first);
+    // The connection's task and the ticker end.
+    until_tasks(idle).await;
+
+    let mut second = connect(server.address(), "/br?x=B").await;
+    let message = hear(&mut second).await;
+    let (number, x) = message.split_once(' ').expect("two words");
+    // Nothing was rendered while nobody listened, and the new first client's request counts.
+    assert!(number.parse::<u32>().expect("a number") >= 2, "{message}");
+    assert_eq!(x, "B");
+}
+
+/// The tasks of the runtime, which the Mock Server shares with the test.
+fn tasks() -> usize {
+    Handle::current().metrics().num_alive_tasks()
+}
+
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+async fn until_tasks(count: usize) {
+    let reached = async {
+        while tasks() > count {
+            yield_now().await;
+        }
+    };
+    timeout(PATIENCE, reached).await.expect("tasks end");
+}
+
+/// Waits until the Mock Server has told of `count` closed connections.
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+async fn until_closed(server: &Server, count: usize) -> Vec<(u16, String)> {
+    let closed = async {
+        loop {
+            let closed: Vec<(u16, String)> = server
+                .events
+                .lock()
+                .expect("lock")
+                .iter()
+                .filter_map(|event| match event {
+                    Event::WebSocketClosed { code, reason, .. } => Some((*code, reason.clone())),
+                    _ => None,
+                })
+                .collect();
+            if closed.len() >= count {
+                return closed;
+            }
+            yield_now().await;
+        }
+    };
+    timeout(PATIENCE, closed).await.expect("closes")
+}
+
+#[tokio::test]
+async fn closed_and_vanished_clients_leave_nothing_behind() {
+    let routes = [
+        socket("echo", &[response("e")], json!({})),
+        socket("uni", &[response("u")], streaming("UNICAST")),
+        socket("br", &[response("b")], streaming("BROADCAST")),
+    ];
+    let server = start(&routes, json!({})).await;
+    let idle = tasks();
+    let mut clients = Vec::new();
+    for path in ["/echo", "/uni", "/br"] {
+        for _ in 0..3 {
+            clients.push(connect(server.address(), path).await);
+        }
+    }
+    assert!(tasks() > idle);
+    // Half close properly, half just vanish.
+    for (index, mut client) in clients.into_iter().enumerate() {
+        if index % 2 == 0 {
+            client.close(None).await.expect("closes");
+        }
+    }
+    until_tasks(idle).await;
+    let codes: Vec<u16> = until_closed(&server, 9).await.iter().map(|c| c.0).collect();
+    assert_eq!(
+        codes.iter().filter(|&&code| code == 1005).count(),
+        5,
+        "{codes:?}"
+    );
+    assert_eq!(
+        codes.iter().filter(|&&code| code == 1006).count(),
+        4,
+        "{codes:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_client_that_answers_no_ping_is_dropped() {
+    let routes = [socket("echo", &[response("e")], json!({}))];
+    let options = Options {
+        web_socket_ping: Duration::from_millis(50),
+        ..Options::default()
+    };
+    let server = start_with(environment(&routes, json!({})), options).await;
+    // A client that reads answers pings, and stays.
+    let mut awake = connect(server.address(), "/echo").await;
+    let silent = connect(server.address(), "/echo").await;
+    let pings = async {
+        for _ in 0..4 {
+            while !matches!(awake.next().await, Some(Ok(Message::Ping(_)))) {}
+        }
+    };
+    timeout(PATIENCE, pings).await.expect("is pinged");
+    assert_eq!(until_closed(&server, 1).await, [(1006, String::new())]);
+    assert_eq!(replies(&mut awake, &["x"]).await, ["e"]);
+    drop(silent);
+}
+
+#[tokio::test]
+async fn a_client_that_takes_no_message_does_not_pile_them_up() {
+    // Each message is large, and counts how often it is made.
+    let large = "x".repeat(1 << 20);
+    let body = format!("{{{{setGlobalVar 'n' (add (getGlobalVar 'n') 1)}}}}{large}");
+    let routes = [
+        socket("uni", &[response(&body)], streaming("UNICAST")),
+        socket("n", &[response("{{getGlobalVar 'n'}}")], json!({})),
+    ];
+    let options = Options {
+        web_socket_ping: Duration::from_millis(500),
+        ..Options::default()
+    };
+    let server = start_with(environment(&routes, json!({})), options).await;
+    let slow = connect(server.address(), "/uni").await;
+    // It is given up once it has taken nothing for two pings.
+    assert_eq!(until_closed(&server, 1).await, [(1006, String::new())]);
+    let mut client = connect(server.address(), "/n").await;
+    let made: u32 = replies(&mut client, &["?"]).await[0]
+        .parse()
+        .expect("a number");
+    // What the socket's buffers hold, not one for every 10 ms of the second it took.
+    assert!(made < 40, "{made} messages were made");
+    drop(slow);
+}
+
+#[tokio::test]
+async fn a_slow_client_does_not_hold_up_a_broadcast() {
+    let large = "x".repeat(1 << 20);
+    let route = socket("br", &[response(&large)], streaming("BROADCAST"));
+    let server = start(&[route], json!({})).await;
+    let slow = connect(server.address(), "/br").await;
+    let mut fast = connect(server.address(), "/br").await;
+    // Many more than the slow one's buffers and the channel hold.
+    for _ in 0..64 {
+        assert_eq!(hear(&mut fast).await.len(), large.len());
+    }
+    drop(slow);
+}
+
+#[tokio::test]
+async fn a_message_over_the_size_limit_closes_with_1009() {
+    let routes = [socket("echo", &[response("e")], json!({}))];
+    let options = Options {
+        max_request_body_size: 1024,
+        ..Options::default()
+    };
+    let server = start_with(environment(&routes, json!({})), options).await;
+    let mut client = connect(server.address(), "/echo").await;
+    assert_eq!(replies(&mut client, &[&"x".repeat(1024)]).await, ["e"]);
+    say(&mut client, &"x".repeat(1025)).await;
+    assert_eq!(closed(&mut client).await, Some(1009));
+}
+
+#[tokio::test]
+async fn stopping_closes_connections_as_going_away() {
+    let routes = [
+        socket("echo", &[response("e")], json!({})),
+        socket("br", &[response("b")], streaming("BROADCAST")),
+    ];
+    let server = start(&routes, json!({})).await;
+    let mut echo = connect(server.address(), "/echo").await;
+    let mut broadcast = connect(server.address(), "/br").await;
+    hear(&mut broadcast).await;
+    let listen = async {
+        assert_eq!(closed(&mut echo).await, Some(1001));
+        let mut code = None;
+        while let Some(Ok(message)) = broadcast.next().await {
+            if let Message::Close(Some(frame)) = message {
+                code = Some(u16::from(frame.code));
+            }
+        }
+        assert_eq!(code, Some(1001));
+    };
+    tokio::join!(server.server.stop(PATIENCE), listen);
+    // Neither a connection nor the broadcast's ticker is left.
+    until_tasks(0).await;
+}
+
+#[tokio::test]
+async fn an_edited_route_closes_its_connections_and_others_stay() {
+    let edited = socket("edited", &[response("old")], json!({}));
+    let kept = socket("kept", &[response("kept")], json!({}));
+    let server = start(&[edited.clone(), kept.clone()], json!({})).await;
+    let mut first = connect(server.address(), "/edited").await;
+    let mut second = connect(server.address(), "/kept").await;
+    assert_eq!(replies(&mut first, &["x"]).await, ["old"]);
+    let mut changed = edited;
+    changed["responses"] = json!([response("new")]);
+    server
+        .server
+        .update(environment(&[changed, kept], json!({})), Vec::new())
+        .expect("updates");
+    assert_eq!(closed(&mut first).await, Some(1012));
+    assert_eq!(replies(&mut second, &["x"]).await, ["kept"]);
+    let mut first = connect(server.address(), "/edited").await;
+    assert_eq!(replies(&mut first, &["x"]).await, ["new"]);
+}
+
+#[tokio::test]
+async fn connections_are_told_of_as_mockoon_logs_them() {
+    let routes = [socket("echo", &[response("e")], json!({}))];
+    let server = start(&routes, json!({ "endpointPrefix": "pre" })).await;
+    let headers = [("authorization", "Bearer secret")];
+    let mut client = connect_with(server.address(), "/pre/echo?a=1&a=2", &headers).await;
+    assert_eq!(replies(&mut client, &["hello"]).await, ["e"]);
+    let close = CloseFrame {
+        code: 4001.into(),
+        reason: "bye".into(),
+    };
+    client.close(Some(close)).await.expect("closes");
+    assert_eq!(until_closed(&server, 1).await, [(4001, "bye".to_owned())]);
+
+    let events = server.events.lock().expect("lock");
+    // A WebSocket is not a Transaction.
+    let [
+        Event::WebSocketOpened(connection),
+        Event::WebSocketMessage {
+            message,
+            truncated: false,
+            ..
+        },
+        Event::WebSocketClosed { .. },
+    ] = events.as_slice()
+    else {
+        panic!("{events:?}");
+    };
+    assert_eq!(message, "hello");
+    assert!(server.server.transactions().list().is_empty());
+    let entry = connection.log_entry();
+    assert_eq!(entry["routeUUID"], json!(uuid("ws echo")));
+    assert_eq!(entry["request"]["method"], "GET");
+    assert_eq!(entry["request"]["urlPath"], "/pre/echo");
+    assert_eq!(entry["request"]["route"], "echo");
+    assert_eq!(entry["request"]["query"], "?a=1&a=2");
+    assert_eq!(
+        entry["request"]["queryParams"],
+        json!([{ "name": "a", "value": ["1", "2"] }])
+    );
+    let headers = entry["request"]["headers"].as_array().expect("headers");
+    assert!(headers.contains(&json!({ "key": "authorization", "value": "Bearer [REDACTED]" })));
 }
