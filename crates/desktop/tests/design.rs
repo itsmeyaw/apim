@@ -1268,7 +1268,7 @@ fn the_mark_of_a_part_of_a_request_is_that_of_a_folder() {
 fn the_toolbar_of_the_logs_fits_and_drops_icons_before_words() {
     let folder = Folder::new();
     let file = folder.environment("shop.json", &environment("Shop"));
-    for (size, icons) in [((1400.0, 900.0), 3), (SMALLEST, 0)] {
+    for (size, icons) in [((1400.0, 900.0), 2), (SMALLEST, 0)] {
         let mut rt = logs(&folder, &file, size);
         let parts = [
             "log-filter",

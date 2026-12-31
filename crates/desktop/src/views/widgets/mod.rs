@@ -26,7 +26,7 @@ pub(super) use menu::{OpenMenu, menu};
 pub(super) use number::{Number, number, number_lens};
 pub(super) use select::{Choice, options, select};
 pub(super) use text::{halves, input, labelled};
-pub(super) use toggle::{explained, marked_toggle, toggle};
+pub(super) use toggle::{explained, toggle};
 
 use rune::TextEdit;
 

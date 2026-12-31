@@ -20,8 +20,7 @@ use crate::state::{
 use crate::theme::{Theme, space};
 use crate::views::routes::METHOD_WIDTH;
 use crate::views::widgets::{
-    Confirm, MenuAt, OpenMenu, beside, caret, confirm, framed, input, lucide, mark, marked_toggle,
-    menu, with_icon,
+    Confirm, MenuAt, OpenMenu, caret, confirm, framed, input, lucide, mark, menu, toggle, with_icon,
 };
 use crate::views::{
     ROW_PADDING, centered, column_title, library, marked, muted, send, socket_log, title,
@@ -383,14 +382,9 @@ fn toolbar(window: &Window, logs: &Logs, width: Option<f32>, theme: &Theme) -> E
     // As on the tabs above, icons go before words are cut.
     let roomy = width.is_some_and(|width| width >= TOOLBAR_WITH_ICONS);
     let icon = |glyph: &'static Icon| roomy.then_some(glyph);
-    let color = if logs.recording {
-        k.c.danger.fg
-    } else {
-        k.c.text_muted
-    };
-    let dot = icon(&lucide::CIRCLE_DOT).map(|glyph| beside(glyph, color));
-    let record = marked_toggle(
-        ("Record", dot),
+    // The switch says whether it records; the Environment's row keeps the mark.
+    let record = toggle(
+        "Record",
         "record",
         logs.recording,
         |on| logs_action(LogsAction::Record(on)),
@@ -885,7 +879,7 @@ fn first_step(environment: &OpenEnvironment, theme: &Theme) -> Option<El> {
                 .key("start-from-logs");
             Some(start)
         }
-        Server::Running { .. } => {
+        Server::Running { .. } | Server::Restarting { .. } => {
             let command = environment.sample_command()?;
             let shown = text(command.clone())
                 .key("sample-command")
@@ -928,10 +922,7 @@ pub(super) fn view(
     let k = &theme.kit;
     let logs = &environment.logs;
     let content = if logs.rows.is_empty() && logs.filter.is_empty() && logs.selected().is_none() {
-        let hint = if matches!(
-            environment.server,
-            Server::Starting | Server::Running { .. }
-        ) {
+        let hint = if environment.server.is_up() || environment.server == Server::Starting {
             "Requests to the Mock Server appear here."
         } else {
             "Start the Mock Server and send it a request."
