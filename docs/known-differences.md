@@ -38,6 +38,19 @@
 - A `Content-Type` without a slash, such as `json`, is sent as written. Mockoon expands it.
 - A stopped server gives requests in progress up to a second to finish. Mockoon cuts them off.
 
+## Rules and response modes
+
+- Regular expressions, in Rules, `jsonPath` and JSON Schemas, are limited: a pattern of 2,000
+  characters, a text of 1 MiB (64 KiB for a pattern with a lookaround or backreference), a million
+  backtracks and half a second. A Rule past a limit is not fulfilled, inverted or not, and an error
+  is reported. Mockoon has no limits and can stall.
+- `valid_json_schema` is checked by our own draft-07 validator, which follows the Ajv setup of
+  Mockoon. A `$ref` must point inside the schema with `#/...`; `$id`, anchors and other files are not
+  followed, and such a schema is never valid. A schema may nest 64 deep, and one check applies at
+  most 200,000 schemas.
+- The text after `Invalid regular expression: /…/:` is our own.
+- Rules of WebSocket Routes are not supported yet.
+
 ## File bodies
 
 - A file that is a Template may hold at most 32 MiB; a larger one needs templating disabled. Mockoon
