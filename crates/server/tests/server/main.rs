@@ -2,6 +2,7 @@
 
 mod admin;
 mod lifecycle;
+mod proxy;
 mod responses;
 mod routing;
 mod support;

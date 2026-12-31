@@ -74,6 +74,12 @@ pub(crate) fn token(admin: &AdminApi) -> Option<&str> {
     admin.token.as_deref().filter(|token| !token.is_empty())
 }
 
+/// Whether the Admin API's checks apply to this path.
+pub(crate) fn under(path: &str) -> bool {
+    let start = path.as_bytes().get(..PREFIX.len());
+    start.is_some_and(|start| start.eq_ignore_ascii_case(PREFIX.as_bytes()))
+}
+
 /// The answer to a request under the Admin API's path, or `None` to leave it to the Routes.
 pub(crate) fn answer(live: &Arc<Live>, head: &Parts, body: &[u8]) -> Option<Response> {
     // Express ignores case and a trailing slash.
@@ -238,7 +244,10 @@ fn update(live: &Live, headers: HeaderMap, request: &HeaderMap, body: &[u8]) -> 
         let message = json!({ "message": "Invalid environment format" });
         return send_json(StatusCode::BAD_REQUEST, headers, &message);
     };
-    live.update(opened.environment);
+    if let Err(error) = live.update(opened.environment) {
+        let message = json!({ "message": error.to_string() });
+        return send_json(StatusCode::INTERNAL_SERVER_ERROR, headers, &message);
+    }
     let message = json!({ "message": "Environment updated" });
     send_json(StatusCode::OK, headers, &message)
 }

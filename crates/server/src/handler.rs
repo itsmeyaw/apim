@@ -4,7 +4,8 @@ use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::Duration;
 
-use hyper::body::Body;
+use hyper::body::{Body, Bytes};
+use hyper::http::request::Parts;
 use hyper::{HeaderMap, Method, Request, StatusCode};
 use mockaw_core::{BodyType, Environment};
 use tokio::time::sleep;
@@ -12,7 +13,9 @@ use tokio::time::sleep;
 use crate::admin;
 use crate::cors;
 use crate::events::{Event, Events, RouteRef};
-use crate::request::{BodyError, dedup_slashes, read_body, undecodable_segment};
+use crate::proxy::Proxy;
+use crate::record::{Copied, Tee, record};
+use crate::request::{dedup_slashes, read_body, streamed_body, undecodable_segment};
 use crate::response::{self, BoxError, Response};
 use crate::routing::{Compiled, Routes};
 use crate::server::{Live, Options};
@@ -25,11 +28,17 @@ pub(crate) struct Shared {
     random_latency: bool,
     route_metadata_headers: bool,
     max_request_body_size: u64,
+    proxy: Option<Proxy>,
     events: Events,
 }
 
 impl Shared {
-    pub(crate) fn new(environment: Environment, options: &Options, events: Events) -> Self {
+    pub(crate) fn new(
+        environment: Environment,
+        options: &Options,
+        proxy: Option<Proxy>,
+        events: Events,
+    ) -> Self {
         let routes = Routes::new(&environment, &options.disabled_routes, |event| {
             events(event);
         });
@@ -39,12 +48,25 @@ impl Shared {
             random_latency: options.random_latency,
             route_metadata_headers: options.route_metadata_headers,
             max_request_body_size: options.max_request_body_size,
+            proxy,
             events,
         }
     }
 
     pub(crate) fn report(&self, event: Event) {
         (self.events)(event);
+    }
+
+    /// The proxy, if it takes this request: no Route does, and nothing else answers it here.
+    fn forwarding(&self, method: &Method, path: &str) -> Option<&Proxy> {
+        let proxy = self.proxy.as_ref()?;
+        let path = dedup_slashes(path);
+        // Node does not forward `CONNECT`.
+        let own = method == Method::CONNECT
+            || (self.environment.cors && method == Method::OPTIONS)
+            || undecodable_segment(&path).is_some()
+            || self.routes.find(method.as_str(), &path).is_some();
+        (!own).then_some(proxy)
     }
 
     async fn wait(&self, latency: u64) {
@@ -61,40 +83,52 @@ impl Shared {
 
 pub(crate) async fn handle<B>(live: Arc<Live>, request: Request<B>) -> Result<Response, Infallible>
 where
-    B: Body,
+    B: Body<Data = Bytes> + Send + Sync + Unpin + 'static,
     B::Error: Into<BoxError>,
 {
     let shared = live.current();
     let (head, body) = request.into_parts();
+    let limit = shared.max_request_body_size;
     let path = head.uri.path();
-    let body = read_body(body, shared.max_request_body_size).await;
-    let mut response = match &body {
-        Ok(body) => match admin::answer(&live, &head, body) {
-            Some(response) => response,
-            None => answer(&shared, &head.method, path).await,
+    // What the Admin API answers or protects never leaves this server.
+    let own = live.options.admin_api.is_some() && admin::under(path);
+    // A forwarded body is streamed; a Route is given the whole of it.
+    let (response, sent, proxied) = match shared.forwarding(&head.method, path).filter(|_| !own) {
+        Some(proxy) => match streamed_body(body, limit) {
+            Ok(body) => {
+                let (body, sent) = Tee::new(body);
+                let response = forward(&shared, proxy, &head, body).await;
+                (response, Some(sent), true)
+            }
+            Err(error) => (response::refuse(&error), None, false),
         },
-        Err(error) => refuse(error),
+        None => match read_body(body, limit).await {
+            Ok(body) => {
+                let response = match admin::answer(&live, &head, &body) {
+                    Some(response) => response,
+                    None => answer(&shared, &head.method, path).await,
+                };
+                (response, Some(Copied::whole(&body)), false)
+            }
+            Err(error) => (response::refuse(&error), None, false),
+        },
     };
     // Mockoon records nothing under the Admin API's path, even with the API disabled.
-    if !path.starts_with(admin::PREFIX) {
-        let body = body.as_deref().ok();
-        let transaction = Arc::new(Transaction::new(&head, body, &mut response));
-        live.transactions.push(Arc::clone(&transaction));
-        shared.report(Event::Transaction(transaction));
+    if path.starts_with(admin::PREFIX) {
+        return Ok(response);
     }
-    Ok(response)
+    let (transaction, response) = Transaction::new(&head, response, proxied);
+    Ok(record(live, shared, transaction, sent, response))
 }
 
-/// The answer to a request whose body was not read. Mockoon adds no headers of its own here.
-fn refuse(error: &BodyError) -> Response {
-    let status = match error {
-        BodyError::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
-        BodyError::TooSlow => StatusCode::REQUEST_TIMEOUT,
-        BodyError::Broken(_) => StatusCode::BAD_REQUEST,
-    };
-    let mut response = response::text(status, HeaderMap::new(), &error.to_string());
-    response::close(&mut response);
-    response
+async fn forward<B>(shared: &Shared, proxy: &Proxy, head: &Parts, body: B) -> Response
+where
+    B: Body<Data = Bytes> + Send + Sync + Unpin + 'static,
+    B::Error: Into<BoxError>,
+{
+    let environment = &shared.environment;
+    shared.wait(environment.latency).await;
+    proxy.forward(environment, &shared.events, head, body).await
 }
 
 async fn answer(shared: &Shared, method: &Method, original_path: &str) -> Response {

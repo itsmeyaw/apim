@@ -145,15 +145,16 @@ pub struct Body {
 }
 
 impl Body {
-    fn new(mut bytes: Bytes, encoding: Option<HeaderValue>) -> Self {
-        let cut = bytes.len() > MAX_STORED_BODY;
-        if cut {
+    /// `cut` when `bytes` are already only the start.
+    pub(crate) fn new(mut bytes: Bytes, cut: bool, encoding: Option<HeaderValue>) -> Self {
+        let long = bytes.len() > MAX_STORED_BODY;
+        if long {
             // A copy, so that the rest is freed.
             bytes = Bytes::copy_from_slice(&bytes[..MAX_STORED_BODY]);
         }
         Self {
             bytes,
-            cut,
+            cut: cut || long,
             encoding,
         }
     }
@@ -195,13 +196,14 @@ fn decompress(encoding: &str, bytes: &[u8]) -> Option<(Vec<u8>, bool)> {
 }
 
 impl Transaction {
-    /// Takes what [`Response`] carries for it.
-    pub(crate) fn new(head: &Parts, request_body: Option<&[u8]>, response: &mut Response) -> Self {
+    /// Takes what `response` carries for it. The bodies not known yet are left to the caller,
+    /// and so is the response, which is handed back.
+    pub(crate) fn new(head: &Parts, mut response: Response, proxied: bool) -> (Self, Response) {
         let logged = response.extensions_mut().remove::<Logged>();
         let route = response.extensions_mut().remove::<Matched>();
         let encoding = response.headers().get(header::CONTENT_ENCODING);
-        let response_body = logged.map(|Logged(bytes)| Body::new(bytes, encoding.cloned()));
-        Self {
+        let response_body = logged.map(|Logged(bytes)| Body::new(bytes, false, encoding.cloned()));
+        let transaction = Self {
             // Not a secret, so it need not come from the system's random numbers.
             uuid: uuid::Builder::from_random_bytes(fastrand::u128(..).to_le_bytes()).into_uuid(),
             time: SystemTime::now(),
@@ -209,17 +211,14 @@ impl Transaction {
             path: head.uri.path().to_owned(),
             query: head.uri.query().unwrap_or("").to_owned(),
             request_headers: Headers::new(&head.headers),
-            // A copy, so that the connection's read buffer is not kept with it.
-            request_body: request_body.map(|bytes| {
-                let kept = &bytes[..bytes.len().min(MAX_STORED_BODY + 1)];
-                Body::new(Bytes::copy_from_slice(kept), None)
-            }),
+            request_body: None,
             status: response.status().as_u16(),
             response_headers: Headers::new(response.headers()),
             response_body,
             route,
-            proxied: false,
-        }
+            proxied,
+        };
+        (transaction, response)
     }
 
     /// The Transaction as Mockoon writes it in its Admin API and logs: secret headers redacted.

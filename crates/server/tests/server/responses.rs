@@ -320,9 +320,11 @@ async fn a_body_over_the_limit_is_refused() {
 #[tokio::test]
 async fn a_request_head_over_16_kib_is_refused() {
     let server = start(&[route("get", "x", "found")], json!({})).await;
+    // Exactly the limit and unfinished: closing with bytes left unread would reset the connection.
     let request = format!(
-        "GET /x HTTP/1.1\r\nHost: t\r\nX-Big: {}\r\n\r\n",
-        "a".repeat(16 * 1024)
+        "{:a<1$}",
+        "GET /x HTTP/1.1\r\nHost: t\r\nX-Big: ",
+        16 * 1024
     );
 
     assert_eq!(send(server.address(), &request).await.status, 431);

@@ -2,6 +2,8 @@
 
 use mockaw_server::{Event, MAX_STORED_BODY, Options, Transaction};
 use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::net::TcpListener;
 use tokio::task::JoinSet;
 
 use crate::support::{environment, route, send, start, start_with, uuid};
@@ -145,6 +147,10 @@ async fn large_bodies_are_cut() {
     }
 }
 
+const HELLO_GZIP: [u8; 25] = [
+    31, 139, 8, 0, 0, 0, 0, 0, 2, 255, 203, 72, 205, 201, 201, 7, 0, 134, 166, 16, 54, 5, 0, 0, 0,
+];
+
 /// An inline body that is sent as exactly these bytes.
 fn compressed(encoding: &str, bytes: &[u8]) -> Value {
     let body: String = bytes.iter().map(|&b| char::from(b)).collect();
@@ -161,13 +167,7 @@ fn compressed(encoding: &str, bytes: &[u8]) -> Value {
 async fn compressed_response_bodies_are_shown_decompressed() {
     // "hello", compressed with Python's gzip and zlib, `brotli` and `zstd`.
     let cases: [(&str, &[u8]); 4] = [
-        (
-            "gzip",
-            &[
-                31, 139, 8, 0, 0, 0, 0, 0, 2, 255, 203, 72, 205, 201, 201, 7, 0, 134, 166, 16, 54,
-                5, 0, 0, 0,
-            ],
-        ),
+        ("gzip", &HELLO_GZIP),
         (
             "deflate",
             &[120, 156, 203, 72, 205, 201, 201, 7, 0, 6, 44, 2, 21],
@@ -274,4 +274,77 @@ async fn the_newest_are_kept() {
 
         assert_eq!(paths, kept);
     }
+}
+
+/// A target that answers every request with a gzip body of `hello`, in two chunks.
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+async fn gzip_target() -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("binds");
+    let address = listener.local_addr().expect("address");
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let mut request = [0; 1024];
+            assert!(stream.read(&mut request).await.expect("reads") > 0);
+            let head = "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nConnection: close\r\n\
+                        Transfer-Encoding: chunked\r\n\r\n";
+            stream.write_all(head.as_bytes()).await.expect("writes");
+            for part in [&HELLO_GZIP[..10], &HELLO_GZIP[10..], &[]] {
+                let size = format!("{:x}\r\n", part.len());
+                for bytes in [size.as_bytes(), part, b"\r\n"] {
+                    stream.write_all(bytes).await.expect("writes");
+                }
+            }
+        }
+    });
+    format!("http://{address}")
+}
+
+#[tokio::test]
+async fn forwarded_requests_are_recorded_with_their_bodies() {
+    let target = gzip_target().await;
+    let server = start(&[], json!({ "proxyMode": true, "proxyHost": target })).await;
+
+    let entry = entry(&server, &post("/away", "", "sent")).await;
+
+    assert_eq!(entry["proxied"], true);
+    assert_eq!(entry["request"]["body"], "sent");
+    assert_eq!(entry["request"].get("truncated"), None);
+    assert_eq!(entry["response"]["body"], "hello");
+    assert_eq!(entry["response"].get("truncated"), None);
+    assert_eq!(entry.get("routeUUID"), None);
+}
+
+#[tokio::test]
+async fn large_forwarded_bodies_are_cut() {
+    let long = "a".repeat(MAX_STORED_BODY * 3);
+    let target = start(&[route("post", "x", &long)], json!({})).await;
+    let target = format!("http://{}", target.address());
+    let server = start(&[], json!({ "proxyMode": true, "proxyHost": target })).await;
+
+    let reply = send(server.address(), &post("/x", "", &long)).await;
+    let entry = server.server.transactions().list()[0].log_entry();
+
+    assert_eq!(reply.body.len(), long.len());
+    for side in ["request", "response"] {
+        assert_eq!(
+            entry[side]["body"].as_str().map(str::len),
+            Some(MAX_STORED_BODY)
+        );
+        assert_eq!(entry[side]["truncated"], true);
+    }
+}
+
+#[tokio::test]
+async fn an_admin_request_is_not_forwarded() {
+    let target = gzip_target().await;
+    let server = start(&[], json!({ "proxyMode": true, "proxyHost": target })).await;
+    let token = server.server.admin_token().expect("token");
+    let request = format!(
+        "GET /mockoon-admin/unknown HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\
+         Authorization: Bearer {token}\r\n\r\n"
+    );
+
+    let reply = send(server.address(), &request).await;
+
+    assert_eq!(reply.status, 404);
 }

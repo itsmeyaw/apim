@@ -15,6 +15,7 @@ use crate::admin::{self, AdminApi};
 use crate::events::{Event, Events};
 use crate::handler::Shared;
 use crate::listener;
+use crate::proxy::Proxy;
 use crate::transaction::{MAX_TRANSACTIONS, Transactions};
 
 /// Settings of a Mock Server that are not part of the Environment File.
@@ -34,6 +35,9 @@ pub struct Options {
     pub admin_api: Option<AdminApi>,
     /// How many Transactions are kept. 0 keeps none.
     pub max_transactions: usize,
+    /// Checks the certificate of an HTTPS proxy host. Mockoon does not by default, so that
+    /// targets with self-signed certificates work.
+    pub proxy_verify_tls: bool,
 }
 
 impl Default for Options {
@@ -46,6 +50,7 @@ impl Default for Options {
             max_request_body_size: 100 * 1024 * 1024,
             admin_api: Some(AdminApi::default()),
             max_transactions: MAX_TRANSACTIONS,
+            proxy_verify_tls: false,
         }
     }
 }
@@ -83,9 +88,11 @@ impl Live {
     }
 
     /// Serves `environment` from the next request on, on the same port.
-    pub(crate) fn update(&self, environment: Environment) {
-        let shared = Shared::new(environment, &self.options, Arc::clone(&self.events));
+    pub(crate) fn update(&self, environment: Environment) -> io::Result<()> {
+        let proxy = Proxy::new(&environment, self.options.proxy_verify_tls, &self.events)?;
+        let shared = Shared::new(environment, &self.options, proxy, Arc::clone(&self.events));
         *self.current.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(shared);
+        Ok(())
     }
 }
 
@@ -118,12 +125,15 @@ impl MockServer {
         if environment.tls_options.enabled {
             return Err(StartError::Tls);
         }
+        let proxy = Proxy::new(&environment, options.proxy_verify_tls, &events)
+            .map_err(StartError::Other)?;
         let listener = listener::bind(&environment.hostname, environment.port).await?;
         let address = listener.local_addr().map_err(StartError::Other)?;
         if let Some(admin) = &mut options.admin_api {
             admin.ensure_token().map_err(StartError::Other)?;
         }
-        let shared = Arc::new(Shared::new(environment, &options, Arc::clone(&events)));
+        let shared = Shared::new(environment, &options, proxy, Arc::clone(&events));
+        let shared = Arc::new(shared);
         let (stop, stopping) = watch::channel(false);
         let live = Arc::new(Live {
             current: RwLock::new(shared),

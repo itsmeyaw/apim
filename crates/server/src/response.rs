@@ -9,6 +9,8 @@ use hyper::body::Bytes;
 use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
 use mockaw_core::Header;
 
+use crate::request::BodyError;
+
 pub(crate) type BoxError = Box<dyn Error + Send + Sync>;
 /// Boxed, so that a body can also be streamed.
 pub(crate) type Response = hyper::Response<BoxBody<Bytes, BoxError>>;
@@ -65,18 +67,21 @@ fn is_text_type(content_type: &[u8]) -> bool {
         || essence == b"application/javascript"
 }
 
-/// Adds headers from an Environment or Response. A header without a key or value, or that HTTP
-/// cannot carry, is left out. Each replaces an earlier one, except `Set-Cookie`.
+/// A header from an Environment File as HTTP carries it. `None` for one without a key or value,
+/// or that HTTP cannot carry.
+pub(crate) fn header(Header { key, value, .. }: &Header) -> Option<(HeaderName, HeaderValue)> {
+    if key.is_empty() || value.is_empty() {
+        return None;
+    }
+    let name = HeaderName::from_bytes(key.as_bytes()).ok()?;
+    let value = latin1(value).and_then(|bytes| HeaderValue::from_bytes(&bytes).ok())?;
+    Some((name, value))
+}
+
+/// Adds headers from an Environment or Response, leaving out those [`header`] refuses. Each
+/// replaces an earlier one, except `Set-Cookie`.
 pub(crate) fn add_headers(headers: &mut HeaderMap, added: &[Header]) {
-    for Header { key, value, .. } in added {
-        if key.is_empty() || value.is_empty() {
-            continue;
-        }
-        let name = HeaderName::from_bytes(key.as_bytes()).ok();
-        let value = latin1(value).and_then(|bytes| HeaderValue::from_bytes(&bytes).ok());
-        let (Some(name), Some(mut value)) = (name, value) else {
-            continue;
-        };
+    for (name, mut value) in added.iter().filter_map(header) {
         if name == header::SET_COOKIE {
             headers.append(name, value);
             continue;
@@ -189,6 +194,18 @@ pub(crate) fn text(status: StatusCode, mut headers: HeaderMap, message: &str) ->
 pub(crate) fn close(response: &mut Response) {
     let close = HeaderValue::from_static("close");
     response.headers_mut().insert(header::CONNECTION, close);
+}
+
+/// The answer to a request whose body was not read. Mockoon adds no headers of its own here.
+pub(crate) fn refuse(error: &BodyError) -> Response {
+    let status = match error {
+        BodyError::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
+        BodyError::TooSlow => StatusCode::REQUEST_TIMEOUT,
+        BodyError::Broken(_) => StatusCode::BAD_REQUEST,
+    };
+    let mut response = text(status, HeaderMap::new(), &error.to_string());
+    close(&mut response);
+    response
 }
 
 /// The page Express shows when nothing answers a request.
