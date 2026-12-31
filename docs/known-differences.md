@@ -284,7 +284,7 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
 ## `mcp`
 
 - Only the app's data folder (`id.itsmeyaw.mockaw`) and the folders given with `--data-dir` are
-  read. Mockoon reads any path the assistant names. Its storage folder is not searched, and
+  read or written. Mockoon reads any path the assistant names. Its storage folder is not searched, and
   `MOCKOON_DATA_DIRS` is not read: pass `--data-dir` instead. The same holds for the TLS files an
   Environment names and the files its Responses send. Links and `..` are followed first.
 - `start_mock` takes local files only, not URLs, and refuses a file without `lastMigration`.
@@ -294,7 +294,16 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
 - Mocks started this way send their Callbacks, as Mockoon's do, to any URL the file names. Only
   the files they read are limited to the allowed folders.
 - The requests of a mock are logged to `~/.mockaw/logs/` only; errors also go to stderr.
-- There is one more tool, `get_mock`, which gives the content of a mock file.
+- There are more tools. `get_mock` gives the content of a mock file, one Route or a summary,
+  without the TLS passphrase and the credentials of the proxy URL. `get_requests` gives the newest
+  requests a mock received, with secret headers hidden; each mock keeps 100. `reset_mock` puts a
+  mock back to how it was at its start and clears its requests. `set_response` adds a Route or
+  changes one Response in the file, and the running mock answers that way at once.
+- `set_response` writes nothing if the file changed on disk since it was last read, is from an
+  older version, or would lose or change something else when saved. A saved file is formatted as
+  the app writes it.
+- Every tool gives its result as data too (`structuredContent`), says which data with an
+  `outputSchema` and has annotations. A long result is cut and says so.
 - Ports in messages are the ones really listened on.
 - The tool descriptions are our own.
 - A message of more than 4 MiB ends the program.
