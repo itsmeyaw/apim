@@ -4,10 +4,11 @@
 
 use crate::migrations::NEWEST;
 use crate::model::{
-    BodyType, ChildType, Environment, Extra, Folder, FolderChild, Header, KeyOrder,
-    LogicalOperator, Method, Route, RouteResponse, RouteType, TlsOptions, TlsType,
+    BodyType, Callback, CallbackInvocation, ChildType, DataBucket, Environment, Extra, Folder,
+    FolderChild, Header, KeyOrder, LogicalOperator, Method, Route, RouteResponse, RouteType, Rule,
+    RuleOperator, RuleTarget, TlsOptions, TlsType,
 };
-use crate::schema::new_uuid;
+use crate::schema::{new_short_id, new_uuid};
 
 impl Header {
     pub fn new(key: impl Into<String>, value: impl Into<String>) -> Self {
@@ -119,6 +120,88 @@ impl FolderChild {
         Self {
             kind,
             uuid: uuid.into(),
+            extra: Extra::default(),
+            key_order: KeyOrder::default(),
+        }
+    }
+}
+
+impl DataBucket {
+    /// An empty list with a new UUID and id.
+    pub fn new() -> Self {
+        Self {
+            uuid: new_uuid(),
+            id: new_short_id(),
+            name: "New data".to_owned(),
+            documentation: String::new(),
+            value: "[\n]".to_owned(),
+            extra: Extra::default(),
+            key_order: KeyOrder::default(),
+        }
+    }
+}
+
+impl Default for DataBucket {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Callback {
+    /// A `POST` to nowhere yet, with a new UUID and id.
+    pub fn new() -> Self {
+        Self {
+            uuid: new_uuid(),
+            id: new_short_id(),
+            uri: String::new(),
+            name: "Callback".to_owned(),
+            documentation: String::new(),
+            method: Method::Post,
+            headers: Vec::new(),
+            body_type: BodyType::Inline,
+            body: String::new(),
+            data_bucket_id: String::new(),
+            file_path: String::new(),
+            send_file_as_body: true,
+            extra: Extra::default(),
+            key_order: KeyOrder::default(),
+        }
+    }
+}
+
+impl Default for Callback {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Rule {
+    /// The body equals nothing yet.
+    pub fn new() -> Self {
+        Self {
+            target: RuleTarget::Body,
+            modifier: String::new(),
+            value: String::new(),
+            invert: false,
+            operator: RuleOperator::Equals,
+            extra: Extra::default(),
+            key_order: KeyOrder::default(),
+        }
+    }
+}
+
+impl Default for Rule {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl CallbackInvocation {
+    /// Sends the Callback with this UUID at once.
+    pub fn new(uuid: impl Into<String>) -> Self {
+        Self {
+            uuid: uuid.into(),
+            latency: 0,
             extra: Extra::default(),
             key_order: KeyOrder::default(),
         }
