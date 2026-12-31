@@ -4,10 +4,13 @@
 
 mod deref;
 mod document;
+mod export;
 mod files;
 mod import;
 mod template;
+mod yaml;
 
 pub use deref::{Document, LoadReference};
+pub use export::{Format, export};
 pub use files::file_loader;
 pub use import::{ImportError, import};
