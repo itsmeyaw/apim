@@ -1,7 +1,7 @@
 //! Starting, stopping and updating the Mock Servers.
 
 use std::mem;
-use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use super::{Action, Content, Effect, EnvironmentId, OpenEnvironment, Server, Workspace};
 
@@ -39,15 +39,13 @@ impl Workspace {
         if !allowed {
             return Vec::new();
         }
-        let folder = entry
-            .path
-            .parent()
-            .map_or_else(PathBuf::new, Path::to_path_buf);
+        let folder = entry.folder();
         let start = Effect::Start {
             id,
             environment: Box::new(document.environment.clone()),
             folder,
             disabled_routes: document.disabled.iter().cloned().collect(),
+            transactions: Arc::clone(&entry.logs.store),
         };
         entry.started_on = (
             document.environment.hostname.clone(),

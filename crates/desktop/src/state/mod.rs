@@ -2,22 +2,28 @@
 //! the messages for the user. No UI here: an [`Action`] goes in and the [`Effect`]s that have to be
 //! carried out come back.
 
+mod curl;
 mod document;
 mod edit;
 mod environment;
+mod logs;
+mod recorded;
 mod save;
 mod server;
 
 use std::collections::BTreeMap;
 use std::mem;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use mockaw_core::{Environment, Opened, Removed};
+use mockaw_server::Transactions;
 
 pub use document::{Document, Row, RowItem};
 pub use edit::{Edit, HeaderChange, HeaderList, ResponseField, RouteField, Setting, clean_path};
 pub use environment::{Content, OpenEnvironment, Server, View};
+pub use logs::{LogRow, Logs, LogsAction, Notice, local_time, readable};
 pub use save::{Problem, Save};
 
 /// How many server problems one Environment keeps.
@@ -79,6 +85,7 @@ pub enum Action {
     Filter(String),
     /// Changes the selected Environment.
     Edit(Edit),
+    Logs(LogsAction),
     Undo,
     DismissUndo,
     /// The first press of something that asks twice, named by a key of the view's choice.
@@ -144,6 +151,8 @@ pub enum Effect {
         environment: Box<Environment>,
         folder: PathBuf,
         disabled_routes: Vec<String>,
+        /// Where its Transactions are kept, across stops and starts.
+        transactions: Arc<Transactions>,
     },
     /// Serves the edited Environment from the running Mock Server.
     Update {
@@ -152,6 +161,10 @@ pub enum Effect {
         disabled_routes: Vec<String>,
     },
     Stop(EnvironmentId),
+    /// Puts text on the clipboard.
+    Copy(String),
+    /// Writes a file that a recorded Route answers with.
+    WriteFile(PathBuf, Vec<u8>),
     /// Everything is saved: end the app.
     Quit,
     /// Tells screen readers.
@@ -260,6 +273,7 @@ impl Workspace {
                 Vec::new()
             }
             Action::Edit(edit) => self.edit(edit),
+            Action::Logs(action) => self.logs(action),
             Action::Undo => self.undo(),
             Action::ToggleFolder(uuid) => self.toggle_folder(&uuid),
             Action::Start(_)
@@ -326,6 +340,7 @@ impl Workspace {
             }
             _ => {}
         }
+        self.refresh_logs();
     }
 
     fn report(&mut self, action: Action) {

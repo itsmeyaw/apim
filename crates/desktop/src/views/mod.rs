@@ -4,6 +4,7 @@ mod dialogs;
 mod environments;
 mod footer;
 mod header;
+mod logs;
 mod notices;
 mod route;
 mod routes;
@@ -97,6 +98,7 @@ fn content(
         .on_change(|window: &mut Window, ratio| window.routes_width = ratio)
         .build(k),
         Content::Loaded(_) if view == View::Settings => settings::view(window, theme),
+        Content::Loaded(_) if view == View::Logs => logs::view(window, environment, theme),
         Content::Loaded(_) => tabs::view(view, theme),
     }
 }

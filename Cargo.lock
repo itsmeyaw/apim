@@ -932,6 +932,7 @@ dependencies = [
 name = "mockaw-desktop"
 version = "0.1.0"
 dependencies = [
+ "jiff",
  "mockaw-core",
  "mockaw-server",
  "rune",

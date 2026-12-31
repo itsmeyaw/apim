@@ -3,30 +3,34 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 use std::{io, mem};
 
 use mockaw_core::Environment;
-use mockaw_server::{Event, MockServer, Options};
-use tokio::runtime::Builder;
+use mockaw_server::{Event, MockServer, Options, Transactions};
+use tokio::runtime::{Builder, Handle};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::task::{spawn, spawn_blocking};
 use tokio::time::sleep;
 
 use crate::files::Files;
-use crate::state::{Action, Effect, EnvironmentId, MAX_PROBLEMS, Problem};
+use crate::state::{Action, Effect, EnvironmentId, LogsAction, MAX_PROBLEMS, Problem};
 use crate::store;
 
 /// How long requests in progress get when a Mock Server stops.
 const STOP_LIMIT: Duration = Duration::from_secs(1);
 
+/// New Transactions are told of at most this often, so that many requests do not flood the window.
+const ARRIVALS: Duration = Duration::from_millis(50);
+
 /// Takes results to the window. Called from any thread, so it must not block.
 type Deliver = Arc<dyn Fn(Action) + Send + Sync>;
 
 enum Command {
-    Run(Box<Environment>, Box<Options>),
+    Run(Box<Environment>, Box<Options>, Arc<Transactions>),
     Update(Box<Environment>, Vec<String>),
     Stop,
 }
@@ -101,7 +105,7 @@ async fn run(mut effects: UnboundedReceiver<Effect>, folder: Option<PathBuf>, de
                 let read = spawn_blocking(move || store::read(folder.as_deref())).await;
                 deliver(read.unwrap_or_else(|error| Action::Failed(error.to_string())));
             }
-            Effect::SaveList(_) | Effect::Write { .. } => {
+            Effect::SaveList(_) | Effect::Write { .. } | Effect::WriteFile(..) => {
                 if writes.send(effect).is_err() {
                     deliver(Action::Failed("The writer task failed".to_owned()));
                 }
@@ -113,13 +117,14 @@ async fn run(mut effects: UnboundedReceiver<Effect>, folder: Option<PathBuf>, de
                 environment,
                 folder,
                 disabled_routes,
+                transactions,
             } => {
                 let options = Options {
                     folder,
                     disabled_routes,
                     ..Options::default()
                 };
-                let command = Command::Run(environment, Box::new(options));
+                let command = Command::Run(environment, Box::new(options), transactions);
                 send_to_server(&mut servers, id, command, &deliver);
             }
             Effect::Update {
@@ -132,7 +137,7 @@ async fn run(mut effects: UnboundedReceiver<Effect>, folder: Option<PathBuf>, de
             }
             Effect::Stop(id) => send_to_server(&mut servers, id, Command::Stop, &deliver),
             // The window's own work.
-            Effect::Announce(_) | Effect::Quit => {}
+            Effect::Announce(_) | Effect::Copy(_) | Effect::Quit => {}
         }
     }
     // Everything that was sent gets written before the app ends.
@@ -159,7 +164,8 @@ fn load(id: EnvironmentId, path: PathBuf, files: &Files, deliver: &Deliver) {
     });
 }
 
-/// Writes Environment Files and the list, one at a time and in the order asked.
+/// Writes Environment Files, the files they answer with and the list, one at a time and in the
+/// order asked.
 async fn write(
     mut writes: UnboundedReceiver<Effect>,
     folder: Option<PathBuf>,
@@ -190,6 +196,17 @@ async fn write(
                 let written =
                     written.unwrap_or_else(|error| Err(Problem::Failed(error.to_string())));
                 deliver(Action::Saved(id, revision, written));
+            }
+            Effect::WriteFile(path, bytes) => {
+                let target = path.clone();
+                let written = spawn_blocking(move || std::fs::write(target, bytes)).await;
+                let written = written
+                    .map_err(io::Error::other)
+                    .and_then(|written| written);
+                if let Err(error) = written {
+                    let path = path.display();
+                    deliver(Action::Failed(format!("Cannot write {path}: {error}")));
+                }
             }
             _ => {}
         }
@@ -233,10 +250,11 @@ async fn serve(id: EnvironmentId, mut commands: UnboundedReceiver<Command>, deli
             running.stop(STOP_LIMIT).await;
         }
         match command {
-            Command::Run(environment, options) => {
-                let events = problems(id, Arc::clone(&deliver));
+            Command::Run(environment, options, transactions) => {
+                let events = events(id, Arc::clone(&deliver));
                 // In a task of its own, so that a panic becomes an error on this Environment.
-                let started = spawn(MockServer::start(*environment, *options, events)).await;
+                let start = MockServer::start_with(*environment, *options, events, transactions);
+                let started = spawn(start).await;
                 let result = match started {
                     Ok(Ok(started)) => {
                         let port = started.address().port();
@@ -272,12 +290,27 @@ fn update(
     }
 }
 
-/// Passes on each different error once, up to a limit: one can come with every request.
-fn problems(id: EnvironmentId, deliver: Deliver) -> impl Fn(Event) + Send + Sync + 'static {
+/// What one Mock Server reports: that there are Transactions, gathered over a short while, and each
+/// different error once, up to a limit, as one can come with every request.
+fn events(id: EnvironmentId, deliver: Deliver) -> impl Fn(Event) + Send + Sync + 'static {
     let seen = Mutex::new(HashSet::new());
+    let waiting = Arc::new(AtomicBool::new(false));
+    let runtime = Handle::current();
     move |event| {
-        let Event::Error { message, route } = event else {
-            return;
+        let (message, route) = match event {
+            Event::Transaction(_) => {
+                if !waiting.swap(true, Ordering::AcqRel) {
+                    let (deliver, waiting) = (Arc::clone(&deliver), Arc::clone(&waiting));
+                    runtime.spawn(async move {
+                        sleep(ARRIVALS).await;
+                        waiting.store(false, Ordering::Release);
+                        deliver(Action::Logs(LogsAction::Arrived(id)));
+                    });
+                }
+                return;
+            }
+            Event::Cleared => return deliver(Action::Logs(LogsAction::Purged(id))),
+            Event::Error { message, route } => (message, route),
         };
         let problem = match route {
             Some(route) => format!("{}: {message}", route.path),

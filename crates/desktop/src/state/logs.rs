@@ -1,0 +1,467 @@
+//! The Transactions of each Environment: which are listed, which one is looked at, and turning them
+//! into Routes and cURL commands. They stay in the server crate's list; only references are held.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::SystemTime;
+
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
+use mockaw_server::{BINARY_BODY, Headers, MAX_TRANSACTIONS, Transaction, Transactions};
+
+use super::recorded::{File, known, recorded, target};
+use super::{Action, Effect, EnvironmentId, MAX_PROBLEMS, View, Workspace, curl};
+
+/// Something done in the Logs view, or what a Mock Server reports about its Transactions.
+#[derive(Clone, Debug)]
+pub enum LogsAction {
+    /// There are new Transactions. Sent at most once in a while, however many there are.
+    Arrived(EnvironmentId),
+    /// The Admin API emptied the list.
+    Purged(EnvironmentId),
+    Filter(String),
+    Select(String),
+    Clear,
+    /// Whether new requests become Routes.
+    Record(bool),
+    /// Makes a Route from the selected Transaction.
+    CreateRoute,
+    CopyAsCurl,
+    GoToRoute {
+        route: String,
+        response: String,
+    },
+}
+
+/// One listed Transaction.
+#[derive(Clone, Debug)]
+pub struct LogRow {
+    pub id: String,
+    pub transaction: Arc<Transaction>,
+}
+
+impl LogRow {
+    fn new(transaction: Arc<Transaction>) -> Self {
+        Self {
+            id: transaction.uuid.to_string(),
+            transaction,
+        }
+    }
+}
+
+/// What the last thing done with a Transaction came to.
+#[derive(Clone, Debug)]
+pub struct Notice {
+    pub words: String,
+    /// The UUIDs of the Route that was made and its Response.
+    pub route: Option<(String, String)>,
+}
+
+#[derive(Debug)]
+pub struct Logs {
+    /// What the Mock Servers of this Environment received. Kept until it is closed.
+    pub store: Arc<Transactions>,
+    pub filter: String,
+    /// The listed ones, newest first. Empty while the list is not shown.
+    pub rows: Vec<LogRow>,
+    /// Counts the changes to `rows`.
+    pub version: u64,
+    /// Kept even after the list drops it, so that it can still be read.
+    selected: Option<LogRow>,
+    pub recording: bool,
+    /// The newest Transaction that recording has dealt with.
+    recorded: Option<Arc<Transaction>>,
+    /// Whether each Transaction matches `filter`, as bodies are slow to search.
+    // shortcut: a new filter searches every body again; index them if typing lags.
+    matches: HashMap<String, bool>,
+    pub notice: Option<Notice>,
+}
+
+impl Default for Logs {
+    fn default() -> Self {
+        Self {
+            store: Arc::new(Transactions::new(MAX_TRANSACTIONS)),
+            filter: String::new(),
+            rows: Vec::new(),
+            version: 0,
+            selected: None,
+            recording: false,
+            recorded: None,
+            matches: HashMap::new(),
+            notice: None,
+        }
+    }
+}
+
+/// `time` in the system's time zone, written as `format` says.
+pub fn local_time(time: SystemTime, format: &str) -> String {
+    Timestamp::try_from(time).map_or_else(
+        |_| String::new(),
+        |time| {
+            time.to_zoned_datetime(TimeZone::system())
+                .strftime(format)
+                .to_string()
+        },
+    )
+}
+
+/// The bytes of a body as text. `None` for a binary one. A body that was `cut` may end inside a
+/// character.
+pub fn readable(bytes: &[u8], cut: bool) -> Option<&str> {
+    let text = match std::str::from_utf8(bytes) {
+        Ok(text) => text,
+        Err(error) if cut && error.error_len().is_none() => {
+            std::str::from_utf8(&bytes[..error.valid_up_to()]).ok()?
+        }
+        Err(_) => return None,
+    };
+    (text != BINARY_BODY && !text.contains('\0')).then_some(text)
+}
+
+/// Everything of a Transaction that the filter looks at, in lower case.
+fn searched(transaction: &Transaction) -> String {
+    let proxied = if transaction.proxied { "proxied" } else { "" };
+    let mut text = format!(
+        "{} {}?{} {} {} {} {proxied}",
+        transaction.method,
+        transaction.path,
+        transaction.query,
+        transaction.status,
+        transaction.status_message(),
+        local_time(transaction.time, "%Y-%m-%d %H:%M:%S%.3f"),
+    );
+    let headers = [&transaction.request_headers, &transaction.response_headers];
+    for (name, value) in headers.into_iter().flat_map(Headers::pairs) {
+        text.extend(["\n", &name, ": ", &value]);
+    }
+    let bodies = [&transaction.request_body, &transaction.response_body];
+    for body in bodies.into_iter().flatten() {
+        text.push('\n');
+        text.push_str(&body.text().0);
+    }
+    text.to_lowercase()
+}
+
+/// Whether every word of `filter` is in the Transaction.
+fn matches(transaction: &Transaction, filter: &str) -> bool {
+    let text = searched(transaction);
+    filter
+        .split_whitespace()
+        .all(|word| text.contains(&word.to_lowercase()))
+}
+
+impl Logs {
+    /// The selected Transaction, unless the filter hides it.
+    pub fn selected(&self) -> Option<&LogRow> {
+        let selected = self.selected.as_ref()?;
+        let hidden = self.matches.get(&selected.id) == Some(&false);
+        (!hidden).then_some(selected)
+    }
+
+    /// Lists what the store holds now.
+    fn refresh(&mut self) {
+        let kept = self.store.list();
+        let filtered = !self.filter.trim().is_empty();
+        let mut known = std::mem::take(&mut self.matches);
+        self.rows.clear();
+        for transaction in kept.into_iter().rev() {
+            let row = LogRow::new(transaction);
+            if filtered {
+                let found = known
+                    .remove(&row.id)
+                    .unwrap_or_else(|| matches(&row.transaction, &self.filter));
+                self.matches.insert(row.id.clone(), found);
+                if !found {
+                    continue;
+                }
+            }
+            self.rows.push(row);
+        }
+        // One that the list no longer holds is still shown, if it matches.
+        if let Some(selected) = self.selected.as_ref().filter(|_| filtered)
+            && !self.matches.contains_key(&selected.id)
+        {
+            let found = matches(&selected.transaction, &self.filter);
+            self.matches.insert(selected.id.clone(), found);
+        }
+        if self.selected.is_none() {
+            self.selected = self.rows.first().cloned();
+        }
+        self.version += 1;
+    }
+
+    fn hide(&mut self) {
+        self.rows = Vec::new();
+        self.matches = HashMap::new();
+    }
+
+    fn set_filter(&mut self, filter: String) {
+        if self.filter != filter {
+            self.filter = filter;
+            self.matches.clear();
+        }
+    }
+
+    fn select(&mut self, id: &str) {
+        if let Some(row) = self.rows.iter().find(|row| row.id == id) {
+            self.selected = Some(row.clone());
+            self.notice = None;
+        }
+    }
+
+    fn forget(&mut self) {
+        self.selected = None;
+        self.recorded = None;
+        self.notice = None;
+    }
+
+    /// What recording has not dealt with yet.
+    fn unrecorded(&mut self) -> Vec<Arc<Transaction>> {
+        let mut kept = self.store.list();
+        let seen = self.recorded.as_ref().and_then(|last| {
+            kept.iter()
+                .rposition(|transaction| Arc::ptr_eq(transaction, last))
+        });
+        self.recorded = kept.last().cloned().or_else(|| self.recorded.take());
+        kept.split_off(seen.map_or(0, |seen| seen + 1))
+    }
+}
+
+impl Workspace {
+    /// Lists the Transactions of the Environment whose Logs are shown, and drops the other lists.
+    pub(super) fn refresh_logs(&mut self) {
+        let shown = self.selected.filter(|_| self.view == View::Logs);
+        for entry in &mut self.environments {
+            if shown == Some(entry.id) {
+                entry.logs.refresh();
+            } else {
+                entry.logs.hide();
+            }
+        }
+    }
+
+    /// Whether `action` changes anything that is on screen.
+    pub fn changes_the_window(&self, action: &Action) -> bool {
+        let Action::Logs(LogsAction::Arrived(id)) = *action else {
+            return true;
+        };
+        let shown = self.selected == Some(id) && self.view == View::Logs;
+        shown || self.environment(id).is_some_and(|e| e.logs.recording)
+    }
+
+    pub(super) fn logs(&mut self, action: LogsAction) -> Vec<Effect> {
+        let effects = match action {
+            LogsAction::Arrived(id) => self.record_new(id),
+            LogsAction::Purged(id) => {
+                if let Some(entry) = self.environment_mut(id) {
+                    entry.logs.forget();
+                }
+                Vec::new()
+            }
+            LogsAction::Record(on) => return self.set_recording(on),
+            LogsAction::CreateRoute => self.create_route(),
+            LogsAction::CopyAsCurl => return self.copy_as_curl(),
+            LogsAction::GoToRoute { route, response } => {
+                self.go_to_route(&route, &response);
+                Vec::new()
+            }
+            action => {
+                self.change_list(action);
+                Vec::new()
+            }
+        };
+        self.refresh_logs();
+        effects
+    }
+
+    fn selected_logs(&mut self) -> Option<&mut Logs> {
+        let id = self.selected?;
+        Some(&mut self.environment_mut(id)?.logs)
+    }
+
+    fn change_list(&mut self, action: LogsAction) {
+        let Some(logs) = self.selected_logs() else {
+            return;
+        };
+        match action {
+            LogsAction::Filter(filter) => logs.set_filter(filter),
+            LogsAction::Select(id) => logs.select(&id),
+            // As in Mockoon, clearing takes the filter with it.
+            LogsAction::Clear => {
+                logs.store.clear();
+                logs.set_filter(String::new());
+                logs.forget();
+            }
+            _ => {}
+        }
+    }
+
+    /// Recording starts the Mock Server if it is not running, as in Mockoon.
+    fn set_recording(&mut self, on: bool) -> Vec<Effect> {
+        let Some(id) = self.selected else {
+            return Vec::new();
+        };
+        let Some(entry) = self.environment_mut(id) else {
+            return Vec::new();
+        };
+        if entry.document().is_none() {
+            return Vec::new();
+        }
+        entry.logs.recording = on;
+        entry.logs.recorded = entry.logs.store.list().pop();
+        let name = entry.name();
+        let said = if on {
+            format!("Recording {name}")
+        } else {
+            format!("Recording of {name} stopped")
+        };
+        let start = on && !entry.serving();
+        let mut effects = if start {
+            self.server(&Action::Start(id))
+        } else {
+            Vec::new()
+        };
+        effects.push(Effect::Announce(said));
+        effects
+    }
+
+    /// Makes Routes for the new requests that none answered yet.
+    fn record_new(&mut self, id: EnvironmentId) -> Vec<Effect> {
+        let Some(entry) = self.environment_mut(id) else {
+            return Vec::new();
+        };
+        if !entry.logs.recording {
+            return Vec::new();
+        }
+        let new = entry.logs.unrecorded();
+        let listened = entry.listens_on();
+        let folder = entry.folder();
+        let mut effects = Vec::new();
+        let mut added = false;
+        let mut refused = Vec::new();
+        let Some(document) = entry.document_mut() else {
+            return Vec::new();
+        };
+        for transaction in new.iter().filter(|t| t.route.is_none()) {
+            let environment = &mut document.environment;
+            // Checked before the bodies are decompressed.
+            let route = target(transaction, environment).and_then(|(method, endpoint)| {
+                if known(environment, method, &endpoint) {
+                    return Ok(None);
+                }
+                recorded(transaction, environment).map(Some)
+            });
+            match route {
+                Ok(Some(route)) => {
+                    let (_, file) = route.add_to(environment, false);
+                    effects.extend(write_file(&folder, file));
+                    added = true;
+                }
+                Ok(None) => {}
+                Err(reason) => refused.push(format!(
+                    "Not recorded: {} {}: {reason}",
+                    transaction.method, transaction.path
+                )),
+            }
+        }
+        if added {
+            document.refresh();
+        }
+        for problem in refused {
+            if entry.problems.len() < MAX_PROBLEMS && !entry.problems.contains(&problem) {
+                entry.problems.push(problem);
+            }
+        }
+        if added {
+            effects.extend(self.edited(id, listened.as_ref()));
+        }
+        effects
+    }
+
+    /// A Route that gives the selected Transaction's answer again.
+    fn create_route(&mut self) -> Vec<Effect> {
+        let Some(id) = self.selected else {
+            return Vec::new();
+        };
+        let Some(entry) = self.environment_mut(id) else {
+            return Vec::new();
+        };
+        let Some(selected) = entry.logs.selected().cloned() else {
+            return Vec::new();
+        };
+        let listened = entry.listens_on();
+        let folder = entry.folder();
+        let Some(document) = entry.document_mut() else {
+            return Vec::new();
+        };
+        let transaction = &selected.transaction;
+        let made = recorded(transaction, &document.environment);
+        let (notice, file) = match made {
+            Ok(route) => {
+                let words = format!("Route {} created", route.title());
+                // In front, if another Route answered it, so that the new one does now.
+                let first = transaction.route.is_some();
+                let (uuids, file) = route.add_to(&mut document.environment, first);
+                document.filter.clear();
+                document.refresh();
+                document.select_route(&uuids.0);
+                let notice = Notice {
+                    words,
+                    route: Some(uuids),
+                };
+                (notice, file)
+            }
+            Err(words) => (Notice { words, route: None }, None),
+        };
+        let added = notice.route.is_some();
+        let said = notice.words.clone();
+        entry.logs.notice = Some(notice);
+        let mut effects: Vec<Effect> = write_file(&folder, file).into_iter().collect();
+        if added {
+            effects.extend(self.edited(id, listened.as_ref()));
+        }
+        effects.push(Effect::Announce(said));
+        effects
+    }
+
+    fn copy_as_curl(&mut self) -> Vec<Effect> {
+        let Some(id) = self.selected else {
+            return Vec::new();
+        };
+        let Some(entry) = self.environment_mut(id) else {
+            return Vec::new();
+        };
+        let (Some(origin), Some(selected)) = (entry.origin(), entry.logs.selected()) else {
+            return Vec::new();
+        };
+        let (words, copy) = match curl::command(&selected.transaction, &origin) {
+            Ok(command) => ("Copied as cURL".to_owned(), Some(Effect::Copy(command))),
+            Err(reason) => (reason, None),
+        };
+        let said = Effect::Announce(words.clone());
+        entry.logs.notice = Some(Notice { words, route: None });
+        copy.into_iter().chain([said]).collect()
+    }
+
+    fn go_to_route(&mut self, route: &str, response: &str) {
+        let Some(document) = self.selected_mut() else {
+            return;
+        };
+        document.set_filter(String::new());
+        document.select_route(route);
+        if document.route.as_deref() == Some(route) {
+            let known = document
+                .selected_route()
+                .is_some_and(|r| r.responses.iter().any(|r| r.uuid == response));
+            if known {
+                document.response = Some(response.to_owned());
+            }
+            self.view = View::Routes;
+        }
+    }
+}
+
+/// The write of the file a recorded Route answers with.
+fn write_file(folder: &std::path::Path, file: Option<File>) -> Option<Effect> {
+    file.map(|(name, bytes)| Effect::WriteFile(folder.join(name), bytes))
+}
