@@ -366,6 +366,52 @@ fn the_address_stays_where_it_is_whatever_the_server_does() {
     assert!(places.windows(2).all(|two| two[0] == two[1]), "{places:?}");
 }
 
+/// Nothing that says or does anything begins above `room`.
+fn assert_below(rt: &Runtime<Window>, room: f32) {
+    let shown = rt.elements().into_iter();
+    let shown = shown.filter(|e| !e.exiting && (e.text.is_some() || e.focusable));
+    for element in shown {
+        assert!(
+            element.rect[1] >= room,
+            "{} {:?}",
+            element.path,
+            element.rect
+        );
+    }
+}
+
+#[test]
+fn nothing_lies_under_the_macos_window_buttons_and_full_screen_has_no_strip() {
+    let folder = Folder::new();
+    let file = folder.environment("shop.json", &environment("Shop"));
+    for size in [SMALLEST, (1400.0, 900.0)] {
+        let mut rt = sized(&folder, vec![file.clone()], size);
+        let title = |rt: &Runtime<Window>| worded(rt, "Environments").rect[1];
+        // A headless window has the buttons of a macOS one.
+        assert!((keyed(&rt, "title-strip").rect[3] - 28.0).abs() < 0.5);
+        let windowed = title(&rt);
+        let failed = mockaw_desktop::state::Action::Failed("Gone wrong".to_owned());
+        rt.update(move |window, tx| window.dispatch(failed, tx));
+        settle(&mut rt);
+        assert!(shown(&rt).contains("Gone wrong"));
+        assert_below(&rt, 28.0);
+        open_settings(&mut rt);
+        assert_below(&rt, 28.0);
+        press(&mut rt, Key::Escape, Mods::NONE);
+        settle(&mut rt);
+
+        // In full screen the buttons are gone, and so is the strip.
+        rt.set_titlebar_inset(0.0);
+        settle(&mut rt);
+        assert!((windowed - title(&rt) - 28.0).abs() < 0.5);
+        assert!(
+            rt.elements()
+                .iter()
+                .all(|e| !e.path.contains("title-strip"))
+        );
+    }
+}
+
 #[test]
 fn the_solid_button_in_logs_is_the_likely_next_step() {
     let folder = Folder::new();
