@@ -110,25 +110,22 @@ pub(crate) fn dedup_slashes(path: &str) -> Cow<'_, str> {
 /// The first segment that JavaScript's `decodeURIComponent` refuses: a `%` without two hex digits,
 /// or bytes that are not UTF-8. Express answers such a request with an error.
 pub(crate) fn undecodable_segment(path: &str) -> Option<&str> {
-    path.split('/').find(|segment| !decodes(segment))
+    path.split('/')
+        .find(|segment| segment.contains('%') && percent_decode(segment).is_none())
 }
 
-fn decodes(segment: &str) -> bool {
-    if !segment.contains('%') {
-        return true;
-    }
+/// JavaScript's `decodeURIComponent`, `None` where it throws.
+pub(crate) fn percent_decode(text: &str) -> Option<String> {
     let hex = |byte: Option<u8>| char::from(byte?).to_digit(16);
-    let mut bytes = segment.bytes();
-    let mut decoded = Vec::with_capacity(segment.len());
+    let mut bytes = text.bytes();
+    let mut decoded = Vec::with_capacity(text.len());
     while let Some(byte) = bytes.next() {
         if byte != b'%' {
             decoded.push(byte);
             continue;
         }
-        let (Some(high), Some(low)) = (hex(bytes.next()), hex(bytes.next())) else {
-            return false;
-        };
-        decoded.extend(u8::try_from(high * 16 + low));
+        let high = hex(bytes.next())?;
+        decoded.extend(u8::try_from(high * 16 + hex(bytes.next())?));
     }
-    std::str::from_utf8(&decoded).is_ok()
+    String::from_utf8(decoded).ok()
 }

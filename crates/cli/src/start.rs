@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use mockaw_core::Environment;
-use mockaw_server::{MockServer, Options};
+use mockaw_server::{AdminApi, MAX_TRANSACTIONS, MockServer, Options};
 use tokio::time::{MissedTickBehavior, interval};
 
 use crate::log::Log;
@@ -43,6 +43,23 @@ pub(crate) struct Args {
     // The Docker image passes it already, and a script may pass it again.
     #[arg(short = 'X', long, overrides_with = "disable_log_to_file")]
     disable_log_to_file: bool,
+    /// Log each request and response in full
+    #[arg(short = 't', long)]
+    log_transaction: bool,
+    /// Turn off the Admin API at `/mockoon-admin`
+    #[arg(long)]
+    disable_admin_api: bool,
+    /// Admin API bearer token(s): one for all files, or one for each. Generated and logged if
+    /// not given; also read from `MOCKAW_ADMIN_API_TOKEN`
+    #[arg(long, value_name = "TOKEN", num_args = 1.., value_delimiter = ',')]
+    admin_api_token: Vec<String>,
+    /// Origin(s) whose pages may call the Admin API, `*` for all; also read from
+    /// `MOCKAW_ADMIN_API_CORS_ORIGIN`
+    #[arg(long, value_name = "ORIGIN", num_args = 1.., value_delimiter = ',')]
+    admin_api_cors_origin: Vec<String>,
+    /// How many Transactions to keep for the Admin API
+    #[arg(long, value_name = "NUMBER", default_value_t = MAX_TRANSACTIONS)]
+    max_transaction_logs: usize,
     /// Serve plain HTTP even when an Environment enables TLS
     #[arg(long)]
     disable_tls: bool,
@@ -118,6 +135,26 @@ fn byte_size(text: &str) -> Result<u64, String> {
 /// Mockoon gives a server no time; requests in progress get a moment here.
 const STOP_LIMIT: Duration = Duration::from_secs(1);
 
+/// The values of a flag, or else of the first of these environment variables that is set, which
+/// hold them separated by commas.
+fn list(flag: &[String], variables: [&str; 2]) -> Vec<String> {
+    let from_environment = || {
+        let value = variables
+            .into_iter()
+            .find_map(|name| std::env::var(name).ok());
+        value.map_or_else(Vec::new, |value| {
+            value.split(',').map(str::to_owned).collect()
+        })
+    };
+    let values = if flag.is_empty() {
+        from_environment()
+    } else {
+        flag.to_vec()
+    };
+    let values = values.iter().map(|value| value.trim().to_owned());
+    values.filter(|value| !value.is_empty()).collect()
+}
+
 /// The time and size of a file, to see that it changed.
 type Stamp = Option<(SystemTime, u64)>;
 
@@ -154,6 +191,33 @@ struct Served {
 }
 
 impl Args {
+    /// The Admin API tokens: none, one for all files or one for each.
+    fn admin_tokens(&self) -> Result<Vec<String>, String> {
+        let names = ["MOCKAW_ADMIN_API_TOKEN", "MOCKOON_ADMIN_API_TOKEN"];
+        let tokens = list(&self.admin_api_token, names);
+        let files = self.data.len();
+        if tokens.len() > 1 && tokens.len() != files {
+            return Err(format!(
+                "The number of provided API tokens ({}) must be 1 or match the number of \
+                 environments ({files}).",
+                tokens.len()
+            ));
+        }
+        Ok(tokens)
+    }
+
+    fn admin_api(&self, index: usize) -> Result<Option<AdminApi>, String> {
+        let tokens = self.admin_tokens()?;
+        let names = [
+            "MOCKAW_ADMIN_API_CORS_ORIGIN",
+            "MOCKOON_ADMIN_API_CORS_ORIGIN",
+        ];
+        Ok((!self.disable_admin_api).then(|| AdminApi {
+            token: tokens.get(index).or_else(|| tokens.first()).cloned(),
+            cors_origins: list(&self.admin_api_cors_origin, names),
+        }))
+    }
+
     fn token(&self) -> Option<String> {
         let from_environment = || {
             ["MOCKAW_TOKEN", "MOCKOON_PRO_TOKEN"]
@@ -188,7 +252,11 @@ impl Args {
 
     async fn serve(&self, index: usize, environment: Environment) -> Result<Served, String> {
         let file = &self.data[index];
-        let log = Arc::new(Log::new(&environment, !self.disable_log_to_file));
+        let log = Arc::new(Log::new(
+            &environment,
+            !self.disable_log_to_file,
+            self.log_transaction,
+        ));
         let folder = (!data::is_url(file))
             .then(|| Path::new(file).parent())
             .flatten()
@@ -199,6 +267,8 @@ impl Args {
             random_latency: self.enable_random_latency,
             route_metadata_headers: self.enable_route_metadata_headers,
             max_request_body_size: self.max_request_body_size,
+            admin_api: self.admin_api(index)?,
+            max_transactions: self.max_transaction_logs,
             disable_tls: self.disable_tls,
             proxy_verify_tls: self.proxy_verify_tls,
             ..Options::default()
@@ -209,16 +279,26 @@ impl Args {
             log.error(&error.to_string());
             error.to_string()
         })?;
-        log.info(&format!(
-            "Server started on port {}",
-            server.address().port()
-        ));
+        self.started(&server, &log)?;
         Ok(Served {
             index,
             stamp: stamp(file),
             log,
             server,
         })
+    }
+
+    /// Mockoon's lines for a server that has started.
+    fn started(&self, server: &MockServer, log: &Log) -> Result<(), String> {
+        log.info(&format!(
+            "Server started on port {}",
+            server.address().port()
+        ));
+        let generated = self.admin_tokens()?.is_empty();
+        if let Some(token) = server.admin_token().filter(|_| generated) {
+            log.warn(&format!("Admin API token (auto-generated): {token}"));
+        }
+        Ok(())
     }
 
     /// Serves the file again if it changed. A file that cannot be read leaves the server as it is.
@@ -229,9 +309,19 @@ impl Args {
         }
         match self.load(served.index, false).await {
             Ok(environment) => {
-                served.server.stop(STOP_LIMIT).await;
                 served.log.info("Server stopped");
-                self.serve(served.index, environment).await
+                // A restart keeps the Admin API token and the Transactions.
+                let restarted = served.server.restart(environment, STOP_LIMIT).await;
+                let restarted = restarted.map_err(|error| {
+                    served.log.error(&error.to_string());
+                    error.to_string()
+                })?;
+                self.started(&restarted, &served.log)?;
+                Ok(Served {
+                    stamp: changed,
+                    server: restarted,
+                    ..served
+                })
             }
             Err(message) => {
                 served.log.error(&message);
@@ -268,6 +358,8 @@ fn stop_requested() -> io::Result<impl Future<Output = ()>> {
 }
 
 pub(crate) async fn run(args: &Args) -> Result<(), String> {
+    // A wrong number of tokens is told before anything is loaded.
+    args.admin_tokens()?;
     let mut environments = Vec::with_capacity(args.data.len());
     for index in 0..args.data.len() {
         environments.push(args.load(index, true).await?);

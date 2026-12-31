@@ -254,7 +254,7 @@ async fn without_a_certificate_one_is_made_for_this_machine() {
             .lock()
             .expect("lock")
             .iter()
-            .all(|event| { matches!(event, Event::Request { .. }) })
+            .all(|event| { matches!(event, Event::Transaction(_)) })
     );
     #[cfg(unix)]
     {

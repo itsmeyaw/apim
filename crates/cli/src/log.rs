@@ -16,6 +16,8 @@ pub(crate) struct Log {
     environment_name: String,
     environment_uuid: String,
     file: Option<Mutex<File>>,
+    /// Writes each Transaction in full, as `--log-transaction` asks.
+    full_transactions: bool,
 }
 
 /// The log file, named after the Environment as Mockoon names it.
@@ -33,7 +35,7 @@ fn open_file(name: &str) -> io::Result<File> {
 
 impl Log {
     /// A log file that cannot be opened is reported and then done without.
-    pub(crate) fn new(environment: &Environment, to_file: bool) -> Self {
+    pub(crate) fn new(environment: &Environment, to_file: bool, full_transactions: bool) -> Self {
         let file = to_file.then(|| open_file(&environment.name));
         let (file, failure) = match file {
             Some(Ok(file)) => (Some(Mutex::new(file)), None),
@@ -44,6 +46,7 @@ impl Log {
             environment_name: environment.name.clone(),
             environment_uuid: environment.uuid.clone(),
             file,
+            full_transactions,
         };
         if let Some(error) = failure {
             log.error(&format!("Cannot open the log file: {error}"));
@@ -55,27 +58,35 @@ impl Log {
         self.write("info", message, []);
     }
 
+    pub(crate) fn warn(&self, message: &str) {
+        self.write("warn", message, []);
+    }
+
     pub(crate) fn error(&self, message: &str) {
         self.write("error", message, []);
     }
 
     pub(crate) fn event(&self, event: Event) {
         match event {
-            Event::Request {
-                method,
-                path,
-                status,
-                proxied,
-            } => self.write(
-                "info",
-                "Transaction recorded",
-                [
+            Event::Transaction(transaction) => {
+                let method = transaction.method.to_ascii_uppercase();
+                let full = self.full_transactions.then(|| {
+                    let mut entry = transaction.log_entry();
+                    entry["request"]["method"] = method.as_str().into();
+                    ("transaction", entry)
+                });
+                let fields = [
                     ("requestMethod", method.into()),
-                    ("requestPath", path.into()),
-                    ("requestProxied", proxied.into()),
-                    ("responseStatus", status.into()),
-                ],
-            ),
+                    ("requestPath", transaction.path.as_str().into()),
+                    ("requestProxied", transaction.proxied.into()),
+                    ("responseStatus", transaction.status.into()),
+                ];
+                self.write(
+                    "info",
+                    "Transaction recorded",
+                    fields.into_iter().chain(full),
+                );
+            }
             Event::Error { message, route } => {
                 let route = route.map(|route| {
                     [

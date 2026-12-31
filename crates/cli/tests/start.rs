@@ -62,6 +62,10 @@ fn command(folder: &Path, args: &[&str]) -> Command {
         .env("USERPROFILE", folder)
         .env_remove("MOCKAW_TOKEN")
         .env_remove("MOCKOON_PRO_TOKEN")
+        .env_remove("MOCKAW_ADMIN_API_TOKEN")
+        .env_remove("MOCKOON_ADMIN_API_TOKEN")
+        .env_remove("MOCKAW_ADMIN_API_CORS_ORIGIN")
+        .env_remove("MOCKOON_ADMIN_API_CORS_ORIGIN")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -122,10 +126,14 @@ impl Drop for Running {
 }
 
 /// The status and body of `GET path`.
-#[expect(clippy::expect_used, reason = "a test helper fails the test")]
 fn get(port: u16, path: &str) -> (u16, String) {
+    get_with(port, path, "")
+}
+
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+fn get_with(port: u16, path: &str, headers: &str) -> (u16, String) {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connects");
-    let request = format!("GET {path} HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n");
+    let request = format!("GET {path} HTTP/1.1\r\nHost: t\r\nConnection: close\r\n{headers}\r\n");
     stream.write_all(request.as_bytes()).expect("sends");
     let mut reply = String::new();
     stream.read_to_string(&mut reply).expect("reads");
@@ -161,8 +169,18 @@ fn an_environment_is_served_and_logged_as_json_lines() {
         .expect("started")
         .parse()
         .expect("port");
+    // Mockoon's next line.
+    let warned = server.line();
     assert_eq!(get(port, "/api/test?x=1"), (200, "served".to_owned()));
     let logged = server.line();
+
+    assert_eq!(warned["level"], "warn");
+    let warning = warned["message"].as_str().expect("message");
+    let token = warning
+        .strip_prefix("Admin API token (auto-generated): ")
+        .expect("token");
+    assert_eq!(token.len(), 64);
+    assert_eq!(logged.get("transaction"), None);
 
     assert_eq!(started["app"], "mockaw-server");
     assert_eq!(started["level"], "info");
@@ -184,7 +202,7 @@ fn an_environment_is_served_and_logged_as_json_lines() {
     // The file transport writes the same lines.
     let file = folder.join(".mockaw/logs/my-mock-api.log");
     let file = std::fs::read_to_string(file).expect("log file");
-    assert_eq!(file.lines().count(), 2, "{file}");
+    assert_eq!(file.lines().count(), 3, "{file}");
     assert_eq!(
         serde_json::from_str::<Value>(file.lines().next().expect("line")).expect("JSON"),
         started
@@ -457,6 +475,8 @@ fn a_watched_file_is_served_again_after_a_change() {
             "--watch",
             "--polling-interval",
             "50",
+            "--admin-api-token",
+            "secret",
         ],
     );
     assert_eq!(get(server.started(), "/api/test").1, "before");
@@ -476,6 +496,147 @@ fn a_watched_file_is_served_again_after_a_change() {
 
     let port = server.started();
     assert_eq!(get(port, "/api/test").1, "after the change");
+    // The token and the Transactions of before the change are still there.
+    let (status, logs) = get_with(port, "/mockoon-admin/logs", BEARER);
+    assert_eq!(status, 200);
+    let logs: Value = serde_json::from_str(&logs).expect("JSON");
+    assert_eq!(logs.as_array().map(Vec::len), Some(2), "{logs}");
+}
+
+const BEARER: &str = "Authorization: Bearer secret\r\n";
+
+#[test]
+fn transactions_are_logged_in_full_on_request() {
+    for flag in ["--log-transaction", "-t"] {
+        let folder = folder("log-transaction");
+        write(&folder, "env.json", &environment("full", "served"));
+        let args = [
+            "start",
+            "-d",
+            "env.json",
+            "-p",
+            "0",
+            flag,
+            "--admin-api-token",
+            "x",
+        ];
+        let server = Running::new(&folder, &args);
+
+        let port = server.started();
+        get_with(port, "/api/test", BEARER);
+        let logged = server.line();
+
+        assert_eq!(logged["message"], "Transaction recorded");
+        let transaction = &logged["transaction"];
+        assert_eq!(transaction["request"]["method"], "GET");
+        assert_eq!(transaction["request"]["route"], "/api/test");
+        assert_eq!(transaction["response"]["body"], "served");
+        assert_eq!(transaction["response"]["statusCode"], 200);
+        let headers = transaction["request"]["headers"].to_string();
+        assert!(headers.contains("Bearer [REDACTED]"), "{headers}");
+    }
+}
+
+#[test]
+fn the_admin_api_is_protected_by_the_given_tokens_or_disabled() {
+    let folder = folder("admin");
+    write(&folder, "one.json", &environment("one", "1"));
+    write(&folder, "two.json", &environment("two", "2"));
+    let base = ["start", "-d", "one.json", "two.json", "-p", "0", "0", "-X"];
+    let status = |port, token: &str| {
+        let header = format!("Authorization: Bearer {token}\r\n");
+        get_with(port, "/mockoon-admin/logs", &header).0
+    };
+
+    for (tokens, first, second) in [
+        (&["--admin-api-token", "a"][..], "a", "a"),
+        (&["--admin-api-token", "a,b"], "a", "b"),
+        (&["--admin-api-token", "a", "b"], "a", "b"),
+    ] {
+        let server = Running::new(&folder, &[&base[..], tokens].concat());
+        let (one, two) = (server.started(), server.started());
+        assert_eq!((status(one, first), status(two, second)), (200, 200));
+        assert_eq!(status(one, "wrong"), 401);
+    }
+
+    let mut command = command(&folder, &base);
+    command.env("MOCKOON_ADMIN_API_TOKEN", "a, b");
+    let server = Running::spawn(command);
+    let (one, two) = (server.started(), server.started());
+    assert_eq!((status(one, "a"), status(two, "b")), (200, 200));
+
+    let disabled = Running::new(&folder, &[&base[..], &["--disable-admin-api"]].concat());
+    let one = disabled.started();
+    assert_eq!(get(one, "/mockoon-admin/logs").0, 404);
+    assert!(
+        disabled.line()["message"]
+            .as_str()
+            .is_some_and(|message| message.starts_with("Server started"))
+    );
+}
+
+#[test]
+fn the_number_of_tokens_has_to_fit() {
+    let folder = folder("tokens");
+    write(&folder, "one.json", &environment("one", "1"));
+    write(&folder, "two.json", &environment("two", "2"));
+
+    let args = [
+        "start",
+        "-d",
+        "one.json",
+        "two.json",
+        "--admin-api-token",
+        "1,2,3",
+    ];
+    let (code, _, stderr) = run(&folder, &args, "");
+
+    assert_eq!(code, Some(2));
+    assert_eq!(
+        stderr,
+        "Error: The number of provided API tokens (3) must be 1 or match the number of \
+         environments (2).\n"
+    );
+}
+
+#[test]
+fn origins_and_the_number_of_logs_are_set_by_flags() {
+    let folder = folder("admin-flags");
+    write(&folder, "env.json", &environment("admin", "x"));
+    let args = [
+        "start",
+        "-d",
+        "env.json",
+        "-p",
+        "0",
+        "-X",
+        "--admin-api-token",
+        "secret",
+        "--admin-api-cors-origin",
+        "https://a.example,https://b.example",
+        "--max-transaction-logs",
+        "1",
+    ];
+    let server = Running::new(&folder, &args);
+    let port = server.started();
+    get(port, "/api/first");
+    get(port, "/api/second");
+
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connects");
+    let request = format!(
+        "GET /mockoon-admin/logs HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\
+         Origin: https://b.example\r\n{BEARER}\r\n"
+    );
+    stream.write_all(request.as_bytes()).expect("sends");
+    let mut reply = String::new();
+    stream.read_to_string(&mut reply).expect("reads");
+
+    let (head, body) = reply.split_once("\r\n\r\n").expect("a head");
+    let allowed = "access-control-allow-origin: https://b.example";
+    assert!(head.to_ascii_lowercase().contains(allowed), "{head}");
+    let logs: Value = serde_json::from_str(body).expect("JSON");
+    assert_eq!(logs.as_array().map(Vec::len), Some(1));
+    assert_eq!(logs[0]["request"]["urlPath"], "/api/second");
 }
 
 #[test]
@@ -521,7 +682,8 @@ fn a_signal_stops_the_servers_and_succeeds() {
     for signal in ["-INT", "-TERM"] {
         let folder = folder("signal");
         write(&folder, "env.json", &environment("signal", "x"));
-        let mut server = Running::new(&folder, &["start", "-d", "env.json", "-p", "0"]);
+        let args = ["start", "-d", "env.json", "-p", "0", "--disable-admin-api"];
+        let mut server = Running::new(&folder, &args);
         server.started();
 
         let pid = server.child.id().to_string();
@@ -598,6 +760,8 @@ fn proxy_flags_override_the_environment_and_check_certificates() {
 
     let server = start("off.json", &["--proxy", "enabled"], None);
     let port = server.started();
+    // The line with the generated Admin API token.
+    server.line();
     assert_eq!(get(port, "/away"), (200, "secure".to_owned()));
     let logged = server.line();
     assert_eq!(logged["requestProxied"], true);

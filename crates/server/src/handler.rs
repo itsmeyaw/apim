@@ -10,13 +10,16 @@ use hyper::{HeaderMap, Method, Request, StatusCode};
 use mockaw_core::{BodyType, Environment};
 use tokio::time::sleep;
 
+use crate::admin;
 use crate::cors;
 use crate::events::{Event, Events, RouteRef};
 use crate::proxy::Proxy;
+use crate::record::{Copied, Tee, record};
 use crate::request::{dedup_slashes, read_body, streamed_body, undecodable_segment};
 use crate::response::{self, BoxError, Response};
 use crate::routing::{Compiled, Routes};
-use crate::server::Options;
+use crate::server::{Live, Options};
+use crate::transaction::{Matched, Transaction};
 
 /// What every request of one Mock Server reads.
 pub(crate) struct Shared {
@@ -78,35 +81,44 @@ impl Shared {
     }
 }
 
-pub(crate) async fn handle<B>(
-    shared: Arc<Shared>,
-    request: Request<B>,
-) -> Result<Response, Infallible>
+pub(crate) async fn handle<B>(live: Arc<Live>, request: Request<B>) -> Result<Response, Infallible>
 where
     B: Body<Data = Bytes> + Send + Sync + Unpin + 'static,
     B::Error: Into<BoxError>,
 {
+    let shared = live.current();
     let (head, body) = request.into_parts();
-    let path = head.uri.path();
     let limit = shared.max_request_body_size;
+    let path = head.uri.path();
+    // What the Admin API answers or protects never leaves this server.
+    let own = live.options.admin_api.is_some() && admin::under(path);
     // A forwarded body is streamed; a Route is given the whole of it.
-    let (response, proxied) = match shared.forwarding(&head.method, path) {
+    let (response, sent, proxied) = match shared.forwarding(&head.method, path).filter(|_| !own) {
         Some(proxy) => match streamed_body(body, limit) {
-            Ok(body) => (forward(&shared, proxy, &head, body).await, true),
-            Err(error) => (response::refuse(&error), false),
+            Ok(body) => {
+                let (body, sent) = Tee::new(body);
+                let response = forward(&shared, proxy, &head, body).await;
+                (response, Some(sent), true)
+            }
+            Err(error) => (response::refuse(&error), None, false),
         },
         None => match read_body(body, limit).await {
-            Ok(_) => (answer(&shared, &head.method, path).await, false),
-            Err(error) => (response::refuse(&error), false),
+            Ok(body) => {
+                let response = match admin::answer(&live, &head, &body) {
+                    Some(response) => response,
+                    None => answer(&shared, &head.method, path).await,
+                };
+                (response, Some(Copied::whole(&body)), false)
+            }
+            Err(error) => (response::refuse(&error), None, false),
         },
     };
-    shared.report(Event::Request {
-        method: head.method.as_str().to_owned(),
-        path: path.to_owned(),
-        status: response.status().as_u16(),
-        proxied,
-    });
-    Ok(response)
+    // Mockoon records nothing under the Admin API's path, even with the API disabled.
+    if path.starts_with(admin::PREFIX) {
+        return Ok(response);
+    }
+    let (transaction, response) = Transaction::new(&head, response, proxied);
+    Ok(record(live, shared, transaction, sent, response))
 }
 
 async fn forward<B>(shared: &Shared, proxy: &Proxy, head: &Parts, body: B) -> Response
@@ -131,7 +143,7 @@ async fn answer(shared: &Shared, method: &Method, original_path: &str) -> Respon
         return response::text(StatusCode::INTERNAL_SERVER_ERROR, headers, &message);
     }
     if let Some(route) = shared.routes.find(method.as_str(), &path) {
-        return serve_route(shared, route, headers).await;
+        return serve_route(shared, route, &path, headers).await;
     }
     if environment.cors && method == Method::OPTIONS {
         return cors::preflight(headers, &environment.headers);
@@ -139,16 +151,30 @@ async fn answer(shared: &Shared, method: &Method, original_path: &str) -> Respon
     response::not_found(headers, method.as_str(), original_path)
 }
 
-async fn serve_route(shared: &Shared, route: &Compiled, mut headers: HeaderMap) -> Response {
+async fn serve_route(
+    shared: &Shared,
+    route: &Compiled,
+    path: &str,
+    mut headers: HeaderMap,
+) -> Response {
     let (number, chosen) = route.default_response();
     shared.wait(chosen.latency).await;
     response::add_headers(&mut headers, &chosen.headers);
     if shared.route_metadata_headers {
         response::add_route_metadata(&mut headers, route.uuid(), number, &chosen.uuid);
     }
+    let matched = |mut response: Response| {
+        response.extensions_mut().insert(Matched {
+            route_uuid: route.uuid().to_owned(),
+            response_uuid: chosen.uuid.clone(),
+            path: route.path().to_owned(),
+            params: route.params(path),
+        });
+        response
+    };
     let problem = match response::status(chosen.status_code) {
         Some(status) if chosen.body_type == BodyType::Inline => {
-            return response::send(status, headers, &chosen.body);
+            return matched(response::send(status, headers, &chosen.body));
         }
         Some(_) => "file and Data Bucket bodies are not supported yet".to_owned(),
         None => format!("status {} cannot be sent", chosen.status_code),
@@ -161,5 +187,9 @@ async fn serve_route(shared: &Shared, route: &Compiled, mut headers: HeaderMap) 
             path: route.path().to_owned(),
         }),
     });
-    response::text(StatusCode::INTERNAL_SERVER_ERROR, headers, &message)
+    matched(response::text(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        headers,
+        &message,
+    ))
 }

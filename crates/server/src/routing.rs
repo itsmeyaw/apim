@@ -30,6 +30,10 @@ impl Compiled {
         &self.path
     }
 
+    pub(crate) fn params(&self, path: &str) -> Vec<(String, String)> {
+        self.pattern.params(path)
+    }
+
     /// The Default Response and its number in the list, counted from 1.
     pub(crate) fn default_response(&self) -> (usize, &RouteResponse) {
         let responses = &self.route.responses;

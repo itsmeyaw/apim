@@ -8,6 +8,17 @@ publish.workspace = true
 
 [dependencies]
 mockaw-core = { workspace = true }
+# Decompressing bodies to show them: gzip and deflate, br, zstd.
+brotli-decompressor = "6"
+# Below 1.2, which is days old and names new crates in the lock file.
+flate2 = "~1.1"
+ruzstd = "0.9"
+# The generated Admin API token, and comparing it in constant time.
+getrandom = "0.4"
+subtle = "2"
+# Transactions and the Admin API.
+serde_json = { workspace = true }
+uuid = { version = "1", features = ["v4"] }
 # Random latency.
 fastrand = "2"
 http-body-util = "0.1"
@@ -44,7 +55,6 @@ tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "time"] }
 [dev-dependencies]
 # Certificates for a TLS target in tests.
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
-serde_json = { workspace = true }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
 tokio = { workspace = true, features = ["io-util", "rt-multi-thread"] }
 
