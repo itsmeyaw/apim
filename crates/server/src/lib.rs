@@ -13,6 +13,7 @@ mod env_vars;
 mod events;
 mod file;
 mod handler;
+mod har;
 mod jmes_path;
 mod json_path;
 mod json_schema;
@@ -37,6 +38,7 @@ mod websocket;
 pub use admin::AdminApi;
 pub use client::{FetchError, HttpClient, fetch_text, http_client, resolve_url};
 pub use events::{Event, RouteRef};
+pub use har::{Har, har, har_file_name};
 /// Set on a Route made from a Transaction, so that it gives the answer that was recorded.
 pub use mockaw_core::AS_WRITTEN;
 pub use proxy::without_credentials;
@@ -47,6 +49,7 @@ pub use specification::{is_url, reference_loader};
 pub use template::{HELPER_NAMES, Unknown, unknown_in_template};
 pub use transaction::{
     Body, Decoded, Headers, MAX_STORED_BODY, MAX_TRANSACTIONS, Matched, Transaction, Transactions,
+    readable,
 };
 pub use websocket::WebSocketConnection;
 

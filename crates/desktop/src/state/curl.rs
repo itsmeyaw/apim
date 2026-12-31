@@ -5,9 +5,7 @@
 //! in single quotes, where a shell reads nothing.
 
 use mockaw_core::{Method, Route, RouteType};
-use mockaw_server::{MAX_STORED_BODY, Transaction};
-
-use super::logs::readable;
+use mockaw_server::{MAX_STORED_BODY, Transaction, readable};
 
 fn quoted(argument: &str) -> String {
     format!("'{}'", argument.replace('\'', r"'\''"))

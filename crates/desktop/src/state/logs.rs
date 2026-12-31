@@ -8,7 +8,7 @@ use std::time::SystemTime;
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
-use mockaw_server::{BINARY_BODY, Headers, MAX_TRANSACTIONS, Transaction, Transactions};
+use mockaw_server::{Headers, MAX_TRANSACTIONS, Transaction, Transactions};
 
 use super::recorded::{File, known, recorded, target};
 use super::{Action, Effect, EnvironmentId, MAX_PROBLEMS, SocketEntry, View, Workspace, curl};
@@ -131,19 +131,6 @@ pub fn local_time(time: SystemTime, format: &str) -> String {
                 .to_string()
         },
     )
-}
-
-/// The bytes of a body as text. `None` for a binary one. A body that was `cut` may end inside a
-/// character.
-pub fn readable(bytes: &[u8], cut: bool) -> Option<&str> {
-    let text = match std::str::from_utf8(bytes) {
-        Ok(text) => text,
-        Err(error) if cut && error.error_len().is_none() => {
-            std::str::from_utf8(&bytes[..error.valid_up_to()]).ok()?
-        }
-        Err(_) => return None,
-    };
-    (text != BINARY_BODY && !text.contains('\0')).then_some(text)
 }
 
 /// Everything of a Transaction that the filter looks at, in lower case.

@@ -5,6 +5,7 @@ mod callbacks;
 mod crud;
 mod faker;
 mod files;
+mod har;
 mod lifecycle;
 mod proxy;
 mod responses;

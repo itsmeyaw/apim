@@ -18,7 +18,7 @@ use tokio::sync::broadcast;
 use uuid::Uuid;
 
 use crate::query;
-use crate::response::{Logged, Response};
+use crate::response::{BINARY_BODY, Logged, Response};
 
 /// How many Transactions a Mock Server keeps unless told otherwise.
 pub const MAX_TRANSACTIONS: usize = 1000;
@@ -347,22 +347,40 @@ fn add_body(target: &mut Map<String, Value>, body: Option<&Body>) {
     }
 }
 
-/// Mockoon's list of headers that hold secrets.
+/// Mockoon's list of headers that hold secrets: a value as it may be shown.
+pub(crate) fn redact_header(name: &str, value: String) -> String {
+    match name {
+        "authorization" | "proxy-authorization" => match value.split_once(' ') {
+            Some((scheme, _)) => format!("{scheme} [REDACTED]"),
+            None => "[REDACTED]".to_owned(),
+        },
+        "cookie" | "set-cookie" | "x-api-key" | "api-key" | "x-auth-token" => {
+            "[REDACTED]".to_owned()
+        }
+        _ => value,
+    }
+}
+
+/// The headers as Mockoon writes them in its logs, secrets redacted.
 pub(crate) fn redacted(headers: &Headers) -> Value {
     let headers = headers.list().into_iter().map(|(key, value)| {
-        let value = match key.as_str() {
-            "authorization" | "proxy-authorization" => match value.split_once(' ') {
-                Some((scheme, _)) => format!("{scheme} [REDACTED]"),
-                None => "[REDACTED]".to_owned(),
-            },
-            "cookie" | "set-cookie" | "x-api-key" | "api-key" | "x-auth-token" => {
-                "[REDACTED]".to_owned()
-            }
-            _ => value,
-        };
+        let value = redact_header(&key, value);
         json!({ "key": key, "value": value })
     });
     headers.collect()
+}
+
+/// The bytes of a body as text. `None` for a binary one. A body that was `cut` may end inside a
+/// character.
+pub fn readable(bytes: &[u8], cut: bool) -> Option<&str> {
+    let text = match std::str::from_utf8(bytes) {
+        Ok(text) => text,
+        Err(error) if cut && error.error_len().is_none() => {
+            std::str::from_utf8(&bytes[..error.valid_up_to()]).ok()?
+        }
+        Err(_) => return None,
+    };
+    (text != BINARY_BODY && !text.contains('\0')).then_some(text)
 }
 
 /// The newest Transactions of one Mock Server, oldest first.
