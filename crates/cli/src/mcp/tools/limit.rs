@@ -2,7 +2,8 @@
 
 use serde_json::Value;
 
-/// Bytes of JSON in one result.
+/// About how many bytes of data one result holds. The data is counted once and sent twice, as text
+/// and as `structuredContent`, so a result can be somewhat over twice this long.
 pub(super) const RESULT: usize = 64 * 1024;
 
 /// The bytes of a value as a result writes it.

@@ -41,6 +41,13 @@ fn changes(destructive: bool, open: bool) -> Value {
     })
 }
 
+/// Said of the tools whose results can be long.
+macro_rules! long {
+    () => {
+        " A long result is cut to about 64 KiB of data, sent both as text and as structured data."
+    };
+}
+
 struct Tool {
     name: &'static str,
     description: &'static str,
@@ -124,9 +131,12 @@ fn list_mocks() -> Tool {
     );
     Tool {
         name: "list_mocks",
-        description: "Lists the local mock files: Environment Files with their UUID, name, \
+        description: concat!(
+            "Lists the local mock files: Environment Files with their UUID, name, \
                       port and path, and OpenAPI specifications. Looks in the Mockaw app's \
                       data folder and the folders given with --data-dir.",
+            long!()
+        ),
         input: object(json!({}), &[]),
         output: object(
             json!({ "mocks": array(&listed), "cut": told("string", "What was left out and why") }),
@@ -142,7 +152,8 @@ fn start_mock() -> Tool {
         description: "Starts a mock server from a local mock file, and gives its UUID, address \
                       and port. It listens on this computer only, unless the file names a \
                       hostname, and stops when this session ends. A file with problems is \
-                      started too, and the result lists them.",
+                      started too, and the result lists them. TLS without a certificate of its own uses \
+                      Mockaw's, one per installation, kept in ~/.mockaw/tls.",
         input: object(
             json!({
                 "data": data(),
@@ -158,8 +169,11 @@ fn start_mock() -> Tool {
 fn list_running_mocks() -> Tool {
     Tool {
         name: "list_running_mocks",
-        description: "Lists the mock servers started in this session, with their UUID, name \
+        description: concat!(
+            "Lists the mock servers started in this session, with their UUID, name \
                       and port.",
+            long!()
+        ),
         input: object(json!({}), &[]),
         output: object(
             json!({
@@ -188,11 +202,14 @@ fn stop_mock() -> Tool {
 fn get_mock() -> Tool {
     Tool {
         name: "get_mock",
-        description: "Gives the content of a local mock file as Environment JSON: routes, \
+        description: concat!(
+            "Gives the content of a local mock file as Environment JSON: routes, \
                       responses, rules and data. With method and path, only that Route; with \
                       summary, only the Routes and their Responses in short. An OpenAPI file \
                       is given as the Environment it becomes. TLS passphrase and proxy \
-                      credentials are hidden, and a large result is cut.",
+                      credentials are hidden.",
+            long!()
+        ),
         input: object(
             json!({
                 "data": data(),
@@ -219,9 +236,12 @@ fn get_mock() -> Tool {
 fn get_requests() -> Tool {
     Tool {
         name: "get_requests",
-        description: "Gives the requests that a mock started in this session received, newest \
+        description: concat!(
+            "Gives the requests that a mock started in this session received, newest \
                       first, each with the answer it got, as in the log: secret headers are \
                       hidden. Each mock keeps its newest 100.",
+            long!()
+        ),
         input: object(
             json!({
                 "uuid": uuid(),

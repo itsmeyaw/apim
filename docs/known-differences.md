@@ -347,7 +347,8 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
   older version, or would lose or change something else when saved. A saved file is formatted as
   the app writes it.
 - Every tool gives its result as data too (`structuredContent`), says which data with an
-  `outputSchema` and has annotations. A long result is cut and says so.
+  `outputSchema` and has annotations. A long result is cut and says so: it holds about 64 KiB of
+  data, sent both as text and as data.
 - Ports in messages are the ones really listened on.
 - The tool descriptions are our own.
 - A message of more than 4 MiB ends the program.
