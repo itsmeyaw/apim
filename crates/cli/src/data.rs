@@ -2,10 +2,7 @@
 
 use std::fs;
 
-pub(crate) fn is_url(file: &str) -> bool {
-    let lower = file.to_ascii_lowercase();
-    lower.starts_with("http://") || lower.starts_with("https://")
-}
+pub(crate) use mockaw_server::is_url;
 
 /// `token` is sent as a bearer token to a URL.
 pub(crate) async fn load(file: &str, token: Option<&str>) -> Result<String, String> {
