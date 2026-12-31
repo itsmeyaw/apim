@@ -9,7 +9,9 @@ use mockaw_core::{Removed, RouteResponse};
 use super::parts::{
     BucketChange, CallbackChange, RuleChange, SendChange, TlsChange, set_tls, used_note,
 };
-use super::{Action, Document, Effect, Row, RowItem, UNDO_TIME, Undo, Workspace};
+use super::{
+    Action, Document, Effect, EnvironmentId, Row, RowItem, UNDO_TIME, Undo, View, Workspace,
+};
 
 /// A change to the selected Environment, or to its selected Route and Response.
 #[derive(Clone, Debug)]
@@ -511,6 +513,28 @@ impl Workspace {
         if changed {
             effects.extend(self.edited(id, listened.as_ref()));
         }
+        effects
+    }
+
+    /// Copies the selected Route to the root of another Environment and shows it there.
+    pub(super) fn copy_route(&mut self, to: EnvironmentId) -> Vec<Effect> {
+        let route = self.document().and_then(Document::selected_route).cloned();
+        let Some(route) = route.filter(|_| self.selected != Some(to)) else {
+            return Vec::new();
+        };
+        let Some(entry) = self.environment_mut(to) else {
+            return Vec::new();
+        };
+        let listened = entry.listens_on();
+        let Some(document) = entry.document_mut() else {
+            return Vec::new();
+        };
+        let new = document.environment.add_route_copy(&route);
+        document.show_new_route(&new);
+        self.selected = Some(to);
+        self.view = View::Routes;
+        let mut effects = self.edited(to, listened.as_ref());
+        effects.extend(self.remember());
         effects
     }
 

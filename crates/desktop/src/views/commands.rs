@@ -1,0 +1,525 @@
+//! What the app can be asked to do by name. The menu bar, the shortcuts and the command palette are
+//! all made from [`COMMANDS`].
+//!
+//! The shortcuts are Mockoon's (`libs/menu.ts`), for what Mockaw has.
+
+use mockaw_core::RouteType;
+use mockaw_core::openapi::Format;
+use rune::{KeyPlatform, MenuItem, Shortcut, Tx};
+
+use crate::Window;
+use crate::state::{
+    Action, BucketChange, CallbackChange, Document, Edit, LibraryAction, OpenEnvironment, Server,
+    View, Workspace,
+};
+use crate::views::palette::Palette;
+use crate::views::{environments, library, preferences};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Command {
+    NewEnvironment,
+    OpenEnvironment,
+    DuplicateEnvironment,
+    PreviousEnvironment,
+    NextEnvironment,
+    CloseEnvironment,
+    CopyFromMockoon,
+    ImportOpenApi,
+    ExportJson,
+    ExportYaml,
+    AddExample,
+    Settings,
+    Quit,
+    AddHttpRoute,
+    AddCrudRoute,
+    AddWebSocketRoute,
+    AddFolder,
+    DuplicateRoute,
+    DuplicateRouteTo,
+    ToggleRoute,
+    DeleteRoute,
+    AddResponse,
+    AddDataBucket,
+    AddCallback,
+    StartStop,
+    StartStopAll,
+    Palette,
+    Filter,
+    Show(View),
+}
+
+/// A command as a menu lists it.
+pub(crate) struct Entry {
+    pub(crate) command: Command,
+    pub(crate) title: &'static str,
+    /// Its shortcut, where `mod` is Cmd on macOS and Ctrl elsewhere.
+    pub(crate) keys: Option<&'static str>,
+    /// The menu of the bar it is in.
+    menu: &'static str,
+    /// Starts a group of its menu.
+    group: bool,
+}
+
+const fn entry(
+    menu: &'static str,
+    command: Command,
+    title: &'static str,
+    keys: Option<&'static str>,
+) -> Entry {
+    Entry {
+        command,
+        title,
+        keys,
+        menu,
+        group: false,
+    }
+}
+
+const fn group(mut entry: Entry) -> Entry {
+    entry.group = true;
+    entry
+}
+
+/// In the order of the menus.
+pub(crate) const COMMANDS: &[Entry] = {
+    use Command as C;
+    &[
+        entry("File", C::NewEnvironment, "New Environment…", Some("mod+n")),
+        entry(
+            "File",
+            C::OpenEnvironment,
+            "Open Environment…",
+            Some("mod+o"),
+        ),
+        entry(
+            "File",
+            C::DuplicateEnvironment,
+            "Duplicate Environment…",
+            Some("mod+d"),
+        ),
+        entry(
+            "File",
+            C::CloseEnvironment,
+            "Close Environment",
+            Some("mod+f4"),
+        ),
+        group(entry(
+            "File",
+            C::PreviousEnvironment,
+            "Previous Environment",
+            Some("mod+up"),
+        )),
+        entry(
+            "File",
+            C::NextEnvironment,
+            "Next Environment",
+            Some("mod+down"),
+        ),
+        group(entry(
+            "File",
+            C::CopyFromMockoon,
+            "Copy from Mockoon…",
+            None,
+        )),
+        entry("File", C::ImportOpenApi, "Import OpenAPI…", None),
+        entry("File", C::ExportJson, "Export as OpenAPI (JSON)…", None),
+        entry("File", C::ExportYaml, "Export as OpenAPI (YAML)…", None),
+        entry("File", C::AddExample, "Add the Example", None),
+        group(entry("File", C::Settings, "Settings…", Some("mod+comma"))),
+        entry("File", C::Quit, "Quit", Some("mod+q")),
+        entry(
+            "Routes",
+            C::AddHttpRoute,
+            "Add HTTP Route",
+            Some("mod+shift+r"),
+        ),
+        entry("Routes", C::AddCrudRoute, "Add CRUD Route", None),
+        entry("Routes", C::AddWebSocketRoute, "Add WebSocket Route", None),
+        entry("Routes", C::AddFolder, "Add Folder", None),
+        group(entry(
+            "Routes",
+            C::DuplicateRoute,
+            "Duplicate Route",
+            Some("mod+shift+d"),
+        )),
+        entry(
+            "Routes",
+            C::DuplicateRouteTo,
+            "Duplicate Route to Environment…",
+            None,
+        ),
+        entry("Routes", C::ToggleRoute, "Switch Route On or Off", None),
+        entry(
+            "Routes",
+            C::DeleteRoute,
+            "Delete Route",
+            Some("mod+alt+shift+u"),
+        ),
+        group(entry("Routes", C::AddResponse, "Add Response", None)),
+        entry("Routes", C::AddDataBucket, "Add Data Bucket", None),
+        entry("Routes", C::AddCallback, "Add Callback", None),
+        entry(
+            "Run",
+            C::StartStop,
+            "Start, Stop or Restart",
+            Some("mod+shift+s"),
+        ),
+        entry(
+            "Run",
+            C::StartStopAll,
+            "Start, Stop or Restart All",
+            Some("mod+shift+a"),
+        ),
+        entry("View", C::Palette, "Command Palette…", Some("mod+p")),
+        entry("View", C::Filter, "Filter the List", Some("mod+shift+f")),
+        group(entry("View", C::Show(View::Routes), "Routes", None)),
+        entry("View", C::Show(View::Data), "Data Buckets", None),
+        entry("View", C::Show(View::Headers), "Headers", None),
+        entry("View", C::Show(View::Callbacks), "Callbacks", None),
+        entry("View", C::Show(View::Logs), "Logs", None),
+        entry("View", C::Show(View::Proxy), "Proxy", None),
+        entry(
+            "View",
+            C::Show(View::Settings),
+            "Environment Settings",
+            None,
+        ),
+    ]
+};
+
+/// Whether a dialog waits for an answer, so that nothing else is to be done.
+pub(crate) fn modal_open(window: &Window) -> bool {
+    let workspace = &window.workspace;
+    window.palette.is_some()
+        || window.preferences.is_some()
+        || window.duplicating
+        || window.repairs_open
+        || workspace.offer.is_some()
+        || workspace
+            .environments
+            .iter()
+            .any(|e| e.save.problem.is_some() && (e.closing || workspace.quitting))
+}
+
+/// The other Environments that a Route can be copied into.
+pub(crate) fn targets(workspace: &Workspace) -> impl Iterator<Item = &OpenEnvironment> {
+    let selected = workspace.selected;
+    workspace
+        .environments
+        .iter()
+        .filter(move |e| Some(e.id) != selected && e.document().is_some())
+}
+
+/// Whether there is something for `command` to act on.
+pub(crate) fn available(workspace: &Workspace, command: Command) -> bool {
+    use Command as C;
+    let loaded = workspace.document();
+    let route = loaded.and_then(Document::selected_route);
+    match command {
+        C::NewEnvironment
+        | C::OpenEnvironment
+        | C::CopyFromMockoon
+        | C::ImportOpenApi
+        | C::AddExample
+        | C::Settings
+        | C::Quit
+        | C::Palette => true,
+        C::CloseEnvironment => workspace.selected.is_some(),
+        C::PreviousEnvironment | C::NextEnvironment => workspace.environments.len() > 1,
+        C::StartStopAll => workspace
+            .environments
+            .iter()
+            .any(|e| e.document().is_some()),
+        C::DuplicateRoute | C::ToggleRoute | C::DeleteRoute | C::AddResponse => route.is_some(),
+        C::DuplicateRouteTo => route.is_some() && targets(workspace).next().is_some(),
+        C::Filter => loaded.is_some() && matches!(workspace.view, View::Routes | View::Logs),
+        C::DuplicateEnvironment
+        | C::ExportJson
+        | C::ExportYaml
+        | C::AddHttpRoute
+        | C::AddCrudRoute
+        | C::AddWebSocketRoute
+        | C::AddFolder
+        | C::AddDataBucket
+        | C::AddCallback
+        | C::StartStop
+        | C::Show(_) => loaded.is_some(),
+    }
+}
+
+/// The menu `entry` is in on `platform`: `None` for one the system brings itself, and the app menu
+/// of macOS as `""`.
+fn menu_of(platform: KeyPlatform, entry: &Entry) -> Option<&'static str> {
+    match (platform, entry.command) {
+        (KeyPlatform::Mac, Command::Quit) => None,
+        (KeyPlatform::Mac, Command::Settings) => Some(""),
+        _ => Some(entry.menu),
+    }
+}
+
+/// The items of the menu bar. The Edit and Window menus of macOS are Rune's standard ones.
+pub(crate) fn menu_items(platform: KeyPlatform, workspace: &Workspace) -> Vec<MenuItem<Window>> {
+    let mut items = Vec::new();
+    for entry in COMMANDS {
+        let Some(menu) = menu_of(platform, entry) else {
+            continue;
+        };
+        if entry.group && !menu.is_empty() {
+            items.push(MenuItem::separator().menu(menu));
+        }
+        let command = entry.command;
+        let mut item = MenuItem::with_action(entry.title, move |window: &mut Window, tx| {
+            run(window, command, tx);
+        })
+        .id(format!("{command:?}"))
+        .enabled(available(workspace, command));
+        if !menu.is_empty() {
+            item = item.menu(menu);
+        }
+        if let Some(keys) = entry.keys.and_then(|keys| keys.parse::<Shortcut>().ok()) {
+            // The field with the keyboard gets the keys first, so that no shortcut breaks typing.
+            item = item.key_equivalent(keys).keys_first();
+        }
+        items.push(item);
+    }
+    items
+}
+
+/// Starts a stopped Mock Server, restarts one that needs it and stops any other.
+fn start_or_stop(environment: &OpenEnvironment) -> Option<Action> {
+    let id = environment.id;
+    match environment.server {
+        Server::Running { .. } if environment.needs_restart => Some(Action::Restart(id)),
+        Server::Running { .. } => Some(Action::Stop(id)),
+        Server::Stopped | Server::Failed(_) => Some(Action::Start(id)),
+        Server::Starting | Server::Stopping => None,
+    }
+}
+
+/// Starts or restarts every Mock Server that is not running as it should, or stops all if each is.
+fn start_or_stop_all(window: &mut Window, tx: &mut Tx) {
+    let actions: Vec<Action> = window
+        .workspace
+        .environments
+        .iter()
+        .filter(|e| e.document().is_some())
+        .filter_map(start_or_stop)
+        .collect();
+    let stops = |action: &Action| matches!(action, Action::Stop(_));
+    let stop = actions.iter().all(stops);
+    for action in actions.into_iter().filter(|action| stops(action) == stop) {
+        window.dispatch(action, tx);
+    }
+}
+
+/// Selects the Environment before or after the selected one, without going round.
+fn step_environment(window: &mut Window, down: bool, tx: &mut Tx) {
+    let workspace = &window.workspace;
+    let environments = &workspace.environments;
+    let selected = environments
+        .iter()
+        .position(|e| Some(e.id) == workspace.selected);
+    let next = selected.and_then(|i| if down { Some(i + 1) } else { i.checked_sub(1) });
+    if let Some(id) = next.and_then(|i| environments.get(i)).map(|e| e.id) {
+        window.dispatch(Action::Select(id), tx);
+    }
+}
+
+/// Shows `view`, then edits what it shows.
+fn add(window: &mut Window, view: View, edit: Edit, tx: &mut Tx) {
+    window.dispatch(Action::Show(view), tx);
+    window.dispatch(Action::Edit(edit), tx);
+}
+
+/// Edits the selected Route.
+fn edit_route(window: &mut Window, edit: fn(String) -> Edit, tx: &mut Tx) {
+    let route = window.workspace.document().and_then(|d| d.route.clone());
+    if let Some(uuid) = route {
+        window.dispatch(Action::Edit(edit(uuid)), tx);
+    }
+}
+
+fn on_routes(window: &mut Window, command: Command, tx: &mut Tx) {
+    use Command as C;
+    let add_route = |window: &mut Window, kind, tx: &mut Tx| {
+        add(window, View::Routes, Edit::AddRoute(kind, None), tx);
+    };
+    match command {
+        C::AddHttpRoute => add_route(window, RouteType::Http, tx),
+        C::AddCrudRoute => add_route(window, RouteType::Crud, tx),
+        C::AddWebSocketRoute => add_route(window, RouteType::Ws, tx),
+        C::AddFolder => add(window, View::Routes, Edit::AddFolder(None), tx),
+        C::DuplicateRoute => edit_route(window, Edit::Duplicate, tx),
+        C::ToggleRoute => edit_route(window, Edit::ToggleRoute, tx),
+        C::DeleteRoute => edit_route(window, Edit::Delete, tx),
+        C::DuplicateRouteTo => window.duplicating = true,
+        C::AddResponse => add(window, View::Routes, Edit::AddResponse, tx),
+        _ => {}
+    }
+}
+
+/// Opens, closes, copies and exports Environments.
+fn on_files(window: &mut Window, command: Command, tx: &mut Tx) {
+    use Command as C;
+    let selected = window.workspace.selected;
+    match command {
+        C::NewEnvironment => environments::choose_new_file(window, tx),
+        C::OpenEnvironment => environments::choose_files(window, tx),
+        C::DuplicateEnvironment => {
+            if let Some(id) = selected {
+                library::choose_copy(window, id, false, tx);
+            }
+        }
+        C::CloseEnvironment => {
+            if let Some(id) = selected {
+                window.dispatch(Action::Close(id), tx);
+            }
+        }
+        C::CopyFromMockoon => {
+            let find = Action::Library(LibraryAction::FindMockoon(None));
+            window.dispatch(find, tx);
+        }
+        C::ImportOpenApi => library::choose_specification(window, tx),
+        C::ExportJson => library::choose_export(window, Format::PrettyJson, tx),
+        C::ExportYaml => library::choose_export(window, Format::Yaml, tx),
+        C::AddExample => window.dispatch(Action::Library(LibraryAction::Example), tx),
+        _ => {}
+    }
+}
+
+/// Carries out `command`, unless a dialog is in the way or there is nothing for it to act on.
+pub(crate) fn run(window: &mut Window, command: Command, tx: &mut Tx) {
+    use Command as C;
+    window.menu = None;
+    window.files_menu = None;
+    if command == C::Palette {
+        if window.palette.take().is_none() && !modal_open(window) {
+            window.palette = Some(Palette::default());
+        }
+        return;
+    }
+    if (command != C::Quit && modal_open(window)) || !available(&window.workspace, command) {
+        return;
+    }
+    match command {
+        C::NewEnvironment
+        | C::OpenEnvironment
+        | C::DuplicateEnvironment
+        | C::CloseEnvironment
+        | C::CopyFromMockoon
+        | C::ImportOpenApi
+        | C::ExportJson
+        | C::ExportYaml
+        | C::AddExample => on_files(window, command, tx),
+        C::PreviousEnvironment => step_environment(window, false, tx),
+        C::NextEnvironment => step_environment(window, true, tx),
+        C::Settings => preferences::open(window),
+        C::Quit => {
+            if window.may_quit(tx) {
+                tx.quit();
+            }
+        }
+        C::AddDataBucket => add(window, View::Data, Edit::Bucket(BucketChange::Add), tx),
+        C::AddCallback => add(
+            window,
+            View::Callbacks,
+            Edit::Callback(CallbackChange::Add),
+            tx,
+        ),
+        C::StartStop => {
+            let environment = window.workspace.selected_environment();
+            if let Some(action) = environment.and_then(start_or_stop) {
+                window.dispatch(action, tx);
+            }
+        }
+        C::StartStopAll => start_or_stop_all(window, tx),
+        C::Filter => {
+            let key = match window.workspace.view {
+                View::Logs => "log-filter",
+                _ => "filter",
+            };
+            tx.focus_when_shown(key, true);
+        }
+        C::Show(view) => window.dispatch(Action::Show(view), tx),
+        _ => on_routes(window, command, tx),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rune::MenuLocation;
+
+    use super::*;
+
+    /// Each menu with the titles of its items, `-` for a separator.
+    fn menus(platform: KeyPlatform) -> Vec<(String, Vec<String>)> {
+        let mut menus: Vec<(String, Vec<String>)> = Vec::new();
+        for item in menu_items(platform, &Workspace::default()) {
+            let menu = match item.location() {
+                MenuLocation::Named(menu) => menu.clone(),
+                _ => "App".to_owned(),
+            };
+            let title = if item.is_separator() {
+                "-".to_owned()
+            } else {
+                item.title().to_owned()
+            };
+            match menus.iter_mut().find(|(name, _)| *name == menu) {
+                Some((_, items)) => items.push(title),
+                None => menus.push((menu, vec![title])),
+            }
+        }
+        menus
+    }
+
+    fn file(rest: &[&str]) -> Vec<String> {
+        let file = [
+            "New Environment…",
+            "Open Environment…",
+            "Duplicate Environment…",
+            "Close Environment",
+            "-",
+            "Previous Environment",
+            "Next Environment",
+            "-",
+            "Copy from Mockoon…",
+            "Import OpenAPI…",
+            "Export as OpenAPI (JSON)…",
+            "Export as OpenAPI (YAML)…",
+            "Add the Example",
+        ];
+        file.iter().chain(rest).map(|&t| t.to_owned()).collect()
+    }
+
+    #[test]
+    fn macos_has_the_settings_in_the_app_menu_and_leaves_quit_to_the_system() {
+        let menus = menus(KeyPlatform::Mac);
+        let names: Vec<&str> = menus.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, ["File", "App", "Routes", "Run", "View"]);
+        assert_eq!(menus[0].1, file(&[]));
+        assert_eq!(menus[1].1, ["Settings…"]);
+    }
+
+    #[test]
+    fn windows_and_linux_have_the_settings_and_quit_in_the_file_menu() {
+        for platform in [KeyPlatform::Windows, KeyPlatform::Linux] {
+            let menus = menus(platform);
+            let names: Vec<&str> = menus.iter().map(|(name, _)| name.as_str()).collect();
+            assert_eq!(names, ["File", "Routes", "Run", "View"]);
+            assert_eq!(menus[0].1, file(&["-", "Settings…", "Quit"]));
+        }
+    }
+
+    #[test]
+    fn every_shortcut_is_one_and_is_used_once() {
+        let mut seen = Vec::new();
+        for entry in COMMANDS {
+            let Some(keys) = entry.keys else {
+                continue;
+            };
+            assert!(keys.parse::<Shortcut>().is_ok(), "{keys}");
+            assert!(!seen.contains(&keys), "{keys}");
+            seen.push(keys);
+        }
+    }
+}

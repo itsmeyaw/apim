@@ -428,6 +428,15 @@ fn entries(window: &Window, document: &Document, target: &MenuTarget) -> Vec<Vec
     ]
 }
 
+/// Escape empties the filter.
+fn clear_filter(window: &mut Window, event: &KeyEvent, tx: &mut Tx) -> bool {
+    let clears = event.key == Key::Escape && !window.form.environment.filter.text.is_empty();
+    if clears {
+        window.dispatch(Action::Filter(String::new()), tx);
+    }
+    clears
+}
+
 pub(super) fn view(window: &Window, document: &Document, theme: &Theme, layer: &mut Vec<El>) -> El {
     let k = &theme.kit;
     let title = row()
@@ -456,6 +465,7 @@ pub(super) fn view(window: &Window, document: &Document, theme: &Theme, layer: &
     .placeholder("Filter")
     .clear_button()
     .on_action(|window: &mut Window, tx| window.dispatch(Action::Filter(String::new()), tx))
+    .on_key(clear_filter)
     .width(None)
     .build(k)
     .key("filter");

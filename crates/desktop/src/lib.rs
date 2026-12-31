@@ -20,15 +20,17 @@ pub use mockaw_core::APP_ID;
 use mockaw_server::AdminApi;
 pub use mockoon::mockoon_folders;
 use rune::{
-    App, AppHandle, AppSpec, CloseResponse, ColorScheme, LiveRegion, PointerPress, QuitReason,
-    QuitResponse, TextEdit, Tx,
+    App, AppHandle, AppSpec, CloseResponse, ColorScheme, KeyPlatform, LiveRegion, PointerPress,
+    QuitReason, QuitResponse, TextEdit, Tx,
 };
-use rune_kit::{ComboboxState, SelectState, SortableState};
+use rune_kit::{ComboboxState, MenubarState, SelectState, SortableState};
 
 use crate::background::Background;
 use crate::form::Form;
 use crate::state::{Action, Effect, ThemeChoice, WatchMode, Workspace};
 use crate::views::Tab;
+use crate::views::commands::{self, COMMANDS};
+use crate::views::palette::Palette;
 use crate::views::preferences::PreferenceFields;
 
 const SIZE: (f32, f32) = (1100.0, 720.0);
@@ -90,6 +92,14 @@ pub struct Window {
     preferences: Option<PreferenceFields>,
     /// Width of the list of requests, as a share of the Logs view.
     logs_width: f32,
+    /// The menu bar in the window, where the system shows none.
+    menubar: MenubarState,
+    /// The command palette, while it is open.
+    palette: Option<Palette>,
+    /// Whether the dialog that copies the selected Route elsewhere is open.
+    duplicating: bool,
+    /// What sets the system's menu bar, and which commands it last showed as available.
+    system_menu: Option<(AppHandle<Window>, Vec<bool>)>,
 }
 
 impl Window {
@@ -109,6 +119,10 @@ impl Window {
             files_menu: None,
             preferences: None,
             logs_width: 0.4,
+            menubar: MenubarState::default(),
+            palette: None,
+            duplicating: false,
+            system_menu: None,
         }
     }
 
@@ -128,6 +142,22 @@ impl Window {
                 }),
                 effect => self.send(effect),
             }
+        }
+        self.update_menu();
+    }
+
+    /// Greys out in the system's menu bar what cannot be done now.
+    fn update_menu(&mut self) {
+        let Some((handle, shown)) = &mut self.system_menu else {
+            return;
+        };
+        let available = availability(&self.workspace);
+        if *shown != available {
+            let items = commands::menu_items(KeyPlatform::current(), &self.workspace);
+            *shown = available;
+            // Fails only without a system menu bar to set. An item left as it was does nothing
+            // if it cannot.
+            drop(handle.set_menu(items));
         }
     }
 
@@ -171,6 +201,11 @@ fn workspace(places: &Places) -> Workspace {
     Workspace::configured(settings, places.data.clone(), token, problem)
 }
 
+fn availability(workspace: &Workspace) -> Vec<bool> {
+    let available = |e: &commands::Entry| commands::available(workspace, e.command);
+    COMMANDS.iter().map(available).collect()
+}
+
 /// The app. `files` gives the Environment Files to open besides the remembered ones.
 pub fn app(places: Places, files: impl FnOnce() -> Vec<PathBuf> + 'static) -> App<Window> {
     let spec = AppSpec {
@@ -178,7 +213,11 @@ pub fn app(places: Places, files: impl FnOnce() -> Vec<PathBuf> + 'static) -> Ap
         families: (SANS, "ui-monospace"),
         ..AppSpec::without_init("Mockaw", SIZE, views::root)
     };
-    let app = App::new(spec)
+    let empty = Workspace::default();
+    // The system's menu bar, on macOS and Windows.
+    let app = commands::menu_items(KeyPlatform::current(), &empty)
+        .into_iter()
+        .fold(App::new(spec), App::menu_item)
         .on_close_request(|window: &mut Window, tx| {
             if window.may_quit(tx) {
                 CloseResponse::Close
@@ -208,8 +247,9 @@ pub fn app(places: Places, files: impl FnOnce() -> Vec<PathBuf> + 'static) -> Ap
         });
     let handle = app.handle();
     app.init(move || {
-        let deliver = deliver(handle);
+        let deliver = deliver(handle.clone());
         let mut window = Window::new(workspace(&places));
+        window.system_menu = Some((handle, availability(&empty)));
         let watching = window.workspace.settings.watch != WatchMode::Off;
         match Background::start(places, watching, deliver) {
             Ok(background) => window.background = Some(background),

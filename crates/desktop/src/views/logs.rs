@@ -5,7 +5,7 @@ use std::borrow::Cow;
 
 use mockaw_core::Method;
 use mockaw_server::{Headers, Transaction};
-use rune::{Color, El, LiveRegion, ScrollSpec, Tx, col, row, text};
+use rune::{Color, El, Key, KeyEvent, LiveRegion, ScrollSpec, Tx, col, row, text};
 use rune_kit::code_editor::CodeEditor;
 use rune_kit::shell::SplitPane;
 use rune_kit::{Button, ButtonVariant};
@@ -190,6 +190,15 @@ fn list(window: &Window, logs: &Logs, theme: &Theme) -> El {
         .child(rows)
 }
 
+/// Escape empties the filter.
+fn clear_filter(window: &mut Window, event: &KeyEvent, tx: &mut Tx) -> bool {
+    let clears = event.key == Key::Escape && !window.form.logs.filter.text.is_empty();
+    if clears {
+        window.dispatch(logs_action(LogsAction::Filter(String::new())), tx);
+    }
+    clears
+}
+
 fn toolbar(window: &Window, logs: &Logs, theme: &Theme) -> El {
     let k = &theme.kit;
     let filter = input(
@@ -205,6 +214,7 @@ fn toolbar(window: &Window, logs: &Logs, theme: &Theme) -> El {
     .on_action(|window: &mut Window, tx| {
         window.dispatch(logs_action(LogsAction::Filter(String::new())), tx);
     })
+    .on_key(clear_filter)
     .width(None)
     .build(k)
     .key("log-filter");

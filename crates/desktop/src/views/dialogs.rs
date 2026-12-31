@@ -7,7 +7,8 @@ use rune_kit::{Button, ButtonVariant, Dialog, Kit, Toast, ToastRegion};
 use crate::Window;
 use crate::state::{Action, OpenEnvironment};
 use crate::theme::Theme;
-use crate::views::send;
+use crate::views::routes::method_label;
+use crate::views::{commands, send};
 
 /// Two choices at the foot of a dialog; the first is the safe one and has the focus.
 fn choices(
@@ -132,6 +133,52 @@ fn repairs(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
         .build(k, layer);
 }
 
+/// Which Environment the selected Route is to be copied into.
+fn duplicate_to(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
+    if !window.duplicating {
+        return;
+    }
+    let k = &theme.kit;
+    let route = window.workspace.document().and_then(|d| d.selected_route());
+    let words = route.map_or_else(String::new, |route| {
+        format!(
+            "Copy {} /{} into which Environment?",
+            method_label(route),
+            route.endpoint
+        )
+    });
+    let targets = commands::targets(&window.workspace).map(|environment| {
+        let id = environment.id;
+        Button::new(environment.name())
+            .variant(ButtonVariant::Neutral)
+            .on_press(move |window: &mut Window, tx: &mut rune::Tx| {
+                window.duplicating = false;
+                window.dispatch(Action::CopyRoute(id), tx);
+            })
+            .build(k)
+            .key(format!("duplicate-to-{id:?}"))
+    });
+    Dialog::new("duplicate-to", "Duplicate Route to Environment")
+        .description(words)
+        .width(420.0)
+        .fit()
+        .body_padded(true)
+        .open(true)
+        .on_close(|window: &mut Window| window.duplicating = false)
+        .child(
+            col()
+                .key("targets")
+                .w_full()
+                .max_h(320.0)
+                .gap(6.0)
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
+                .children(targets),
+        )
+        .build(k, layer);
+}
+
 fn note(window: &Window, k: &Kit) -> Option<El> {
     let note = window.workspace.note.as_ref()?;
     let toast = Toast::new(format!("note-{}", note.number), note.words.clone())
@@ -174,6 +221,7 @@ fn undo(window: &Window, theme: &Theme) -> Option<El> {
 pub(super) fn views(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
     toasts(window, theme, layer);
     repairs(window, theme, layer);
+    duplicate_to(window, theme, layer);
     closing(window, theme, layer);
     quitting(window, theme, layer);
 }

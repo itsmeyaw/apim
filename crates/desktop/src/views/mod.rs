@@ -2,16 +2,19 @@
 
 mod body;
 mod callbacks;
+pub(crate) mod commands;
 mod data;
 mod dialogs;
 mod environments;
 mod footer;
+mod fuzzy;
 mod header;
 mod headers;
 mod library;
 mod logs;
 mod master;
 mod notices;
+pub(crate) mod palette;
 pub(crate) mod preferences;
 mod proxy;
 mod route;
@@ -23,9 +26,9 @@ mod widgets;
 
 pub(crate) use widgets::pretty;
 
-use rune::{Cx, El, Tx, col, row, text};
+use rune::{Cx, El, KeyPlatform, Tx, col, el, row, text};
 use rune_kit::shell::SplitPane;
-use rune_kit::{Button, ButtonVariant, root as with_overlays};
+use rune_kit::{Button, ButtonVariant, native_menu_bar, root as with_overlays};
 
 use crate::Window;
 use crate::state::{Action, Columns, Content, OpenEnvironment, ThemeChoice, View};
@@ -73,6 +76,23 @@ pub(crate) fn root(window: &Window, cx: &mut Cx<Window>) -> El {
         window.dispatch(Action::Resize(columns), tx);
     })
     .build(k);
+    // Only where the system shows no menu bar, as on most Linux desktops.
+    let items = commands::menu_items(KeyPlatform::current(), &window.workspace);
+    let bar = native_menu_bar(
+        "menubar",
+        &items,
+        &window.menubar,
+        |window: &mut Window| &mut window.menubar,
+        cx,
+        k,
+        &mut layer,
+    )
+    .map(|bar| {
+        col()
+            .w_full()
+            .child(bar)
+            .child(el().w_full().h(1.0).fill(k.c.border_muted))
+    });
     let page = col()
         .w_full()
         .h_full()
@@ -80,11 +100,13 @@ pub(crate) fn root(window: &Window, cx: &mut Cx<Window>) -> El {
         .on_drop_files(|window: &mut Window, files, tx| {
             window.dispatch(Action::Open(files.to_vec()), tx);
         })
+        .children(bar)
         .child(col().w_full().grow(1.0).min_h(0.0).child(columns))
         .child(footer::view(&window.workspace, &theme));
     library::offer(window, &theme, &mut layer);
     preferences::view(window, &theme, &mut layer);
     dialogs::views(window, &theme, &mut layer);
+    palette::view(window, &theme, &mut layer);
     with_overlays(page, layer)
 }
 
