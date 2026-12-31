@@ -6,9 +6,7 @@ use std::path::{Path, PathBuf};
 use mockaw_core::openapi::Format;
 use mockaw_server::is_url;
 use rune::{El, FileDialogOptions, Icon, ScrollSpec, Tx, col, row, text};
-use rune_kit::{
-    Button, ButtonVariant, Checkbox, CheckboxColors, Dialog, Menu, MenuItem, context_menu, glyphs,
-};
+use rune_kit::{Button, ButtonVariant, Checkbox, CheckboxColors, Dialog, MenuItem, glyphs};
 
 use crate::Window;
 use crate::state::{
@@ -16,7 +14,7 @@ use crate::state::{
 };
 use crate::theme::{Theme, space};
 use crate::views::commands::{self, Command};
-use crate::views::widgets::lucide;
+use crate::views::widgets::{self, OpenMenu, lucide};
 use crate::views::{centered, environments, hint, muted, openapi, send, title};
 
 fn library(
@@ -180,8 +178,8 @@ const MENU: [&[(&str, &Icon, Command)]; 3] = {
     ]
 };
 
-/// The menu at `window.files_menu`, opened by `trigger`.
-pub(super) fn menu(window: &Window, trigger: El, theme: &Theme, layer: &mut Vec<El>) -> El {
+/// The menu at `window.files_menu`.
+pub(super) fn menu(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
     let item = |&(label, icon, command): &(&str, &'static Icon, Command)| {
         MenuItem::new(label)
             .icon(icon)
@@ -190,15 +188,17 @@ pub(super) fn menu(window: &Window, trigger: El, theme: &Theme, layer: &mut Vec<
                 commands::run(window, command, tx);
             })
     };
-    let mut built = context_menu("files-menu", trigger, window.files_menu)
-        .on_close(|window: &mut Window| window.files_menu = None);
-    for (number, group) in MENU.into_iter().enumerate() {
-        if number > 0 {
-            built = built.separator();
-        }
-        built = group.iter().map(item).fold(built, Menu::item);
-    }
-    built.build(&theme.kit, layer)
+    let Some(at) = &window.files_menu else {
+        return;
+    };
+    let groups = MENU.map(|group| group.iter().map(item).collect());
+    let menu = OpenMenu {
+        key: "files-menu",
+        label: "Import, export and settings",
+        at,
+        close: |window| window.files_menu = None,
+    };
+    widgets::menu(menu, groups.into(), &theme.kit, layer);
 }
 
 fn choose_mockoon_folder(_: &mut Window, tx: &mut Tx) {

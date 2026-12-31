@@ -4,15 +4,17 @@
 use std::borrow::Cow;
 
 use mockaw_core::{Environment, Place, ResponseMode, Route, RouteType};
-use rune::{El, Key, KeyEvent, PointerPress, TextEdit, Tx, col, el, icon, row, text};
+use rune::{El, Key, KeyEvent, TextEdit, Tx, col, el, row, text};
 use rune_kit::{
-    Badge, Button, ButtonVariant, Kit, Menu, MenuItem, SortableDropOnto, SortableItem,
-    SortableKeyboardMode, SortableList, SortableMove, context_menu, glyphs,
+    Badge, Button, ButtonVariant, Kit, MenuItem, SortableDropOnto, SortableItem,
+    SortableKeyboardMode, SortableList, SortableMove, glyphs,
 };
 
 use crate::state::{Action, Document, Edit, Row, RowItem};
 use crate::theme::{Theme, space};
-use crate::views::widgets::{beside, input, lens, lucide, mark, more};
+use crate::views::widgets::{
+    CARET, MenuAt, OpenMenu, beside, caret, input, lens, lucide, mark, menu, more,
+};
 use crate::views::{ROW_PADDING, column_title, muted, send};
 use crate::{MenuTarget, Renaming, RowMenu, Window};
 
@@ -43,17 +45,8 @@ pub(super) fn method_label(route: &Route) -> String {
     }
 }
 
-fn open_menu(window: &mut Window, target: MenuTarget, at: PointerPress) {
+fn open_menu(window: &mut Window, target: MenuTarget, at: MenuAt) {
     window.menu = Some(RowMenu { target, at });
-}
-
-/// Where a pointer press was, or the corner of the window for a press from the keyboard.
-fn pressed_at(tx: &Tx) -> PointerPress {
-    let point = tx.press_point();
-    PointerPress {
-        x: point.map_or(0.0, |p| p.window_x),
-        y: point.map_or(0.0, |p| p.window_y),
-    }
 }
 
 /// The button of a row's menu. Away from the selected row it shows on hover and on focus; it is
@@ -61,13 +54,15 @@ fn pressed_at(tx: &Tx) -> PointerPress {
 fn actions_button(uuid: &str, name: &str, selected: bool, theme: &Theme) -> El {
     let k = &theme.kit;
     let target = uuid.to_owned();
-    let open = move |window: &mut Window, tx: &mut Tx| {
-        open_menu(window, MenuTarget::Row(target.clone()), pressed_at(tx));
+    let key = format!("actions-{uuid}");
+    let at = MenuAt::Button(key.clone());
+    let open = move |window: &mut Window, _: &mut Tx| {
+        open_menu(window, MenuTarget::Row(target.clone()), at.clone());
     };
     // Higher than the line it is in, which it must not push apart.
     let button = more(format!("Actions for {name}"), open, k)
         .my(-4.0)
-        .key(format!("actions-{uuid}"));
+        .key(key);
     if selected {
         return button;
     }
@@ -109,11 +104,6 @@ fn name_field(renaming: &Renaming, theme: &Theme) -> El {
 
 fn folder_item(window: &Window, row_: &Row, name: &str, open: bool, theme: &Theme) -> El {
     let k = &theme.kit;
-    let caret = if open {
-        &glyphs::CHEVRON_DOWN
-    } else {
-        &glyphs::CHEVRON_RIGHT
-    };
     let title = match window.renaming.as_ref().filter(|r| r.uuid == row_.uuid) {
         Some(renaming) => name_field(renaming, theme),
         None => text(name.to_owned())
@@ -126,9 +116,9 @@ fn folder_item(window: &Window, row_: &Row, name: &str, open: bool, theme: &Them
         .w_full()
         .h(FOLDER_HEIGHT)
         // With the caret as wide as an indent, so that the name starts where its Routes do.
-        .gap(INDENT - 12.0)
+        .gap(INDENT - CARET)
         .items_center()
-        .child(icon(caret, 12.0).color(k.c.icon_muted))
+        .child(caret(open, k))
         .child(col().grow(1.0).min_w(0.0).child(title))
         .child(actions_button(&row_.uuid, name, false, theme))
 }
@@ -279,7 +269,8 @@ fn item(window: &Window, index: usize, theme: &Theme) -> SortableItem {
         .child(el().w(f32::from(row_.depth) * INDENT))
         .child(col().grow(1.0).min_w(0.0).child(content))
         .on_secondary_press(move |window: &mut Window, at, _| {
-            open_menu(window, MenuTarget::Row(menu_target.clone()), at);
+            let target = MenuTarget::Row(menu_target.clone());
+            open_menu(window, target, MenuAt::Pointer(at));
         });
     // The list only says which row is selected, it does not paint it.
     let content = if selected {
@@ -541,8 +532,9 @@ pub(super) fn view(window: &Window, document: &Document, theme: &Theme, layer: &
             Button::new("Add")
                 .icon(&glyphs::PLUS)
                 .variant(ButtonVariant::Neutral)
-                .on_press(|window: &mut Window, tx: &mut Tx| {
-                    open_menu(window, MenuTarget::Add, pressed_at(tx));
+                .on_press(|window: &mut Window| {
+                    let at = MenuAt::Button("add-route".to_owned());
+                    open_menu(window, MenuTarget::Add, at);
                 })
                 .build(k)
                 .label("Add a Route or Folder")
@@ -571,16 +563,14 @@ pub(super) fn view(window: &Window, document: &Document, theme: &Theme, layer: &
         )
         .children(empty)
         .child(list(window, document, theme));
-    let menu = window.menu.as_ref();
-    let mut built = context_menu("route-menu", column, menu.map(|m| m.at))
-        .label("Route actions")
-        .on_close(|window: &mut Window| window.menu = None);
-    let groups = menu.map(|m| entries(window, document, &m.target));
-    for (number, group) in groups.into_iter().flatten().enumerate() {
-        if number > 0 {
-            built = built.separator();
-        }
-        built = group.into_iter().fold(built, Menu::item);
+    if let Some(RowMenu { target, at }) = &window.menu {
+        let open = OpenMenu {
+            key: "route-menu",
+            label: "Route actions",
+            at,
+            close: |window| window.menu = None,
+        };
+        menu(open, entries(window, document, target), k, layer);
     }
-    built.build(k, layer)
+    column
 }

@@ -25,8 +25,8 @@ pub use mockaw_core::APP_ID;
 use mockaw_server::AdminApi;
 pub use mockoon::mockoon_folders;
 use rune::{
-    App, AppHandle, AppSpec, CloseResponse, ColorScheme, KeyPlatform, LiveRegion, PointerPress,
-    QuitReason, QuitResponse, TextEdit, Tx,
+    App, AppHandle, AppSpec, CloseResponse, ColorScheme, KeyPlatform, LiveRegion, QuitReason,
+    QuitResponse, TextEdit, Tx,
 };
 use rune_kit::{ComboboxState, MenubarState, SelectState, SortableState};
 
@@ -36,11 +36,11 @@ use crate::state::{
     Action, Effect, EnvironmentId, HarExport, LibraryAction, ThemeChoice, UpdateAction, WatchMode,
     Workspace,
 };
-use crate::views::Tab;
 use crate::views::commands::{self, COMMANDS};
 use crate::views::openapi::Source;
 use crate::views::palette::Palette;
 use crate::views::preferences::PreferenceFields;
+use crate::views::{MenuAt, Tab};
 
 const TITLE: &str = "Mockaw";
 const SIZE: (f32, f32) = (1100.0, 720.0);
@@ -67,7 +67,7 @@ enum MenuTarget {
 #[derive(Debug)]
 struct RowMenu {
     target: MenuTarget,
-    at: PointerPress,
+    at: MenuAt,
 }
 
 /// The Folder whose name is being typed, and the name it had.
@@ -97,17 +97,17 @@ pub struct Window {
     sortable: SortableState,
     repairs_open: bool,
     /// The menu of the Environment column, while it is open.
-    files_menu: Option<PointerPress>,
+    files_menu: Option<MenuAt>,
     /// The Environment whose menu is open, and where.
-    environment_menu: Option<(EnvironmentId, PointerPress)>,
+    environment_menu: Option<(EnvironmentId, MenuAt)>,
     /// Where an `OpenAPI` specification is to be read from, while that is asked.
     specification: Option<Source>,
     /// The fields of the settings dialog, while it is open.
     preferences: Option<PreferenceFields>,
     /// Width of the list of requests, as a share of the Logs view.
     logs_width: f32,
-    /// The menu that exports: the row it is about, or all requests, and where it opened.
-    export_menu: Option<(Option<String>, PointerPress)>,
+    /// The menu of the Logs view: the row it is about, or all requests, and where it opened.
+    logs_menu: Option<(Option<String>, MenuAt)>,
     /// An export with sensitive data that still waits to be confirmed.
     confirm_export: Option<HarExport>,
     /// The parts of a request and its answer that are folded, whichever request is shown.
@@ -143,7 +143,7 @@ impl Window {
             specification: None,
             preferences: None,
             logs_width: 0.4,
-            export_menu: None,
+            logs_menu: None,
             confirm_export: None,
             folded: HashSet::new(),
             menubar: MenubarState::default(),

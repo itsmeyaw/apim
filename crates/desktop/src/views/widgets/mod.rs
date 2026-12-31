@@ -8,6 +8,7 @@ mod file;
 mod headers;
 mod icon;
 pub(super) mod lucide;
+mod menu;
 mod number;
 mod select;
 mod text;
@@ -19,11 +20,13 @@ pub(super) use combo::{Combo, combo, query};
 pub(super) use confirm::{Confirm, confirm};
 pub(super) use file::{PathField, path_field};
 pub(super) use headers::headers;
-pub(super) use icon::{act, beside, mark, more};
+pub(super) use icon::{CARET, act, beside, caret, mark, more, with_icon};
+pub(crate) use menu::MenuAt;
+pub(super) use menu::{OpenMenu, menu};
 pub(super) use number::{Number, number, number_lens};
 pub(super) use select::{Choice, options, select};
 pub(super) use text::{halves, input, labelled};
-pub(super) use toggle::{explained, toggle};
+pub(super) use toggle::{explained, marked_toggle, toggle};
 
 use rune::TextEdit;
 

@@ -1,14 +1,12 @@
 //! The column of open Environments.
 
-use rune::{Color, El, FileDialogOptions, Icon, PointerPress, ScrollSpec, Tx, col, row, text};
-use rune_kit::{
-    Button, ButtonVariant, IconButton, IconButtonVariant, Menu, MenuItem, context_menu, glyphs,
-};
+use rune::{Color, El, FileDialogOptions, Icon, ScrollSpec, Tx, col, row, text};
+use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, MenuItem, glyphs};
 
 use crate::Window;
 use crate::state::{Action, Content, Disk, EnvironmentId, Listed, OpenEnvironment, Server};
 use crate::theme::{Theme, space};
-use crate::views::widgets::{lucide, mark, more};
+use crate::views::widgets::{MenuAt, OpenMenu, lucide, mark, menu, more};
 use crate::views::{self, ROW_PADDING, column_title, detail, library, marked, reveal, send};
 
 pub(super) fn choose_files(_: &mut Window, tx: &mut Tx) {
@@ -86,10 +84,12 @@ fn buttons(id: EnvironmentId, name: &str, selected: bool, theme: &Theme) -> El {
         .on_press(send(move || Action::Close(id)))
         .build(k)
         .key("close");
-    let open = move |window: &mut Window, tx: &mut Tx| {
-        window.environment_menu = Some((id, pressed_at(tx)));
+    let key = format!("actions-{id:?}");
+    let at = MenuAt::Button(key.clone());
+    let open = move |window: &mut Window, _: &mut Tx| {
+        window.environment_menu = Some((id, at.clone()));
     };
-    let actions = more(format!("Actions for {name}"), open, k).key("actions");
+    let actions = more(format!("Actions for {name}"), open, k).key(key);
     let shown = |button: El| {
         if selected {
             button
@@ -220,24 +220,10 @@ fn entry(environment: &OpenEnvironment, selected: bool, theme: &Theme) -> El {
         .child(trigger)
         .child(buttons)
         .on_secondary_press(move |window: &mut Window, at, _| {
-            window.environment_menu = Some((id, at));
+            window.environment_menu = Some((id, MenuAt::Pointer(at)));
         })
         .key(format!("{id:?}"));
     marked(entry, selected, theme)
-}
-
-/// Where a menu opens: at the pointer, or near the top of the column for a press from the
-/// keyboard, which has no point.
-pub(super) fn pressed_at(tx: &Tx) -> PointerPress {
-    let point = tx.press_point();
-    PointerPress {
-        x: point.map_or(12.0, |p| p.window_x),
-        y: point.map_or(72.0, |p| p.window_y),
-    }
-}
-
-fn open_menu(window: &mut Window, tx: &mut Tx) {
-    window.files_menu = Some(pressed_at(tx));
 }
 
 /// An item of an Environment's menu, which closes it.
@@ -303,10 +289,13 @@ fn actions(window: &Window, id: EnvironmentId) -> Vec<Vec<MenuItem>> {
 }
 
 /// The heading of the column and what adds Environments to it.
-fn title(window: &Window, theme: &Theme, layer: &mut Vec<El>) -> El {
+fn title(theme: &Theme) -> El {
     let k = &theme.kit;
     let heading = column_title("Environments", theme).truncate();
-    let menu = more("Import, export and settings".to_owned(), open_menu, k).key("more");
+    let open = |window: &mut Window, _: &mut Tx| {
+        window.files_menu = Some(MenuAt::Button("more".to_owned()));
+    };
+    let menu = more("Import, export and settings".to_owned(), open, k).key("more");
     let files = row()
         .gap(space::NEAR)
         .child(
@@ -332,7 +321,7 @@ fn title(window: &Window, theme: &Theme, layer: &mut Vec<El>) -> El {
         .items_center()
         .justify_between()
         .child(heading)
-        .child(library::menu(window, menu, theme, layer));
+        .child(menu);
     col()
         .key("environments-title")
         .w_full()
@@ -355,7 +344,7 @@ pub(super) fn view(window: &Window, theme: &Theme, layer: &mut Vec<El>) -> El {
         .w_full()
         .h_full()
         .fill(k.c.layer_01)
-        .child(title(window, theme, layer))
+        .child(title(theme))
         .child(
             col()
                 .key("environment-list")
@@ -371,17 +360,15 @@ pub(super) fn view(window: &Window, theme: &Theme, layer: &mut Vec<El>) -> El {
                 })
                 .children(entries),
         );
-    let menu = window.environment_menu;
-    let at = menu.map(|(_, at)| at);
-    let mut built = context_menu("environment-menu", column, at)
-        .label("Environment actions")
-        .on_close(|window: &mut Window| window.environment_menu = None);
-    let groups = menu.map(|(id, _)| actions(window, id));
-    for (number, group) in groups.into_iter().flatten().enumerate() {
-        if number > 0 {
-            built = built.separator();
-        }
-        built = group.into_iter().fold(built, Menu::item);
+    library::menu(window, theme, layer);
+    if let Some((id, at)) = &window.environment_menu {
+        let open = OpenMenu {
+            key: "environment-menu",
+            label: "Environment actions",
+            at,
+            close: |window| window.environment_menu = None,
+        };
+        menu(open, actions(window, *id), k, layer);
     }
-    built.build(k, layer)
+    column
 }

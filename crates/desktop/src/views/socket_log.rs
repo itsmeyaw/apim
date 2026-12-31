@@ -2,7 +2,7 @@
 
 use mockaw_core::Method;
 use rune::{El, col, row, text};
-use rune_kit::ButtonVariant;
+use rune_kit::{ButtonVariant, glyphs};
 
 use crate::Window;
 use crate::state::{Document, LogsAction, SocketEntry, SocketEvent, local_time};
@@ -70,7 +70,7 @@ fn route_line(document: Option<&Document>, entry: &SocketEntry, theme: &Theme) -
             response: String::new(),
         };
         button(
-            "Go to Route",
+            ("Go to Route", &glyphs::ARROW_RIGHT),
             "go-to-route",
             ButtonVariant::Neutral,
             action,

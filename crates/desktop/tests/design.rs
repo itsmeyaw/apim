@@ -1005,6 +1005,7 @@ fn a_button_that_is_only_an_icon_has_a_name_and_a_tooltip() {
         "Data",
         "Headers",
         "Callbacks",
+        "Logs",
         "Proxy",
         "Settings",
     ] {
@@ -1065,5 +1066,150 @@ fn the_icons_of_buttons_and_tabs_are_centred_on_their_words() {
         for (icon, words) in icons.into_iter().zip(words) {
             assert_on_one_line(&[icon.clone(), words.clone()], "a tab");
         }
+    }
+}
+
+/// A window of `size` that shows the Logs of a running Mock Server with two requests.
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+fn logs(folder: &Folder, file: &Path, size: (f32, f32)) -> Runtime<Window> {
+    let mut rt = sized(folder, vec![file.to_path_buf()], size);
+    let listening = started(&mut rt);
+    get(listening, "/nope").expect("an answer");
+    get(listening, "/hello").expect("an answer");
+    view(&mut rt, "Logs");
+    wait(&mut rt, "the requests", |w| {
+        let shown = w.workspace.selected_environment();
+        shown.is_some_and(|e| e.logs.rows.len() == 2)
+    });
+    settle(&mut rt);
+    rt
+}
+
+/// Fails unless the open menu hangs under the button keyed `button`, in line with one of its edges.
+fn assert_menu_under(rt: &mut Runtime<Window>, button: &str) {
+    settle(rt);
+    let [x, y, width, height] = keyed(rt, button).rect;
+    let menu = found(rt, "of a menu", |e| e.role == "menu").rect;
+    let below = menu[1] - (y + height);
+    assert!((0.0..=8.0).contains(&below), "{button}: {menu:?}");
+    let left = (menu[0] - x).abs() < 1.0;
+    let right = (menu[0] + menu[2] - x - width).abs() < 1.0;
+    assert!(
+        left || right,
+        "{button} {:?}: {menu:?}",
+        [x, y, width, height]
+    );
+    press(rt, Key::Escape, Mods::default());
+    settle(rt);
+    assert!(rt.elements().iter().all(|e| e.role != "menu" || e.exiting));
+}
+
+#[test]
+fn a_menu_hangs_under_the_button_that_opens_it() {
+    let folder = Folder::new();
+    let file = folder.environment("shop.json", &environment("Shop"));
+    for size in [(1400.0, 900.0), SMALLEST] {
+        let mut rt = sized(&folder, vec![file.clone()], size);
+        view(&mut rt, "Routes");
+        let environment = format!("actions-{:?}", named(&rt.state, "Shop").id);
+        let route = format!("actions-{HELLO}");
+        for button in ["more", &environment, "add-route", &route] {
+            tap(&mut rt, button);
+            assert_menu_under(&mut rt, button);
+            let focused = button.to_owned();
+            // Without a pointer it has no place of its own.
+            rt.update(move |_, tx| tx.focus(focused, true));
+            press(&mut rt, Key::Enter, Mods::default());
+            assert_menu_under(&mut rt, button);
+            assert!(keyed(&rt, button).focused, "{button} lost the focus");
+        }
+        let mut rt = logs(&folder, &file, size);
+        for button in ["export-all", "export-one"] {
+            tap(&mut rt, button);
+            assert_menu_under(&mut rt, button);
+        }
+    }
+}
+
+#[test]
+fn the_line_between_the_requests_and_the_detail_reaches_the_footer() {
+    let folder = Folder::new();
+    let file = folder.environment("shop.json", &environment("Shop"));
+    let mut rt = logs(&folder, &file, (1400.0, 900.0));
+    for part in ["request-headers", "response-headers", "response-body"] {
+        tap(&mut rt, &format!("fold-{part}"));
+    }
+    settle(&mut rt);
+    let line = keyed_in(&rt, "log-columns", "split-divider").rect;
+    // The footer has a line above it.
+    let footer = keyed(&rt, "foot").rect;
+    assert!((line[1] + line[3] - footer[1]).abs() < 0.5, "{line:?}");
+}
+
+#[test]
+fn the_mark_of_a_part_of_a_request_is_that_of_a_folder() {
+    let folder = Folder::new();
+    let file = folder.environment("shop.json", &environment("Shop"));
+    for size in [(1400.0, 900.0), SMALLEST] {
+        let rt = logs(&folder, &file, size);
+        let edge = keyed(&rt, "request-line").rect[0];
+        let mut titles = Vec::new();
+        for part in ["request-headers", "response-headers", "response-body"] {
+            let within = format!("/fold-{part}/");
+            let elements = rt.elements();
+            let inside: Vec<_> = elements
+                .into_iter()
+                .filter(|e| e.path.contains(&within))
+                .collect();
+            assert_eq!(inside.len(), 2, "{part}");
+            assert_on_one_line(&inside, part);
+            let [mark, title] = [&inside[0], &inside[1]];
+            assert_eq!(mark.rect[2..], [12.0, 12.0]);
+            assert!((mark.rect[0] - edge).abs() < 0.5, "{part}: {mark:?}");
+            assert!(title.text.is_some());
+            titles.push((part, title.clone()));
+            // What lights up is about as wide as the words.
+            let lit = keyed(&rt, &format!("fold-{part}")).rect;
+            assert!(lit[2] <= title.rect[2] + 28.0, "{part}: {lit:?}");
+        }
+        assert_in_line(&titles, "the parts");
+        assert!((titles[0].1.rect[0] - edge - 16.0).abs() < 0.5);
+    }
+}
+
+#[test]
+fn the_toolbar_of_the_logs_fits_and_drops_icons_before_words() {
+    let folder = Folder::new();
+    let file = folder.environment("shop.json", &environment("Shop"));
+    for (size, icons) in [((1400.0, 900.0), 3), (SMALLEST, 0)] {
+        let mut rt = logs(&folder, &file, size);
+        let parts = [
+            "log-filter",
+            "log-count",
+            "record",
+            "clear-logs",
+            "export-all",
+        ];
+        let line = parts.map(|part| keyed(&rt, part));
+        assert_on_one_line(&line, "the toolbar");
+        let main = keyed(&rt, "main").rect;
+        let last = line[4].rect;
+        assert!(last[0] + last[2] <= main[0] + main[2] - 15.0, "{last:?}");
+        let elements = rt.elements();
+        let bar = |e: &&ElementInfo| {
+            let middle = middle(e);
+            middle > line[0].rect[1]
+                && middle < line[0].rect[1] + line[0].rect[3]
+                && e.rect[0] > line[1].rect[0]
+                && e.path.contains("/logs/")
+        };
+        let shown = elements.iter().filter(bar);
+        assert_eq!(shown.clone().filter(|e| is_icon(e)).count(), icons);
+        assert!(shown.clone().all(|e| !e.text_cut), "at {size:?}");
+        // Its hint is about 230 wide, and the search icon 22.
+        assert!(line[0].rect[2] >= 270.0, "at {size:?}: {:?}", line[0].rect);
+        click(&mut rt, "button", "Clear the requests");
+        let last = keyed(&rt, "export-all").rect;
+        assert!(last[0] + last[2] <= main[0] + main[2] - 15.0, "{last:?}");
     }
 }

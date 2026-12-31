@@ -26,7 +26,7 @@ mod status;
 mod update;
 mod widgets;
 
-pub(crate) use widgets::pretty;
+pub(crate) use widgets::{MenuAt, pretty};
 
 use std::path::Path;
 
@@ -212,7 +212,10 @@ fn content(
             View::Callbacks => callbacks::view(window, document, room.0, theme, layer),
             View::Proxy => proxy::view(window, document, theme),
             View::Settings => settings::view(window, &document.environment, theme, layer),
-            View::Logs => logs::view(window, environment, theme, layer),
+            View::Logs => {
+                let width = room.2.map(|[width, _]| width);
+                logs::view(window, environment, width, theme, layer)
+            }
         },
     }
 }

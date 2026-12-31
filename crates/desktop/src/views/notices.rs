@@ -107,7 +107,7 @@ fn choice(
     if twice {
         let button = Confirm {
             key: format!("{key}-{id:?}"),
-            label: Some(label),
+            label: Some((label, None)),
             name: label,
         };
         confirm(window, button, press, &theme.kit)
