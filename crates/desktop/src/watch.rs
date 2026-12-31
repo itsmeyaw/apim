@@ -182,7 +182,7 @@ impl Watching {
 
     fn cannot(&self, error: &rune_fs_watch::Error) {
         let message = format!(
-            "Cannot watch for changes on disk: {error}. They are noticed at the next save."
+            "Cannot watch the files for changes: {error}. Mockaw notices them at the next save."
         );
         (self.report)(Action::Failed(message));
     }

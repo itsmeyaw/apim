@@ -76,7 +76,7 @@ pub(crate) fn read(folder: Option<&Path>) -> Action {
         writable,
     };
     let Some(path) = folder.map(|folder| folder.join(FILE)) else {
-        let problem = "There is no home folder: open Environments are not remembered.";
+        let problem = "There is no home folder, so Mockaw does not remember the open Environments.";
         return listed(Remembered::default(), Some(problem.to_owned()), false);
     };
     let reason = match fs::read_to_string(&path) {
