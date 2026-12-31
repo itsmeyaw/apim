@@ -1,0 +1,151 @@
+//! A Mock Server started from a small Environment, and a client that sends bytes as they are.
+
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
+
+use mockaw_core::Environment;
+use mockaw_server::{Event, MockServer, Options};
+use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::net::TcpStream;
+
+/// A UUID that is the same for the same name. Opening a file replaces anything else.
+pub(crate) fn uuid(name: &str) -> String {
+    let mut hasher = DefaultHasher::new();
+    name.hash(&mut hasher);
+    let hash = hasher.finish() & 0xffff_ffff_ffff;
+    format!("00000000-0000-4000-8000-{hash:012x}")
+}
+
+/// An HTTP Route with one Response whose body is `body`.
+pub(crate) fn route(method: &str, endpoint: &str, body: &str) -> Value {
+    json!({
+        "uuid": uuid(&format!("{method} {endpoint} {body}")),
+        "type": "http",
+        "method": method,
+        "endpoint": endpoint,
+        "responses": [response(body)],
+    })
+}
+
+pub(crate) fn response(body: &str) -> Value {
+    json!({ "uuid": uuid(body), "body": body, "statusCode": 200, "default": true })
+}
+
+/// An Environment on a free loopback port, listing `routes` in order. `changes` replaces
+/// properties.
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+pub(crate) fn environment(routes: &[Value], changes: Value) -> Environment {
+    let children: Vec<Value> = routes
+        .iter()
+        .map(|route| json!({ "type": "route", "uuid": route["uuid"] }))
+        .collect();
+    let mut environment = json!({
+        "uuid": uuid("environment"), "lastMigration": 33, "name": "test", "hostname": "127.0.0.1",
+        "port": 0, "cors": false, "headers": [], "routes": routes, "rootChildren": children,
+    });
+    if let (Some(target), Value::Object(changes)) = (environment.as_object_mut(), changes) {
+        target.extend(changes);
+    }
+    let mut environment = Environment::parse(&environment.to_string())
+        .expect("environment")
+        .environment;
+    // Repair replaces 0 with Mockoon's default port.
+    if environment.port == 3000 {
+        environment.port = 0;
+    }
+    environment
+}
+
+pub(crate) type Events = Arc<Mutex<Vec<Event>>>;
+
+pub(crate) struct Server {
+    pub(crate) server: MockServer,
+    pub(crate) events: Events,
+}
+
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+pub(crate) async fn start_with(environment: Environment, options: Options) -> Server {
+    let events = Events::default();
+    let seen = Arc::clone(&events);
+    let server = MockServer::start(environment, options, move |event| {
+        seen.lock().expect("lock").push(event);
+    })
+    .await
+    .expect("starts");
+    Server { server, events }
+}
+
+pub(crate) async fn start(routes: &[Value], changes: Value) -> Server {
+    start_with(environment(routes, changes), Options::default()).await
+}
+
+impl Server {
+    pub(crate) fn address(&self) -> SocketAddr {
+        self.server.address()
+    }
+
+    pub(crate) async fn get(&self, path: &str) -> Reply {
+        self.request("GET", path).await
+    }
+
+    pub(crate) async fn request(&self, method: &str, path: &str) -> Reply {
+        send(
+            self.address(),
+            &format!("{method} {path} HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\r\n"),
+        )
+        .await
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct Reply {
+    pub(crate) status: u16,
+    /// Names in lower case, in the order received.
+    pub(crate) headers: Vec<(String, String)>,
+    pub(crate) body: Vec<u8>,
+}
+
+impl Reply {
+    pub(crate) fn text(&self) -> &str {
+        std::str::from_utf8(&self.body).unwrap_or("<not UTF-8>")
+    }
+
+    /// Every value of the header `name`.
+    pub(crate) fn all(&self, name: &str) -> Vec<&str> {
+        self.headers
+            .iter()
+            .filter(|(key, _)| key == name)
+            .map(|(_, value)| value.as_str())
+            .collect()
+    }
+
+    pub(crate) fn header(&self, name: &str) -> Option<&str> {
+        self.all(name).first().copied()
+    }
+}
+
+/// Sends `request` as written and reads until the server closes the connection.
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+pub(crate) async fn send(address: SocketAddr, request: &str) -> Reply {
+    let mut stream = TcpStream::connect(address).await.expect("connects");
+    stream.write_all(request.as_bytes()).await.expect("sends");
+    let mut bytes = Vec::new();
+    stream.read_to_end(&mut bytes).await.expect("reads");
+    let end = bytes
+        .windows(4)
+        .position(|window| window == b"\r\n\r\n")
+        .expect("a complete head");
+    let head: String = bytes[..end].iter().map(|&byte| char::from(byte)).collect();
+    let mut lines = head.split("\r\n");
+    let status = lines.next().expect("status line");
+    Reply {
+        status: status[9..12].parse().expect("status"),
+        headers: lines
+            .filter_map(|line| line.split_once(": "))
+            .map(|(key, value)| (key.to_ascii_lowercase(), value.to_owned()))
+            .collect(),
+        body: bytes[end + 4..].to_vec(),
+    }
+}

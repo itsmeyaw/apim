@@ -1,1 +1,18 @@
 //! The mock server engine. Must not depend on Rune.
+//!
+//! [`MockServer::start`] runs one Environment on the caller's tokio runtime.
+
+mod client;
+mod cors;
+mod events;
+mod handler;
+mod listener;
+mod pattern;
+mod request;
+mod response;
+mod routing;
+mod server;
+
+pub use client::{FetchError, HttpClient, fetch_text, http_client};
+pub use events::{Event, RouteRef};
+pub use server::{MockServer, Options, StartError};

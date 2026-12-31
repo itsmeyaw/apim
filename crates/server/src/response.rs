@@ -1,0 +1,237 @@
+//! Building answers as Express does for Mockoon.
+
+use std::error::Error;
+
+use http_body_util::combinators::BoxBody;
+use http_body_util::{BodyExt as _, Full};
+use hyper::StatusCode;
+use hyper::body::Bytes;
+use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
+use mockaw_core::Header;
+
+pub(crate) type BoxError = Box<dyn Error + Send + Sync>;
+/// Boxed, so that a body can also be streamed.
+pub(crate) type Response = hyper::Response<BoxBody<Bytes, BoxError>>;
+
+fn response(status: StatusCode, headers: HeaderMap, body: Vec<u8>) -> Response {
+    let body = Full::new(Bytes::from(body))
+        .map_err(|never| match never {})
+        .boxed();
+    let mut response = hyper::Response::new(body);
+    *response.status_mut() = status;
+    *response.headers_mut() = headers;
+    response
+}
+
+/// The status a Response asks for, if it can be sent. hyper cannot send 1xx.
+pub(crate) fn status(code: u16) -> Option<StatusCode> {
+    StatusCode::from_u16(code)
+        .ok()
+        .filter(|status| !status.is_informational())
+}
+
+/// A header value holds one byte for each character, as Node writes it.
+fn latin1(value: &str) -> Option<Vec<u8>> {
+    value.chars().map(|c| u8::try_from(c).ok()).collect()
+}
+
+/// Where `; charset=` ends in a Content-Type.
+fn charset_value(content_type: &[u8]) -> Option<&[u8]> {
+    content_type
+        .split(|&byte| byte == b';')
+        .skip(1)
+        .find_map(|parameter| {
+            let parameter = parameter.trim_ascii_start();
+            let (name, rest) = parameter.split_at_checked(7)?;
+            let value = rest.trim_ascii_start().strip_prefix(b"=")?;
+            name.eq_ignore_ascii_case(b"charset")
+                .then(|| value.trim_ascii())
+        })
+}
+
+fn with_utf8_charset(content_type: &HeaderValue) -> Option<HeaderValue> {
+    let value = [content_type.as_bytes(), b"; charset=utf-8"].concat();
+    HeaderValue::from_bytes(&value).ok()
+}
+
+/// Express's `res.set` adds a charset to the types that are text.
+fn is_text_type(content_type: &[u8]) -> bool {
+    let essence = content_type.split(|&byte| byte == b';').next();
+    let essence = essence.map_or_else(Vec::new, <[u8]>::to_ascii_lowercase);
+    essence.starts_with(b"text/")
+        || essence == b"application/json"
+        || essence == b"application/javascript"
+}
+
+/// Adds headers from an Environment or Response. A header without a key or value, or that HTTP
+/// cannot carry, is left out. Each replaces an earlier one, except `Set-Cookie`.
+pub(crate) fn add_headers(headers: &mut HeaderMap, added: &[Header]) {
+    for Header { key, value, .. } in added {
+        if key.is_empty() || value.is_empty() {
+            continue;
+        }
+        let name = HeaderName::from_bytes(key.as_bytes()).ok();
+        let value = latin1(value).and_then(|bytes| HeaderValue::from_bytes(&bytes).ok());
+        let (Some(name), Some(mut value)) = (name, value) else {
+            continue;
+        };
+        if name == header::SET_COOKIE {
+            headers.append(name, value);
+            continue;
+        }
+        if name == header::CONTENT_TYPE
+            && is_text_type(value.as_bytes())
+            && charset_value(value.as_bytes()).is_none()
+        {
+            value = with_utf8_charset(&value).unwrap_or(value);
+        }
+        headers.insert(name, value);
+    }
+}
+
+pub(crate) fn add_route_metadata(
+    headers: &mut HeaderMap,
+    route: &str,
+    number: usize,
+    response: &str,
+) {
+    for (name, value) in [
+        ("x-mockoon-route-uuid", route),
+        ("x-mockoon-route-response-no", &number.to_string()),
+        ("x-mockoon-route-response-uuid", response),
+    ] {
+        if let Ok(value) = HeaderValue::from_str(value) {
+            headers.insert(HeaderName::from_static(name), value);
+        }
+    }
+}
+
+/// The bytes of a body in the charset its Content-Type names.
+fn encode(text: &str, charset: &[u8]) -> Vec<u8> {
+    let charset = charset
+        .split(|&byte| byte == b'"')
+        .find(|part| !part.is_empty())
+        .map(<[u8]>::to_ascii_lowercase);
+    match charset.as_deref() {
+        // Node keeps the low byte of each UTF-16 unit.
+        Some(
+            b"iso-8859-1" | b"latin1" | b"binary" | b"windows-1252" | b"iso88591" | b"iso_8859_1"
+            | b"iso_8859-1" | b"ascii" | b"us-ascii",
+        ) => text
+            .encode_utf16()
+            .map(|unit| unit.to_le_bytes()[0])
+            .collect(),
+        Some(b"utf-16le" | b"utf16le" | b"ucs-2" | b"ucs2" | b"utf-16" | b"utf16") => {
+            text.encode_utf16().flat_map(u16::to_le_bytes).collect()
+        }
+        _ => text.as_bytes().to_vec(),
+    }
+}
+
+/// Sends text: UTF-8 and `text/html` unless the headers say otherwise.
+pub(crate) fn send(status: StatusCode, mut headers: HeaderMap, text: &str) -> Response {
+    headers.remove(header::TRANSFER_ENCODING);
+    if matches!(status, StatusCode::NO_CONTENT | StatusCode::NOT_MODIFIED) {
+        headers.remove(header::CONTENT_TYPE);
+        headers.remove(header::CONTENT_LENGTH);
+        return response(status, headers, Vec::new());
+    }
+    let content_type = headers.get(header::CONTENT_TYPE);
+    let mut body = if let Some(charset) = content_type.and_then(|t| charset_value(t.as_bytes())) {
+        encode(text, charset)
+    } else {
+        let utf8 = match content_type {
+            Some(content_type) => with_utf8_charset(content_type),
+            None => Some(HeaderValue::from_static("text/html; charset=utf-8")),
+        };
+        if let Some(utf8) = utf8 {
+            headers.insert(header::CONTENT_TYPE, utf8);
+        }
+        text.as_bytes().to_vec()
+    };
+    if status == StatusCode::RESET_CONTENT {
+        body.clear();
+    }
+    headers.insert(header::CONTENT_LENGTH, HeaderValue::from(body.len()));
+    response(status, headers, body)
+}
+
+/// An answer with no body and no Content-Type of its own.
+pub(crate) fn empty(status: StatusCode, mut headers: HeaderMap) -> Response {
+    headers.remove(header::TRANSFER_ENCODING);
+    headers.insert(header::CONTENT_LENGTH, HeaderValue::from(0));
+    response(status, headers, Vec::new())
+}
+
+/// Mockoon's error answers are plain text.
+pub(crate) fn text(status: StatusCode, mut headers: HeaderMap, message: &str) -> Response {
+    let plain = HeaderValue::from_static("text/plain");
+    headers.insert(header::CONTENT_TYPE, plain);
+    send(status, headers, message)
+}
+
+/// Tells the client that the connection ends with this answer.
+pub(crate) fn close(response: &mut Response) {
+    let close = HeaderValue::from_static("close");
+    response.headers_mut().insert(header::CONNECTION, close);
+}
+
+/// The page Express shows when nothing answers a request.
+pub(crate) fn not_found(mut headers: HeaderMap, method: &str, path: &str) -> Response {
+    for name in [
+        header::CONTENT_ENCODING,
+        header::CONTENT_LANGUAGE,
+        header::CONTENT_RANGE,
+    ] {
+        headers.remove(name);
+    }
+    let page = format!(
+        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
+         <title>Error</title>\n</head>\n<body>\n<pre>Cannot {} {}</pre>\n</body>\n</html>\n",
+        escape_html(method),
+        escape_html(&encode_url(path)),
+    );
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("default-src 'none'"),
+    );
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    let html = HeaderValue::from_static("text/html; charset=utf-8");
+    headers.insert(header::CONTENT_TYPE, html);
+    send(StatusCode::NOT_FOUND, headers, &page)
+}
+
+/// Percent-encodes what may not stand in a URL, keeping what is already encoded.
+fn encode_url(path: &str) -> String {
+    let bytes = path.as_bytes();
+    let mut encoded = String::with_capacity(path.len());
+    for (index, &byte) in bytes.iter().enumerate() {
+        let keep = match byte {
+            b'%' => bytes
+                .get(index + 1..index + 3)
+                .is_some_and(|next| next.iter().all(u8::is_ascii_hexdigit)),
+            b'!' | b'#'..=b';' | b'=' | b'?'..=b'_' | b'a'..=b'z' | b'|' | b'~' => true,
+            _ => false,
+        };
+        if keep {
+            encoded.push(char::from(byte));
+        } else {
+            const HEX: &[u8; 16] = b"0123456789ABCDEF";
+            encoded.push('%');
+            encoded.push(char::from(HEX[usize::from(byte >> 4)]));
+            encoded.push(char::from(HEX[usize::from(byte & 15)]));
+        }
+    }
+    encoded
+}
+
+fn escape_html(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+}

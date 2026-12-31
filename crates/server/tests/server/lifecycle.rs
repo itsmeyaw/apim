@@ -1,0 +1,200 @@
+//! Starting, stopping and restarting Mock Servers.
+
+use std::net::TcpListener;
+use std::time::{Duration, Instant};
+
+use crate::support::{environment, route, send, start};
+use mockaw_server::{MockServer, Options, StartError, fetch_text};
+use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::net::TcpStream;
+
+const SOON: Duration = Duration::from_secs(5);
+
+#[expect(clippy::panic, reason = "a test helper fails the test")]
+async fn failure(changes: Value) -> StartError {
+    let environment = environment(&[], changes);
+    match MockServer::start(environment, Options::default(), |_| {}).await {
+        Ok(server) => panic!("started on {}", server.address()),
+        Err(error) => error,
+    }
+}
+
+async fn refused(address: std::net::SocketAddr) -> bool {
+    TcpStream::connect(address).await.is_err()
+}
+
+#[tokio::test]
+async fn a_port_in_use_is_named() {
+    let taken = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = taken.local_addr().expect("address").port();
+
+    let error = failure(json!({ "port": port })).await;
+
+    assert_eq!(error.to_string(), format!("Port {port} is already in use"));
+    assert!(matches!(error, StartError::PortInUse(used) if used == port));
+}
+
+#[tokio::test]
+async fn a_hostname_that_cannot_be_used_is_named() {
+    let unknown = failure(json!({ "hostname": "no.such.host.invalid" })).await;
+    // A documentation address, on no interface.
+    let unavailable = failure(json!({ "hostname": "192.0.2.1" })).await;
+
+    assert_eq!(
+        unknown.to_string(),
+        "Unknown hostname/address provided: no.such.host.invalid"
+    );
+    assert_eq!(
+        unavailable.to_string(),
+        "Provided hostname/address is not available: 192.0.2.1"
+    );
+}
+
+#[tokio::test]
+async fn tls_environments_are_refused_for_now() {
+    let tls = json!({ "enabled": true, "type": "CERT", "pfxPath": "", "certPath": "",
+                      "keyPath": "", "caPath": "", "passphrase": "" });
+
+    assert!(matches!(
+        failure(json!({ "tlsOptions": tls })).await,
+        StartError::Tls
+    ));
+}
+
+#[tokio::test]
+async fn an_empty_hostname_listens_on_ipv4_and_ipv6() {
+    let server = start(&[route("get", "x", "here")], json!({ "hostname": "" })).await;
+    let port = server.address().port();
+
+    for host in ["127.0.0.1", "[::1]"] {
+        let address = format!("{host}:{port}").parse().expect("address");
+        let request = "GET /x HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n";
+
+        assert_eq!(send(address, request).await.text(), "here", "{host}");
+    }
+}
+
+#[tokio::test]
+async fn several_mock_servers_run_at_once() {
+    let one = start(&[route("get", "x", "one")], json!({})).await;
+    let two = start(&[route("get", "x", "two")], json!({})).await;
+
+    assert_eq!(one.get("/x").await.text(), "one");
+    assert_eq!(two.get("/x").await.text(), "two");
+}
+
+#[tokio::test]
+async fn stopping_finishes_requests_in_progress_and_frees_the_port() {
+    let mut slow = route("get", "slow", "done");
+    slow["responses"][0]["latency"] = json!(300);
+    let server = start(&[slow], json!({})).await;
+    let address = server.address();
+    // An idle keep-alive connection does not hold up the stop.
+    let mut idle = TcpStream::connect(address).await.expect("connects");
+    let request = tokio::spawn(send(address, "GET /slow HTTP/1.1\r\nHost: t\r\n\r\n"));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    let started = Instant::now();
+    server.server.stop(SOON).await;
+
+    assert!(started.elapsed() < Duration::from_secs(2));
+    assert_eq!(request.await.expect("joins").text(), "done");
+    assert_eq!(idle.read(&mut [0]).await.expect("closed"), 0);
+    assert!(refused(address).await);
+}
+
+#[tokio::test]
+async fn stopping_cuts_off_what_outlasts_the_time_limit() {
+    let mut slow = route("get", "slow", "done");
+    slow["responses"][0]["latency"] = json!(60_000);
+    let server = start(&[slow], json!({})).await;
+    let mut client = TcpStream::connect(server.address())
+        .await
+        .expect("connects");
+    client
+        .write_all(b"GET /slow HTTP/1.1\r\nHost: t\r\n\r\n")
+        .await
+        .expect("sends");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    let started = Instant::now();
+    server.server.stop(Duration::from_millis(200)).await;
+
+    assert!(started.elapsed() < Duration::from_secs(5));
+    let mut received = Vec::new();
+    // Closed, or reset, without an answer.
+    drop(client.read_to_end(&mut received).await);
+    assert_eq!(received, b"");
+}
+
+#[tokio::test]
+async fn a_dropped_mock_server_stops_listening() {
+    let server = start(&[], json!({})).await;
+    let address = server.address();
+
+    drop(server);
+
+    let gave_up = Instant::now() + SOON;
+    while !refused(address).await {
+        assert!(Instant::now() < gave_up, "still listening");
+        tokio::task::yield_now().await;
+    }
+}
+
+#[tokio::test]
+async fn restarting_serves_the_new_environment_with_the_same_events() {
+    let server = start(&[route("get", "x", "old")], json!({})).await;
+    let port = server.address().port();
+    let changed = environment(&[route("get", "x", "new")], json!({ "port": port }));
+
+    let restarted = server
+        .server
+        .restart(changed, SOON)
+        .await
+        .expect("restarts");
+
+    assert_eq!(restarted.address().port(), port);
+    let request = "GET /x HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n";
+    assert_eq!(send(restarted.address(), request).await.text(), "new");
+    assert_eq!(server.events.lock().expect("lock").len(), 1);
+}
+
+#[tokio::test]
+async fn text_is_fetched_over_http() {
+    let mut moved = route("get", "moved", "");
+    moved["responses"][0]["statusCode"] = json!(302);
+    moved["responses"][0]["headers"] = json!([{ "key": "Location", "value": "file" }]);
+    let server = start(&[moved, route("get", "file", "content")], json!({})).await;
+    let url = |path: &str| format!("http://{}{path}", server.address());
+
+    assert_eq!(
+        fetch_text(&url("/moved"), None).await.expect("fetched"),
+        "content"
+    );
+    let error = |path: &str, token| {
+        let url = url(path);
+        async move {
+            fetch_text(&url, token)
+                .await
+                .expect_err("fails")
+                .to_string()
+        }
+    };
+    assert_eq!(
+        error("/gone", None).await,
+        "Data not found (404). Check the URL and your access to it."
+    );
+    // A token goes to this machine unencrypted, but not on to a redirect.
+    assert_eq!(
+        error("/moved", Some("secret")).await,
+        "Authenticated data requests do not follow redirects. Use the final data URL."
+    );
+    assert_eq!(
+        fetch_text("http://example.com/env.json", Some("secret"))
+            .await
+            .expect_err("refused")
+            .to_string(),
+        "A token requires an HTTPS data URL or a loopback HTTP URL."
+    );
+}
