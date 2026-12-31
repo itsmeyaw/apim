@@ -38,13 +38,14 @@ impl Home {
     }
 
     fn path(&self, file: &str) -> PathBuf {
-        self.0.join(file)
+        // By its parts, so that Windows gets no `/`.
+        self.0.join(file).components().collect()
     }
 
     /// Writes a file, making its folders.
     #[expect(clippy::expect_used, reason = "a test helper fails the test")]
     fn write(&self, file: impl AsRef<Path>, content: &str) -> PathBuf {
-        let path = self.0.join(file);
+        let path: PathBuf = self.0.join(file).components().collect();
         std::fs::create_dir_all(path.parent().expect("a folder")).expect("folder");
         std::fs::write(&path, content).expect("write");
         path

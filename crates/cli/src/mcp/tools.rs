@@ -360,13 +360,13 @@ impl Mocks {
             "Created the mock '{}' in {}. It holds the example of `mockaw init`; see it with \
              get_mock, change it with set_response and serve it with start_mock.",
             environment.name,
-            file.display()
+            shown(&file)
         );
         let data = json!({
             "uuid": environment.uuid,
             "name": environment.name,
             "port": environment.port,
-            "file": file.to_string_lossy(),
+            "file": shown(&file),
         });
         Ok(Done::new(text, data))
     }
@@ -407,12 +407,12 @@ impl Mocks {
         let other = if running.file == file {
             String::new()
         } else {
-            format!(" {} has the same UUID.", file.display())
+            format!(" {} has the same UUID.", shown(file))
         };
         Err(format!(
             "Server for mock '{name}' is already running. It was started from {} and listens on \
              port {}.{other}",
-            running.file.display(),
+            shown(&running.file),
             running.server.address().port()
         ))
     }
@@ -587,6 +587,15 @@ impl Running {
 async fn stop_server(running: Running) {
     running.server.stop(STOP_LIMIT).await;
     running.log.info("Server stopped");
+}
+
+/// `file` without the `\\?\` that Windows puts before a path whose links were followed.
+fn shown(file: &Path) -> String {
+    let name = file.to_string_lossy();
+    match name.strip_prefix(r"\\?\") {
+        Some(drive) if drive.get(1..2) == Some(":") => drive.to_owned(),
+        _ => name.into_owned(),
+    }
 }
 
 /// One file as `list_mocks` writes it, in words and as data.
