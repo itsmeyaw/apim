@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use crate::start::stop_requested;
+use crate::unless_closed;
 use tools::Mocks;
 
 /// Run a Model Context Protocol server, for AI assistants, on stdin and stdout.
@@ -245,7 +246,7 @@ pub(crate) async fn run(args: &Args) -> Result<(), String> {
         writeln!(out, "{text}").and_then(|()| out.flush())
     };
     if io::stdin().is_terminal() {
-        return write(HOW_TO).map_err(|error| error.to_string());
+        return unless_closed(write(HOW_TO)).map_err(|error| error.to_string());
     }
     let mut folders: Vec<PathBuf> = app_data_folder().into_iter().collect();
     for folder in &args.data_dir {

@@ -243,7 +243,7 @@ impl Mocks {
         let name = file
             .to_str()
             .ok_or_else(|| format!("could not load file {data}: its path is not UTF-8"))?;
-        let environment = openapi::load(name, None, true, |_| false).await?;
+        let environment = openapi::load(name, None, true, |_| Ok(false)).await?;
         Ok(Loaded {
             environment,
             fingerprint: edit::fingerprint(&content),

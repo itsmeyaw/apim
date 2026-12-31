@@ -195,6 +195,11 @@ impl Templates {
         templates
     }
 
+    /// An index into `length` items, from the seed of the random Helpers.
+    pub(crate) fn random_below(&self, length: usize) -> usize {
+        self.seeds.next_rng().below(length)
+    }
+
     /// Renders those that do not read the request, in order, so that a Data Bucket can read the
     /// ones before it.
     fn render_buckets(&self) {

@@ -254,6 +254,58 @@ fn a_new_environment_is_made_from_a_url_only() {
     assert_eq!(on_disk(&into)["routes"].as_array().map(Vec::len), Some(2));
 }
 
+const EXAMPLES: &str = r#"
+openapi: 3.0.0
+paths:
+  /hello:
+    get:
+      responses:
+        "200": { content: { application/json: { example: { theirs: true } } } }
+        "404": { content: { text/plain: { example: "no {{such}} thing" } } }
+"#;
+
+#[test]
+fn import_and_reimport_take_the_examples_and_keep_what_was_edited() {
+    let folder = Folder::new();
+    let mut hello = route(1, "get", "hello", 1);
+    hello["responses"][0]["body"] = json!("mine");
+    let (mut rt, file) = open(&folder, &shop(&[hello]));
+
+    click(&mut rt, "button", "Import, export and settings");
+    click(&mut rt, "menuitem", "Reimport OpenAPI…");
+    type_text(&mut rt, &serve(EXAMPLES));
+    click(&mut rt, "button", "Preview");
+    wait(&mut rt, "the specification", |w| {
+        w.workspace
+            .reimport
+            .as_ref()
+            .is_some_and(|r| r.found.is_some())
+    });
+    step(&mut rt);
+    click(&mut rt, "button", "Add");
+    saved(&mut rt, &file, |f| {
+        let responses = &f["routes"][0]["responses"];
+        responses[0]["body"] == "mine"
+            && responses[1]["body"] == "no {{such}} thing"
+            && responses[1]["disableTemplating"] == true
+    });
+
+    let into = folder.0.join("examples.json");
+    let action = Action::Library(LibraryAction::Import {
+        specification: serve(EXAMPLES),
+        into: into.clone(),
+    });
+    rt.update(move |window, tx| window.dispatch(action, tx));
+    wait(&mut rt, "the import", |w| {
+        w.workspace.environments.len() == 2 && loaded(w)
+    });
+    let imported = on_disk(&into);
+    assert_eq!(
+        imported["routes"][0]["responses"][0]["body"],
+        "{\n  \"theirs\": true\n}"
+    );
+}
+
 #[test]
 fn an_invalid_json_body_is_pointed_out_and_a_body_file_can_be_shown() {
     let folder = Folder::new();

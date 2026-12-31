@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use common::{Folder, get, named, port, shop, shown, wait, window};
 use mockaw_desktop::Window;
-use mockaw_desktop::state::{Action, Server};
+use mockaw_desktop::state::{Action, Server, Settings, WatchMode};
 use rune::{Key, KeyEvent, Mods, QuitReason, QuitResponse, Runtime};
 use serde_json::{Value, json};
 use ui::{choose, click, confirm, loaded, press, retype, saved, search, step, tab, tap, view};
@@ -77,6 +77,14 @@ fn closing_the_app_writes_what_is_not_yet_written() {
 fn a_failed_save_is_shown_keeps_the_edits_and_can_be_tried_again() {
     let folder = Folder::new();
     let (mut rt, file) = shop_window(&folder);
+    // Or the watcher may see that the file is gone before the folder is there.
+    let unwatched = Settings {
+        watch: WatchMode::Off,
+        mockoon_offered: true,
+        ..Settings::default()
+    };
+    rt.update(move |window, tx| window.dispatch(Action::Prefer(Box::new(unwatched)), tx));
+    step(&mut rt);
     let original = fs::read(&file).expect("the file");
     // A folder in the file's place cannot be written over.
     fs::remove_file(&file).expect("removed");

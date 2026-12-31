@@ -128,3 +128,25 @@ fn data_is_required() {
     assert!(run.stderr.contains("--data"), "{}", run.stderr);
     assert_eq!(run.code, Some(2));
 }
+
+/// As after `| head` has ended: the verdict stays, and nothing is said about the pipe.
+#[test]
+fn output_into_a_closed_pipe_ends_quietly() {
+    for (file, code, stderr) in [
+        ("mock1.json", 0, ""),
+        ("repair.json", 2, "Error: Environments validation failed\n"),
+    ] {
+        let (reader, writer) = std::io::pipe().expect("pipe");
+        drop(reader);
+
+        let output = Command::new(env!("CARGO_BIN_EXE_mockaw"))
+            .args(["validate", "--data", file])
+            .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data"))
+            .stdout(writer)
+            .output()
+            .expect("runs");
+
+        assert_eq!(String::from_utf8_lossy(&output.stderr), stderr);
+        assert_eq!(output.status.code(), Some(code));
+    }
+}
