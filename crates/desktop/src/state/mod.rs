@@ -52,6 +52,8 @@ const CONFIRM_TIME: Duration = Duration::from_secs(4);
 const UNDO_TIME: Duration = Duration::from_secs(8);
 /// How long good news stays on screen, as in Mockoon.
 const NOTE_TIME: Duration = Duration::from_secs(5);
+/// A restart that takes this long is said to be one. Requests are refused while it lasts.
+const SLOW_RESTART: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct EnvironmentId(u64);
@@ -190,6 +192,8 @@ pub enum Action {
     Start(EnvironmentId),
     Stop(EnvironmentId),
     Restart(EnvironmentId),
+    /// A restart was asked for [`SLOW_RESTART`] ago.
+    RestartSlow(EnvironmentId),
     DismissRepairs(EnvironmentId),
     DismissProblems(EnvironmentId),
     DismissMessages,
@@ -429,6 +433,7 @@ impl Workspace {
             Action::ToggleFolder(uuid) => self.toggle_folder(&uuid),
             Action::Start(_)
             | Action::Restart(_)
+            | Action::RestartSlow(_)
             | Action::Stop(_)
             | Action::Started(..)
             | Action::Stopped(_) => self.server(&action),

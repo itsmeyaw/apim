@@ -12,9 +12,14 @@ use mockaw_desktop::Window;
 use mockaw_desktop::state::{Action, Server, Settings, WatchMode};
 use rune::{Key, KeyEvent, Mods, QuitReason, QuitResponse, Runtime};
 use serde_json::{Value, json};
-use ui::{choose, click, confirm, loaded, press, retype, saved, search, step, tab, tap, view};
+use ui::{
+    choose, click, confirm, loaded, press, retype, saved, search, step, tab, tap, type_text, view,
+};
 
 const HELLO: &str = "11111111-1111-4111-8111-111111111111";
+
+/// Reads one text of the open Environment.
+type ReadText<'a> = &'a dyn Fn(&Runtime<Window>) -> Option<String>;
 
 /// A window on one Environment File with the Route `GET /hello`.
 fn shop_window(folder: &Folder) -> (Runtime<Window>, std::path::PathBuf) {
@@ -600,4 +605,213 @@ fn only_the_rows_in_sight_of_2000_routes_are_built() {
         rt.frame(1.0 / 60.0);
     }
     assert!(rt.find_by_role("treeitem", "GET /r1999").is_ok());
+}
+
+#[test]
+fn format_json_lays_out_a_template_and_is_off_where_it_cannot() {
+    let folder = Folder::new();
+    let (mut rt, _) = shop_window(&folder);
+    let template = r#"{"n":[{{#repeat 2}}{"i":{{@index}} }{{/repeat}}],"tags":[{{#each (array 'a  b' 'c')}}"{{this}}"{{#unless @last}},{{/unless}}{{/each}}]}"#;
+    retype(&mut rt, "body", template);
+    click(&mut rt, "button", "Format JSON");
+    let laid_out = named(&rt.state, "Shop")
+        .document()
+        .and_then(|d| d.environment.routes.first())
+        .and_then(|route| route.responses.first())
+        .map(|response| response.body.clone())
+        .expect("the body");
+    assert_eq!(laid_out.lines().count(), 12, "{laid_out}");
+
+    click(&mut rt, "button", "Start");
+    wait(&mut rt, "the start", |w| {
+        matches!(named(w, "Shop").server, Server::Running { .. })
+    });
+    let answer = get(port(&rt.state, "Shop"), "/hello").expect("an answer");
+    let body = answer.split_once("\r\n\r\n").map_or("", |(_, body)| body);
+    let sent: Value = serde_json::from_str(body).expect("JSON");
+    assert_eq!(
+        sent,
+        json!({ "n": [{ "i": 0 }, { "i": 1 }], "tags": ["a  b", "c"] }),
+        "{body}"
+    );
+
+    retype(&mut rt, "body", "<a>\n{{x}}</a>");
+    let button = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.role == "button" && e.accessible_name.as_deref() == Some("Format JSON"));
+    let off = button.filter(|b| b.disabled).and_then(|b| b.help);
+    assert_eq!(off.as_deref(), Some("`<a>` is not JSON at line 1"));
+}
+
+#[test]
+fn the_notice_says_the_same_thing_once() {
+    let folder = Folder::new();
+    let (mut rt, _) = shop_window(&folder);
+    for said in ["Twice", "Twice", "Once"] {
+        let failed = Action::Failed(said.to_owned());
+        rt.update(move |window, tx| window.dispatch(failed, tx));
+    }
+    rt.frame(1.0 / 60.0);
+    assert_eq!(shown(&rt).matches("Twice").count(), 1);
+    assert_eq!(shown(&rt).matches("Once").count(), 1);
+}
+
+/// The keys of undo, or with `shift` of redo.
+fn history(rt: &mut Runtime<Window>, shift: bool) {
+    let mods = Mods {
+        cmd: true,
+        shift,
+        ..Mods::default()
+    };
+    press(rt, Key::Command('z'), mods);
+}
+
+#[test]
+fn undo_takes_back_what_format_json_did_and_redo_does_it_again() {
+    let folder = Folder::new();
+    let (mut rt, file) = shop_window(&folder);
+    let body = |rt: &Runtime<Window>| {
+        let response = named(&rt.state, "Shop")
+            .document()
+            .and_then(|d| d.environment.routes.first())
+            .and_then(|route| route.responses.first());
+        response.map(|response| response.body.clone())
+    };
+    let bucket = |rt: &Runtime<Window>| {
+        let data = named(&rt.state, "Shop").document();
+        data.and_then(|d| d.environment.data.first())
+            .map(|bucket| bucket.value.clone())
+    };
+    let check = |rt: &mut Runtime<Window>, key: &str, format: &str, text: ReadText<'_>| {
+        retype(rt, key, "[1]");
+        tap(rt, format);
+        assert_eq!(text(rt).as_deref(), Some("[\n  1\n]"));
+        // Back to the editor, and typing on.
+        tap(rt, key);
+        press(rt, Key::End, Mods::default());
+        type_text(rt, " ");
+        let typed = text(rt);
+        assert_ne!(typed.as_deref(), Some("[\n  1\n]"));
+        history(rt, false);
+        assert_eq!(text(rt).as_deref(), Some("[\n  1\n]"), "the typing after");
+        history(rt, false);
+        assert_eq!(text(rt).as_deref(), Some("[1]"), "the formatting");
+        history(rt, false);
+        assert_ne!(text(rt).as_deref(), Some("[1]"), "the typing before");
+        history(rt, true);
+        assert_eq!(text(rt).as_deref(), Some("[1]"));
+        history(rt, true);
+        assert_eq!(text(rt).as_deref(), Some("[\n  1\n]"));
+        history(rt, true);
+        assert_eq!(text(rt), typed);
+    };
+    check(&mut rt, "body", "format", &body);
+    // The file holds what the editor shows.
+    let last = body(&rt).expect("the body");
+    saved(&mut rt, &file, |f| {
+        f["routes"][0]["responses"][0]["body"] == last.as_str()
+    });
+
+    view(&mut rt, "Data");
+    click(&mut rt, "button", "Add a Data Bucket");
+    check(&mut rt, "bucket-value", "format-bucket", &bucket);
+}
+
+#[test]
+fn a_long_text_is_checked_only_when_format_json_is_pressed() {
+    /// As long as is checked ahead of a press.
+    const CHECKED: usize = 64 * 1024;
+    // A list of `length` bytes that `end` ends, on lines of 64.
+    let list = |length: usize, end: &str| {
+        let row = format!("{:63}\n", "1,");
+        let rows = row.repeat(length / 64 - 1);
+        let room = length - 1 - rows.len() - end.len();
+        format!("[{rows}{:room$}{end}", "")
+    };
+    let folder = Folder::new();
+    let mut shop = shop("Shop", 0);
+    let texts = [
+        ("short", list(CHECKED, "")),
+        ("wrong", list(CHECKED + 1, "")),
+        ("right", list(CHECKED + 1, "2]")),
+    ];
+    shop["data"] = texts
+        .iter()
+        .map(|(name, value)| {
+            json!({ "uuid": name, "id": name, "name": name, "documentation": "", "value": value })
+        })
+        .collect();
+    let file = folder.environment("shop.json", &shop);
+    let mut rt = window(&folder, &[&file]);
+    wait(&mut rt, "the file", loaded);
+    view(&mut rt, "Data");
+    let button = |rt: &Runtime<Window>| {
+        let elements = rt.elements();
+        let format = elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some("format-bucket"));
+        format.map(|button| (button.disabled, button.help.clone()))
+    };
+    let value = |rt: &Runtime<Window>| rt.state.form.bucket.value.text.clone();
+
+    let (off, why) = button(&rt).expect("the button");
+    assert!(off && why.is_some_and(|why| why.contains("at line")));
+
+    click(&mut rt, "listitem", "wrong");
+    assert_eq!(button(&rt), Some((false, None)));
+    tap(&mut rt, "format-bucket");
+    assert_eq!(value(&rt), texts[1].1);
+    let messages = &rt.state.workspace.messages;
+    assert!(
+        matches!(&messages[..], [said] if said.starts_with("Cannot format this: ")),
+        "{messages:?}"
+    );
+
+    click(&mut rt, "listitem", "right");
+    tap(&mut rt, "format-bucket");
+    assert!(value(&rt).starts_with("[\n  1,\n  1,\n"));
+    tap(&mut rt, "bucket-value");
+    history(&mut rt, false);
+    assert_eq!(value(&rt), texts[2].1);
+}
+
+#[test]
+fn a_restart_that_cannot_start_again_says_why_and_no_longer_shows_it_running() {
+    let folder = Folder::new();
+    let (mut rt, _) = shop_window(&folder);
+    click(&mut rt, "button", "Start");
+    wait(&mut rt, "the start", |w| {
+        matches!(named(w, "Shop").server, Server::Running { .. })
+    });
+    let first = port(&rt.state, "Shop");
+    // The port is taken when the Mock Server comes to listen on it.
+    let taken = std::net::TcpListener::bind("0.0.0.0:0").expect("a port");
+    let busy = taken.local_addr().expect("an address").port();
+    view(&mut rt, "Settings");
+    retype(&mut rt, "port", &busy.to_string());
+
+    click(&mut rt, "button", "Restart");
+    wait(&mut rt, "the failure", |w| {
+        matches!(named(w, "Shop").server, Server::Failed(_))
+    });
+    step(&mut rt);
+    let reason = format!("Port {busy} is already in use.");
+    let elements = rt.elements();
+    let said = |words: &str| {
+        let says = |text: &Option<String>| text.as_deref() == Some(words);
+        let found = elements.iter().filter(|e| !e.exiting);
+        found
+            .filter(|e| says(&e.text) || says(&e.accessible_name) || says(&e.help))
+            .count()
+    };
+    // The row of the Environment and the notice.
+    assert!(said(&reason) >= 2, "{reason}");
+    assert!(said("Did not start") >= 1);
+    assert_eq!(
+        said("Running") + said("Restarting") + said("Needs restart"),
+        0
+    );
+    assert!(said("Start") >= 1);
+    assert!(get(first, "/hello").is_err(), "the old one is gone");
 }

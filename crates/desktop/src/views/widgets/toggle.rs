@@ -42,23 +42,6 @@ pub(crate) fn toggle(
     line.child(words)
 }
 
-/// A [`toggle`] with `mark` beside its name.
-pub(crate) fn marked_toggle(
-    (label, mark): (&str, Option<El>),
-    key: &str,
-    on: bool,
-    change: impl Fn(bool) -> Action + 'static,
-    k: &Kit,
-) -> El {
-    let (line, words) = beside(label, key, on, change, k);
-    let words = row()
-        .gap(space::TIGHT)
-        .items_center()
-        .children(mark)
-        .child(words);
-    line.child(words)
-}
-
 /// A [`toggle`] with `about` under its name.
 pub(crate) fn explained(
     (label, about): (&str, &str),

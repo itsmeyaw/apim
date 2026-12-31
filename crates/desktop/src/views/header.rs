@@ -1,26 +1,50 @@
 //! The selected Environment's name, address and server controls, and the view tabs.
 
 use mockaw_core::Environment;
-use rune::{Color, El, Icon, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, SegmentedControl, SegmentedLook};
+use rune::{Color, El, Icon, Transition, col, el, row, text};
+use rune_kit::{Button, ButtonVariant, Kit, SegmentedControl, SegmentedLook, Spinner};
 
 use crate::Window;
 use crate::state::{Action, OpenEnvironment, Problem, Server, View};
 use crate::theme::{Theme, leading, space};
 use crate::views::commands::Command;
-use crate::views::widgets::{beside, lucide, with_keys};
+use crate::views::widgets::{beside, explain, lucide, with_keys};
 use crate::views::{MAIN_MIN_WIDTH, counted, environments, send};
+
+/// How long a restart takes before the button shows that it works, in seconds.
+const BUSY_AFTER: f32 = 0.4;
+
+/// The size of the icons of the Kit's buttons.
+const BUTTON_ICON: f32 = 16.0;
+
+/// The Restart button's icon, which gives way to a spinner when a restart takes long.
+fn restart_icon(restarting: bool, color: Color, k: &Kit) -> El {
+    let size = BUTTON_ICON;
+    let shown = if restarting {
+        Spinner::new()
+            .size(size)
+            .color(color)
+            .essential(true)
+            .build(k)
+            .key("restarting")
+            .enter_delay(BUSY_AFTER)
+    } else {
+        rune::icon(&lucide::ROTATE_CW, size)
+            .color(color)
+            .key("restart-icon")
+            .exit_delay(BUSY_AFTER)
+    };
+    el().size(size, size)
+        .child(shown.transition(Transition::opacity()))
+}
 
 fn server_buttons(environment: &OpenEnvironment, theme: &Theme) -> Vec<El> {
     let k = &theme.kit;
     let id = environment.id;
-    let button = |label: &str, key: &str, icon, variant, action: fn(_) -> Action| {
+    let button = |label: &str, variant, action: fn(_) -> Action| {
         Button::new(label)
-            .icon(icon)
             .variant(variant)
             .on_press(send(move || action(id)))
-            .build(k)
-            .key(key)
     };
     let busy = |label: &str| {
         Button::new(label)
@@ -34,37 +58,35 @@ fn server_buttons(environment: &OpenEnvironment, theme: &Theme) -> Vec<El> {
     }
     match environment.server {
         Server::Stopped | Server::Failed(_) => {
-            let start = button(
-                "Start",
-                "start",
-                &lucide::PLAY,
-                ButtonVariant::Contrast,
-                Action::Start,
-            );
+            let start = button("Start", ButtonVariant::Contrast, Action::Start);
+            let start = start.icon(&lucide::PLAY).build(k).key("start");
             vec![shortcut(start, "Start the Mock Server")]
         }
-        Server::Running { .. } => {
+        // A restart only switches both off, so that nothing moves and the focus stays.
+        Server::Running { .. } | Server::Restarting { .. } => {
+            let restarting = matches!(environment.server, Server::Restarting { .. });
             let stale = environment.needs_restart;
-            let restart = button(
-                "Restart",
-                "restart",
-                &lucide::ROTATE_CW,
-                if stale {
-                    ButtonVariant::Warning
-                } else {
-                    ButtonVariant::Ghost
-                },
-                Action::Restart,
-            );
-            let stop = button(
-                "Stop",
-                "stop",
-                &lucide::SQUARE,
-                ButtonVariant::Neutral,
-                Action::Stop,
-            );
+            let variant = if stale {
+                ButtonVariant::Warning
+            } else {
+                ButtonVariant::Ghost
+            };
+            let kit = k.clone();
+            let restart = button("Restart", variant, Action::Restart)
+                .leading_with(move |color| restart_icon(restarting, color, &kit))
+                .aria_disabled(restarting)
+                .build(k)
+                .key("restart");
+            let stop = button("Stop", ButtonVariant::Neutral, Action::Stop)
+                .icon(&lucide::SQUARE)
+                .aria_disabled(restarting)
+                .build(k)
+                .key("stop");
             // The one shortcut restarts a Mock Server that needs it and stops any other.
-            if stale {
+            if restarting {
+                let why = "The Mock Server is restarting.";
+                vec![explain(restart, "restart", why), explain(stop, "stop", why)]
+            } else if stale {
                 vec![shortcut(restart, "Restart to apply the changes"), stop]
             } else {
                 vec![restart, shortcut(stop, "Stop the Mock Server")]
@@ -159,12 +181,7 @@ fn server_line(environment: &OpenEnvironment, theme: &Theme) -> El {
         .gap(space::NEAR)
         .items_center()
         .child(beside(glyph, color).key("state-icon"));
-    server = server.child(
-        text(state)
-            .key("server-state")
-            .font(k.ty.small_medium)
-            .color(k.c.text_muted),
-    );
+    // The address comes first: the words after it change, and must not push it about.
     if let Some(address) = environment.address() {
         server = server.child(
             text(address)
@@ -175,6 +192,24 @@ fn server_line(environment: &OpenEnvironment, theme: &Theme) -> El {
                 .selectable(true),
         );
     }
+    let word = text(state)
+        .key("server-state")
+        .font(k.ty.small_medium)
+        .color(k.c.text_muted);
+    server = server.child(if environment.server.is_up() {
+        // As wide as the widest word a restart can bring, so that nothing moves for it.
+        let widest = if environment.needs_restart {
+            "Needs restart"
+        } else {
+            "Restarting"
+        };
+        let room = text(widest).font(k.ty.small_medium).a11y_hidden();
+        col()
+            .child(word)
+            .child(col().h(0.0).clip_rounded(0.0).child(room))
+    } else {
+        word
+    });
     if let Some((words, color)) = saving(environment, theme) {
         server = server.child(
             text(words)

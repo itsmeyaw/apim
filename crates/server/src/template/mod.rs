@@ -14,6 +14,7 @@ pub(crate) mod value;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::ops::Range;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 
 use mockaw_core::{Environment, Header};
@@ -163,6 +164,40 @@ pub fn unknown_in_template(source: &str, buckets: &[(&str, &str)]) -> Result<Unk
         data_buckets: missing.iter().map(ToString::to_string).collect(),
         helpers: unknown.into_iter().map(str::to_owned).collect(),
     })
+}
+
+/// What a tag of a Template does to what is around it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TagRole {
+    /// Writes something where it stands, as `{{name}}` does.
+    Value,
+    /// Opens a block.
+    Open,
+    Else,
+    /// Closes a block.
+    Close,
+    Comment,
+}
+
+/// Where each tag of `source` stands, in order. An error if it is not a Template.
+pub fn template_tags(source: &str) -> Result<Vec<(Range<usize>, TagRole)>, String> {
+    // Also says whether the blocks match, which the pieces do not.
+    Template::parse(source).map_err(|error| error.to_string())?;
+    let pieces = lexer::pieces(source).map_err(|error| error.to_string())?;
+    let tags = pieces.into_iter().filter_map(|piece| match piece {
+        lexer::Piece::Text(_) => None,
+        lexer::Piece::Tag(tag) => {
+            let role = match tag.kind {
+                lexer::Kind::Mustache { .. } | lexer::Kind::Raw => TagRole::Value,
+                lexer::Kind::Open | lexer::Kind::OpenInverse => TagRole::Open,
+                lexer::Kind::Else => TagRole::Else,
+                lexer::Kind::Close => TagRole::Close,
+                lexer::Kind::Comment => TagRole::Comment,
+            };
+            Some((tag.span, role))
+        }
+    });
+    Ok(tags.collect())
 }
 
 /// The sources that will be rendered, so that each is parsed once.

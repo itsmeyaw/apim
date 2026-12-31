@@ -47,6 +47,21 @@ pub(crate) use route::Tab;
 /// The sizes of the last frame's editor box, Route editor and header.
 type Room = (Option<[f32; 2]>, Option<[f32; 2]>, Option<[f32; 2]>);
 
+/// The height of a macOS titlebar.
+const TITLEBAR: f32 = 28.0;
+
+/// The strip the macOS window buttons lie on, which moves and zooms the window as a titlebar does.
+fn title_strip(k: &Kit) -> El {
+    let divider = el().w_full().h(1.0).fill(k.c.border_muted);
+    col()
+        .key("title-strip")
+        .w_full()
+        .h(TITLEBAR)
+        .justify_end()
+        .window_drag()
+        .child(divider)
+}
+
 /// A handler that sends an [`Action`] to the state.
 fn send(action: impl Fn() -> Action + 'static) -> impl Fn(&mut Window, &mut Tx) + 'static {
     move |window: &mut Window, tx: &mut Tx| window.dispatch(action(), tx)
@@ -107,6 +122,8 @@ pub(crate) fn root(window: &Window, cx: &mut Cx<Window>) -> El {
     })
     .build(k);
     let bar = menu_bar(window, cx, k, &mut layer);
+    // Only macOS draws the window buttons over the content, and not in full screen.
+    let strip = (cx.titlebar_inset() > 0.0).then(|| title_strip(k));
     let page = col()
         .w_full()
         .h_full()
@@ -114,6 +131,7 @@ pub(crate) fn root(window: &Window, cx: &mut Cx<Window>) -> El {
         .on_drop_files(|window: &mut Window, files, tx| {
             window.dispatch(Action::Open(files.to_vec()), tx);
         })
+        .children(strip)
         .children(bar)
         .child(
             col()
