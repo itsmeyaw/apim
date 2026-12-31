@@ -3,22 +3,22 @@
 version = 4
 
 [[package]]
-name = "apim-cli"
+name = "mockaw-cli"
 version = "0.1.0"
 
 [[package]]
-name = "apim-core"
+name = "mockaw-core"
 version = "0.1.0"
 
 [[package]]
-name = "apim-desktop"
+name = "mockaw-desktop"
 version = "0.1.0"
 dependencies = [
  "rune",
 ]
 
 [[package]]
-name = "apim-server"
+name = "mockaw-server"
 version = "0.1.0"
 
 [[package]]

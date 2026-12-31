@@ -1,5 +1,5 @@
 [package]
-name = "apim-server"
+name = "mockaw-server"
 description = "The mock server engine."
 version.workspace = true
 edition.workspace = true

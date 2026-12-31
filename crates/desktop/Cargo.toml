@@ -1,5 +1,5 @@
 [package]
-name = "apim-desktop"
+name = "mockaw-desktop"
 description = "Desktop app."
 version.workspace = true
 edition.workspace = true

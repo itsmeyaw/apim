@@ -9,7 +9,7 @@ struct State;
 
 fn view(_: &State, cx: &mut Cx<State>) -> El {
     let theme = tok::theme(cx.system_dark());
-    let title = text("apim")
+    let title = text("Mockaw")
         .key("title")
         .font(type_::TITLE)
         .color(theme.text);
@@ -17,7 +17,7 @@ fn view(_: &State, cx: &mut Cx<State>) -> El {
 }
 
 fn main() {
-    rune::run(AppSpec::new("apim", SIZE, || State, view));
+    rune::run(AppSpec::new("Mockaw", SIZE, || State, view));
 }
 
 #[cfg(test)]
@@ -34,7 +34,7 @@ mod tests {
         assert!(
             tree.nodes
                 .iter()
-                .any(|(_, node)| node.value() == Some("apim"))
+                .any(|(_, node)| node.value() == Some("Mockaw"))
         );
     }
 }

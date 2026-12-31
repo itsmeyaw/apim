@@ -1,5 +1,5 @@
 [package]
-name = "apim-cli"
+name = "mockaw-cli"
 description = "Command line for running mock servers."
 version.workspace = true
 edition.workspace = true
@@ -7,7 +7,7 @@ license.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "apim"
+name = "mockaw"
 path = "src/main.rs"
 
 [lints]
