@@ -61,5 +61,5 @@ pub(crate) fn menu(
     }
     let below = layer.len();
     menu.build_overlay(k, layer);
-    motion::drop_down(layer, below);
+    motion::menus(layer, below);
 }

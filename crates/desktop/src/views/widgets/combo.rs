@@ -66,6 +66,6 @@ pub(crate) fn combo(
     };
     let below = layer.len();
     let built = built.build(k, layer);
-    motion::drop_down(layer, below);
+    motion::menus(layer, below);
     built
 }

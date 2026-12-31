@@ -4,16 +4,16 @@ use rune::{Cx, El, KeyEvent, Spring, SpringPair, Transition, Tx};
 use rune_kit::Kit;
 
 use crate::Window;
-use crate::state::Action;
+use crate::state::{Action, Edit};
 
 /// How long what comes or changes its place takes.
 const COME: Spring = Spring::new(0.2, 0.0);
-/// How long what goes takes: half of that.
-const GO: Spring = Spring::new(0.1, 0.0);
+/// How long what goes takes. It is soon out of the way of what comes.
+const GO: Spring = Spring::new(0.06, 0.0);
 /// The points between where something comes from and where it stays.
 const STEP: f32 = 12.0;
-/// The same for a menu, which is nearer to its button than that.
-const DROP: f32 = 6.0;
+/// The same for a notice, which is as wide as the window and so moves less.
+const LESS: f32 = 6.0;
 
 /// Lets nothing in the window come or go by itself.
 pub(crate) fn still<S>(cx: &mut Cx<S>) {
@@ -38,8 +38,7 @@ pub(crate) fn sliding(kit: &Kit) -> Kit {
     kit
 }
 
-/// Lets the rows of `list` step aside for a dragged one and close the gap of a deleted one. Rune
-/// puts rows that are added or moved in their place at once, as it only lays out those in sight.
+/// Lets the rows of `list` step aside for a dragged one, and that one go to its place.
 pub(crate) fn rows(list: El) -> El {
     list.motion(COME)
 }
@@ -59,9 +58,14 @@ pub(crate) fn pace(action: &Action, tx: &mut Tx) {
         | Action::SelectBucket(_)
         | Action::SelectCallback(_)
         | Action::Filter(_)
+        // Rune would keep the gap of a row that went for a moment before closing it.
+        | Action::Edit(Edit::Delete(_) | Edit::MoveIn(_))
         | Action::ToggleFolder(_)
         | Action::Resize(_) => tx.instant(),
-        Action::HideNote(_) | Action::HideUndo(_) | Action::Failed(_) => tx.animated(),
+        Action::HideNote(_)
+        | Action::HideUndo(_)
+        | Action::Failed(_)
+        | Action::Started(_, Err(_)) => tx.animated(),
         _ => {}
     }
 }
@@ -87,46 +91,51 @@ pub(crate) fn side<T: PartialOrd + Copy>(from: T, to: T) -> Side {
     if to < from { Side::Left } else { Side::Right }
 }
 
-fn faded(x: f32, y: f32) -> Transition {
+/// Fades in on the way from `x` and `y` points beside its place, and is gone at once.
+fn comes(x: f32, y: f32) -> Transition {
     Transition::offset(x, y)
         .combined(Transition::opacity())
-        .springs(SpringPair::new(COME, GO))
+        .springs(SpringPair::new(COME, Spring::NONE))
 }
 
-/// What the tab `key` shows, in the `frame` of all of them. It comes from the `side` its tab is on
-/// while what was there goes to the other.
+/// What the tab `key` shows, in the `frame` of all of them. It comes from the `side` its tab is on.
+/// What was there goes at once: both together are hard to read and take twice the time to draw.
 pub(crate) fn tab(frame: El, side: Side, key: impl Into<String>, content: El) -> El {
-    let from = match side {
-        Side::Left => -STEP,
-        Side::Right => STEP,
-        Side::Same => return frame.child(content.key(key.into())),
-    };
-    frame
-        .child_exit(faded(-from, 0.0))
-        .child(content.key(key.into()).transition(faded(from, 0.0)))
+    let content = content.key(key.into());
+    frame.child(match side {
+        Side::Left => content.transition(comes(-STEP, 0.0)),
+        Side::Right => content.transition(comes(STEP, 0.0)),
+        Side::Same => content,
+    })
 }
 
 /// A notice that comes down from the top edge. What is under it takes its room at once.
 pub(crate) fn notice(notice: El) -> El {
-    notice.transition(faded(0.0, -DROP).springs(SpringPair::new(COME, Spring::NONE)))
+    notice.transition(comes(0.0, -LESS))
 }
 
-/// A notice that comes up from the bottom edge.
+/// A notice that comes up from the bottom edge, also when all else is there at once.
 pub(crate) fn toast(toast: El) -> El {
-    toast.transition(faded(0.0, STEP)).motion(COME)
+    toast
+        .transition(comes(0.0, STEP).springs(SpringPair::new(COME, GO)))
+        .motion(COME)
+        .enter_in_instant()
 }
 
-fn over(layer: &mut Vec<El>, below: usize, transition: &Transition) {
+/// Fades what is in `layer` over the first `below`.
+fn over(layer: &mut Vec<El>, below: usize, springs: SpringPair) {
+    let fade = Transition::opacity().springs(springs);
     let above = layer.split_off(below);
-    layer.extend(above.into_iter().map(|el| el.transition(*transition)));
+    layer.extend(above.into_iter().map(|el| el.transition(fade)));
 }
 
-/// Lets the menu or list in `layer` over the first `below` come down from its button.
-pub(crate) fn drop_down(layer: &mut Vec<El>, below: usize) {
-    over(layer, below, &faded(0.0, -DROP));
+/// Lets the menu or list in `layer` over the first `below` fade out. It opens at once, as those of
+/// the system do.
+pub(crate) fn menus(layer: &mut Vec<El>, below: usize) {
+    over(layer, below, SpringPair::new(Spring::NONE, GO));
 }
 
 /// Lets the dialogs in `layer` over the first `below` fade in where they are.
 pub(crate) fn dialogs(layer: &mut Vec<El>, below: usize) {
-    over(layer, below, &faded(0.0, 0.0));
+    over(layer, below, SpringPair::new(COME, GO));
 }

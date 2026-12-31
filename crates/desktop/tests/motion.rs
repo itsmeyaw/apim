@@ -181,40 +181,21 @@ fn a_tab_comes_from_its_own_side() {
     let folder = Folder::new();
     let mut rt = open(&folder);
     let cases = [
-        (
-            "response-tabs",
-            "Rules",
-            "tab-content/Rules",
-            "tab-content/Body",
-            1.0,
-        ),
-        (
-            "response-tabs",
-            "Headers",
-            "tab-content/Headers",
-            "tab-content/Rules",
-            -1.0,
-        ),
-        ("views", "Logs", "view/Logs", "view/Routes", 1.0),
-        ("views", "Callbacks", "view/Callbacks", "view/Logs", -1.0),
-        (
-            "callback-tabs",
-            "Headers",
-            "callback-content/headers",
-            "callback-content/body",
-            1.0,
-        ),
+        ("response-tabs", "Rules", "tab-content/Rules", 1.0),
+        ("response-tabs", "Headers", "tab-content/Headers", -1.0),
+        ("views", "Logs", "view/Logs", 1.0),
+        ("views", "Callbacks", "view/Callbacks", -1.0),
+        ("callback-tabs", "Headers", "callback-content/headers", 1.0),
     ];
-    for (within, name, comes, goes, way) in cases {
+    for (within, name, comes, way) in cases {
         tab(&mut rt, within, name);
         let film = film(&mut rt, LONG);
-        only(&film, &[comes, goes, "/indicator"]);
+        only(&film, &[comes, "/indicator"]);
         let [x, y, fade] = moved(&film, comes);
         assert!((4.0..=12.0).contains(&(x * way)), "{name} comes from {x}");
         assert!(y.abs() < 0.1 && fade < -0.5, "{name}: {y}, {fade}");
-        let [x, y, _] = moved(&film, &format!("{goes} leaves"));
-        assert!((-12.0..=-2.0).contains(&(x * way)), "{name} sends to {x}");
-        assert!(y.abs() < 0.1, "{name}: {y}");
+        let leaving = film.iter().flatten().filter(|e| e.exiting).count();
+        assert_eq!(leaving, 0, "what {name} replaces is gone at once");
         assert!(moved(&film, "/indicator")[0] * way < 0.0, "{name}");
     }
 }
@@ -319,22 +300,18 @@ fn a_notice_comes_from_the_edge_it_is_at() {
     only(&self::film(&mut rt, LONG), &[]);
     rt.click(&delete);
     let film = self::film(&mut rt, LONG);
-    only(&film, &["toast-region", "route-list-item", "actions-"]);
-    let up = moved(&film, &format!("route-list-item-{}", route(4)))[1];
-    assert!((10.0..=29.0).contains(&up), "the rows close the gap: {up}");
+    only(&film, &["toast-region", "actions-"]);
     let [x, y, fade] = moved(&film, "toast-region/undo-1");
     assert!(x.abs() < 0.1 && (4.0..=12.0).contains(&y) && fade < -0.5);
 }
 
 #[test]
-fn a_menu_comes_down_from_its_button_and_a_dialog_fades_in_place() {
+fn a_menu_opens_at_once_and_fades_out_and_a_dialog_fades_in_where_it_is() {
     let folder = Folder::new();
     let mut rt = open(&folder);
     rt.click("add-route");
     let film = film(&mut rt, LONG);
-    only(&film, &["route-menu"]);
-    let [x, y, fade] = moved(&film, "route-menu-menu");
-    assert!(x.abs() < 0.1 && (-6.0..-2.0).contains(&y) && fade < -0.5);
+    only(&film, &["scroll-bar"]);
     pick(&mut rt, "HTTP Route");
     let film = self::film(&mut rt, LONG);
     moved(&film, "route-menu-menu leaves");
