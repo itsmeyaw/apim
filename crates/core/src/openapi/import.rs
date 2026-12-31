@@ -278,7 +278,7 @@ fn describes_body(media: &Tree) -> bool {
 }
 
 fn has_examples(media: &Tree) -> bool {
-    media.present("example").is_some() || media.truthy("examples").is_some()
+    media.get("example").is_some() || media.truthy("examples").is_some()
 }
 
 /// How good the best source of a body in a media type is, the lowest first; `None` if it has none.
@@ -286,11 +286,11 @@ fn source_rank(media: &Tree, name: &str) -> Option<u8> {
     let examples = media.truthy("examples").map(|examples| examples.entries());
     let mut examples = examples.into_iter().flatten();
     let schema = media.truthy("schema");
-    if media.present("example").is_some() {
+    if media.get("example").is_some() {
         Some(0)
     } else if examples.any(|(_, example)| example.get("value").is_some()) {
         Some(1)
-    } else if schema.is_some_and(|schema| schema.present("example").is_some()) {
+    } else if schema.is_some_and(|schema| schema.get("example").is_some()) {
         Some(2)
     } else {
         // A body is only generated as JSON.
@@ -432,7 +432,7 @@ impl<'a> Importer<'a> {
                 let media = chosen.and_then(|name| content.get(name));
                 Described {
                     media_type: chosen,
-                    example: media.and_then(|m| m.present("example")),
+                    example: media.and_then(|m| m.get("example")),
                     examples: media.and_then(|m| m.truthy("examples")),
                     schema: media.and_then(|m| m.truthy("schema")),
                     generates: chosen.is_some_and(is_json),
@@ -491,7 +491,7 @@ impl<'a> Importer<'a> {
         if responses.is_empty() {
             let fallback = self.schema_response(&status, label, &described)?;
             // An empty example is the body the specification asks for.
-            let asked_for = described.schema.and_then(|s| s.present("example"));
+            let asked_for = described.schema.and_then(|s| s.get("example"));
             if fallback.body.is_empty() && asked_for.is_none() && self.describes(response) {
                 self.left_out.empty.push(place);
             }
@@ -533,7 +533,7 @@ impl<'a> Importer<'a> {
         described: &Described<'_>,
     ) -> Result<RouteResponse, ImportError> {
         let schema = described.schema;
-        if let Some(example) = schema.and_then(|schema| schema.present("example")) {
+        if let Some(example) = schema.and_then(|schema| schema.get("example")) {
             return self.example_response(status, label, example, described);
         }
         let generated = match schema.filter(|_| described.generates) {

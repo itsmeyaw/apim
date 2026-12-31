@@ -266,7 +266,7 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
 - A Swagger `host` port outside 1 to 65535 is ignored.
 - A `.` or `..` in a server URL's path is kept.
 - An unquoted `0b1` in YAML is a number. Mockoon reads it as text.
-- Examples become the bodies. A body is the media type's `example`; else there is one Response for
+- Examples become the bodies, an explicit `null` too. A body is the media type's `example`; else there is one Response for
   each of its `examples`, the first being the default; else the schema's `example`; else one is
   generated from the schema. Mockoon drops `example`, puts a generated Response before those of
   `examples` and keeps an `externalValue` as an empty Response. We do not fetch it.

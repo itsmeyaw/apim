@@ -150,6 +150,7 @@ fn bodies_sent_as_written_survive_an_export_and_import() {
         ("application/json", json!("plain")),
         ("application/json", json!(0)),
         ("application/json", json!(false)),
+        ("application/json", json!(null)),
         ("application/json", json!({ "a": "{{ b" })),
         ("application/json", json!([1])),
         ("*/*", json!("pong")),

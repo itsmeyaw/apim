@@ -227,6 +227,36 @@ fn the_example_of_the_schema_comes_before_a_generated_body() {
 }
 
 #[test]
+fn a_null_example_is_an_example() {
+    let fallback = json!({ "type": "string", "example": "fallback" });
+    let cases = [
+        json!({ "schema": fallback, "example": null }),
+        json!({ "schema": fallback, "examples": { "one": { "value": null } } }),
+        json!({ "schema": { "type": "string", "example": null } }),
+    ];
+    for media in cases {
+        let specification = json!({
+            "openapi": "3.1.0",
+            "paths": { "/a": { "get": { "responses": { "200": {
+                "content": { "application/json": media }
+            } } } } },
+        });
+        let imported = openapi::import(&specification.to_string(), None).expect("imports");
+
+        assert_eq!(
+            imported.environment.routes[0].responses[0].body, "null",
+            "{media}"
+        );
+        assert_eq!(imported.warnings, Vec::<String>::new(), "{media}");
+    }
+    let swagger = r#"
+swagger: "2.0"
+paths: { /a: { get: { responses: { 200: { schema: { type: string, example: null } } } } } }
+"#;
+    assert_eq!(import(swagger).routes[0].responses[0].body, "null");
+}
+
+#[test]
 fn json_is_written_readably_and_text_as_text() {
     let cases = [
         ("application/json", json!("{\"a\":1}"), "{\n  \"a\": 1\n}"),
