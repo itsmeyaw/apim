@@ -28,6 +28,7 @@ times are the ones given to the spring. What is left after them is too little to
 - Folders and other folds. What was folded is under its title at once.
 - Rows that are added, deleted or moved without dragging them.
 - New requests in Logs, the state of a Mock Server and its buttons.
+  The button that was pressed stays as wide while the Mock Server starts or stops.
 - Columns and windows that are resized, and colours when the theme changes.
 - Anything on both sides of a change. A field does not go to another place because one there has the
   same key.

@@ -23,9 +23,12 @@ fn server_buttons(environment: &OpenEnvironment, theme: &Theme) -> Vec<El> {
             .build(k)
             .key(key)
     };
-    let busy = |label: &str| {
+    // As wide as the button that was pressed, so that a quick start does not flicker. The line
+    // under the name says what goes on.
+    let busy = |label: &str, icon, variant| {
         Button::new(label)
-            .variant(ButtonVariant::Neutral)
+            .icon(icon)
+            .variant(variant)
             .disabled(true)
             .build(k)
             .key("busy")
@@ -71,8 +74,8 @@ fn server_buttons(environment: &OpenEnvironment, theme: &Theme) -> Vec<El> {
                 vec![restart, shortcut(stop, "Stop the Mock Server")]
             }
         }
-        Server::Starting => vec![busy("Starting…")],
-        Server::Stopping => vec![busy("Stopping…")],
+        Server::Starting => vec![busy("Start", &lucide::PLAY, ButtonVariant::Contrast)],
+        Server::Stopping => vec![busy("Stop", &lucide::SQUARE, ButtonVariant::Neutral)],
     }
 }
 

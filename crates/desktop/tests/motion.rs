@@ -422,3 +422,24 @@ fn nothing_moves_for_who_wants_less_motion() {
     show(&mut rt, Action::Show(View::Settings));
     still(&mut rt);
 }
+
+#[test]
+fn the_server_button_keeps_its_place_while_the_server_starts_and_stops() {
+    let folder = Folder::new();
+    let mut rt = open(&folder);
+    for (pressed, then) in [("start", "stop"), ("stop", "start")] {
+        let rect = |rt: &Runtime<Window>, key: &str| {
+            let button = rt.elements().into_iter().find(|e| e.path.ends_with(key));
+            button.map(|e| e.rect)
+        };
+        let before = rect(&rt, &format!("/{pressed}"));
+        assert!(before.is_some(), "{pressed}");
+        rt.click(pressed);
+        assert_eq!(rect(&rt, "/busy"), before, "{pressed}");
+        wait(&mut rt, then, |window| {
+            window.workspace.route_url().is_some() == (then == "stop")
+        });
+        rest(&mut rt);
+        assert!(rect(&rt, &format!("/{then}")).is_some(), "{then}");
+    }
+}
