@@ -70,9 +70,8 @@ fn lost(old: &Value, new: &Value, at: &str) -> Option<String> {
             }
         }),
         (Value::Array(old), Value::Array(new)) if old.len() == new.len() => {
-            let items = (0..).zip(old.iter().zip(new));
-            let mut items = items.map(|(index, (old, new)): (usize, _)| (index, old, new));
-            items.find_map(|(index, old, new)| lost(old, new, &format!("{at}[{index}]")))
+            let mut items = old.iter().zip(new).enumerate();
+            items.find_map(|(index, (old, new))| lost(old, new, &format!("{at}[{index}]")))
         }
         _ => (old != new).then(|| at.to_owned()),
     }
@@ -125,33 +124,29 @@ fn choices(responses: &[RouteResponse]) -> String {
 
 /// The place of the chosen Response, or of the only one.
 fn choose(responses: &[RouteResponse], choice: Option<&Choice>) -> Result<usize, String> {
-    let found: Vec<usize> = match choice {
-        None => (0..responses.len()).collect(),
-        Some(Choice::Number(number)) => number
+    let at = |number: usize| {
+        number
             .checked_sub(1)
             .filter(|&index| index < responses.len())
-            .into_iter()
-            .collect(),
+    };
+    let those = |wanted: &dyn Fn(&RouteResponse) -> bool| -> Vec<usize> {
+        let all = responses.iter().enumerate();
+        let those = all.filter(|(_, response)| wanted(response));
+        those.map(|(index, _)| index).collect()
+    };
+    let found = match choice {
+        None => those(&|_| true),
+        Some(Choice::Number(number)) => at(*number).into_iter().collect(),
         Some(Choice::Name(name)) => {
-            let named = |of: fn(&RouteResponse) -> &str| -> Vec<usize> {
-                let all = (0..).zip(responses);
-                all.filter(|&(_, response)| of(response) == name)
-                    .map(|(index, _)| index)
-                    .collect()
-            };
-            let by_uuid = named(|response| &response.uuid);
-            let by_label = || named(|response| &response.label);
-            let by_number = || {
-                let number: Option<usize> = name.parse().ok();
-                let index = number.and_then(|number| number.checked_sub(1));
-                index.filter(|&index| index < responses.len())
-            };
-            match by_uuid {
-                found if !found.is_empty() => found,
-                _ => Some(by_label())
-                    .filter(|found| !found.is_empty())
-                    .unwrap_or_else(|| by_number().into_iter().collect()),
+            let mut found = those(&|response| response.uuid == *name);
+            if found.is_empty() {
+                found = those(&|response| response.label == *name);
             }
+            // A number written as a string.
+            if found.is_empty() {
+                found.extend(name.parse().ok().and_then(at));
+            }
+            found
         }
     };
     match found.as_slice() {
@@ -337,7 +332,8 @@ impl Mocks {
         let mut environment = editable(&old).map_err(failed)?;
         let applied = asked.apply(&mut environment)?;
         let new = checked(&environment)?;
-        let unchanged = || Ok(fs::read(&file)? == old);
+        // Nor if a link has taken its place, which could lead out of the allowed folders.
+        let unchanged = || Ok(fs::canonicalize(&file)? == file && fs::read(&file)? == old);
         let saved = replace_file_if(&file, new.as_bytes(), unchanged)
             .map_err(|error| failed(error.to_string()))?;
         if !saved {
@@ -372,10 +368,9 @@ impl Mocks {
             .iter()
             .find(|route| route.uuid == applied.route)
             .ok_or_else(gone)?;
-        let (number, response) = (1..)
+        let (number, response) = (1_usize..)
             .zip(&route.responses)
             .find(|(_, response)| response.uuid == applied.response)
-            .map(|(number, response): (usize, _)| (number, response))
             .ok_or_else(gone)?;
         let title = routes::title(environment, route);
         let mut text = if applied.added {

@@ -291,11 +291,10 @@ fn set_response() -> Tool {
                 "method": method(),
                 "path": path(),
                 "route": route(),
-                "response": {
-                    "type": ["string", "integer"],
-                    "description": "Which Response, if the Route has several: its number \
-                                    from 1, label or UUID",
-                },
+                "response": told(
+                    "string",
+                    "Which Response, if the Route has several: its number from 1, label or UUID",
+                ),
                 "status": told("integer", "HTTP status code"),
                 "headers": {
                     "type": "array",

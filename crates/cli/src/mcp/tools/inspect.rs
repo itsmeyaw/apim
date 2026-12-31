@@ -8,6 +8,9 @@ use serde_json::{Value, json};
 use super::limit::{self, fit};
 use super::{Done, routes};
 
+/// How many Data Buckets a summary names.
+const BUCKETS: usize = 100;
+
 /// In the place of a password.
 const HIDDEN: &str = "[REDACTED]";
 
@@ -70,6 +73,7 @@ fn summary(environment: &Environment) -> (Value, Option<String>) {
     let buckets: Vec<_> = environment
         .data
         .iter()
+        .take(BUCKETS)
         .map(|bucket| json!({ "id": bucket.id, "name": bucket.name }))
         .collect();
     let mut summary = json!({
@@ -93,7 +97,17 @@ fn summary(environment: &Environment) -> (Value, Option<String>) {
         .count();
     listed.truncate(fitting);
     summary["routes"] = listed.into();
-    let note = (fitting < all).then(|| format!("Only {fitting} of the {all} Routes are listed."));
+    let mut notes = Vec::new();
+    if fitting < all {
+        notes.push(format!("Only {fitting} of the {all} Routes are listed."));
+    }
+    if environment.data.len() > BUCKETS {
+        let all = environment.data.len();
+        notes.push(format!(
+            "Only {BUCKETS} of the {all} Data Buckets are listed."
+        ));
+    }
+    let note = (!notes.is_empty()).then(|| notes.join(" "));
     (summary, note)
 }
 

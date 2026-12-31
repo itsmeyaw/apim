@@ -1,5 +1,5 @@
 //! The tools of `mockaw mcp`: those of Mockoon's MCP server, with its names and messages (MIT
-//! license, see `THIRD_PARTY_NOTICES.md`), and `get_mock`.
+//! license, see `THIRD_PARTY_NOTICES.md`), and our own to see into mocks and to change them.
 
 mod edit;
 mod inspect;
@@ -163,7 +163,7 @@ impl Mocks {
                 mocks.push(data);
             }
         }
-        let text = if lines.is_empty() {
+        let text = if seen.is_empty() {
             let folders = self.list_folders();
             format!("No mocks found. Searched directories: {folders}")
         } else {
