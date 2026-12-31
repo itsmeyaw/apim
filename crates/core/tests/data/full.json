@@ -1,0 +1,355 @@
+{
+  "uuid": "00000000-0000-4000-8000-000000000014",
+  "lastMigration": 33,
+  "name": "Everything",
+  "endpointPrefix": "api",
+  "latency": 5,
+  "port": 3001,
+  "hostname": "127.0.0.1",
+  "folders": [
+    {
+      "uuid": "00000000-0000-4000-8000-000000000013",
+      "name": "Outer",
+      "children": [
+        {
+          "type": "route",
+          "uuid": "00000000-0000-4000-8000-000000000006"
+        },
+        {
+          "type": "folder",
+          "uuid": "00000000-0000-4000-8000-000000000012"
+        }
+      ]
+    },
+    {
+      "uuid": "00000000-0000-4000-8000-000000000012",
+      "name": "Inner",
+      "children": [
+        {
+          "type": "route",
+          "uuid": "00000000-0000-4000-8000-000000000008"
+        }
+      ]
+    }
+  ],
+  "routes": [
+    {
+      "uuid": "00000000-0000-4000-8000-000000000003",
+      "type": "http",
+      "documentation": "tab\there, quote \" slash \\ bell \u0007",
+      "method": "post",
+      "endpoint": "users/:id",
+      "responses": [
+        {
+          "uuid": "00000000-0000-4000-8000-000000000004",
+          "body": "{}",
+          "latency": 50,
+          "statusCode": 201,
+          "label": "ok",
+          "headers": [
+            {
+              "key": "Content-Type",
+              "value": "text/plain"
+            }
+          ],
+          "bodyType": "INLINE",
+          "filePath": "",
+          "databucketID": "",
+          "sendFileAsBody": false,
+          "rules": [],
+          "rulesOperator": "OR",
+          "disableTemplating": false,
+          "fallbackTo404": false,
+          "default": true,
+          "crudKey": "id",
+          "callbacks": [
+            {
+              "uuid": "00000000-0000-4000-8000-000000000002",
+              "latency": 10
+            }
+          ]
+        },
+        {
+          "uuid": "00000000-0000-4000-8000-000000000005",
+          "body": "{}",
+          "latency": 0,
+          "statusCode": 200,
+          "label": "",
+          "headers": [],
+          "bodyType": "FILE",
+          "filePath": "./body.json",
+          "databucketID": "",
+          "sendFileAsBody": true,
+          "rules": [
+            {
+              "target": "body",
+              "modifier": "id",
+              "value": "1",
+              "invert": false,
+              "operator": "equals"
+            },
+            {
+              "target": "query",
+              "modifier": "id",
+              "value": "1",
+              "invert": false,
+              "operator": "regex"
+            },
+            {
+              "target": "header",
+              "modifier": "id",
+              "value": "1",
+              "invert": false,
+              "operator": "regex_i"
+            },
+            {
+              "target": "cookie",
+              "modifier": "id",
+              "value": "1",
+              "invert": true,
+              "operator": "null"
+            },
+            {
+              "target": "params",
+              "modifier": "id",
+              "value": "1",
+              "invert": false,
+              "operator": "empty_array"
+            },
+            {
+              "target": "path",
+              "modifier": "id",
+              "value": "1",
+              "invert": false,
+              "operator": "array_includes"
+            },
+            {
+              "target": "method",
+              "modifier": "id",
+              "value": "1",
+              "invert": false,
+              "operator": "valid_json_schema"
+            },
+            {
+              "target": "request_number",
+              "modifier": "id",
+              "value": "1",
+              "invert": false,
+              "operator": "equals"
+            },
+            {
+              "target": "global_var",
+              "modifier": "id",
+              "value": "1",
+              "invert": false,
+              "operator": "equals"
+            },
+            {
+              "target": "data_bucket",
+              "modifier": "id",
+              "value": "1",
+              "invert": false,
+              "operator": "equals"
+            },
+            {
+              "target": "templating",
+              "modifier": "id",
+              "value": "1",
+              "invert": false,
+              "operator": "equals"
+            }
+          ],
+          "rulesOperator": "AND",
+          "disableTemplating": true,
+          "fallbackTo404": true,
+          "default": false,
+          "crudKey": "id",
+          "callbacks": []
+        }
+      ],
+      "responseMode": "SEQUENTIAL",
+      "streamingMode": null,
+      "streamingInterval": 0
+    },
+    {
+      "uuid": "00000000-0000-4000-8000-000000000006",
+      "type": "crud",
+      "documentation": "",
+      "method": "",
+      "endpoint": "items",
+      "responses": [
+        {
+          "uuid": "00000000-0000-4000-8000-000000000007",
+          "body": "{}",
+          "latency": 0,
+          "statusCode": 200,
+          "label": "",
+          "headers": [],
+          "bodyType": "DATABUCKET",
+          "filePath": "",
+          "databucketID": "ab12",
+          "sendFileAsBody": false,
+          "rules": [],
+          "rulesOperator": "OR",
+          "disableTemplating": false,
+          "fallbackTo404": false,
+          "default": true,
+          "crudKey": "key",
+          "callbacks": []
+        }
+      ],
+      "responseMode": null,
+      "streamingMode": null,
+      "streamingInterval": 0
+    },
+    {
+      "uuid": "00000000-0000-4000-8000-000000000008",
+      "type": "ws",
+      "documentation": "",
+      "method": "get",
+      "endpoint": "socket",
+      "responses": [
+        {
+          "uuid": "00000000-0000-4000-8000-000000000009",
+          "body": "{}",
+          "latency": 0,
+          "statusCode": 200,
+          "label": "",
+          "headers": [],
+          "bodyType": "DATABUCKET",
+          "filePath": "",
+          "databucketID": "ab12",
+          "sendFileAsBody": true,
+          "rules": [],
+          "rulesOperator": "OR",
+          "disableTemplating": false,
+          "fallbackTo404": false,
+          "default": true,
+          "crudKey": "id",
+          "callbacks": []
+        }
+      ],
+      "responseMode": null,
+      "streamingMode": "BROADCAST",
+      "streamingInterval": 100
+    },
+    {
+      "uuid": "00000000-0000-4000-8000-000000000010",
+      "type": "http",
+      "documentation": "",
+      "method": "all",
+      "endpoint": "*",
+      "responses": [
+        {
+          "uuid": "00000000-0000-4000-8000-000000000011",
+          "body": "{}",
+          "latency": 0,
+          "statusCode": 200,
+          "label": "",
+          "headers": [],
+          "bodyType": "INLINE",
+          "filePath": "",
+          "databucketID": "",
+          "sendFileAsBody": false,
+          "rules": [],
+          "rulesOperator": "OR",
+          "disableTemplating": false,
+          "fallbackTo404": false,
+          "default": true,
+          "crudKey": "id",
+          "callbacks": []
+        }
+      ],
+      "responseMode": "FALLBACK",
+      "streamingMode": null,
+      "streamingInterval": 0
+    }
+  ],
+  "rootChildren": [
+    {
+      "type": "route",
+      "uuid": "00000000-0000-4000-8000-000000000003"
+    },
+    {
+      "type": "folder",
+      "uuid": "00000000-0000-4000-8000-000000000013"
+    },
+    {
+      "type": "route",
+      "uuid": "00000000-0000-4000-8000-000000000010"
+    }
+  ],
+  "proxyMode": true,
+  "proxyHost": "https://example.com",
+  "proxyRemovePrefix": true,
+  "tlsOptions": {
+    "enabled": true,
+    "type": "PFX",
+    "pfxPath": "a.pfx",
+    "certPath": "a.crt",
+    "keyPath": "a.key",
+    "caPath": "ca.crt",
+    "passphrase": "secret"
+  },
+  "cors": false,
+  "headers": [
+    {
+      "key": "Content-Type",
+      "value": "application/json"
+    },
+    {
+      "key": "Access-Control-Allow-Origin",
+      "value": "*"
+    },
+    {
+      "key": "Access-Control-Allow-Methods",
+      "value": "GET,POST,PUT,PATCH,DELETE,HEAD,OPTIONS"
+    },
+    {
+      "key": "Access-Control-Allow-Headers",
+      "value": "Content-Type, Origin, Accept, Authorization, Content-Length, X-Requested-With"
+    }
+  ],
+  "proxyReqHeaders": [
+    {
+      "key": "X-Req",
+      "value": "1"
+    }
+  ],
+  "proxyResHeaders": [
+    {
+      "key": "X-Res",
+      "value": "2"
+    }
+  ],
+  "data": [
+    {
+      "uuid": "00000000-0000-4000-8000-000000000001",
+      "id": "ab12",
+      "name": "Users",
+      "documentation": "All users",
+      "value": "[\n  {\"id\": \"1\", \"name\": \"Zoë   😀\"}\n]"
+    }
+  ],
+  "callbacks": [
+    {
+      "uuid": "00000000-0000-4000-8000-000000000002",
+      "id": "cd34",
+      "uri": "http://localhost:4000/hook",
+      "name": "Notify",
+      "documentation": "after create",
+      "method": "post",
+      "headers": [
+        {
+          "key": "X-Hook",
+          "value": "1"
+        }
+      ],
+      "bodyType": "INLINE",
+      "body": "{\"ok\": true}",
+      "databucketID": "",
+      "filePath": "",
+      "sendFileAsBody": true
+    }
+  ]
+}

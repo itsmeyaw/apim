@@ -9,6 +9,9 @@ license = "Apache-2.0"
 publish = false
 
 [workspace.dependencies]
+apim-core = { path = "crates/core" }
+# Objects keep the key order of the file they came from, so saving does not reshuffle it.
+serde_json = { version = "1.0.158", features = ["preserve_order"] }
 # Every Rune dependency uses this one revision (docs/adr/0003). Only `apim-desktop` may use Rune.
 rune = { git = "https://github.com/anomalyco/rune", rev = "ac9d103e3622c4b952013478ea397279378899c9" }
 
