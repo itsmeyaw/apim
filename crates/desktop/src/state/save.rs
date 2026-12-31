@@ -41,18 +41,11 @@ impl Workspace {
         self.environments.iter().filter(|e| e.save.dirty())
     }
 
-    /// Records an edit. `listened` is what a running Mock Server listened on before it.
-    pub(super) fn edited(
-        &mut self,
-        id: EnvironmentId,
-        listened: Option<&(String, u16, mockaw_core::TlsOptions)>,
-    ) -> Vec<Effect> {
+    /// Records an edit.
+    pub(super) fn edited(&mut self, id: EnvironmentId) -> Vec<Effect> {
         let Some(entry) = self.environment_mut(id) else {
             return Vec::new();
         };
-        if entry.serving() && entry.listens_on().as_ref() != listened {
-            entry.needs_restart = true;
-        }
         entry.save.revision += 1;
         let due = Box::new(Action::SaveDue(id, entry.save.revision));
         vec![Effect::Later(SAVE_DELAY, due)]

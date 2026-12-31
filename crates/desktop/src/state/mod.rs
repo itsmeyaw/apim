@@ -329,6 +329,10 @@ impl Workspace {
     pub fn apply(&mut self, action: Action) -> Vec<Effect> {
         let before = (self.selected, self.view);
         let effects = self.carry_out(action);
+        let settings = self.settings.served();
+        for entry in &mut self.environments {
+            entry.check_restart(&settings);
+        }
         // Only the Logs in sight are listed.
         if (self.selected, self.view) != before {
             self.refresh_logs();

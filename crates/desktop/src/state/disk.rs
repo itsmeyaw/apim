@@ -128,13 +128,11 @@ impl Workspace {
         entry.save.problem = None;
         entry.save.saved = entry.save.revision;
         entry.repairs.clone_from(&theirs.repairs);
-        let listened = entry.listens_on();
         let mut document = Document::new(theirs);
         if let Content::Loaded(old) = &entry.content {
             document.carry_over(old);
         }
         entry.content = Content::Loaded(Box::new(document));
-        entry.needs_restart &= entry.listens_on() == listened;
         let name = entry.name();
         let serving = matches!(entry.server, Server::Running { .. });
         entry.stale |= entry.server == Server::Starting;

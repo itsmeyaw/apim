@@ -3,12 +3,23 @@
 use std::mem;
 use std::sync::Arc;
 
+use super::environment::Started;
+use super::preferences::Served;
 use super::{Action, Content, Effect, EnvironmentId, OpenEnvironment, Server, Workspace};
 
 impl OpenEnvironment {
     /// Whether a Mock Server is running or about to.
     pub(super) fn serving(&self) -> bool {
         matches!(self.server, Server::Starting | Server::Running { .. })
+    }
+
+    /// Sets `needs_restart` from what the Mock Server was started with and what it would be
+    /// started with now.
+    pub(super) fn check_restart(&mut self, settings: &Served) {
+        let current = self.started.as_ref().is_some_and(|started| {
+            started.settings == *settings && self.listens_on().as_ref() == Some(&started.listening)
+        });
+        self.needs_restart = self.serving() && !current;
     }
 }
 
@@ -25,6 +36,7 @@ impl Workspace {
     }
 
     pub(super) fn start(&mut self, id: EnvironmentId, restart: bool) -> Vec<Effect> {
+        let settings = self.settings.served();
         let Some(entry) = self.environment_mut(id) else {
             return Vec::new();
         };
@@ -40,17 +52,17 @@ impl Workspace {
             return Vec::new();
         }
         let folder = entry.folder();
+        let listening = entry.listens_on();
         let transactions = Arc::clone(&entry.logs.store);
         let environment = Box::new(document.environment.clone());
         let disabled: Vec<String> = document.disabled.iter().cloned().collect();
-        entry.started_on = (
-            document.environment.hostname.clone(),
-            document.environment.tls_options.enabled,
-        );
         entry.server = Server::Starting;
-        entry.needs_restart = false;
         entry.stale = false;
         entry.problems.clear();
+        entry.started = listening.map(|listening| Started {
+            listening,
+            settings,
+        });
         let options = Box::new(self.server_options(folder, disabled));
         transactions.set_limit(options.max_transactions);
         vec![Effect::Start {
@@ -65,7 +77,6 @@ impl Workspace {
         match self.environment_mut(id) {
             Some(entry) if matches!(entry.server, Server::Running { .. }) => {
                 entry.server = Server::Stopping;
-                entry.needs_restart = false;
                 vec![Effect::Stop(id)]
             }
             _ => Vec::new(),
@@ -87,7 +98,6 @@ impl Workspace {
             ),
             Err(reason) => {
                 let said = format!("{name} did not start: {reason}");
-                entry.needs_restart = false;
                 (Server::Failed(reason), said)
             }
         };

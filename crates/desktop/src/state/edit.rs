@@ -464,7 +464,6 @@ impl Workspace {
         let Some(entry) = self.environment_mut(id) else {
             return Vec::new();
         };
-        let listened = entry.listens_on();
         let Some(document) = entry.document_mut() else {
             return Vec::new();
         };
@@ -511,7 +510,7 @@ impl Workspace {
             effects.extend(self.update_server(id));
         }
         if changed {
-            effects.extend(self.edited(id, listened.as_ref()));
+            effects.extend(self.edited(id));
         }
         effects
     }
@@ -525,7 +524,6 @@ impl Workspace {
         let Some(entry) = self.environment_mut(to) else {
             return Vec::new();
         };
-        let listened = entry.listens_on();
         let Some(document) = entry.document_mut() else {
             return Vec::new();
         };
@@ -533,7 +531,7 @@ impl Workspace {
         document.show_new_route(&new);
         self.selected = Some(to);
         self.view = View::Routes;
-        let mut effects = self.edited(to, listened.as_ref());
+        let mut effects = self.edited(to);
         effects.extend(self.remember());
         effects
     }
@@ -545,7 +543,6 @@ impl Workspace {
         let Some(entry) = self.environment_mut(undo.id) else {
             return Vec::new();
         };
-        let listened = entry.listens_on();
         let Some(document) = entry.document_mut() else {
             return Vec::new();
         };
@@ -553,6 +550,6 @@ impl Workspace {
             return Vec::new();
         }
         document.refresh();
-        self.edited(undo.id, listened.as_ref())
+        self.edited(undo.id)
     }
 }

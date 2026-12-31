@@ -2,10 +2,10 @@
 
 use std::path::PathBuf;
 
-use mockaw_core::Environment;
+use mockaw_core::{Environment, Opened};
 use mockaw_desktop::state::{
-    Action, Effect, EnvironmentId, Job, LibraryAction, MAX_PROBLEMS, Remembered, Report, Server,
-    Workspace,
+    Action, DiskAction, Edit, Effect, EnvironmentId, Job, LibraryAction, MAX_PROBLEMS, OnDisk,
+    Remembered, Report, Server, Setting, Workspace,
 };
 
 fn paths(names: &[&str]) -> Vec<PathBuf> {
@@ -217,4 +217,45 @@ fn closing_without_saving_takes_back_the_queued_writes() {
         matches!(effects[..], [Effect::Abandon(left), ..] if left == id),
         "{effects:?}"
     );
+}
+
+fn shop_on(port: u16) -> Box<Opened> {
+    let json = format!(r#"{{"lastMigration":33,"name":"Shop","port":{port}}}"#);
+    Box::new(Environment::parse(&json).expect("an Environment"))
+}
+
+fn set_port(workspace: &mut Workspace, port: u16) {
+    workspace.apply(Action::Edit(Edit::Setting(Setting::Port(port))));
+}
+
+#[test]
+fn a_restart_is_needed_only_while_the_server_listens_differently() {
+    let mut workspace = workspace(&["/a"]);
+    let id = workspace.environments[0].id;
+    workspace.apply(Action::Start(id));
+    workspace.apply(Action::Started(id, Ok(3000)));
+
+    set_port(&mut workspace, 3001);
+    assert!(workspace.environments[0].needs_restart);
+    set_port(&mut workspace, 3000);
+    assert!(!workspace.environments[0].needs_restart);
+
+    let mut settings = workspace.settings.clone();
+    settings.random_latency = true;
+    workspace.apply(Action::Prefer(Box::new(settings.clone())));
+    assert!(workspace.environments[0].needs_restart);
+    settings.random_latency = false;
+    workspace.apply(Action::Prefer(Box::new(settings)));
+    assert!(!workspace.environments[0].needs_restart);
+}
+
+#[test]
+fn a_file_changed_while_its_server_starts_asks_for_a_restart() {
+    let mut workspace = workspace(&["/a"]);
+    let id = workspace.environments[0].id;
+    workspace.apply(Action::Start(id));
+    let changed = OnDisk::Changed((1, 1), Ok(shop_on(3001)));
+    workspace.apply(Action::Disk(id, DiskAction::Found(changed)));
+    workspace.apply(Action::Started(id, Ok(3000)));
+    assert!(workspace.environments[0].needs_restart);
 }
