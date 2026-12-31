@@ -49,6 +49,10 @@ impl Workspace {
             folder,
             disabled_routes: document.disabled.iter().cloned().collect(),
         };
+        entry.started_on = (
+            document.environment.hostname.clone(),
+            document.environment.tls_options.enabled,
+        );
         entry.server = Server::Starting;
         entry.needs_restart = false;
         entry.stale = false;

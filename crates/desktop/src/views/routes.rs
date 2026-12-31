@@ -3,7 +3,7 @@
 
 use std::borrow::Cow;
 
-use mockaw_core::{Place, Route, RouteType};
+use mockaw_core::{Environment, Place, Route, RouteType};
 use rune::{El, Key, KeyEvent, PointerPress, TextEdit, Tx, col, el, icon, row, text};
 use rune_kit::{
     Button, ButtonVariant, Menu, MenuItem, SortableDropOnto, SortableItem, SortableKeyboardMode,
@@ -341,17 +341,25 @@ fn delete_choice(window: &Window, uuid: &str) -> MenuItem {
         })
 }
 
-fn move_choices(uuid: &str) -> [MenuItem; 4] {
+fn move_choices(environment: &Environment, uuid: &str) -> Vec<MenuItem> {
     let step = |down| Edit::Step {
         uuid: uuid.to_owned(),
         down,
     };
-    [
+    let mut choices = vec![
         edit_choice("Move up", step(false)),
         edit_choice("Move down", step(true)),
-        edit_choice("Move into the Folder above", Edit::MoveIn(uuid.to_owned())),
-        edit_choice("Move out of its Folder", Edit::MoveOut(uuid.to_owned())),
-    ]
+    ];
+    let before = environment.sibling_before(uuid);
+    if before.is_some_and(|before| environment.folders.iter().any(|f| f.uuid == before)) {
+        let edit = Edit::MoveIn(uuid.to_owned());
+        choices.push(edit_choice("Move into the Folder above", edit));
+    }
+    if environment.folder_of(uuid).is_some() {
+        let edit = Edit::MoveOut(uuid.to_owned());
+        choices.push(edit_choice("Move out of its Folder", edit));
+    }
+    choices
 }
 
 /// The entries of the open menu, in groups.
@@ -384,7 +392,7 @@ fn entries(window: &Window, document: &Document, target: &MenuTarget) -> Vec<Vec
         return vec![
             add_choices(Some(uuid), "Add "),
             vec![rename, toggle],
-            move_choices(uuid).into(),
+            move_choices(environment, uuid),
             vec![delete],
         ];
     }
@@ -398,7 +406,7 @@ fn entries(window: &Window, document: &Document, target: &MenuTarget) -> Vec<Vec
             edit_choice("Duplicate", Edit::Duplicate(uuid.clone())),
             edit_choice(toggle, Edit::ToggleRoute(uuid.clone())),
         ],
-        move_choices(uuid).into(),
+        move_choices(environment, uuid),
         vec![delete_choice(window, uuid)],
     ]
 }

@@ -15,6 +15,8 @@ pub struct OpenEnvironment {
     pub save: Save,
     /// The running Mock Server listens differently from what the Environment now says.
     pub needs_restart: bool,
+    /// Host and whether TLS, as the Mock Server was last started with.
+    pub(super) started_on: (String, bool),
     /// Something changed that the Mock Server being started does not have.
     pub(super) stale: bool,
     /// The user asked to close it, and it has edits that are not in its file.
@@ -90,6 +92,7 @@ impl OpenEnvironment {
             server: Server::Stopped,
             save: Save::default(),
             needs_restart: false,
+            started_on: (String::new(), false),
             stale: false,
             closing: false,
             repairs: Vec::new(),
@@ -137,19 +140,20 @@ impl OpenEnvironment {
     /// Where clients reach the Mock Server.
     pub fn address(&self) -> Option<String> {
         let environment = &self.document()?.environment;
-        let scheme = if environment.tls_options.enabled {
-            "https"
-        } else {
-            "http"
+        // A running Mock Server listens where it was started, whatever the settings now say.
+        let (hostname, tls, port) = match self.server {
+            Server::Running { port } => (&self.started_on.0, self.started_on.1, port),
+            _ => (
+                &environment.hostname,
+                environment.tls_options.enabled,
+                environment.port,
+            ),
         };
-        let host = match environment.hostname.as_str() {
+        let scheme = if tls { "https" } else { "http" };
+        let host = match hostname.as_str() {
             "" => "localhost".to_owned(),
             host if host.contains(':') => format!("[{host}]"),
             host => host.to_owned(),
-        };
-        let port = match self.server {
-            Server::Running { port } => port,
-            _ => environment.port,
         };
         let prefix = environment.endpoint_prefix.trim_matches('/');
         Some(format!("{scheme}://{host}:{port}/{prefix}"))

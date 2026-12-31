@@ -342,7 +342,7 @@ fn section(name: &str, theme: &Theme) -> El {
         .color(theme.kit.c.text_muted)
 }
 
-fn summary(window: &Window, route: &Route, theme: &Theme) -> El {
+fn summary(window: &Window, has_status: bool, theme: &Theme) -> El {
     let k = &theme.kit;
     let label = input(
         &window.form.response.label,
@@ -355,7 +355,7 @@ fn summary(window: &Window, route: &Route, theme: &Theme) -> El {
     .width(None)
     .build(k)
     .key("response-label");
-    let status = (route.kind != RouteType::Ws).then(|| {
+    let status = has_status.then(|| {
         let status = Number {
             label: "Status",
             key: "status",
@@ -570,7 +570,10 @@ fn response_fields(
     layer: &mut Vec<El>,
 ) -> El {
     let k = &theme.kit;
-    let content = if document.is_crud_default(response) {
+    let crud_default = document.is_crud_default(response);
+    // WebSocket messages have no status, and a CRUD Route picks its own for what it serves.
+    let has_status = route.kind != RouteType::Ws && !crud_default;
+    let content = if crud_default {
         crud(window, document, response, theme, layer)
     } else {
         body(window, document, response, theme, layer)
@@ -590,7 +593,7 @@ fn response_fields(
     col()
         .w_full()
         .gap(16.0)
-        .child(summary(window, route, theme).key("summary"))
+        .child(summary(window, has_status, theme).key("summary"))
         .children(rules)
         .child(content.key("content"))
         .children(headers.map(|headers| headers.key("response-headers")))

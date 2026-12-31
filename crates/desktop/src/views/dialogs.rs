@@ -62,6 +62,7 @@ fn quitting(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
         .description(words)
         .width(420.0)
         .fit()
+        .body_padded(true)
         .open(open)
         .on_close_tx(cancel_quit)
         .child(choices(
@@ -88,6 +89,7 @@ fn closing(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
         .description(words)
         .width(420.0)
         .fit()
+        .body_padded(true)
         .open(true)
         .on_close_tx(send(move || Action::KeepOpen(id)))
         .child(choices(
@@ -113,6 +115,7 @@ fn repairs(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
     Dialog::new("repairs-all", "Replaced on open")
         .width(560.0)
         .fit()
+        .body_padded(true)
         .open(window.repairs_open && !repairs.is_empty())
         .on_close(|window: &mut Window| window.repairs_open = false)
         .child(

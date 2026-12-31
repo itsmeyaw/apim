@@ -224,6 +224,8 @@ fn a_running_environment_serves_edits_and_shows_when_it_needs_a_restart() {
     click(&mut rt, "tab", "Settings");
     retype(&mut rt, "hostname", "localhost");
     assert!(shown(&rt).contains("Needs restart"));
+    let listening = format!("http://127.0.0.1:{first}/");
+    assert!(shown(&rt).contains(&listening), "the address it still has");
     assert!(get(first, "/hello").is_ok(), "it listens where it did");
 
     click(&mut rt, "button", "Restart");
@@ -276,6 +278,11 @@ fn folders_group_routes_which_move_by_menu_and_keyboard() {
     retype(&mut rt, "folder-name", "People");
     press(&mut rt, Key::Enter, Mods::default());
     saved(&mut rt, &file, |f| f["folders"][0]["name"] == "People");
+
+    // At the root there is nothing to move out of.
+    click(&mut rt, "button", "Actions for GET /hello");
+    assert!(!shown(&rt).contains("Move out of its Folder"));
+    press(&mut rt, Key::Escape, Mods::default());
 
     // Up past the Route, then the Route goes into the Folder above it.
     click(&mut rt, "button", "Actions for People");
@@ -502,6 +509,11 @@ fn a_crud_route_chooses_its_data_bucket() {
 
     click(&mut rt, "button", "Add a Route or Folder");
     click(&mut rt, "menuitem", "CRUD Route");
+    assert!(
+        !rt.elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("status"))
+    );
     choose(&mut rt, "bucket", "Things");
     retype(&mut rt, "crud-key", "key");
     saved(&mut rt, &file, |f| {
