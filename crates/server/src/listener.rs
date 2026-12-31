@@ -11,9 +11,11 @@ use hyper::service::service_fn;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use socket2::{Domain, Protocol, Socket, Type};
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::net::{TcpListener, lookup_host};
+use tokio::net::{TcpListener, TcpStream, lookup_host};
 use tokio::sync::watch;
 use tokio::task::JoinSet;
+use tokio::time::timeout;
+use tokio_rustls::TlsAcceptor;
 
 use crate::events::Event;
 use crate::handler::{Shared, handle};
@@ -22,6 +24,8 @@ use crate::server::StartError;
 /// Node's limits on the size of a request head and on the time to send it.
 const MAX_HEAD: usize = 16 * 1024;
 const HEAD_TIMEOUT: Duration = Duration::from_secs(60);
+/// Node's limit on the time for a TLS handshake.
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// An empty hostname listens on every address, IPv4 and IPv6, as Node does.
 pub(crate) async fn bind(hostname: &str, port: u16) -> Result<TcpListener, StartError> {
@@ -70,6 +74,7 @@ fn listen(address: SocketAddr) -> io::Result<TcpListener> {
 /// Accepts connections until told to stop, then waits for them to finish.
 pub(crate) async fn run(
     listener: TcpListener,
+    tls: Option<TlsAcceptor>,
     shared: Arc<Shared>,
     mut stop: watch::Receiver<bool>,
 ) {
@@ -81,7 +86,8 @@ pub(crate) async fn run(
                 Ok((stream, _)) => {
                     // Only delays small answers if it fails.
                     drop(stream.set_nodelay(true));
-                    connections.spawn(serve(stream, Arc::clone(&shared), stop.clone()));
+                    let connection = open(stream, tls.clone(), Arc::clone(&shared), stop.clone());
+                    connections.spawn(connection);
                 }
                 Err(error) => {
                     shared.report(Event::Error {
@@ -98,6 +104,27 @@ pub(crate) async fn run(
     }
     drop(listener);
     while connections.join_next().await.is_some() {}
+}
+
+/// Serves an accepted connection. A TLS handshake happens here, on the connection's own task, so that
+/// a slow or failing client holds up no other.
+async fn open(
+    stream: TcpStream,
+    tls: Option<TlsAcceptor>,
+    shared: Arc<Shared>,
+    mut stop: watch::Receiver<bool>,
+) {
+    let Some(tls) = tls else {
+        return serve(stream, shared, stop).await;
+    };
+    let handshake = tokio::select! {
+        handshake = timeout(HANDSHAKE_TIMEOUT, tls.accept(stream)) => handshake,
+        _ = stop.changed() => return,
+    };
+    // A failed handshake is the client's, such as one that does not trust the certificate.
+    if let Ok(Ok(stream)) = handshake {
+        serve(stream, shared, stop).await;
+    }
 }
 
 /// Serves one connection, over any stream so that TLS can wrap it.

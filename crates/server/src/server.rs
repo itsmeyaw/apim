@@ -14,6 +14,7 @@ use tokio::time::timeout;
 use crate::events::{Event, Events};
 use crate::handler::Shared;
 use crate::listener;
+use crate::tls;
 
 /// Settings of a Mock Server that are not part of the Environment File.
 #[derive(Clone, Debug)]
@@ -28,6 +29,11 @@ pub struct Options {
     pub route_metadata_headers: bool,
     /// Bytes. 0 means no limit.
     pub max_request_body_size: u64,
+    /// Serves plain HTTP even when the Environment enables TLS.
+    pub disable_tls: bool,
+    /// Where the self-signed certificate is kept: `~/.mockaw/tls`. Without a folder, each start
+    /// makes a new one.
+    pub certificate_folder: Option<PathBuf>,
 }
 
 impl Default for Options {
@@ -38,6 +44,8 @@ impl Default for Options {
             random_latency: false,
             route_metadata_headers: false,
             max_request_body_size: 100 * 1024 * 1024,
+            disable_tls: false,
+            certificate_folder: std::env::home_dir().map(|home| home.join(".mockaw").join("tls")),
         }
     }
 }
@@ -53,8 +61,9 @@ pub enum StartError {
     UnknownHostname(String),
     #[error("Provided hostname/address is not available: {0}")]
     UnavailableHostname(String),
-    #[error("TLS is not supported yet")]
-    Tls,
+    /// The whole message, which names the file at fault.
+    #[error("{0}")]
+    Tls(String),
     #[error("An unknown server error occurred: {0}")]
     Other(#[source] io::Error),
 }
@@ -84,14 +93,27 @@ impl MockServer {
         options: Options,
         events: Events,
     ) -> Result<Self, StartError> {
-        if environment.tls_options.enabled {
-            return Err(StartError::Tls);
-        }
+        let tls = (environment.tls_options.enabled && !options.disable_tls)
+            .then(|| {
+                let certificates = options.certificate_folder.as_deref();
+                tls::load(&environment.tls_options, &options.folder, certificates)
+            })
+            .transpose()
+            .map_err(StartError::Tls)?;
         let listener = listener::bind(&environment.hostname, environment.port).await?;
         let address = listener.local_addr().map_err(StartError::Other)?;
         let shared = Arc::new(Shared::new(environment, &options, Arc::clone(&events)));
+        let acceptor = tls.map(|tls| {
+            if let Some(message) = tls.warning {
+                shared.report(Event::Error {
+                    message,
+                    route: None,
+                });
+            }
+            tls.acceptor
+        });
         let (stop, stopping) = watch::channel(false);
-        let accepting = tokio::spawn(listener::run(listener, shared, stopping));
+        let accepting = tokio::spawn(listener::run(listener, acceptor, shared, stopping));
         Ok(Self {
             address,
             options,

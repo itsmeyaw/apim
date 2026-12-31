@@ -12,6 +12,7 @@ mod request;
 mod response;
 mod routing;
 mod server;
+mod tls;
 
 pub use client::{FetchError, HttpClient, fetch_text, http_client, resolve_url};
 pub use events::{Event, RouteRef};

@@ -21,6 +21,19 @@ hyper-rustls = { version = "0.27", default-features = false, features = [
 ] }
 hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
+# TLS: certificate files (PEM and PFX) and the self-signed certificate. `aes`, `des`, `cbc` and
+# `md-5` read the encrypted PEM keys that OpenSSL writes with `Proc-Type` headers.
+aes = "0.9"
+cbc = { version = "0.2", features = ["alloc", "block-padding"] }
+des = "0.9"
+md-5 = "0.11"
+p12-keystore = { version = "0.4", features = ["pbes1"] }
+pem = "4"
+pkcs8 = { version = "0.11", features = ["3des", "encryption", "sha1-insecure"] }
+rcgen = { version = "0.14", default-features = false, features = ["pem", "ring"] }
+time = "0.3"
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+x509-parser = "0.18"
 # Route paths are matched with the ECMAScript regular expressions Mockoon builds from them.
 regress = "0.12"
 # One socket that accepts IPv4 and IPv6 on every platform.
