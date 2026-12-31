@@ -100,7 +100,8 @@ fn read_specification(from: &str) -> Result<Environment, String> {
         fs::read_to_string(from).map_err(|error| error.to_string())?
     };
     let mut load = reference_loader(from, text.len(), started);
-    openapi::import(&text, Some(&mut load)).map_err(|error| error.to_string())
+    let imported = openapi::import(&text, Some(&mut load)).map_err(|error| error.to_string())?;
+    Ok(imported.environment)
 }
 
 fn import(specification: &str, into: &Path) -> Result<(), String> {

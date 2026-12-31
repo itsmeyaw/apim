@@ -4,12 +4,37 @@
 //! license, see `THIRD_PARTY_NOTICES.md`.
 
 use mockaw_core::openapi::{self, Document, ImportError};
-use mockaw_core::{Environment, Route};
+use mockaw_core::{Environment, Route, RouteResponse};
 use serde_json::{Value, json};
 
 #[expect(clippy::expect_used, reason = "a test helper fails the test")]
 fn import(specification: &str) -> Environment {
-    openapi::import(specification, None).expect("imports")
+    openapi::import(specification, None)
+        .expect("imports")
+        .environment
+}
+
+/// The Responses of a `get` Route whose 200 Response has this `content`.
+fn answers(content: &Value) -> Vec<RouteResponse> {
+    let specification = json!({
+        "openapi": "3.0.0",
+        "paths": { "/a": { "get": { "responses": { "200": {
+            "description": "the description", "content": content
+        } } } } },
+        "components": { "examples": { "Shared": { "value": { "shared": true } } } },
+    });
+    import(&specification.to_string())
+        .routes
+        .remove(0)
+        .responses
+}
+
+/// Label, body and whether it is the Default Response.
+fn summary(responses: &[RouteResponse]) -> Vec<(&str, &str, bool)> {
+    responses
+        .iter()
+        .map(|r| (r.label.as_str(), r.body.as_str(), r.is_default))
+        .collect()
 }
 
 #[expect(clippy::expect_used, reason = "a test helper fails the test")]
@@ -63,6 +88,7 @@ fn external(_: Option<&str>, url: &str) -> Result<Document, String> {
 fn assert_imports_like_mockoon(specification: &str, expected: &str) {
     let mut load = external;
     let imported = openapi::import(specification, Some(&mut load)).expect("imports");
+    let imported = imported.environment;
     let mut actual = serde_json::to_value(imported).expect("serializes");
     let mut expected: Value = serde_json::from_str(expected).expect("json");
     clear_ids(&mut actual);
@@ -127,14 +153,14 @@ fn a_route_without_examples_has_one_response() {
 }
 
 #[test]
-fn every_example_is_a_response_after_the_default_one() {
+fn every_example_is_a_response_and_the_first_is_the_default() {
     let environment = import(V3);
     let responses = &route(&environment, "with-examples").responses;
 
     let labels: Vec<_> = responses.iter().map(|r| r.label.as_str()).collect();
-    assert_eq!(labels, ["Default response", "Sports", "Music"]);
+    assert_eq!(labels, ["Sports", "Music"]);
     let defaults: Vec<_> = responses.iter().map(|r| r.is_default).collect();
-    assert_eq!(defaults, [true, false, false]);
+    assert_eq!(defaults, [true, false]);
 }
 
 #[test]
@@ -142,7 +168,7 @@ fn an_example_is_the_body_of_its_response() {
     let environment = import(V3);
 
     assert_eq!(
-        route(&environment, "with-one-example").responses[1].body,
+        route(&environment, "with-one-example").responses[0].body,
         "[\n  {\n    \"id\": 1,\n    \"name\": \"Basketball\"\n  },\n  {\n    \"id\": 2,\n    \
          \"name\": \"Volleyball\"\n  }\n]"
     );
@@ -153,8 +179,236 @@ fn swagger_examples_become_responses() {
     let environment = import(include_str!("data/openapi/swagger.json"));
     let responses = &route(&environment, "with-one-example").responses;
 
-    assert_eq!(responses.len(), 2);
-    assert_eq!(responses[1].label, "Sports");
+    assert_eq!(responses.len(), 1);
+    assert_eq!(responses[0].label, "Sports");
+    // It is JSON written as a string.
+    assert!(responses[0].body.starts_with("[\n  {\n    \"id\": \"1\""));
+}
+
+#[test]
+fn the_example_of_the_media_type_comes_before_that_of_the_schema() {
+    let responses = answers(&json!({ "application/json": {
+        "schema": { "type": "object", "example": { "from": "schema" } },
+        "example": { "from": "media" },
+    } }));
+
+    assert_eq!(
+        summary(&responses),
+        [("the description", "{\n  \"from\": \"media\"\n}", true)]
+    );
+}
+
+#[test]
+fn examples_come_before_the_schema_and_may_be_references() {
+    let responses = answers(&json!({ "application/json": {
+        "schema": { "type": "object", "example": { "from": "schema" } },
+        "examples": {
+            "one": { "$ref": "#/components/examples/Shared" },
+            "two": { "value": 2 },
+        },
+    } }));
+
+    assert_eq!(
+        summary(&responses),
+        [
+            ("one", "{\n  \"shared\": true\n}", true),
+            ("two", "2", false)
+        ]
+    );
+}
+
+#[test]
+fn the_example_of_the_schema_comes_before_a_generated_body() {
+    let responses = answers(&json!({ "application/json": {
+        "schema": { "type": "string", "enum": ["a", "b"], "example": "b" },
+    } }));
+
+    assert_eq!(responses[0].body, "\"b\"");
+}
+
+#[test]
+fn json_is_written_readably_and_text_as_text() {
+    let cases = [
+        ("application/json", json!("{\"a\":1}"), "{\n  \"a\": 1\n}"),
+        ("application/json", json!("plain"), "\"plain\""),
+        ("application/xml", json!("<a>1</a>"), "<a>1</a>"),
+        ("text/plain", json!("{\"a\":1}"), "{\"a\":1}"),
+        ("*/*", json!("{\"a\":1}"), "{\n  \"a\": 1\n}"),
+        ("*/*", json!("pong"), "pong"),
+    ];
+    for (media_type, example, body) in cases {
+        for content in [
+            json!({ media_type: { "example": example } }),
+            json!({ media_type: { "schema": { "type": "string", "example": example } } }),
+        ] {
+            let responses = answers(&content);
+
+            assert_eq!(responses[0].body, body, "{content}");
+            assert_eq!(responses[0].headers[0].value, media_type, "{content}");
+        }
+    }
+}
+
+#[test]
+fn text_is_taken_when_the_json_media_type_says_nothing() {
+    let responses = answers(&json!({
+        "application/json": {},
+        "text/csv": { "example": "a,b" },
+    }));
+
+    assert_eq!(responses[0].body, "a,b");
+    assert_eq!(responses[0].headers[0].value, "text/csv");
+}
+
+#[test]
+fn swagger_examples_by_media_type() {
+    let specification = r#"
+swagger: "2.0"
+paths:
+  /a:
+    get:
+      produces: [application/xml]
+      responses:
+        200:
+          examples:
+            application/xml: "<a/>"
+            application/json: { b: 1 }
+"#;
+    let environment = import(specification);
+    let responses = &environment.routes[0].responses;
+
+    assert_eq!(
+        summary(responses),
+        [
+            ("application/xml", "<a/>", true),
+            ("application/json", "{\n  \"b\": 1\n}", false)
+        ]
+    );
+    let types: Vec<_> = responses.iter().map(|r| &r.headers[0].value).collect();
+    assert_eq!(types, ["application/xml", "application/json"]);
+}
+
+#[test]
+fn a_swagger_schema_without_produces_is_json() {
+    let specification = r#"
+swagger: "2.0"
+paths:
+  /a:
+    get:
+      responses:
+        200:
+          schema: { type: object, example: { a: 1 } }
+"#;
+
+    assert_eq!(
+        import(specification).routes[0].responses[0].body,
+        "{\n  \"a\": 1\n}"
+    );
+}
+
+#[test]
+fn an_example_with_braces_is_not_run_as_a_template() {
+    let responses = answers(&json!({ "application/json": { "example": { "a": "{{ b }}" } } }));
+    let plain = answers(&json!({ "application/json": { "example": { "a": { "b": {} } } } }));
+
+    assert_eq!(responses[0].body, "{\n  \"a\": \"{{ b }}\"\n}");
+    assert!(responses[0].disable_templating);
+    assert!(!plain[0].disable_templating);
+}
+
+#[test]
+fn an_example_inside_a_generated_body_has_its_braces_escaped() {
+    let schema = json!({ "type": "object", "properties": {
+        "n": { "type": "integer" },
+        "s": { "type": "string", "example": "{{oops {{{x" },
+        "d": { "type": "string", "default": "{{faker 'number.int'}}" },
+    } });
+
+    assert_eq!(
+        body_of(&schema),
+        "{\n  \"n\": {{faker 'number.int' max=99999}},\n  \"s\": \"\\{{oops \\{{{x\",\n  \
+         \"d\": \"\\{{faker 'number.int'}}\"\n}"
+    );
+}
+
+#[test]
+fn a_header_example_with_braces_is_escaped() {
+    let specification = json!({
+        "openapi": "3.0.0",
+        "paths": { "/a": { "get": { "responses": { "200": {
+            "headers": { "X-Id": { "example": "{{id}}" } }
+        } } } } },
+    });
+    let environment = import(&specification.to_string());
+
+    assert_eq!(
+        environment.routes[0].responses[0].headers[1].value,
+        "\\{{id}}"
+    );
+}
+
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+fn warnings_of(specification: &Value) -> Vec<String> {
+    let imported = openapi::import(&specification.to_string(), None);
+    imported.expect("imports").warnings
+}
+
+#[test]
+fn what_is_left_out_is_told_in_one_line_for_each_kind() {
+    let content = |content: Value| json!({ "description": "d", "content": content });
+    // XML is not generated from a schema.
+    let empty = content(json!({ "application/xml": { "schema": { "type": "object" } } }));
+    let specification = json!({
+        "openapi": "3.0.0",
+        "paths": {
+            "/a": { "get": { "responses": { "200": empty, "201": empty, "202": empty, "203": empty } } },
+            "/b": { "get": { "responses": {
+                "200": content(json!({
+                    "application/json": { "examples": {
+                        "far": { "externalValue": "http://example.test/a.json" },
+                        "lost": { "$ref": "#/components/examples/none" },
+                        "here": { "value": 1 },
+                    } },
+                    "application/xml": { "example": "<a/>" },
+                })),
+                "2XX": { "description": "range" },
+                "x-note": {},
+            } } },
+        },
+    });
+
+    assert_eq!(
+        warnings_of(&specification),
+        [
+            "4 Response(s) with an empty body although the specification describes one: \
+             GET /a 200, GET /a 201, GET /a 202 and 1 more",
+            "1 example(s) with externalValue not fetched: GET /b 200 far",
+            "1 example(s) without a value left out: GET /b 200 lost",
+            "1 other media type(s) with examples left out: GET /b 200 application/xml",
+            "1 status code(s) that are not a number left out: GET /b 2XX",
+        ]
+    );
+}
+
+#[test]
+fn a_body_that_is_not_described_is_no_warning() {
+    let specification = json!({
+        "openapi": "3.0.0",
+        "paths": { "/a": { "get": { "responses": {
+            "200": { "description": "d", "content": { "application/json": {} } },
+            "204": { "description": "d" },
+            "205": { "content": { "text/plain": { "example": "" } } },
+        } } } },
+    });
+    let imported = openapi::import(&specification.to_string(), None).expect("imports");
+
+    assert_eq!(imported.warnings, Vec::<String>::new());
+    let bodies: Vec<_> = imported.environment.routes[0]
+        .responses
+        .iter()
+        .map(|r| &r.body)
+        .collect();
+    assert_eq!(bodies, ["", "", ""]);
 }
 
 #[test]

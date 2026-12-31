@@ -71,7 +71,7 @@ pub(crate) async fn load(
     let load: Option<&mut openapi::LoadReference<'_>> =
         external_refs.then_some(&mut references as _);
     let error = match openapi::import(&text, load) {
-        Ok(environment) => return Ok(environment),
+        Ok(imported) => return Ok(imported.environment),
         Err(error) => format!("{INVALID}:\nOpenAPI parser: {error}"),
     };
     // Only a JSON file can be an Environment File.

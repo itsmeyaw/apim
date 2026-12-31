@@ -263,6 +263,19 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
 - A Swagger `host` port outside 1 to 65535 is ignored.
 - A `.` or `..` in a server URL's path is kept.
 - An unquoted `0b1` in YAML is a number. Mockoon reads it as text.
+- Examples become the bodies. A body is the media type's `example`; else there is one Response for
+  each of its `examples`, the first being the default; else the schema's `example`; else one is
+  generated from the schema. Mockoon drops `example`, puts a generated Response before those of
+  `examples` and keeps an `externalValue` as an empty Response. We do not fetch it.
+- An example that is JSON, or JSON written as a string, is indented JSON; other text stays as it is.
+  A media type that is not JSON is used when the JSON one says nothing, with its `Content-Type`, and
+  no body is generated from its schema. Mockoon uses the JSON one only.
+- A `{{` of an example is sent as written: the Response has templating off, or in a generated body
+  and in a header it is written `\{{`. Mockoon runs it as a Template.
+- A Swagger 2 response's `examples` are sent with their media type as `Content-Type`, and are read
+  whatever `produces` says. A specification without `produces` or `consumes` is read as JSON.
+- `import` and `start` say on stderr which Responses have an empty body although the specification
+  describes one, and which examples and status codes were left out.
 
 ## OpenAPI export
 

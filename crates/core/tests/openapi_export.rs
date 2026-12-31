@@ -118,10 +118,14 @@ fn yaml_reads_back_as_the_json() {
 #[test]
 fn an_import_of_an_export_keeps_routes_statuses_and_examples() {
     let specification = include_str!("data/openapi/openapi-v3.yaml");
-    let first = openapi::import(specification, None).expect("imports");
+    let first = openapi::import(specification, None)
+        .expect("imports")
+        .environment;
 
     for format in [Format::Json, Format::Yaml] {
-        let again = openapi::import(&export(&first, format), None).expect("imports");
+        let again = openapi::import(&export(&first, format), None)
+            .expect("imports")
+            .environment;
 
         assert_eq!(again.endpoint_prefix, first.endpoint_prefix);
         assert_eq!(statuses(&again), statuses(&first), "{format:?}");
