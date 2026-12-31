@@ -773,3 +773,43 @@ fn a_long_text_is_checked_only_when_format_json_is_pressed() {
     history(&mut rt, false);
     assert_eq!(value(&rt), texts[2].1);
 }
+
+#[test]
+fn a_restart_that_cannot_start_again_says_why_and_no_longer_shows_it_running() {
+    let folder = Folder::new();
+    let (mut rt, _) = shop_window(&folder);
+    click(&mut rt, "button", "Start");
+    wait(&mut rt, "the start", |w| {
+        matches!(named(w, "Shop").server, Server::Running { .. })
+    });
+    let first = port(&rt.state, "Shop");
+    // The port is taken when the Mock Server comes to listen on it.
+    let taken = std::net::TcpListener::bind("0.0.0.0:0").expect("a port");
+    let busy = taken.local_addr().expect("an address").port();
+    view(&mut rt, "Settings");
+    retype(&mut rt, "port", &busy.to_string());
+
+    click(&mut rt, "button", "Restart");
+    wait(&mut rt, "the failure", |w| {
+        matches!(named(w, "Shop").server, Server::Failed(_))
+    });
+    step(&mut rt);
+    let reason = format!("Port {busy} is already in use.");
+    let elements = rt.elements();
+    let said = |words: &str| {
+        let says = |text: &Option<String>| text.as_deref() == Some(words);
+        let found = elements.iter().filter(|e| !e.exiting);
+        found
+            .filter(|e| says(&e.text) || says(&e.accessible_name) || says(&e.help))
+            .count()
+    };
+    // The row of the Environment and the notice.
+    assert!(said(&reason) >= 2, "{reason}");
+    assert!(said("Did not start") >= 1);
+    assert_eq!(
+        said("Running") + said("Restarting") + said("Needs restart"),
+        0
+    );
+    assert!(said("Start") >= 1);
+    assert!(get(first, "/hello").is_err(), "the old one is gone");
+}

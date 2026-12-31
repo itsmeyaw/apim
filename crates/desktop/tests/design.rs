@@ -10,7 +10,7 @@ use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 
 use common::{Folder, get, named, port, shown, wait, window};
-use mockaw_desktop::state::{Install, Release, Server, Step, View};
+use mockaw_desktop::state::{Action, Install, Release, Server, Step, View};
 use mockaw_desktop::{Launch, Places, Window};
 use rune::{ElementInfo, Env, Key, Mods, Runtime};
 use serde_json::{Value, json};
@@ -285,7 +285,8 @@ fn places(rt: &Runtime<Window>) -> BTreeMap<String, [f32; 4]> {
     let elements = rt.elements().into_iter();
     elements
         .filter(|e| !e.exiting && !e.path.contains("restart-icon"))
-        .map(|e| (e.path, e.rect))
+        // The row's status mark is named for what it says.
+        .map(|e| (e.path.replace("/Restarting", "/Running"), e.rect))
         .collect()
 }
 
@@ -326,7 +327,10 @@ fn a_restart_moves_nothing_and_shows_that_it_works_after_a_while() {
     settle(&mut rt);
     rt.update(move |window: &mut Window, tx| {
         tx.animated();
-        window.workspace.environments[0].server = Server::Restarting { port: listening };
+        window.workspace.environments[0].server = Server::Restarting {
+            port: listening,
+            slow: false,
+        };
     });
     let spinner = |rt: &Runtime<Window>| keyed(rt, "restarting").opacity;
     for frame in 0..60 {
@@ -337,6 +341,16 @@ fn a_restart_moves_nothing_and_shows_that_it_works_after_a_while() {
         }
     }
     assert!(spinner(&rt) > 0.9, "{}", spinner(&rt));
+
+    // Longer still, and the header says so beside the address.
+    let id = rt.state.workspace.environments[0].id;
+    rt.update(move |window, tx| window.dispatch(Action::RestartSlow(id), tx));
+    settle(&mut rt);
+    assert_eq!(
+        keyed(&rt, "server-state").text.as_deref(),
+        Some("Restarting")
+    );
+    assert_unmoved(&before, &rt, "once a restart is called one");
     for name in ["Restart", "Stop"] {
         let button = control(&rt, "button", name);
         assert!(button.disabled, "{name}");
@@ -351,7 +365,14 @@ fn the_address_stays_where_it_is_whatever_the_server_does() {
         Server::Stopped,
         Server::Starting,
         Server::Running { port: 3000 },
-        Server::Restarting { port: 3000 },
+        Server::Restarting {
+            port: 3000,
+            slow: false,
+        },
+        Server::Restarting {
+            port: 3000,
+            slow: true,
+        },
         Server::Stopping,
         Server::Failed("Busy".to_owned()),
     ];

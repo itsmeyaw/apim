@@ -61,6 +61,8 @@ pub enum Server {
     /// Running, while it is stopped and started again.
     Restarting {
         port: u16,
+        /// It has taken long enough to be said.
+        slow: bool,
     },
     Stopping,
     /// Why it did not start.
@@ -208,7 +210,7 @@ impl OpenEnvironment {
         let environment = &self.document()?.environment;
         // A running Mock Server listens where it was started, whatever the settings now say.
         let (hostname, tls, port) = match (&self.server, &self.started) {
-            (&Server::Running { port } | &Server::Restarting { port }, Some(started)) => {
+            (&Server::Running { port } | &Server::Restarting { port, .. }, Some(started)) => {
                 let (hostname, _, tls) = &started.listening;
                 (hostname, tls.enabled, port)
             }

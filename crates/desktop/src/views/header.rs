@@ -189,12 +189,24 @@ fn server_line(environment: &OpenEnvironment, theme: &Theme) -> El {
                 .selectable(true),
         );
     }
-    server = server.child(
-        text(state)
-            .key("server-state")
-            .font(k.ty.small_medium)
-            .color(k.c.text_muted),
-    );
+    let word = text(state)
+        .key("server-state")
+        .font(k.ty.small_medium)
+        .color(k.c.text_muted);
+    server = server.child(if environment.server.is_up() {
+        // As wide as the widest word a restart can bring, so that nothing moves for it.
+        let widest = if environment.needs_restart {
+            "Needs restart"
+        } else {
+            "Restarting"
+        };
+        let room = text(widest).font(k.ty.small_medium).a11y_hidden();
+        col()
+            .child(word)
+            .child(col().h(0.0).clip_rounded(0.0).child(room))
+    } else {
+        word
+    });
     if let Some((words, color)) = saving(environment, theme) {
         server = server.child(
             text(words)

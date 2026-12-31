@@ -64,6 +64,7 @@ pub(super) fn status(
         (Content::Loading, _) => ("Loading", (&lucide::MONITOR, c.text_faint)),
         (_, Server::Stopped) => ("Stopped", (&lucide::MONITOR, c.text_faint)),
         (_, Server::Starting) => ("Starting", busy),
+        (_, Server::Restarting { slow: true, .. }) => ("Restarting", busy),
         (_, server) if server.is_up() && environment.needs_restart => ("Needs restart", busy),
         (_, Server::Running { .. } | Server::Restarting { .. }) => {
             ("Running", (&lucide::MONITOR_CHECK, c.success.fg))

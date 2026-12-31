@@ -7,7 +7,9 @@ use mockaw_core::{Method, RouteType};
 
 use super::environment::Started;
 use super::preferences::{Served, Settings};
-use super::{Action, Content, Effect, EnvironmentId, OpenEnvironment, Server, Workspace};
+use super::{
+    Action, Content, Effect, EnvironmentId, OpenEnvironment, SLOW_RESTART, Server, Workspace,
+};
 
 impl OpenEnvironment {
     /// Whether a Mock Server is running or about to.
@@ -60,6 +62,14 @@ impl Workspace {
         match *action {
             Action::Start(id) => self.start(id, false),
             Action::Restart(id) => self.start(id, true),
+            Action::RestartSlow(id) => {
+                if let Some(entry) = self.environment_mut(id)
+                    && let Server::Restarting { slow, .. } = &mut entry.server
+                {
+                    *slow = true;
+                }
+                Vec::new()
+            }
             Action::Stop(id) => self.stop(id),
             Action::Started(id, ref result) => self.started(id, result.clone()),
             Action::Stopped(id) => self.stopped(id),
@@ -73,7 +83,7 @@ impl Workspace {
             return Vec::new();
         };
         let next = match entry.server {
-            Server::Running { port } if restart => Server::Restarting { port },
+            Server::Running { port } if restart => Server::Restarting { port, slow: false },
             Server::Stopped | Server::Failed(_) if !restart => Server::Starting,
             _ => return Vec::new(),
         };
@@ -94,12 +104,17 @@ impl Workspace {
         });
         let options = Box::new(self.server_options(folder, disabled));
         transactions.set_limit(options.max_transactions);
-        vec![Effect::Start {
+        let mut effects = vec![Effect::Start {
             id,
             environment,
             options,
             transactions,
-        }]
+        }];
+        if restart {
+            let slow = Box::new(Action::RestartSlow(id));
+            effects.push(Effect::Later(SLOW_RESTART, slow));
+        }
+        effects
     }
 
     fn stop(&mut self, id: EnvironmentId) -> Vec<Effect> {

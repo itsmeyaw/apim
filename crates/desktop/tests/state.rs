@@ -469,3 +469,32 @@ fn an_import_that_never_reports_holds_up_the_queue_only_for_a_while() {
     let message = workspace.messages.last().map(String::as_str);
     assert!(message.is_some_and(|m| m.contains("another import is still writing /x.json")));
 }
+
+#[test]
+fn a_restart_that_takes_long_is_said_to_be_one() {
+    let mut workspace = workspace(&["/a"]);
+    let id = workspace.environments[0].id;
+    workspace.apply(Action::Start(id));
+    workspace.apply(Action::Started(id, Ok(3000)));
+
+    let effects = workspace.apply(Action::Restart(id));
+    let later = effects.iter().find_map(|effect| match effect {
+        Effect::Later(delay, action) => Some((delay.as_secs(), action.as_ref())),
+        _ => None,
+    });
+    assert!(
+        matches!(later, Some((2, Action::RestartSlow(_)))),
+        "{effects:?}"
+    );
+    workspace.apply(Action::RestartSlow(id));
+    let server = &workspace.environments[0].server;
+    assert!(matches!(server, Server::Restarting { slow: true, .. }));
+
+    // One that is over is not.
+    workspace.apply(Action::Started(id, Ok(3000)));
+    workspace.apply(Action::RestartSlow(id));
+    assert_eq!(
+        workspace.environments[0].server,
+        Server::Running { port: 3000 }
+    );
+}
