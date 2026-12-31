@@ -157,7 +157,7 @@ const MENU: [&[(&str, &Icon, Command)]; 3] = {
                 C::ImportOpenApiUrl,
             ),
             ("Reimport OpenAPI…", &lucide::REFRESH_CW, C::ReimportOpenApi),
-            ("Add the example", &glyphs::PLUS, C::AddExample),
+            ("Add the example", &lucide::FLASK_CONICAL, C::AddExample),
         ],
         &[
             (
@@ -332,8 +332,9 @@ fn offer_footer(chosen: usize, theme: &Theme) -> El {
 /// The first screen, and the screen after the last Environment was closed.
 pub(super) fn welcome(theme: &Theme) -> El {
     let k = &theme.kit;
-    let button = |label: &str, key: &str, variant, run: fn(&mut Window, &mut Tx)| {
+    let button = |label: &str, key: &str, icon, variant, run: fn(&mut Window, &mut Tx)| {
         Button::new(label)
+            .icon(icon)
             .variant(variant)
             .on_press(run)
             .build(k)
@@ -346,24 +347,28 @@ pub(super) fn welcome(theme: &Theme) -> El {
         .child(button(
             "New Environment…",
             "new-first",
+            &glyphs::PLUS,
             ButtonVariant::Contrast,
             environments::choose_new_file,
         ))
         .child(button(
             "Open a file…",
             "open-first",
+            &glyphs::FOLDER_OPEN,
             ButtonVariant::Neutral,
             environments::choose_files,
         ))
         .child(button(
             "Try the example",
             "example-first",
+            &lucide::FLASK_CONICAL,
             ButtonVariant::Neutral,
             |window, tx| window.dispatch(Action::Library(LibraryAction::Example), tx),
         ))
         .child(button(
             "Copy from Mockoon…",
             "mockoon-first",
+            &lucide::FILE_INPUT,
             ButtonVariant::Ghost,
             |window, tx| {
                 let find = Action::Library(LibraryAction::FindMockoon(None));
