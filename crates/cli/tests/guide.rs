@@ -370,6 +370,55 @@ fn without(good: &Value, pointer: &str, key: &str) -> Value {
     file
 }
 
+/// Where a number may be written as a string, the strings `validate` accepts and refuses there.
+const STRINGS: [(&str, &[&str], &[&str]); 4] = [
+    (
+        "/port",
+        &[
+            "0", "9", "1234", "59999", "65529", "65534", "65535", "65535.0", "1e3", " 80", "+80",
+            "-0", "007", "80.", ".5",
+        ],
+        &[
+            "65536", "65540", "66000", "70000", "100000", "65535.5", "-1", "", " ", "8 0", "0x50",
+            "inf", "http",
+        ],
+    ),
+    (
+        "/routes/0/responses/0/statusCode",
+        &["100", "200", "999", "999.0", "998.5", "0100"],
+        &["99", "99.9", "1000", "999.5", "0", "-200", ""],
+    ),
+    (
+        "/latency",
+        &["0", "2500", "1.5", "-0.0"],
+        &["-1", "-0.5", ""],
+    ),
+    (
+        "/lastMigration",
+        &["33", "32.9"],
+        &["34", "33.5", "100", ""],
+    ),
+];
+
+#[test]
+fn the_schema_agrees_with_validate_on_numbers_written_as_strings() {
+    let folder = folder("strings");
+    let judge = judge(&folder);
+    let good = initial_twice(&folder);
+    for (pointer, accepted, refused) in STRINGS {
+        for (texts, fits) in [(accepted, true), (refused, false)] {
+            for text in texts {
+                let file = changed(&good, pointer, json!(text));
+                assert_eq!(
+                    verdicts(&folder, &judge, &file),
+                    (fits, fits),
+                    "(schema, validate): {pointer} {text:?}"
+                );
+            }
+        }
+    }
+}
+
 /// Files that `validate` accepts.
 fn accepted(good: &Value) -> Vec<(&'static str, Value)> {
     vec![

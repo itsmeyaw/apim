@@ -296,10 +296,65 @@ pub fn json_schema() -> Value {
     schema
 }
 
+/// The whole numbers below `n`, as parts of a regular expression. With `digits` above 1, only
+/// those that have at least so many.
+fn below(n: u64, digits: usize) -> Vec<String> {
+    let text = n.to_string();
+    let length = text.len();
+    let mut parts: Vec<String> = match digits {
+        1 if length > 1 => vec![format!("[0-9]{{1,{}}}", length - 1)],
+        1 => Vec::new(),
+        _ => (digits..length)
+            .map(|count| format!("[1-9][0-9]{{{}}}", count - 1))
+            .collect(),
+    };
+    for (index, digit) in text.bytes().enumerate() {
+        let first = u8::from(index == 0 && length > 1);
+        let digit = digit - b'0';
+        if digit > first {
+            let (start, rest) = (&text[..index], length - index - 1);
+            parts.push(format!("{start}[{first}-{}][0-9]{{{rest}}}", digit - 1));
+        }
+    }
+    parts
+}
+
+/// The strings [`as_number`] reads as a number from `min` to `max`. A pattern cannot reckon with
+/// an exponent, so every number that has one passes. `min` is 0, a power of ten or no limit.
+fn number_pattern(min: f64, max: f64) -> String {
+    const DECIMAL: &str = r"([0-9]+(\.[0-9]*)?|\.[0-9]+)";
+    let mut plain = Vec::new();
+    if max.is_finite() {
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "the limits are small whole numbers"
+        )]
+        let (least, most) = (min.max(0.0) as u64, max as u64);
+        let digits = if least == 0 {
+            1
+        } else {
+            least.to_string().len()
+        };
+        let below = below(most, digits).join("|");
+        plain.push(format!(r"\+?0*({below})(\.[0-9]*)?"));
+        plain.push(format!(r"\+?0*{most}(\.0*)?"));
+        if min <= 0.0 {
+            plain.push(r"\+?\.[0-9]+".to_owned());
+        }
+    } else {
+        plain.push(format!(r"\+?{DECIMAL}"));
+    }
+    if min == f64::NEG_INFINITY {
+        plain.push(format!("-{DECIMAL}"));
+    } else if min <= 0.0 {
+        plain.push(r"-(0+(\.0*)?|\.0+)".to_owned());
+    }
+    plain.push(format!("[+-]?{DECIMAL}[eE][+-]?[0-9]+"));
+    format!(r"^\s*({})\s*$", plain.join("|"))
+}
+
 fn schema_of(kind: Kind) -> Value {
-    // `validate` also takes a number written as a string, and cuts off a fraction.
-    let number =
-        || json!({ "type": ["number", "string"], "pattern": "^\\s*-?[0-9]+(\\.[0-9]+)?\\s*$" });
     let mut schema = match kind {
         Kind::Text(_) | Kind::ShortId => json!({ "type": "string" }),
         Kind::Filled(_) => json!({ "type": "string", "minLength": 1 }),
@@ -309,7 +364,9 @@ fn schema_of(kind: Kind) -> Value {
         }),
         Kind::Flag(_) => json!({ "type": "boolean" }),
         Kind::Number { min, max, .. } => {
-            let mut schema = number();
+            // `validate` also takes a number written as a string, and cuts off a fraction.
+            let pattern = number_pattern(min, max);
+            let mut schema = json!({ "type": ["number", "string"], "pattern": pattern });
             // An infinite limit is no limit.
             for (word, limit) in [("minimum", min), ("maximum", max)] {
                 if limit.is_finite() {
