@@ -10,6 +10,8 @@ pub enum Event {
         /// As received, without the query.
         path: String,
         status: u16,
+        /// Forwarded to the Environment's proxy host.
+        proxied: bool,
     },
     /// Something went wrong. The Mock Server keeps running.
     Error {
