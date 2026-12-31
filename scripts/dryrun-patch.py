@@ -47,6 +47,11 @@ sub("crates/desktop/src/main.rs", "    mockaw_server::raise_open_file_limit();\n
     mockaw_server::raise_open_file_limit();
 """)
 sub("crates/desktop/src/update.rs", "const DAY: u64 = 24 * 60 * 60;", "const DAY: u64 = 0;")
+# The feed and its files are on this machine.
+for tail in ["latest/download/latest.json", "download/"]:
+    sub("crates/desktop/src/update.rs",
+        f'"https://github.com/itsmeyaw/mockaw/releases/{tail}";',
+        '"http://127.0.0.1:8765/latest.json";' if tail.endswith("json") else '"http://127.0.0.1:8765/";')
 
 # A release build of rune-update refuses http, and the feed of the dry run is on this machine.
 with open("Cargo.toml", "a", encoding="utf-8", newline="\n") as toml:

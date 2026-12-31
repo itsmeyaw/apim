@@ -13,7 +13,7 @@ py=$(command -v python3)
 
 rune-update-sign keygen --out "$work/key" >"$work/pub"
 MOCKAW_UPDATE_PUBLIC_KEY=$(sed -n 's/^public_key_hex: //p' "$work/pub" | tr -d '\r')
-export MOCKAW_UPDATE_PUBLIC_KEY MOCKAW_UPDATE_FEED=http://127.0.0.1:8765/latest.json
+export MOCKAW_UPDATE_PUBLIC_KEY
 echo placeholder >THIRD_PARTY_LICENSES.txt
 "$py" scripts/dryrun-patch.py
 
