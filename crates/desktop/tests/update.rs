@@ -17,12 +17,12 @@ use common::{Folder, launch, shop, shown, wait};
 use mockaw_desktop::state::{Install, Release, Step};
 use mockaw_desktop::update::{DOWNLOADS, Machine, Source, install_of};
 use mockaw_desktop::{Launch, Places, Window};
-use rune::Runtime;
+use rune::{Key, Mods, Runtime};
 use rune_update::packaging::manifest::{
     Ed25519Keypair, ManifestBuildInput, TargetArtifactInput, build_and_sign_manifest,
     generate_keypair, sha256_checksum,
 };
-use ui::{click, step};
+use ui::{click, press, step, type_text};
 
 const TARGET: &str = if cfg!(target_os = "macos") {
     "darwin-aarch64"
@@ -233,9 +233,19 @@ fn settled(window: &Window) -> bool {
     )
 }
 
+/// Through the palette, because macOS has the menu item in its own menu bar.
+fn ask(rt: &mut Runtime<Window>) {
+    let cmd = Mods {
+        cmd: true,
+        ..Mods::NONE
+    };
+    press(rt, Key::Command('p'), cmd);
+    type_text(rt, "check for updates");
+    press(rt, Key::Enter, Mods::NONE);
+}
+
 fn check_now(rt: &mut Runtime<Window>) {
-    click(rt, "menuitem", "File");
-    click(rt, "menuitem", "Check for Updates…");
+    ask(rt);
     wait(rt, "the check", settled);
 }
 
@@ -260,8 +270,7 @@ fn a_build_without_a_key_says_that_it_cannot_check() {
     let folder = Folder::new();
     let mut rt = common::window(&folder, &[]);
     step(&mut rt);
-    click(&mut rt, "menuitem", "File");
-    click(&mut rt, "menuitem", "Check for Updates…");
+    ask(&mut rt);
     assert!(shown(&rt).contains("This build of Mockaw cannot check for updates."));
 }
 
