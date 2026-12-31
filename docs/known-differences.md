@@ -10,6 +10,8 @@
 - A number with a fraction, such as a latency of `1.5`, is cut to a whole number.
 - A Response's reference to a Callback with an unusable `latency` is kept with a latency of 0.
   Mockoon removes the reference.
+- Files are always saved indented with two spaces. The Mockoon app can also save them on one line.
+- A `lastMigration` that is not a number counts as missing.
 - JSON that is not an object is refused. Mockoon replaces it with an empty Environment.
 - A file that is not valid UTF-8 is refused. Mockoon replaces the bad bytes.
 - A damaged old file is upgraded as far as possible. When one of Mockoon's migrations fails, Mockoon
