@@ -28,6 +28,11 @@ of a Route is its default. The body is the first of these:
 a JSON one among equals, and sent as `Content-Type`. An example that has `{{` is sent as written, not
 run as a Template.
 
+The path of the first `servers.url` (Swagger 2.0: `basePath`) becomes `endpointPrefix`: with
+`https://example.com/v1`, call `/v1/users`, not `/users`. `import` says on stderr how many Routes it
+wrote and under which prefix. The file has `"hostname": ""`, so its server listens on every network
+interface: set `"127.0.0.1"`, or start with `--hostname 127.0.0.1`.
+
 `import` and `start` warn on stderr, one line for each kind: Responses with an empty body although
 the specification describes one; examples with `externalValue`, which is not fetched; examples
 without a value; examples over the 100; other media types with examples; and status codes that are

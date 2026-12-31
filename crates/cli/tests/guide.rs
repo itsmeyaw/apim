@@ -667,6 +667,9 @@ fn init_writes_a_mock_that_works_at_once() {
     assert_eq!(server.post("/users", "{}").0, 422);
     let (status, made) = server.post("/users", r#"{"name":"Jo"}"#);
     assert_eq!((status, &parse(&made)["name"]), (201, &json!("Jo")));
+    for wrong in ["{}", "{bad", "[1]", "\"title\"", r#"{"title":""}"#, ""] {
+        assert_eq!(server.post("/todos", wrong).0, 422, "{wrong}");
+    }
     assert_eq!(server.post("/todos", r#"{"title":"new"}"#).0, 201);
     let (status, second) = server.get("/todos/2");
     assert_eq!((status, &parse(&second)["title"]), (200, &json!("new")));
@@ -783,5 +786,24 @@ fn strict_accepts_every_path_that_a_request_can_have() {
 
     for (endpoint, path) in endpoints {
         assert_eq!(server.get(path).0, 200, "{endpoint} at {path}");
+    }
+}
+
+/// What the guide shows of the file that `init` writes is in it.
+#[test]
+fn the_parts_of_the_initial_file_that_the_guide_shows_are_in_it() {
+    let file = initial_twice(&folder("parts"));
+    let responses = file["routes"].as_array().into_iter().flatten();
+    let responses = responses.flat_map(|route| route["responses"].as_array().into_iter().flatten());
+    let parts: Vec<&Value> = responses
+        .chain(file["data"].as_array().into_iter().flatten())
+        .collect();
+    let shown = examples("json init");
+    assert_eq!(shown.len(), 2);
+    for shown in shown {
+        let properties = shown.as_object().into_iter().flatten();
+        let has = |part: &&Value| properties.clone().all(|(key, value)| &part[key] == value);
+
+        assert!(parts.iter().any(has), "{shown}");
     }
 }

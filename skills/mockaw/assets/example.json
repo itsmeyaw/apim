@@ -131,7 +131,7 @@
     {
       "uuid": "e530e122-7871-4b98-a8ef-c71e6c3858f4",
       "type": "crud",
-      "documentation": "CRUD: list, get, create, change and delete",
+      "documentation": "CRUD: list, get, create, change and delete. 422 for a POST without a title",
       "method": "",
       "endpoint": "todos",
       "responses": [
@@ -151,6 +151,40 @@
           "disableTemplating": false,
           "fallbackTo404": false,
           "default": true,
+          "crudKey": "id",
+          "callbacks": []
+        },
+        {
+          "uuid": "0f6c2a9e-5d1b-4c87-8b3e-61f4a0d2c9b5",
+          "body": "{ \"error\": \"title is required\" }",
+          "latency": 0,
+          "statusCode": 422,
+          "label": "no title",
+          "headers": [],
+          "bodyType": "INLINE",
+          "filePath": "",
+          "databucketID": "",
+          "sendFileAsBody": false,
+          "rules": [
+            {
+              "target": "method",
+              "modifier": "",
+              "value": "post",
+              "invert": false,
+              "operator": "equals"
+            },
+            {
+              "target": "body",
+              "modifier": "",
+              "value": "todoSchema",
+              "invert": true,
+              "operator": "valid_json_schema"
+            }
+          ],
+          "rulesOperator": "AND",
+          "disableTemplating": false,
+          "fallbackTo404": false,
+          "default": false,
           "crudKey": "id",
           "callbacks": []
         }
@@ -213,6 +247,13 @@
       "name": "todos",
       "documentation": "",
       "value": "[{\"id\": 1, \"title\": \"Write the mock\", \"done\": false}]"
+    },
+    {
+      "uuid": "c3b1e7d4-92a6-4f0b-a5d8-7e19c04b6f23",
+      "id": "todoSchema",
+      "name": "todoSchema",
+      "documentation": "JSON Schema a new todo has to fit",
+      "value": "{\"type\": \"object\", \"required\": [\"title\"], \"properties\": {\"title\": {\"type\": \"string\", \"minLength\": 1}}}"
     }
   ],
   "callbacks": []

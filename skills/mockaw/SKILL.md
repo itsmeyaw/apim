@@ -15,9 +15,10 @@ what it covers. `mockaw <command> --help` lists every flag.
 ## The loop
 
 1. Make: `mockaw init mock.json` writes a working example: a list, one item with a 404, a POST with
-   a 422 and a CRUD Route. Change it. Or start from a specification:
+   a 422 and a CRUD Route that refuses a wrong body. Change it. Or start from a specification:
    `mockaw import --input openapi.yaml --output mock.json`
-2. Check: `mockaw validate --strict --data mock.json` (exit 0 is good, 2 is not).
+2. Check: `mockaw validate --strict --data mock.json` (exit 0 is good, 2 is not). `start` does not
+   refuse a file with problems; it only says on stderr how many there are.
 3. Start, in the background, and wait until it is ready:
 
 ```sh
@@ -63,6 +64,7 @@ Every property below has to be there. `uuid` values are UUIDs, different from ea
 
 ## Mistakes to avoid
 
+- **A path parameter is `:id`, not `{id}`** as in OpenAPI.
 - **Storing data needs a CRUD Route**: `"type": "crud"`, `"method": ""`, and a Response with
   `"bodyType": "DATABUCKET"` and the Data Bucket's `id` in `databucketID`. A `post` Route of type
   `http` answers but stores nothing. See `mockaw skill data`.

@@ -43,14 +43,39 @@ One Route that lists, reads, creates, changes and deletes the items of a Data Bu
 A new `id` is one more than the highest number there, or a UUID when no item has a number, as in an
 empty list `[]`. Start with one item if you need `1`, `2`, `3`.
 
-Send `Content-Type: application/json`. Bodies are not checked: anything is stored.
+Send `Content-Type: application/json`. Bodies are not checked: anything is stored, and a `PUT` with
+a body that is not JSON empties the item, with status 200.
 
 The list takes `?page=2&limit=10`, `?sort=title&order=desc`, `?search=word` and filters such as
 `?done_eq=false` (`eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `like`, `start`, `end`). The headers
 `X-Total-Count` and `X-Filtered-Count` count the items.
 
-A CRUD Route can fail on purpose too: add Responses with `"bodyType": "INLINE"` and Rules, or set
-`responseMode`, as on any Route.
+## Refuse a wrong body
+
+Add a second Response to the CRUD Route. `mockaw init` has this one on `todos`:
+
+```json init
+{ "statusCode": 422, "default": false, "bodyType": "INLINE",
+  "body": "{ \"error\": \"title is required\" }", "rulesOperator": "AND", "rules": [
+    { "target": "method", "modifier": "", "value": "post", "invert": false, "operator": "equals" },
+    { "target": "body", "modifier": "", "value": "todoSchema", "invert": true,
+      "operator": "valid_json_schema" }] }
+```
+
+and the JSON Schema it names, as a Data Bucket:
+
+```json init
+{ "id": "todoSchema", "name": "todoSchema",
+  "value": "{\"type\": \"object\", \"required\": [\"title\"], \"properties\": {\"title\": {\"type\": \"string\", \"minLength\": 1}}}" }
+```
+
+`AND` with the `method` Rule keeps the check off `GET` and `DELETE`, which have no body. The
+inverted schema Rule holds for every body that does not fit, one that is not JSON included. For `PUT`,
+add such a Response with `"value": "put"`. Without Rules the CRUD Response answers, so leave it the
+default.
+
+A CRUD Route can fail on purpose in other ways too: add Responses with `"bodyType": "INLINE"` and
+Rules, or set `responseMode`, as on any Route.
 
 ## Start over
 
