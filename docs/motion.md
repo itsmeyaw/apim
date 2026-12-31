@@ -13,6 +13,7 @@ Motion shows where something came from. If it does not show that, leave it out.
 | The mark of the selected tab, the knob of a switch | Its old place. | 0.2 s |
 | A dialog | Nowhere: it fades in where it is, and out. | 0.2 s in, 0.06 s out |
 | A menu or a list of choices | Nowhere: it opens at once and fades out. | 0.06 s |
+| A tooltip | What it names: Rune's own short fade, which goes away with less motion. | Rune's own |
 | The mark in Restart | Nowhere: it turns into a spinner when a restart takes more than 0.4 s. | 0.2 s in, 0.06 s out |
 | A notice under the title | The top edge, 6 points, while it fades in. What is under it takes its new place at once. | 0.2 s |
 | A notice in the corner | The bottom edge, 12 points, while it fades in. | 0.2 s in, 0.06 s out |
