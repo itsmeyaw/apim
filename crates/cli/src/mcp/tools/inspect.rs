@@ -2,6 +2,7 @@
 //! than one result may be.
 
 use mockaw_core::{Environment, Route};
+use mockaw_server::without_credentials;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -24,21 +25,11 @@ pub(super) struct Get {
     summary: bool,
 }
 
-/// A URL without the name and password in it, if it had them.
-fn without_credentials(url: &str) -> Option<String> {
-    let start = url.find("://").map_or(0, |at| at + 3);
-    // To the last `@`: a password that is not escaped may hold `@`, `/`, `?` or `#`.
-    let at = url.rfind('@').filter(|&at| at >= start)?;
-    Some(format!("{}{HIDDEN}{}", &url[..start], &url[at..]))
-}
-
 fn hide_passwords(environment: &mut Environment) {
     if !environment.tls_options.passphrase.is_empty() {
         HIDDEN.clone_into(&mut environment.tls_options.passphrase);
     }
-    if let Some(shown) = without_credentials(&environment.proxy_host) {
-        environment.proxy_host = shown;
-    }
+    environment.proxy_host = without_credentials(&environment.proxy_host).into_owned();
 }
 
 fn route_summary(environment: &Environment, route: &Route, most: usize) -> Value {

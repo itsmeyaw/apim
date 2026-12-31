@@ -145,6 +145,8 @@ Mockoon has none: it ignores `streamingMode` on an HTTP Route. Mockaw streams it
 - `//` in a query is forwarded as it is. Mockoon makes it `/`.
 - A query in the proxy host's URL is ignored. Mockoon mangles the forwarded path with it.
 - A proxy host that is not an `http` or `https` URL is reported when the server starts.
+- A user name and password in the proxy host's URL are shown as `[REDACTED]` in the error answer,
+  the log and the Transactions. Mockoon writes them out.
 - Bodies are streamed. The target may see the start of a chunked body that then turns out to be
   over the size limit.
 - Connections to the proxy host are reused for up to 4 idle seconds. Mockoon closes each one.

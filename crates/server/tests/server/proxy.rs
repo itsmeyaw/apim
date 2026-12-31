@@ -543,3 +543,45 @@ async fn a_target_that_stops_mid_body_cuts_the_answer_short_and_is_reported() {
     assert_eq!(errors.len(), 1, "{errors:?}");
     assert!(errors[0].starts_with("An error occurred while trying to proxy to "));
 }
+
+#[tokio::test]
+async fn no_name_or_password_of_the_proxy_host_is_told() {
+    let nowhere = nowhere().await;
+    let plain = target(describe).await;
+    for host in [
+        format!("http://alice:proxysecret@{nowhere}"),
+        // The target does not speak TLS.
+        format!("https://alice:proxysecret@{plain}/base"),
+        // A password that is not escaped.
+        format!("http://alice:proxy/secret@{nowhere}"),
+        "ftp://alice:proxysecret@example.test".to_owned(),
+        "alice:proxysecret@example.test".to_owned(),
+    ] {
+        let server = start(&[], proxying(&host)).await;
+        let upgrade = "GET /socket HTTP/1.1\r\nHost: test\r\nConnection: Upgrade\r\n\
+            Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\n\
+            Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
+
+        let plainly = server.get("/test").await;
+        let upgraded = server.request("GET", "/socket").await;
+        let asked = send(
+            server.address(),
+            &upgrade.replace("Upgrade\r\nUpgrade", "close, Upgrade\r\nUpgrade"),
+        )
+        .await;
+
+        let mut told = errors(&server);
+        for reply in [plainly, upgraded, asked] {
+            told.push(reply.text().to_owned());
+        }
+        for kept in server.server.transactions().list() {
+            told.push(kept.log_entry().to_string());
+        }
+        let told = told.join("\n");
+        assert!(
+            !told.contains("alice") && !told.contains("secret"),
+            "{host}: {told}"
+        );
+        assert!(told.contains("[REDACTED]@"), "{host}: {told}");
+    }
+}
