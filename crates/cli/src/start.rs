@@ -6,12 +6,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use mockaw_core::{Environment, OpenError};
+use mockaw_core::Environment;
 use mockaw_server::{MockServer, Options};
 use tokio::time::{MissedTickBehavior, interval};
 
-use crate::data;
 use crate::log::Log;
+use crate::{data, openapi};
 
 /// Start one or more mock APIs.
 #[expect(
@@ -24,7 +24,7 @@ use crate::log::Log;
     192.168.1.1\n  mockaw start --data https://file-server/data.json\n  \
     mockaw start --data ~/data.json --watch")]
 pub(crate) struct Args {
-    /// Path(s) or URL(s) to your Environment File(s)
+    /// Path(s) or URL(s) to your Environment or `OpenAPI` File(s)
     #[arg(short, long, value_name = "FILE", required = true, num_args = 1..)]
     data: Vec<String>,
     /// Override the port(s), in the order of the files
@@ -36,6 +36,9 @@ pub(crate) struct Args {
     /// Repair a file that seems too old or invalid without asking
     #[arg(short, long)]
     repair: bool,
+    /// Do not follow `$ref` references to other files or URLs
+    #[arg(long)]
+    disable_external_refs: bool,
     /// Only log to stdout
     #[arg(short = 'X', long)]
     disable_log_to_file: bool,
@@ -147,24 +150,14 @@ impl Args {
     }
 
     async fn load(&self, index: usize, may_ask: bool) -> Result<Environment, String> {
-        let file = &self.data[index];
-        let json = data::load(file, self.token().as_deref()).await?;
-        let opened = match Environment::parse(&json) {
-            Err(OpenError::NoVersion) if self.repair || (may_ask && confirm(&json)) => {
-                Environment::parse_or_repair(&json)
-            }
-            Err(OpenError::NoVersion) => {
-                return Err(format!(
-                    "could not load file {file}: These environment's data are too old or not a \
-                     valid Mockoon environment.\nPlease verify or migrate them using a more \
-                     recent version of the application"
-                ));
-            }
-            opened => opened,
-        };
-        let mut environment = opened
-            .map_err(|error| format!("could not load file {file}: {error}"))?
-            .environment;
+        let repair = |json: &str| self.repair || (may_ask && confirm(json));
+        let mut environment = openapi::load(
+            &self.data[index],
+            self.token().as_deref(),
+            !self.disable_external_refs,
+            repair,
+        )
+        .await?;
         if let Some(&port) = self.port.get(index) {
             environment.port = port;
         }

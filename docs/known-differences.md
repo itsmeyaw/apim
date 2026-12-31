@@ -51,8 +51,8 @@
   that has them. Mockoon leaves them unresolved. Only files under the folder of the specification are
   read, and a file that cannot be read fails the import. `--disable-external-refs` turns this off
   too. Files loaded with an absolute path follow the same rules.
-- URLs are not accepted yet, neither as `--input` nor in a `$ref`. Use `--disable-external-refs` to
-  import a specification that refers to a URL.
+- A relative `$ref` in a specification read from a URL is fetched relative to that URL. No local
+  file is read for it. Mockoon looks on disk.
 - `#/...` inside a referenced document points into that document. Mockoon looks in the
   specification.
 - `~1` and `~0` in a `$ref` mean `/` and `~`.

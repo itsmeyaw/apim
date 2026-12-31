@@ -13,6 +13,6 @@ mod response;
 mod routing;
 mod server;
 
-pub use client::{FetchError, HttpClient, fetch_text, http_client};
+pub use client::{FetchError, HttpClient, fetch_text, http_client, resolve_url};
 pub use events::{Event, RouteRef};
 pub use server::{MockServer, Options, StartError};

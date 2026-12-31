@@ -39,7 +39,7 @@ fn main() -> ExitCode {
                 match command {
                     Command::Start(args) => start::run(&args).await,
                     Command::Validate(args) => validate::run(&args).await,
-                    Command::Openapi(command) => openapi::run(&command),
+                    Command::Openapi(command) => openapi::run(&command).await,
                 }
             })
         });

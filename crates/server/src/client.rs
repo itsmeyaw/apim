@@ -133,21 +133,33 @@ fn is_loopback(uri: &Uri) -> bool {
     })
 }
 
-/// The URL a `Location` header names, relative to the one that was asked.
-fn resolve(base: &Uri, location: &str) -> Option<Uri> {
+/// The URL that `reference`, as in a `Location` header or a `$ref`, names when found at `base`.
+pub fn resolve_url(base: &str, reference: &str) -> Option<String> {
+    resolve(&base.parse().ok()?, reference).map(|url| url.to_string())
+}
+
+fn resolve(base: &Uri, reference: &str) -> Option<Uri> {
     let (scheme, authority) = (base.scheme_str()?, base.authority()?);
-    let absolute = if location.contains("://") {
-        location.to_owned()
-    } else if location.starts_with("//") {
-        format!("{scheme}:{location}")
-    } else if location.starts_with('/') {
-        format!("{scheme}://{authority}{location}")
+    let absolute = if reference.contains("://") {
+        reference.to_owned()
+    } else if reference.starts_with("//") {
+        format!("{scheme}:{reference}")
+    } else if reference.starts_with('/') {
+        format!("{scheme}://{authority}{reference}")
     } else {
         let folder = base
             .path()
             .rsplit_once('/')
             .map_or("", |(folder, _)| folder);
-        format!("{scheme}://{authority}{folder}/{location}")
+        let mut segments: Vec<&str> = folder.split('/').filter(|s| !s.is_empty()).collect();
+        for segment in reference.split('/') {
+            match segment {
+                "." => {}
+                ".." => _ = segments.pop(),
+                segment => segments.push(segment),
+            }
+        }
+        format!("{scheme}://{authority}/{}", segments.join("/"))
     };
     absolute.parse().ok()
 }

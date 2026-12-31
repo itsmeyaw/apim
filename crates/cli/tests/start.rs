@@ -291,7 +291,7 @@ fn a_file_without_a_version_is_repaired_only_on_request() {
         "? \"old\" does not seem to be a valid Mockoon environment or is too old. \
          Let mockaw attempt to repair it? (y/n) "
     );
-    assert!(stderr.contains("too old or not a valid"), "{stderr}");
+    assert!(stderr.contains("too old or damaged"), "{stderr}");
 
     for (flag, answer) in [("--repair", ""), ("-X", "yes\n")] {
         let mut server = Running::new(&folder, &["start", "-d", "env.json", "-p", "0", flag]);
@@ -314,10 +314,6 @@ fn files_that_cannot_be_started_say_why() {
     for (file, message) in [
         ("missing.json", "could not load file missing.json: "),
         (
-            "newer.json",
-            "could not load file newer.json: this file is from a newer version",
-        ),
-        (
             "cloud://x",
             "could not load file cloud://x: Cloud URLs are no longer supported.",
         ),
@@ -327,11 +323,60 @@ fn files_that_cannot_be_started_say_why() {
         assert_eq!(code, Some(2), "{file}");
         assert!(stderr.starts_with(&format!("Error: {message}")), "{stderr}");
     }
+    let (code, _, stderr) = run(&folder, &["start", "-d", "newer.json"], "");
+    assert_eq!(code, Some(2));
+    assert!(
+        stderr.contains("Mockoon parser: this file is from a newer version"),
+        "{stderr}"
+    );
 }
 
-/// Serves `body` to one HTTP request after another. `private` files need the token `secret`.
+#[test]
+fn an_openapi_file_is_served_with_the_files_it_refers_to() {
+    let folder = folder("openapi");
+    write(
+        &folder,
+        "pet.json",
+        &json!({ "type": "object", "properties": {
+        "name": { "type": "string", "example": "Rex" } } }),
+    );
+    let specification = |reference: &str| {
+        json!({ "openapi": "3.0.0", "paths": { "/pet": { "get": {
+        "responses": { "200": { "description": "", "content": { "application/json": {
+            "schema": { "$ref": reference } } } } } } } } })
+    };
+    write(&folder, "api.json", &specification("pet.json"));
+    let server = Running::new(&folder, &["start", "-d", "api.json", "-p", "0", "-X"]);
+
+    let (status, body) = get(server.started(), "/pet");
+
+    assert_eq!(status, 200);
+    assert!(body.contains("Rex"), "{body}");
+
+    // From a URL, what it refers to is fetched from beside it, never read from the disk.
+    let beside = json!({ "type": "object", "properties": {
+        "name": { "type": "string", "example": "Tom" } } });
+    let (whole, part) = (specification("pet.json").to_string(), beside.to_string());
+    let url = file_server(move |path| match path {
+        "/pet.json" => part.clone(),
+        _ => whole.clone(),
+    })("api.json");
+    let server = Running::new(&folder, &["start", "-d", &url, "-p", "0", "-X"]);
+    let (status, body) = get(server.started(), "/pet");
+    assert_eq!(status, 200);
+    assert!(body.contains("Tom"), "{body}");
+
+    let flag = "--disable-external-refs";
+    let server = Running::new(&folder, &["start", "-d", &url, "-p", "0", "-X", flag]);
+    let (status, body) = get(server.started(), "/pet");
+    assert_eq!(status, 200);
+    assert!(!body.contains("Tom"), "{body}");
+}
+
+/// Serves `body(path)` to one HTTP request after another and returns the URL of a file name.
+/// Names that start with `private` need the token `secret`.
 #[expect(clippy::expect_used, reason = "a test helper fails the test")]
-fn file_server(body: String) -> impl Fn(&str) -> String {
+fn file_server(body: impl Fn(&str) -> String + Send + 'static) -> impl Fn(&str) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
     let address = listener.local_addr().expect("address");
     thread::spawn(move || {
@@ -345,6 +390,8 @@ fn file_server(body: String) -> impl Fn(&str) -> String {
             } else {
                 "200 OK"
             };
+            let path = request.split(' ').nth(1).unwrap_or("");
+            let body = body(path);
             let reply = format!(
                 "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                 body.len()
@@ -358,7 +405,8 @@ fn file_server(body: String) -> impl Fn(&str) -> String {
 #[test]
 fn data_is_also_taken_from_a_url() {
     let folder = folder("url");
-    let urls = file_server(environment("remote", "from a URL").to_string());
+    let body = environment("remote", "from a URL").to_string();
+    let urls = file_server(move |_| body.clone());
     let url = urls("private.json");
 
     let server = Running::new(&folder, &["start", "-d", &url, "-p", "0", "-k", "secret"]);
@@ -375,7 +423,7 @@ fn data_is_also_taken_from_a_url() {
 #[test]
 fn validate_takes_a_url() {
     let folder = folder("validate-url");
-    let url = file_server(include_str!("data/mock1.json").to_owned())("env.json");
+    let url = file_server(|_| include_str!("data/mock1.json").to_owned())("env.json");
 
     let (code, stdout, stderr) = run(&folder, &["validate", "--data", &url], "");
 

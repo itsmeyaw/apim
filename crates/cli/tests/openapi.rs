@@ -211,12 +211,11 @@ fn export_refuses_another_format_and_a_url() {
         "-f",
         "xml",
     ]);
-    let url = mockaw(&["export", "-i", "https://example.test/a.json", "-o", &output]);
+    let url = mockaw(&["export", "-i", "http://127.0.0.1:1/a.json", "-o", &output]);
 
     assert_eq!(format.status.code(), Some(2));
     assert_eq!(url.status.code(), Some(2));
-    assert_eq!(
-        String::from_utf8_lossy(&url.stderr),
-        "Error: could not load file https://example.test/a.json: URLs are not supported yet\n"
-    );
+    let stderr = String::from_utf8_lossy(&url.stderr);
+    let expected = "Error: could not load file http://127.0.0.1:1/a.json: Cannot fetch the URL: ";
+    assert!(stderr.starts_with(expected), "{stderr}");
 }
