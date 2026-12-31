@@ -149,7 +149,7 @@ fn errors(server: &Server) -> Vec<String> {
         .iter()
         .filter_map(|event| match event {
             Event::Error { message, .. } => Some(message.clone()),
-            Event::Transaction(_) => None,
+            _ => None,
         })
         .collect()
 }
@@ -162,7 +162,7 @@ fn forwarded(server: &Server) -> Vec<bool> {
         .iter()
         .filter_map(|event| match event {
             Event::Transaction(t) => Some(t.proxied),
-            Event::Error { .. } => None,
+            _ => None,
         })
         .collect()
 }

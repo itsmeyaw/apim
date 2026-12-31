@@ -178,7 +178,7 @@ fn errors(server: &Server) -> Vec<String> {
     let events = server.events.lock().expect("lock");
     let messages = events.iter().filter_map(|event| match event {
         Event::Error { message, .. } => Some(message.clone()),
-        Event::Transaction(_) => None,
+        _ => None,
     });
     messages.collect()
 }

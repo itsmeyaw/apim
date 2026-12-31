@@ -131,7 +131,9 @@ impl Selector {
         }
     }
 
-    fn select(
+    /// [`Selector::choose`] for a caller that counts the requests itself. A number is taken by
+    /// each request that gets a Response.
+    pub(crate) fn select(
         &self,
         route: &Route,
         looked: &Looked<'_>,
@@ -326,12 +328,17 @@ fn target(rule: &Rule, modifier: &str, looked: &Looked<'_>, number: u64) -> Resu
             if let Some(query) = uri.query() {
                 url = format!("{url}?{query}");
             }
-            Value::shallow_array(vec![Value::string(url), Value::string("/{*splat}")])
+            let pattern = request.socket_path().unwrap_or("/{*splat}");
+            Value::shallow_array(vec![Value::string(url), Value::string(pattern)])
         }
         RuleTarget::Method => Value::string(request.method().to_ascii_lowercase()),
         RuleTarget::Header if modifier.is_empty() => Value::string(""),
         RuleTarget::Header => request.header_value(modifier),
         RuleTarget::Templating => Value::string(modifier),
+        // A WebSocket message is compared as it is, whatever the operator.
+        RuleTarget::Body if modifier.is_empty() && request.is_message() => {
+            Value::String(request.text())
+        }
         RuleTarget::Body if modifier.is_empty() => match rule.operator {
             RuleOperator::Equals | RuleOperator::Regex | RuleOperator::RegexCaseInsensitive => {
                 Value::String(request.text())

@@ -35,6 +35,9 @@ indexmap = "2"
 quick-xml = "0.43"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "http1", "server"] }
+# WebSocket Routes, over hyper's upgrade. `handshake` for the accept key.
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 # The one HTTPS client stack: hyper with rustls, ring and the system's certificates.
 hyper-rustls = { version = "0.27", default-features = false, features = [
     "http1",
@@ -65,6 +68,9 @@ thiserror = "2"
 tokio = { workspace = true, features = ["fs", "macros", "net", "rt", "sync", "time"] }
 
 [dev-dependencies]
+# A WebSocket client.
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 # Certificates for a TLS target in tests.
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }

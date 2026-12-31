@@ -21,6 +21,7 @@ use crate::rules::Counters;
 use crate::template::{Globals, Scope, Seeds, Settings, Templates};
 use crate::tls;
 use crate::transaction::{MAX_TRANSACTIONS, Transactions};
+use crate::websocket::Sockets;
 
 /// Settings of a Mock Server that are not part of the Environment File.
 #[derive(Clone, Debug)]
@@ -63,6 +64,9 @@ pub struct Options {
     pub faker_seed: Option<u64>,
     /// Fake data is English; another locale is reported once when the server starts.
     pub faker_locale: String,
+    /// How often a WebSocket is pinged. A client that sends nothing from one ping to the next is
+    /// gone, and one that takes no message for twice this long is too.
+    pub web_socket_ping: Duration,
     /// How many Callbacks may lead to one another, so that a Mock Server that calls itself
     /// stops. 0 sends none.
     pub max_callback_depth: u32,
@@ -86,6 +90,7 @@ impl Default for Options {
             public_base_url: None,
             faker_seed: None,
             faker_locale: "en".to_owned(),
+            web_socket_ping: Duration::from_secs(30),
             max_callback_depth: 100,
         }
     }
@@ -220,6 +225,7 @@ pub(crate) struct Live {
     pub(crate) address: SocketAddr,
     /// Told when a Data Bucket is rendered, or all of them again.
     pub(crate) processed: Arc<watch::Sender<()>>,
+    pub(crate) sockets: Sockets,
     pub(crate) options: Options,
     events: Events,
     pub(crate) transactions: Arc<Transactions>,
@@ -272,6 +278,7 @@ impl Live {
         let shared = Shared::new(environment, options, counters, templates, events)?;
         *self.current.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(shared);
         self.processed.send_replace(());
+        self.sockets.changed.send_replace(());
         Ok(())
     }
 
@@ -354,6 +361,7 @@ impl MockServer {
             callbacks: Callbacks::default(),
             address,
             processed,
+            sockets: Sockets::default(),
             options,
             events,
             transactions,

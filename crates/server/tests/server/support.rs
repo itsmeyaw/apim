@@ -3,12 +3,16 @@
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use mockaw_core::Environment;
 use mockaw_server::{Event, MockServer, Options};
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use tokio::net::TcpStream;
+use tokio::runtime::Handle;
+use tokio::task::yield_now;
+use tokio::time::timeout;
 
 /// A UUID that is the same for the same name. Opening a file replaces anything else.
 pub(crate) fn uuid(name: &str) -> String {
@@ -157,4 +161,21 @@ pub(crate) async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(
             .collect(),
         body: bytes[end + 4..].to_vec(),
     }
+}
+
+/// The tasks of the runtime, which the Mock Server shares with the test.
+pub(crate) fn tasks() -> usize {
+    Handle::current().metrics().num_alive_tasks()
+}
+
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+pub(crate) async fn until_tasks(count: usize) {
+    let reached = async {
+        while tasks() > count {
+            yield_now().await;
+        }
+    };
+    timeout(Duration::from_secs(10), reached)
+        .await
+        .expect("tasks end");
 }

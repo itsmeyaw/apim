@@ -20,7 +20,8 @@ pub(crate) type Response = hyper::Response<BoxBody<Bytes, BoxError>>;
 #[derive(Clone)]
 pub(crate) struct Logged(pub(crate) Bytes);
 
-fn response(status: StatusCode, headers: HeaderMap, body: Bytes) -> Response {
+/// An answer exactly as given.
+pub(crate) fn full(status: StatusCode, headers: HeaderMap, body: Bytes) -> Response {
     let body = Full::new(body).map_err(|never| match never {}).boxed();
     boxed(status, headers, body)
 }
@@ -29,6 +30,23 @@ fn boxed(status: StatusCode, headers: HeaderMap, body: BoxBody<Bytes, BoxError>)
     let mut response = hyper::Response::new(body);
     *response.status_mut() = status;
     *response.headers_mut() = headers;
+    response
+}
+
+/// Marks a body that is made while it is sent.
+#[derive(Clone)]
+pub(crate) struct Streamed;
+
+/// The answer of a streaming Route, sent in chunks as they are made.
+pub(crate) fn streamed(
+    status: StatusCode,
+    mut headers: HeaderMap,
+    body: BoxBody<Bytes, BoxError>,
+) -> Response {
+    headers.remove(header::CONTENT_LENGTH);
+    headers.remove(header::TRANSFER_ENCODING);
+    let mut response = boxed(status, headers, body);
+    response.extensions_mut().insert(Streamed);
     response
 }
 
@@ -177,7 +195,7 @@ pub(crate) fn send(status: StatusCode, mut headers: HeaderMap, text: &str) -> Re
     if matches!(status, StatusCode::NO_CONTENT | StatusCode::NOT_MODIFIED) {
         headers.remove(header::CONTENT_TYPE);
         headers.remove(header::CONTENT_LENGTH);
-        let mut response = response(status, headers, Bytes::new());
+        let mut response = full(status, headers, Bytes::new());
         let logged = Logged(Bytes::copy_from_slice(text.as_bytes()));
         response.extensions_mut().insert(logged);
         return response;
@@ -207,7 +225,7 @@ pub(crate) fn send(status: StatusCode, mut headers: HeaderMap, text: &str) -> Re
     } else {
         Bytes::copy_from_slice(text.as_bytes())
     };
-    let mut response = response(status, headers, sent);
+    let mut response = full(status, headers, sent);
     response.extensions_mut().insert(Logged(logged));
     response
 }
@@ -216,7 +234,7 @@ pub(crate) fn send(status: StatusCode, mut headers: HeaderMap, text: &str) -> Re
 pub(crate) fn empty(status: StatusCode, mut headers: HeaderMap) -> Response {
     headers.remove(header::TRANSFER_ENCODING);
     headers.insert(header::CONTENT_LENGTH, HeaderValue::from(0));
-    response(status, headers, Bytes::new())
+    full(status, headers, Bytes::new())
 }
 
 /// Mockoon's error answers are plain text.
