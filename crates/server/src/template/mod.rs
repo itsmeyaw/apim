@@ -3,6 +3,7 @@
 //! A Template cannot take the process down: nesting, work and memory are all limited, and every
 //! fault is an [`Error`].
 
+mod fake;
 mod globals;
 mod helpers;
 mod lexer;
@@ -17,6 +18,7 @@ use std::sync::{Arc, OnceLock};
 
 use mockaw_core::{Environment, Header};
 
+pub(crate) use self::fake::Seeds;
 pub(crate) use self::globals::Globals;
 use self::parser::Template;
 use self::render::Render;
@@ -79,6 +81,7 @@ pub(crate) struct Settings {
     /// The port it listens on.
     pub(crate) port: u16,
     pub(crate) globals: Arc<Globals>,
+    pub(crate) seeds: Arc<Seeds>,
 }
 
 struct Bucket {
@@ -95,6 +98,7 @@ pub(crate) struct Templates {
     parsed: HashMap<String, Result<Template, Error>>,
     buckets: Vec<Bucket>,
     pub(crate) globals: Arc<Globals>,
+    pub(crate) seeds: Arc<Seeds>,
     env_vars_prefix: String,
     public_base_url: Option<String>,
     endpoint_prefix: String,
@@ -155,6 +159,7 @@ impl Templates {
             buckets: buckets.collect(),
             parsed,
             globals: settings.globals,
+            seeds: settings.seeds,
             env_vars_prefix: settings.env_vars_prefix,
             public_base_url: settings.public_base_url,
             endpoint_prefix: environment.endpoint_prefix.clone(),

@@ -16,7 +16,7 @@ use crate::events::{Event, Events};
 use crate::handler::Shared;
 use crate::listener;
 use crate::proxy::Proxy;
-use crate::template::{Globals, Scope, Settings, Templates};
+use crate::template::{Globals, Scope, Seeds, Settings, Templates};
 use crate::tls;
 use crate::transaction::{MAX_TRANSACTIONS, Transactions};
 
@@ -53,6 +53,11 @@ pub struct Options {
     pub env_vars_prefix: String,
     /// What the `baseUrl` Helper gives instead of the address of this server.
     pub public_base_url: Option<String>,
+    /// Makes random values repeat: the same requests, one after another, get the same values
+    /// after every start. Dates relative to now still move.
+    pub faker_seed: Option<u64>,
+    /// Fake data is English; another locale is reported once when the server starts.
+    pub faker_locale: String,
 }
 
 impl Default for Options {
@@ -70,6 +75,8 @@ impl Default for Options {
             proxy_verify_tls: false,
             env_vars_prefix: "MOCKOON_".to_owned(),
             public_base_url: None,
+            faker_seed: None,
+            faker_locale: "en".to_owned(),
         }
     }
 }
@@ -92,12 +99,13 @@ pub enum StartError {
     Other(#[source] io::Error),
 }
 
-fn settings(options: &Options, port: u16, globals: Arc<Globals>) -> Settings {
+fn settings(options: &Options, port: u16, globals: Arc<Globals>, seeds: Arc<Seeds>) -> Settings {
     Settings {
         env_vars_prefix: options.env_vars_prefix.clone(),
         public_base_url: options.public_base_url.clone(),
         port,
         globals,
+        seeds,
     }
 }
 
@@ -118,6 +126,18 @@ fn parsed(templates: &Templates, options: &TlsOptions) -> Result<TlsOptions, Str
         *setting = parse(setting)?;
     }
     Ok(parsed)
+}
+
+/// Only English fake data is here, so another locale is mentioned at the start.
+fn report_locale(shared: &Shared, locale: &str) {
+    if locale != "en" {
+        shared.report(Event::Error {
+            message: format!(
+                "Faker locale `{locale}` is not available, so fake data is in English"
+            ),
+            route: None,
+        });
+    }
 }
 
 /// What the connections of one Mock Server share. The Admin API can replace the Environment.
@@ -144,7 +164,8 @@ impl Live {
         let proxy = Proxy::new(&environment, self.options.proxy_verify_tls, &self.events)?;
         let old = self.current();
         let globals = Arc::clone(&old.templates.globals);
-        let settings = settings(&self.options, old.templates.port, globals);
+        let seeds = Arc::clone(&old.templates.seeds);
+        let settings = settings(&self.options, old.templates.port, globals, seeds);
         let templates = Templates::new(&environment, settings);
         let events = Arc::clone(&self.events);
         let shared = Shared::new(environment, &self.options, templates, proxy, events);
@@ -191,7 +212,8 @@ impl MockServer {
     ) -> Result<Self, StartError> {
         // Everything after this asks the Environment whether it serves TLS.
         environment.tls_options.enabled &= !options.disable_tls;
-        let settings = settings(&options, environment.port, Arc::default());
+        let seeds = Arc::new(Seeds::new(options.faker_seed));
+        let settings = settings(&options, environment.port, Arc::default(), seeds);
         let mut templates = Templates::new(&environment, settings);
         let tls = environment
             .tls_options
@@ -214,6 +236,7 @@ impl MockServer {
         }
         let shared = Shared::new(environment, &options, templates, proxy, Arc::clone(&events));
         let shared = Arc::new(shared);
+        report_locale(&shared, &options.faker_locale);
         let acceptor = tls.map(|tls| {
             if let Some(message) = tls.warning {
                 shared.report(Event::Error {

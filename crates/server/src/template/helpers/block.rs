@@ -180,7 +180,7 @@ fn times(render: &mut Render<'_>, args: &Args<'_>) -> Result<f64, Error> {
             let (from, to) = (from.to_number(), to.to_number());
             let lower = from.min(to).ceil();
             let span = from.max(to).floor() - lower + 1.0;
-            Ok((lower + render.rng.f64() * span).floor())
+            Ok((lower + render.rng().f64() * span).floor())
         }
         _ => Err(Error::new("The repeat helper requires a numeric param")),
     }

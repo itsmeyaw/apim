@@ -402,7 +402,7 @@ fn truthy(value: &Value) -> bool {
         Value::String(text) | Value::Safe(text) => !text.is_empty(),
         Value::Array(array) => !array.items.is_empty(),
         Value::Object(object) => !object.items.is_empty(),
-        Value::Number(_) => true,
+        Value::Number(_) | Value::Date(_) => true,
     }
 }
 
@@ -897,7 +897,7 @@ fn kind(value: &Value) -> &'static str {
         Value::String(_) | Value::Safe(_) => "string",
         Value::Bool(_) => "boolean",
         Value::Array(_) => "array",
-        Value::Object(_) => "object",
+        Value::Object(_) | Value::Date(_) => "object",
         Value::Null | Value::Undefined => "null",
     }
 }

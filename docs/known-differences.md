@@ -97,11 +97,22 @@
 
 Templates are read by our own engine, which follows handlebars.js 4.7.10 and Mockoon's helpers.
 
-- `faker`, the helpers that need word lists (`firstName`, `email`, `lorem`, …) and `setData` are not
-  supported yet; a Template that calls one fails. Partials and decorators fail too.
+- `setData` is not supported yet; a Template that calls it fails. Partials and decorators fail too.
 - The text of a Template error differs, such as that of `Parse error on line N: …`. So does that of a
   request body that cannot be parsed.
 - Random values (`int`, `uuid`, `oneOf`, …) are not those Node would give.
+- `faker` follows faker.js 9.9.0 with its own generators. Values have the same kind and form, not the
+  same content, also with the same seed. Each word list holds at most 100 of faker.js's entries.
+- Fake data is English only. `--faker-locale` takes Mockoon's locales; any other than `en` gives
+  English and one warning.
+- A seed (`--faker-seed`) covers `faker`, its shortcuts and the other random helpers. The same
+  requests, one after another, get the same values after every start of a Mock Server. Requests that
+  arrive at the same time may get each other's values. Dates relative to now move with the clock;
+  give `refDate` to fix them.
+- `helpers.maybe` and `helpers.multiple` give nothing, as they need a JavaScript function.
+- `helpers.fromRegExp` takes a text with `[...]`, `.`, `{n}`, `{n,m}`, `?`, `*` and `+`. It does not
+  read flags, groups or `|`.
+- One `faker` call may ask for up to 1,000,000 items.
 - A Template is limited: 100 blocks and subexpressions inside each other, values 200 levels deep,
   2,000,000 steps, 32 MiB of output and 256 MiB of work. Mockoon has no limits.
 - A Mock Server holds up to 10,000 global variables, 16 MiB altogether.

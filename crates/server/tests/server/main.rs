@@ -1,6 +1,7 @@
 //! Real HTTP requests against Mock Servers started from Environments.
 
 mod admin;
+mod faker;
 mod lifecycle;
 mod proxy;
 mod responses;

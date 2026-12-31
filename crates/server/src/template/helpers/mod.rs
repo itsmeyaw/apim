@@ -13,6 +13,7 @@ mod text;
 
 use std::sync::Arc;
 
+use super::fake;
 use super::parser::Node;
 use super::render::Render;
 use super::value::{Object, Value};
@@ -20,7 +21,9 @@ use super::{Error, MAX_OUTPUT};
 use crate::json_path;
 
 pub(crate) use block::block_helper_missing;
+pub(crate) use random::uuid;
 pub(crate) use request::REQUEST_NAMES;
+pub(crate) use text::encode as base64;
 
 pub(crate) type Helper = fn(&mut Render<'_>, Args<'_>) -> Result<Value, Error>;
 
@@ -73,6 +76,7 @@ pub(crate) fn find(render: &Render<'_>, name: &str) -> Option<Helper> {
         .or_else(|| list::find(name))
         .or_else(|| date::find(name))
         .or_else(|| random::find(name))
+        .or_else(|| fake::helper(name))
         .or_else(|| state::find(name))
         .or_else(|| render.request.and_then(|_| request::find(name)))
         .or_else(|| {
