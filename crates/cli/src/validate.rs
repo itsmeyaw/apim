@@ -4,7 +4,7 @@ use std::io::{self, IsTerminal as _, Write};
 
 use mockaw_core::Problem;
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::{data, strict, unless_closed};
 
@@ -74,18 +74,10 @@ async fn check(file: &str, stricter: bool) -> Result<Vec<Entry>, Entry> {
         let message = format!("could not load file {file}: not valid JSON: {error}");
         Entry::unchecked("syntax", message)
     };
-    let problems = mockaw_core::check(&json).map_err(syntax)?;
-    let version = problems.iter().any(|problem| problem.path.is_empty());
-    let kind = if version { "version" } else { "schema" };
-    let problems = problems.into_iter();
-    let mut found: Vec<Entry> = problems.map(|problem| Entry { kind, problem }).collect();
-    // What a newer version means, or what is not an object, cannot be told.
-    if stricter && !version {
-        let value: Value = serde_json::from_str(&json).map_err(syntax)?;
-        let stricter = strict::check(&value).into_iter();
-        found.extend(stricter.map(|(kind, problem)| Entry { kind, problem }));
-    }
-    Ok(found)
+    let found = strict::report(&json, stricter).map_err(syntax)?.into_iter();
+    Ok(found
+        .map(|(kind, problem)| Entry { kind, problem })
+        .collect())
 }
 
 /// `message`, with the hint where there is a file to correct: not one that cannot be read at all.

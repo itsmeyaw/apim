@@ -315,9 +315,8 @@ fn any_header(path: &str) -> String {
 /// What `validate --strict` reports of a file.
 fn problems(json: &str) -> Result<Vec<(Key, Problem)>, String> {
     let file: Value = serde_json::from_str(json).map_err(|error| error.to_string())?;
-    let schema = mockaw_core::check(json).map_err(|error| error.to_string())?;
-    let schema = schema.into_iter().map(|problem| ("schema", problem));
-    let found = schema.chain(strict::check(&file)).map(|(kind, problem)| {
+    let found = strict::report(json, true).map_err(|error| error.to_string())?;
+    let found = found.into_iter().map(|(kind, problem)| {
         let pointer = problem.path.replace(['.', '['], "/").replace(']', "");
         let text = (kind == "template")
             .then(|| file.pointer(&format!("/{pointer}")).cloned())
