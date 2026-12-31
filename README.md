@@ -30,7 +30,7 @@ environments; your Mockoon files are not changed.
 
 ```sh
 mockaw start --data ./environment.json          # serve it; Ctrl+C stops
-mockaw validate ./environment.json              # check the file
+mockaw validate --data ./environment.json       # check the file
 mockaw import --input openapi.yaml --output environment.json
 mockaw dockerize --data ./environment.json --port 3000 --output ./build/Dockerfile
 mockaw --help                                   # everything, including `export` and `mcp`

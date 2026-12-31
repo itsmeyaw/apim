@@ -7,6 +7,8 @@ use std::path::PathBuf;
 
 use mockaw_core::Environment;
 
+use crate::unless_closed;
+
 /// Write a small working Environment File to start from.
 #[derive(clap::Args)]
 #[command(after_help = "Examples:\n  mockaw init mock.json\n  mockaw init mock.json --port 4000")]
@@ -48,10 +50,10 @@ pub(crate) fn run(args: &Args) -> Result<(), String> {
         }
         _ => format!("cannot write {file}: {error}"),
     })?;
-    writeln!(
+    let told = writeln!(
         io::stdout(),
         "Wrote {file}. Start it with `mockaw start --data {file}`; `mockaw skill format` \
          explains it."
-    )
-    .map_err(|error| format!("cannot write: {error}"))
+    );
+    unless_closed(told).map_err(|error| format!("cannot write: {error}"))
 }

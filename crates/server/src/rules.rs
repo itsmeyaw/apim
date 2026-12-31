@@ -144,7 +144,7 @@ impl Selector {
         // `Routes::new` leaves out Routes without Responses.
         let count = responses.len().max(1);
         Ok(Some(match route.response_mode {
-            Some(ResponseMode::Random) => fastrand::usize(..count),
+            Some(ResponseMode::Random) => looked.templates.random_below(count),
             Some(ResponseMode::Sequential) => {
                 let turn = (number - 1) % u64::try_from(count).unwrap_or(u64::MAX);
                 usize::try_from(turn).unwrap_or(default)

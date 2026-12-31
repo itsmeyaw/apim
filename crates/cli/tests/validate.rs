@@ -276,3 +276,32 @@ fn the_hint_is_for_a_file_that_is_there() {
         }
     }
 }
+
+/// As after `| head` has ended: the verdict stays, and nothing is said about the pipe.
+#[test]
+fn output_into_a_closed_pipe_ends_quietly() {
+    let initial = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("piped.json");
+    drop(std::fs::remove_file(&initial));
+    let initial = initial.to_str().expect("utf-8");
+    for (args, code, stderr) in [
+        (&["validate", "--data", "mock1.json"][..], 0, ""),
+        (&["validate", "--data", "repair.json"], 2, FAILED),
+        (&["validate", "--json", "--data", "repair.json"], 2, FAILED),
+        (&["skill"], 0, ""),
+        (&["skill", "schema"], 0, ""),
+        (&["init", initial], 0, ""),
+    ] {
+        let (reader, writer) = std::io::pipe().expect("pipe");
+        drop(reader);
+
+        let output = Command::new(env!("CARGO_BIN_EXE_mockaw"))
+            .args(args)
+            .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data"))
+            .stdout(writer)
+            .output()
+            .expect("runs");
+
+        assert_eq!(String::from_utf8_lossy(&output.stderr), stderr, "{args:?}");
+        assert_eq!(output.status.code(), Some(code), "{args:?}");
+    }
+}

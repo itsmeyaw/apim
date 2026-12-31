@@ -6,7 +6,7 @@ use mockaw_core::Problem;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::{data, strict};
+use crate::{data, strict, unless_closed};
 
 /// Validate Environment Files.
 #[derive(clap::Args)]
@@ -159,7 +159,7 @@ pub(crate) async fn run(args: &Args) -> Result<(), String> {
         let colour = out.is_terminal();
         report(&mut out, &checked, colour)
     };
-    written.map_err(|error| format!("cannot write: {error}"))?;
+    unless_closed(written).map_err(|error| format!("cannot write: {error}"))?;
     if valid {
         Ok(())
     } else {

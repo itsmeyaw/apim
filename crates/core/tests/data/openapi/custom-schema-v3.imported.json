@@ -415,30 +415,6 @@
       "endpoint": "all-of-example",
       "responses": [
         {
-          "uuid": "22ebdf02-a91b-4f83-a340-f70b0019a707",
-          "body": "{\n  \"firstprop\": \"abc\",\n  \"secondprop\": \"def\",\n  \"id\": 1,\n  \"name\": \"Sample name\"\n}",
-          "latency": 0,
-          "statusCode": 200,
-          "label": "Response with allOf schema",
-          "headers": [
-            {
-              "key": "Content-Type",
-              "value": "application/json"
-            }
-          ],
-          "bodyType": "INLINE",
-          "filePath": "",
-          "databucketID": "",
-          "sendFileAsBody": false,
-          "rules": [],
-          "rulesOperator": "OR",
-          "disableTemplating": false,
-          "fallbackTo404": false,
-          "default": true,
-          "crudKey": "id",
-          "callbacks": []
-        },
-        {
           "uuid": "fc73cdf4-752f-4047-84b5-bb942124560f",
           "body": "{\n  \"id\": 98765,\n  \"name\": \"Another Name\",\n  \"firstprop\": 12345,\n  \"secondprop\": \"Example Name\"\n}",
           "latency": 0,
@@ -458,7 +434,7 @@
           "rulesOperator": "OR",
           "disableTemplating": false,
           "fallbackTo404": false,
-          "default": false,
+          "default": true,
           "crudKey": "id",
           "callbacks": []
         }

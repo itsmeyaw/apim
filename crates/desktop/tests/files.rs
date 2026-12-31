@@ -252,7 +252,10 @@ fn watching_can_ask_or_be_off() {
 
     send(&mut rt, prefer(WatchMode::Ask));
     change(&file, "asked");
-    wait(&mut rt, "the question", |w| named(w, "Shop").disk.is_some());
+    // Not `is_some`: the file may be read while it is being written.
+    wait(&mut rt, "the question", |w| {
+        matches!(named(w, "Shop").disk, Some(Disk::Changed(..)))
+    });
     assert_eq!(body(&rt.state, "Shop"), "Shop");
     click(&mut rt, "Reload");
     assert_eq!(body(&rt.state, "Shop"), "asked");

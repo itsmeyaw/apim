@@ -221,7 +221,8 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
   same content, also with the same seed. Each word list holds at most 100 of faker.js's entries.
 - Fake data is English only. `--faker-locale` takes Mockoon's locales; any other than `en` gives
   English and one warning.
-- A seed (`--faker-seed`) covers `faker`, its shortcuts and the other random helpers. The same
+- A seed (`--faker-seed`) covers `faker`, its shortcuts, the other random helpers and the `RANDOM`
+  response mode, which Mockoon's seed does not. Random latency is not covered. The same
   requests, one after another, get the same values after every start of a Mock Server. Requests that
   arrive at the same time may get each other's values. Dates relative to now move with the clock;
   give `refDate` to fix them.
@@ -252,6 +253,8 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
 - A new log file, and the folder made for it, can be read by their owner only.
 - The token for data URLs is read from `MOCKAW_TOKEN`, or else from `MOCKOON_PRO_TOKEN`.
 - Cloud features and their flags are left out.
+- A file that needs repair is only asked about when stdin is a terminal. Otherwise `start` fails at
+  once and names `--repair`. Mockoon asks and waits for the answer.
 
 ## OpenAPI import
 
@@ -276,10 +279,30 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
 - A Swagger `host` port outside 1 to 65535 is ignored.
 - A `.` or `..` in a server URL's path is kept.
 - An unquoted `0b1` in YAML is a number. Mockoon reads it as text.
+- Examples become the bodies, an explicit `null` too. A body is the media type's `example`; else there is one Response for
+  each of its `examples`, the first being the default; else the schema's `example`; else one is
+  generated from the schema. Mockoon drops `example`, puts a generated Response before those of
+  `examples` and keeps an `externalValue` as an empty Response. We do not fetch it.
+- An example that is JSON, or JSON written as a string, is indented JSON; other text stays as it is.
+  The body is taken from the media type with the best of these sources, a JSON one among equals,
+  and sent with its `Content-Type`; none is generated from a schema of another type. Mockoon uses
+  the JSON one only.
+- A `{{` of an example is sent as written: the Response has templating off, or in a generated body
+  and in a header it is written `\{{`. Mockoon runs it as a Template.
+- A Swagger 2 response's `examples` are sent with their media type as `Content-Type`, and are read
+  whatever `produces` says. A specification without `produces` or `consumes` is read as JSON.
+- One response of a specification gives at most 100 of its `examples`; the rest are left out and
+  counted in a warning. Mockoon takes them all.
+- `import` and `start` say on stderr which Responses have an empty body although the specification
+  describes one, and which examples and status codes were left out.
 
 ## OpenAPI export
 
 - YAML is not folded: long lines stay long. The values are the same.
+- The `example` of a Response holds its body itself where that is what is sent: for a media type
+  that is not JSON, the text; with templating off, the JSON value, or the text if it is no JSON; and
+  the value of a JSON body without `{{` that is not an object or array. Mockoon writes the text of a
+  body that parses as JSON and `{}` for any other, so such bodies come back changed.
 
 ## OpenAPI reimport
 

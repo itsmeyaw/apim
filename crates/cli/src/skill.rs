@@ -5,6 +5,8 @@
 use std::borrow::Cow;
 use std::io::{self, Write as _};
 
+use crate::unless_closed;
+
 /// Print a guide for coding agents: how to make, check and run a mock.
 #[derive(clap::Args)]
 #[command(after_help = "Examples:\n  mockaw skill\n  mockaw skill rules\n  \
@@ -50,5 +52,5 @@ pub(crate) fn guide(topic: Option<&str>) -> Result<Cow<'static, str>, String> {
 pub(crate) fn run(args: &Args) -> Result<(), String> {
     let text = guide(args.topic.as_deref())?;
     let written = io::stdout().lock().write_all(text.as_bytes());
-    written.map_err(|error| format!("cannot write: {error}"))
+    unless_closed(written).map_err(|error| format!("cannot write: {error}"))
 }
