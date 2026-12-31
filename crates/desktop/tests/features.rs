@@ -17,7 +17,7 @@ use mockaw_desktop::Window;
 use mockaw_desktop::state::{Action, LibraryAction};
 use rune::Runtime;
 use serde_json::{Value, json};
-use ui::{click, loaded, on_disk, retype, saved, step, type_text};
+use ui::{choose, click, loaded, on_disk, retype, saved, step, type_text};
 
 fn open(folder: &Folder, environment: &Value) -> (Runtime<Window>, PathBuf) {
     let file = folder.environment("shop.json", environment);
@@ -251,4 +251,33 @@ fn a_new_environment_is_made_from_a_url_only() {
         w.workspace.environments.len() == 2 && loaded(w)
     });
     assert_eq!(on_disk(&into)["routes"].as_array().map(Vec::len), Some(2));
+}
+
+#[test]
+fn an_invalid_json_body_is_pointed_out_and_a_body_file_can_be_shown() {
+    let folder = Folder::new();
+    let mut hello = route(1, "get", "hello", 1);
+    hello["responses"][0]["body"] = json!("{\"a\": 1,}");
+    let (mut rt, _) = open(&folder, &shop(&[hello]));
+    let note = "Not valid JSON. It is sent as written, with Content-Type text/html.";
+    assert!(shown(&rt).contains(note), "{}", shown(&rt));
+    for fine in ["{\"a\": 1}", "{\"a\": {{body}},}", "plain text", ""] {
+        retype(&mut rt, "body", fine);
+        assert!(!shown(&rt).contains("Not valid JSON"), "{fine}");
+    }
+
+    choose(&mut rt, "body-type", "File");
+    let button = |rt: &Runtime<Window>| rt.find_by_role("button", "Show in file manager").is_ok();
+    assert!(!button(&rt));
+    retype(&mut rt, "file-path", "bodies/hello.json");
+    click(&mut rt, "button", "Show in file manager");
+    let paths: Vec<PathBuf> = rt
+        .take_path_requests()
+        .into_iter()
+        .map(|r| r.path)
+        .collect();
+    assert_eq!(paths, [folder.0.join("bodies/hello.json")]);
+    // What a Template makes is only known while a request is answered.
+    retype(&mut rt, "file-path", "bodies/{{urlParam 'id'}}.json");
+    assert!(!button(&rt));
 }

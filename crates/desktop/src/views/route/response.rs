@@ -295,6 +295,7 @@ fn typed_body(
     layer: &mut Vec<El>,
 ) -> El {
     let environment = &document.environment;
+    let content_type = body::content_type([&response.headers, &environment.headers]);
     let shown = Body {
         keys: Keys {
             kind: "body-type",
@@ -313,7 +314,8 @@ fn typed_body(
         },
         kind: response.body_type,
         text: &window.form.response.body,
-        language: body::language([&response.headers, &environment.headers]),
+        language: body::language(content_type),
+        content_type,
         file: &window.form.response.file_path,
         send_file: response.send_file_as_body,
         data_bucket_id: &response.data_bucket_id,

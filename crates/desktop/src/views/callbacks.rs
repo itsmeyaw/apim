@@ -88,6 +88,7 @@ fn request_body(
         let words = "Only POST, PUT and PATCH Callbacks are sent with a body.";
         return muted(words, theme).key("no-body");
     }
+    let content_type = body::content_type([&callback.headers, &[]]);
     let shown = Body {
         keys: Keys {
             kind: "callback-body-type",
@@ -106,7 +107,8 @@ fn request_body(
         },
         kind: callback.body_type,
         text: &window.form.callback.body,
-        language: body::language([&callback.headers, &[]]),
+        language: body::language(content_type),
+        content_type,
         file: &window.form.callback.file_path,
         send_file: callback.send_file_as_body,
         data_bucket_id: &callback.data_bucket_id,

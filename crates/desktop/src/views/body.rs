@@ -1,12 +1,14 @@
 //! What a Response answers with, or a Callback sends: a typed body, a file or a Data Bucket.
 
 use mockaw_core::{BodyType, Environment, Header};
-use rune::{El, TextEdit, col, el, row, text};
-use rune_kit::SelectOption;
+use rune::{El, TextEdit, Tx, col, el, row, text};
+use rune_kit::{Button, ButtonVariant, Kit, SelectOption};
+use serde_json::Value;
 
 use crate::Window;
 use crate::state::Action;
 use crate::theme::Theme;
+use crate::views::reveal;
 use crate::views::widgets::{
     Choice, Code, Lens, PathField, editor, format_json, labelled, options, path_field, select,
     toggle,
@@ -39,6 +41,8 @@ pub(super) struct Body<'a> {
     pub(super) kind: BodyType,
     pub(super) text: &'a TextEdit,
     pub(super) language: &'static str,
+    /// As the headers have it, or else what the server sends without one.
+    pub(super) content_type: &'a str,
     pub(super) file: &'a TextEdit,
     pub(super) send_file: bool,
     pub(super) data_bucket_id: &'a str,
@@ -47,13 +51,17 @@ pub(super) struct Body<'a> {
     pub(super) room: Option<[f32; 2]>,
 }
 
+/// The content type a body is served with: the first `Content-Type` of the headers, or else what
+/// the server sends without one.
+pub(super) fn content_type<'a>(headers: [&'a [Header]; 2]) -> &'a str {
+    let mut headers = headers.into_iter().flatten();
+    let found = headers.find(|h| h.key.eq_ignore_ascii_case("content-type"));
+    found.map_or("text/html", |h| h.value.as_str())
+}
+
 /// The language a body is highlighted as: by the content type it is served with, as in Mockoon.
-pub(super) fn language(headers: [&[Header]; 2]) -> &'static str {
-    let content_type = headers
-        .into_iter()
-        .flatten()
-        .find(|h| h.key.eq_ignore_ascii_case("content-type"))
-        .map_or_else(|| "text/html".to_owned(), |h| h.value.to_lowercase());
+pub(super) fn language(content_type: &str) -> &'static str {
+    let content_type = content_type.to_lowercase();
     ["json", "html", "xml", "css"]
         .into_iter()
         .find(|language| content_type.contains(language))
@@ -102,6 +110,44 @@ fn kind_select(window: &Window, body: &Body<'_>, theme: &Theme, layer: &mut Vec<
     select(window, &choice, change, &theme.kit, layer)
 }
 
+/// Says that a body meant as JSON cannot be read as it, and as what it goes out. A body with a
+/// Template is only known once it is rendered.
+fn json_note(body: &Body<'_>, theme: &Theme) -> Option<El> {
+    let written = body.text.text.trim_start();
+    let meant = body.language == "json" || written.starts_with(['{', '[']);
+    // shortcut: a body above 256 KiB is not checked, as this runs for every frame that is built.
+    let checked = meant && !written.is_empty() && written.len() <= 256 * 1024;
+    if !checked || written.contains("{{") || serde_json::from_str::<Value>(written).is_ok() {
+        return None;
+    }
+    let sent = body.content_type;
+    let words = format!("Not valid JSON. It is sent as written, with Content-Type {sent}.");
+    let k = &theme.kit;
+    let note = text(words)
+        .key("invalid-json")
+        .font(k.ty.small)
+        .color(k.c.warning.fg)
+        .w_full();
+    Some(note)
+}
+
+/// Shows the body's file, unless its path is only known while a request is answered.
+fn show_button(path: &str, k: &Kit) -> Option<El> {
+    let known = !path.is_empty() && !path.contains("{{");
+    let path = path.to_owned();
+    let button = Button::new("Show in file manager")
+        .variant(ButtonVariant::Ghost)
+        .on_press(move |window: &mut Window, tx: &mut Tx| {
+            let environment = window.workspace.selected_environment();
+            if let Some(found) = environment.map(|e| e.folder().join(&path)) {
+                reveal(window, &found, tx);
+            }
+        })
+        .build(k)
+        .key("show-file");
+    known.then_some(button)
+}
+
 fn file(body: &Body<'_>, edit: impl Lens, theme: &Theme) -> El {
     let k = &theme.kit;
     let field = PathField {
@@ -119,6 +165,7 @@ fn file(body: &Body<'_>, edit: impl Lens, theme: &Theme) -> El {
         .gap(8.0)
         .items_start()
         .child(labelled("File", path_field(&field, edit, k), k))
+        .children(show_button(&body.file.text, k))
         .children(send_as_body)
 }
 
@@ -173,4 +220,9 @@ pub(super) fn view(
         .gap(8.0)
         .child(bar)
         .child(content)
+        .children(
+            (body.kind == BodyType::Inline)
+                .then(|| json_note(body, theme))
+                .flatten(),
+        )
 }

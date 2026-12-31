@@ -156,7 +156,7 @@ impl OpenEnvironment {
     }
 
     /// The folder of the Environment File, where its relative paths start.
-    pub(super) fn folder(&self) -> PathBuf {
+    pub fn folder(&self) -> PathBuf {
         self.path
             .parent()
             .map_or_else(PathBuf::new, Path::to_path_buf)
