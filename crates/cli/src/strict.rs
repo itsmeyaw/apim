@@ -36,6 +36,17 @@ fn query_mark(endpoint: &str) -> Option<char> {
     })
 }
 
+/// The name in a segment such as `{id}`, how `OpenAPI` writes a parameter. Here it is an optional
+/// part that holds a text.
+fn braced(endpoint: &str) -> Option<&str> {
+    endpoint.split('/').find_map(|segment| {
+        let name = segment.strip_prefix('{')?.strip_suffix('}')?;
+        let starts = name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_');
+        let word = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
+        (starts && name.chars().all(word)).then_some(name)
+    })
+}
+
 impl Check<'_> {
     fn report(&mut self, kind: &'static str, path: String, message: String) {
         self.found.push((kind, Problem { path, message }));
@@ -137,6 +148,14 @@ impl Check<'_> {
             if let Some(problem) = mockaw_server::path_problem(&endpoint) {
                 let problem = problem.replacen("Invalid route path", "cannot be served", 1);
                 self.report("route-path", format!("{path}.endpoint"), problem);
+            } else if let Some(name) = braced(&endpoint) {
+                // A parameter name cannot hold `-`.
+                let meant = name.replace('-', "_");
+                let message = format!(
+                    "holds \"{{{name}}}\", an optional part that matches the text \"{name}\"; \
+                     did you mean \":{meant}\"?"
+                );
+                self.report("route-path", format!("{path}.endpoint"), message);
             } else if let Some(c) = query_mark(&endpoint) {
                 let message = format!(
                     "holds \"?\", which starts no query string: \"{c}?\" makes \"{c}\" optional. \

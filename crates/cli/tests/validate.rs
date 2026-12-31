@@ -305,3 +305,45 @@ fn output_into_a_closed_pipe_ends_quietly() {
         assert_eq!(output.status.code(), Some(code), "{args:?}");
     }
 }
+
+/// What `validate --strict` says, line by line, about the example of the guide after `change`.
+fn strict_lines(name: &str, change: impl FnOnce(&mut Value)) -> Vec<String> {
+    let mut file = parse(include_str!("../../../skills/mockaw/assets/example.json"));
+    change(&mut file);
+    let file = temporary(name, &file.to_string());
+    let run = mockaw(&["validate", "--strict", "--data", &file]);
+    let problems = run
+        .stdout
+        .lines()
+        .filter_map(|line| line.strip_prefix("  ⨯ "));
+    problems.map(str::to_owned).collect()
+}
+
+#[test]
+fn strict_reports_a_parameter_written_the_openapi_way() {
+    let lines = strict_lines("braces.json", |file| {
+        file["routes"][0]["endpoint"] = json!("users/{id}");
+        file["routes"][1]["endpoint"] = json!("{user-id}/orders");
+    });
+
+    assert_eq!(
+        lines,
+        [
+            "\"routes[0].endpoint\" holds \"{id}\", an optional part that matches the text \"id\"; \
+             did you mean \":id\"?",
+            "\"routes[1].endpoint\" holds \"{user-id}\", an optional part that matches the text \
+             \"user-id\"; did you mean \":user_id\"?",
+        ]
+    );
+}
+
+#[test]
+fn strict_accepts_other_optional_parts() {
+    let lines = strict_lines("optional.json", |file| {
+        file["routes"][0]["endpoint"] = json!("users{/:id}");
+        file["routes"][1]["endpoint"] = json!("colo{u}r/{:id}/files/{id}.json/a{b}");
+        file["routes"][2]["endpoint"] = json!("{/users}/(ab)?");
+    });
+
+    assert_eq!(lines, [""; 0]);
+}
