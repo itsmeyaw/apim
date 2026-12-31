@@ -91,6 +91,15 @@ impl Default for Options {
     }
 }
 
+impl Options {
+    /// The file to trust for Environments without a certificate of their own. It is there once a
+    /// Mock Server has used it.
+    pub fn self_signed_certificate(&self) -> Option<PathBuf> {
+        let folder = self.certificate_folder.as_ref()?;
+        Some(folder.join(crate::tls::CERTIFICATE))
+    }
+}
+
 /// Why a Mock Server did not start, in Mockoon's words.
 #[derive(Debug, thiserror::Error)]
 pub enum StartError {

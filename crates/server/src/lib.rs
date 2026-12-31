@@ -35,6 +35,7 @@ mod transaction;
 pub use admin::AdminApi;
 pub use client::{FetchError, HttpClient, fetch_text, http_client, resolve_url};
 pub use events::{Event, RouteRef};
+pub use routing::path_problem;
 pub use server::{MockServer, Options, StartError};
 pub use transaction::{
     Body, Headers, MAX_STORED_BODY, MAX_TRANSACTIONS, Matched, Transaction, Transactions,

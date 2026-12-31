@@ -1,9 +1,14 @@
 //! Edits of the selected Environment. The structural ones are in `mockaw_core`; here they keep the
 //! selection right and set single properties.
 
-use mockaw_core::{BodyType, Header, Method, Place, ResponseMode, RouteType, StreamingMode};
+use mockaw_core::{
+    BodyType, Header, LogicalOperator, Method, Place, ResponseMode, RouteType, StreamingMode,
+};
 use mockaw_core::{Removed, RouteResponse};
 
+use super::parts::{
+    BucketChange, CallbackChange, RuleChange, SendChange, TlsChange, set_tls, used_note,
+};
 use super::{Action, Document, Effect, Row, RowItem, UNDO_TIME, Undo, Workspace};
 
 /// A change to the selected Environment, or to its selected Route and Response.
@@ -47,6 +52,13 @@ pub enum Edit {
     Response(ResponseField),
     Headers(HeaderList, HeaderChange),
     Setting(Setting),
+    Rules(RuleChange),
+    Sends(SendChange),
+    Bucket(BucketChange),
+    /// Deletes the selected Data Bucket.
+    DeleteBucket,
+    Callback(CallbackChange),
+    DeleteCallback,
 }
 
 #[derive(Clone, Debug)]
@@ -73,6 +85,9 @@ pub enum ResponseField {
     /// The `id` of a Data Bucket.
     DataBucket(String),
     CrudKey(String),
+    RulesOperator(LogicalOperator),
+    DisableTemplating(bool),
+    FallbackTo404(bool),
 }
 
 /// A property of the Environment itself.
@@ -81,6 +96,14 @@ pub enum Setting {
     Name(String),
     Hostname(String),
     Port(u16),
+    Prefix(String),
+    /// Milliseconds.
+    Latency(u64),
+    Cors(bool),
+    ProxyMode(bool),
+    ProxyHost(String),
+    ProxyRemovePrefix(bool),
+    Tls(TlsChange),
 }
 
 /// The lists of headers an Environment has.
@@ -91,6 +114,8 @@ pub enum HeaderList {
     Environment,
     ProxyRequest,
     ProxyResponse,
+    /// Of the selected Callback.
+    Callback,
 }
 
 #[derive(Clone, Debug)]
@@ -112,8 +137,29 @@ pub fn clean_path(path: &str) -> String {
     clean
 }
 
+impl Edit {
+    /// Whether this changes a value, not which things there are or their order in the Route list.
+    fn changes_a_field(&self) -> bool {
+        !matches!(
+            self,
+            Self::AddRoute(..)
+                | Self::AddFolder(_)
+                | Self::Duplicate(_)
+                | Self::Delete(_)
+                | Self::Move(..)
+                | Self::MoveIn(_)
+                | Self::MoveOut(_)
+                | Self::Drop { .. }
+                | Self::Step { .. }
+                | Self::RenameFolder(..)
+                | Self::ToggleRoute(_)
+                | Self::ToggleRoutesIn(_)
+        )
+    }
+}
+
 /// Stores `value` and says whether that changed anything.
-fn set<T: PartialEq>(field: &mut T, value: T) -> bool {
+pub(super) fn set<T: PartialEq>(field: &mut T, value: T) -> bool {
     let changed = *field != value;
     *field = value;
     changed
@@ -140,7 +186,7 @@ fn change_headers(headers: &mut Vec<Header>, change: HeaderChange) -> bool {
 }
 
 impl Document {
-    fn selected_response_mut(&mut self) -> Option<&mut RouteResponse> {
+    pub(super) fn selected_response_mut(&mut self) -> Option<&mut RouteResponse> {
         let (route, response) = (self.route.as_deref()?, self.response.as_deref()?);
         self.environment.response_mut(route, response)
     }
@@ -174,6 +220,9 @@ impl Document {
             ResponseField::SendFileAsBody(on) => set(&mut response.send_file_as_body, on),
             ResponseField::DataBucket(id) => set(&mut response.data_bucket_id, id),
             ResponseField::CrudKey(key) => set(&mut response.crud_key, key),
+            ResponseField::RulesOperator(operator) => set(&mut response.rules_operator, operator),
+            ResponseField::DisableTemplating(on) => set(&mut response.disable_templating, on),
+            ResponseField::FallbackTo404(on) => set(&mut response.fallback_to_404, on),
         }
     }
 
@@ -183,6 +232,13 @@ impl Document {
             Setting::Name(name) => set(&mut environment.name, name),
             Setting::Hostname(hostname) => set(&mut environment.hostname, hostname),
             Setting::Port(port) => set(&mut environment.port, port),
+            Setting::Prefix(prefix) => self.set_prefix(&prefix),
+            Setting::Latency(latency) => set(&mut environment.latency, latency),
+            Setting::Cors(on) => set(&mut environment.cors, on),
+            Setting::ProxyMode(on) => set(&mut environment.proxy_mode, on),
+            Setting::ProxyHost(host) => set(&mut environment.proxy_host, host),
+            Setting::ProxyRemovePrefix(on) => set(&mut environment.proxy_remove_prefix, on),
+            Setting::Tls(change) => set_tls(&mut environment.tls_options, change),
         }
     }
 
@@ -195,6 +251,10 @@ impl Document {
             HeaderList::Environment => &mut self.environment.headers,
             HeaderList::ProxyRequest => &mut self.environment.proxy_req_headers,
             HeaderList::ProxyResponse => &mut self.environment.proxy_res_headers,
+            HeaderList::Callback => match self.callback_mut() {
+                Some(callback) => &mut callback.headers,
+                None => return false,
+            },
         };
         change_headers(headers, change)
     }
@@ -383,7 +443,13 @@ impl Document {
             Edit::Response(field) => self.set_response(field),
             Edit::Headers(list, change) => self.set_headers(list, change),
             Edit::Setting(setting) => self.set_setting(setting),
-            Edit::Delete(_) | Edit::DeleteResponse => false,
+            Edit::Rules(change) => self.set_rules(change),
+            Edit::Sends(change) => self.set_sends(change),
+            Edit::Bucket(change) => self.set_bucket(change),
+            Edit::Callback(change) => self.set_callback(change),
+            Edit::Delete(_) | Edit::DeleteResponse | Edit::DeleteBucket | Edit::DeleteCallback => {
+                false
+            }
         }
     }
 }
@@ -402,10 +468,7 @@ impl Workspace {
         };
         let toggles = matches!(edit, Edit::ToggleRoute(_) | Edit::ToggleRoutesIn(_));
         // Only a filtered list depends on what is in the fields.
-        let field = matches!(
-            edit,
-            Edit::Route(_) | Edit::Response(_) | Edit::Headers(..) | Edit::Setting(_)
-        );
+        let field = edit.changes_a_field();
         let (changed, removed) = match edit {
             Edit::Delete(uuid) => {
                 let removed = document.delete(&uuid);
@@ -413,6 +476,14 @@ impl Workspace {
             }
             Edit::DeleteResponse => {
                 let removed = document.delete_response();
+                (removed.is_some(), removed)
+            }
+            Edit::DeleteBucket => {
+                let removed = document.delete_bucket();
+                (removed.is_some(), removed)
+            }
+            Edit::DeleteCallback => {
+                let removed = document.delete_callback();
                 (removed.is_some(), removed)
             }
             edit => (document.apply(edit), None),
@@ -426,6 +497,7 @@ impl Workspace {
             self.undo = Some(Undo {
                 id,
                 words,
+                note: used_note(removed.references()),
                 number: self.deletions,
                 removed,
             });

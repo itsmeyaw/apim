@@ -71,7 +71,7 @@ fn not_saved(window: &Window, environment: &OpenEnvironment, theme: &Theme) -> O
                 );
             let button = Confirm {
                 key: format!("overwrite-{id:?}"),
-                label: "Overwrite the file",
+                label: Some("Overwrite the file"),
                 name: "Overwrite the file",
             };
             let overwrite = confirm(window, button, move || Action::Overwrite(id), k);

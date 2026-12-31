@@ -16,11 +16,12 @@ pub use mockaw_core::APP_ID;
 use rune::{
     App, AppSpec, CloseResponse, LiveRegion, PointerPress, QuitReason, QuitResponse, TextEdit, Tx,
 };
-use rune_kit::{SelectState, SortableState};
+use rune_kit::{ComboboxState, SelectState, SortableState};
 
 use crate::background::Background;
 use crate::form::Form;
 use crate::state::{Action, Effect, Workspace};
+use crate::views::Tab;
 
 const SIZE: (f32, f32) = (1100.0, 720.0);
 const MIN_SIZE: (f32, f32) = (900.0, 560.0);
@@ -65,10 +66,15 @@ pub struct Window {
     menu: Option<RowMenu>,
     renaming: Option<Renaming>,
     /// Which lists of choices are open.
-    selects: HashMap<&'static str, SelectState>,
-    /// Drags in the Route list and among the Responses.
+    selects: HashMap<String, SelectState>,
+    /// The searchable lists of choices.
+    comboboxes: HashMap<&'static str, ComboboxState>,
+    /// Which part of the selected Response is shown.
+    response_tab: Tab,
+    /// Whether the selected Callback shows its headers, not its body.
+    callback_headers: bool,
+    /// Drags in the Route list.
     sortable: SortableState,
-    responses_sortable: SortableState,
     repairs_open: bool,
     /// Width of the Environment column, as a share of the window.
     environments_width: f32,
@@ -155,8 +161,10 @@ pub fn app(
             menu: None,
             renaming: None,
             selects: HashMap::new(),
+            comboboxes: HashMap::new(),
+            response_tab: Tab::default(),
+            callback_headers: false,
             sortable: SortableState::default(),
-            responses_sortable: SortableState::default(),
             repairs_open: false,
             environments_width: 0.22,
             routes_width: 0.32,

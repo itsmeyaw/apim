@@ -7,13 +7,21 @@ use crate::Window;
 use crate::state::Action;
 
 pub(crate) struct Choice<'a> {
-    pub(crate) key: &'static str,
+    pub(crate) key: &'a str,
     /// The accessible name.
     pub(crate) label: &'a str,
     /// The id and the words of each choice.
     pub(crate) options: &'a [SelectOption],
     /// The id of the chosen one.
     pub(crate) current: &'a str,
+}
+
+/// The options of a list, each as its id and its words.
+pub(crate) fn options(choices: &[(&str, &str)]) -> Vec<SelectOption> {
+    choices
+        .iter()
+        .map(|&(id, label)| SelectOption::new(id, label))
+        .collect()
 }
 
 /// The open list goes into `layer`.
@@ -24,13 +32,13 @@ pub(crate) fn select(
     k: &Kit,
     layer: &mut Vec<El>,
 ) -> El {
-    let key = choice.key;
-    let open = window.selects.get(key).copied().unwrap_or_default();
-    Select::options(key, choice.options)
+    let key = choice.key.to_owned();
+    let open = window.selects.get(&key).copied().unwrap_or_default();
+    Select::options(choice.key, choice.options)
         .current(Some(choice.current))
         .label(choice.label)
         .open_state(&open, move |window: &mut Window| -> &mut SelectState {
-            window.selects.entry(key).or_default()
+            window.selects.entry(key.clone()).or_default()
         })
         .on_choose(move |window: &mut Window, id: &str, tx: &mut Tx| {
             window.dispatch(change(id), tx);

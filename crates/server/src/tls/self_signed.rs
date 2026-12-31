@@ -19,7 +19,7 @@ const NAMES: [&str; 3] = ["localhost", "127.0.0.1", "::1"];
 /// The key and the certificate, in one file so that they are replaced together.
 const IDENTITY: &str = "identity.pem";
 /// The certificate alone, for the user to add to what they trust.
-const CERTIFICATE: &str = "certificate.pem";
+pub(crate) const CERTIFICATE: &str = "certificate.pem";
 
 /// The certificate kept in `folder`, made first if there is none or it is out of date. When it
 /// cannot be kept, one that lasts as long as the Mock Server, and why.
