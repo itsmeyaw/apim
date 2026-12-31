@@ -191,7 +191,7 @@ const ENVIRONMENT: Fields = &[
 ];
 
 /// Something wrong with an Environment File, in Mockoon's wording.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Problem {
     /// Such as `routes[0].method`; empty when the message is about the file.
     pub path: String,

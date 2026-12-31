@@ -137,9 +137,7 @@ fn data_is_required() {
 
 /// An Environment File with one mistake of each kind that only `--strict` looks for.
 fn mistaken() -> Value {
-    let mut file: Value =
-        serde_json::from_str(include_str!("../../../skills/mockaw/assets/example.json"))
-            .unwrap_or_default();
+    let mut file = parse(include_str!("../../../skills/mockaw/assets/example.json"));
     file["prot"] = json!(3000);
     file["routes"][0]["responses"][0]["staus"] = json!(200);
     file["routes"][0]["responses"][0]["headers"] =
@@ -156,6 +154,11 @@ fn mistaken() -> Value {
     }]);
     file["routes"][3]["responses"][0]["databucketID"] = json!("gone");
     file
+}
+
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+fn parse(json: &str) -> Value {
+    serde_json::from_str(json).expect("JSON")
 }
 
 #[expect(clippy::expect_used, reason = "a test helper fails the test")]
@@ -197,8 +200,7 @@ fn only_strict_reports_what_the_server_would_stumble_over() {
 
 #[test]
 fn strict_accepts_what_mockaw_and_mockoon_write() {
-    let mut as_written: Value =
-        serde_json::from_str(include_str!("data/mock1.json")).unwrap_or_default();
+    let mut as_written = parse(include_str!("data/mock1.json"));
     as_written["routes"][0]["responses"][0]["mockawAsWritten"] = json!(true);
     let as_written = temporary("as-written.json", &as_written.to_string());
 
@@ -210,7 +212,7 @@ fn strict_accepts_what_mockaw_and_mockoon_write() {
 #[test]
 fn json_output_is_one_document_for_all_files() {
     let broken = temporary("broken.json", "{");
-    let mut typo: Value = serde_json::from_str(include_str!("data/mock1.json")).unwrap_or_default();
+    let mut typo = parse(include_str!("data/mock1.json"));
     typo["port"] = json!("x");
     let typo = temporary("typo.json", &typo.to_string());
 
@@ -224,7 +226,7 @@ fn json_output_is_one_document_for_all_files() {
         &typo,
     ]);
 
-    let document: Value = serde_json::from_str(&run.stdout).unwrap_or_default();
+    let document = parse(&run.stdout);
     assert_eq!(document["valid"], false, "{}", run.stdout);
     let files = &document["files"];
     assert_eq!(
@@ -244,9 +246,6 @@ fn json_output_is_one_document_for_all_files() {
     assert_eq!(run.code, Some(2));
 
     let run = mockaw(&["validate", "--json", "--data", "mock1.json"]);
-    assert_eq!(
-        serde_json::from_str::<Value>(&run.stdout).unwrap_or_default()["valid"],
-        true
-    );
+    assert_eq!(parse(&run.stdout)["valid"], true);
     assert_eq!((run.stderr.as_str(), run.code), ("", Some(0)));
 }

@@ -30,20 +30,20 @@ pub(crate) struct Args {
 const FAILED: &str = "Environments validation failed";
 const HINT: &str = "Hint: `mockaw skill format` describes the file format.";
 
+/// A problem and its kind.
 #[derive(Serialize)]
 struct Entry {
-    path: String,
     kind: &'static str,
-    message: String,
+    #[serde(flatten)]
+    problem: Problem,
 }
 
-impl From<strict::Found> for Entry {
-    fn from((kind, Problem { path, message }): strict::Found) -> Self {
-        Self {
-            path,
-            kind,
-            message,
-        }
+impl Entry {
+    /// Why a file has nothing to check.
+    fn unchecked(kind: &'static str, message: String) -> Self {
+        let path = String::new();
+        let problem = Problem { path, message };
+        Self { kind, problem }
     }
 }
 
@@ -67,31 +67,23 @@ impl<'a> Checked<'a> {
 
 /// The problems of one file, or why there is nothing to check.
 async fn check(file: &str, stricter: bool) -> Result<Vec<Entry>, Entry> {
-    let unchecked = |kind, message| Entry {
-        path: String::new(),
-        kind,
-        message,
-    };
     let json = data::load(file, None)
         .await
-        .map_err(|message| unchecked("unreadable", message))?;
+        .map_err(|message| Entry::unchecked("unreadable", message))?;
     let syntax = |error: serde_json::Error| {
         let message = format!("could not load file {file}: not valid JSON: {error}");
-        unchecked("syntax", message)
+        Entry::unchecked("syntax", message)
     };
     let problems = mockaw_core::check(&json).map_err(syntax)?;
     let version = problems.iter().any(|problem| problem.path.is_empty());
-    let mut found: Vec<Entry> = problems
-        .into_iter()
-        .map(|problem| {
-            let kind = if version { "version" } else { "schema" };
-            Entry::from((kind, problem))
-        })
-        .collect();
+    let kind = if version { "version" } else { "schema" };
+    let problems = problems.into_iter();
+    let mut found: Vec<Entry> = problems.map(|problem| Entry { kind, problem }).collect();
     // What a newer version means, or what is not an object, cannot be told.
     if stricter && !version {
         let value: Value = serde_json::from_str(&json).map_err(syntax)?;
-        found.extend(strict::check(&value).into_iter().map(Entry::from));
+        let stricter = strict::check(&value).into_iter();
+        found.extend(stricter.map(|(kind, problem)| Entry { kind, problem }));
     }
     Ok(found)
 }
@@ -119,11 +111,7 @@ fn report(out: &mut impl Write, checked: &[Checked<'_>], colour: bool) -> io::Re
             "{} {verdict} environment: {file}",
             mark(*valid, colour)
         )?;
-        for Entry { path, message, .. } in problems {
-            let problem = Problem {
-                path: path.clone(),
-                message: message.clone(),
-            };
+        for Entry { problem, .. } in problems {
             writeln!(out, "  {} {problem}", mark(false, colour))?;
         }
     }
@@ -141,10 +129,11 @@ pub(crate) async fn run(args: &Args) -> Result<(), String> {
             Err(unchecked) if args.json => vec![unchecked],
             // As in Mockoon, one file that cannot be loaded stops the command before anything is
             // reported.
-            Err(Entry { kind, message, .. }) if kind == "syntax" => {
-                return Err(format!("{message}\n{HINT}"));
-            }
-            Err(unchecked) => return Err(unchecked.message),
+            Err(Entry {
+                kind: "syntax",
+                problem,
+            }) => return Err(format!("{}\n{HINT}", problem.message)),
+            Err(unchecked) => return Err(unchecked.problem.message),
         };
         checked.push(Checked::new(file, problems));
     }

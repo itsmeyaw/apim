@@ -23,7 +23,7 @@ fn items(value: &Value) -> impl Iterator<Item = (usize, &Value)> {
     value.as_array().into_iter().flatten().enumerate()
 }
 
-impl<'a> Check<'a> {
+impl Check<'_> {
     fn report(&mut self, kind: &'static str, path: String, message: String) {
         self.found.push((kind, Problem { path, message }));
     }

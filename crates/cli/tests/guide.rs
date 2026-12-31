@@ -79,12 +79,16 @@ fn parse(json: &str) -> Value {
     serde_json::from_str(json).expect(json)
 }
 
-/// The file `mockaw init` writes.
 #[expect(clippy::expect_used, reason = "a test helper fails the test")]
+fn read(folder: &Path, file: &str) -> String {
+    std::fs::read_to_string(folder.join(file)).expect("read")
+}
+
+/// The file `mockaw init` writes.
 fn initial(folder: &Path) -> Value {
     let run = mockaw(folder, &["init", "initial.json"]);
     assert_eq!(run.code, Some(0), "{}", run.stderr);
-    parse(&std::fs::read_to_string(folder.join("initial.json")).expect("read"))
+    parse(&read(folder, "initial.json"))
 }
 
 /// A running `mockaw start`, on a free port.
@@ -348,83 +352,87 @@ fn judge(folder: &Path) -> Server {
     Server::new(folder, "judge.json")
 }
 
+/// `good` with the value at `pointer` replaced.
+fn changed(good: &Value, pointer: &str, value: Value) -> Value {
+    let mut file = good.clone();
+    if let Some(found) = file.pointer_mut(pointer) {
+        *found = value;
+    }
+    file
+}
+
+fn without(good: &Value, pointer: &str, key: &str) -> Value {
+    let mut file = good.clone();
+    let object = file.pointer_mut(pointer).and_then(Value::as_object_mut);
+    if let Some(object) = object {
+        object.remove(key);
+    }
+    file
+}
+
+/// Files that `validate` accepts.
+fn accepted(good: &Value) -> Vec<(&'static str, Value)> {
+    vec![
+        ("as written", good.clone()),
+        ("the smallest file", examples("json")[0].clone()),
+        ("Mockoon's", parse(include_str!("data/mock1.json"))),
+        ("a number as text", changed(good, "/port", json!("3000"))),
+        ("a fraction", changed(good, "/latency", json!(1.5))),
+        ("no tlsOptions", without(good, "", "tlsOptions")),
+        ("an unknown property", changed(good, "/name", json!("x"))),
+    ]
+}
+
+/// Files that `validate` refuses.
+fn refused(good: &Value) -> Vec<(&'static str, Value)> {
+    let response = "/routes/0/responses/0";
+    let changes = [
+        ("a port in words", "/port", json!("http")),
+        ("a port too high", "/port", json!(70000)),
+        ("a newer version", "/lastMigration", json!(34)),
+        ("a negative latency", "/latency", json!(-1)),
+        ("a name that is no text", "/name", json!(3)),
+        ("an unknown method", "/routes/0/method", json!("fetch")),
+        ("an unknown mode", "/routes/0/responseMode", json!("ALL")),
+        ("no UUID", "/routes/0/uuid", json!("one")),
+        ("a list that is none", "/headers", json!({})),
+        (
+            "a status too low",
+            "/routes/0/responses/0/statusCode",
+            json!(99),
+        ),
+        (
+            "an empty crudKey",
+            "/routes/0/responses/0/crudKey",
+            json!(""),
+        ),
+        (
+            "an unknown operator",
+            "/routes/2/responses/1/rules/0/operator",
+            json!("is"),
+        ),
+    ];
+    let mut files: Vec<_> = changes
+        .map(|(name, pointer, value)| (name, changed(good, pointer, value)))
+        .into();
+    files.push(("no routes", without(good, "", "routes")));
+    files.push(("no default", without(good, response, "default")));
+    files
+}
+
 #[test]
 fn the_schema_agrees_with_validate() {
     let folder = folder("schema");
     let judge = judge(&folder);
     let good = initial_twice(&folder);
-    let changed = |pointer: &str, value: Value| {
-        let mut file = good.clone();
-        if let Some(found) = file.pointer_mut(pointer) {
-            *found = value;
+    for (files, fits) in [(accepted(&good), true), (refused(&good), false)] {
+        for (name, file) in files {
+            assert_eq!(
+                verdicts(&folder, &judge, &file),
+                (fits, fits),
+                "(schema, validate): {name}"
+            );
         }
-        file
-    };
-    let without = |pointer: &str, key: &str| {
-        let mut file = good.clone();
-        let object = file.pointer_mut(pointer).and_then(Value::as_object_mut);
-        if let Some(object) = object {
-            object.remove(key);
-        }
-        file
-    };
-    let cases = [
-        ("as written", good.clone(), true),
-        ("the smallest file", examples("json")[0].clone(), true),
-        ("Mockoon's", parse(include_str!("data/mock1.json")), true),
-        ("a number as text", changed("/port", json!("3000")), true),
-        ("a fraction", changed("/latency", json!(1.5)), true),
-        ("no tlsOptions", without("", "tlsOptions"), true),
-        ("an unknown property", changed("/name", json!("x")), true),
-        ("no routes", without("", "routes"), false),
-        (
-            "no default",
-            without("/routes/0/responses/0", "default"),
-            false,
-        ),
-        ("a port in words", changed("/port", json!("http")), false),
-        ("a port too high", changed("/port", json!(70000)), false),
-        (
-            "a newer version",
-            changed("/lastMigration", json!(34)),
-            false,
-        ),
-        ("a negative latency", changed("/latency", json!(-1)), false),
-        ("a name that is no text", changed("/name", json!(3)), false),
-        (
-            "an unknown method",
-            changed("/routes/0/method", json!("fetch")),
-            false,
-        ),
-        (
-            "an unknown mode",
-            changed("/routes/0/responseMode", json!("ALL")),
-            false,
-        ),
-        (
-            "a status too low",
-            changed("/routes/0/responses/0/statusCode", json!(99)),
-            false,
-        ),
-        ("no UUID", changed("/routes/0/uuid", json!("one")), false),
-        (
-            "an empty crudKey",
-            changed("/routes/0/responses/0/crudKey", json!("")),
-            false,
-        ),
-        (
-            "an unknown operator",
-            changed("/routes/2/responses/1/rules/0/operator", json!("is")),
-            false,
-        ),
-        ("a list that is none", changed("/headers", json!({})), false),
-    ];
-    for (name, file, accepted) in cases {
-        assert_eq!(
-            verdicts(&folder, &judge, &file),
-            (accepted, accepted),
-            "(schema, validate): {name}"
-        );
     }
 }
 
@@ -437,7 +445,7 @@ fn initial_twice(folder: &Path) -> Value {
 fn every_whole_file_in_the_guide_is_served() {
     let folder = folder("whole");
     let files = examples("json");
-    assert!(!files.is_empty());
+    assert_ne!(files, [] as [Value; 0]);
     for file in files {
         let server = serve(&folder, &file);
 
@@ -625,8 +633,8 @@ fn init_takes_a_port_and_gives_each_file_its_own_uuids() {
     let run = mockaw(&folder, &["init", "b.json"]);
     assert_eq!(run.code, Some(0), "{}", run.stderr);
 
-    let read = |name: &str| std::fs::read_to_string(folder.join(name)).unwrap_or_default();
-    let (a, b) = (parse(&read("a.json")), parse(&read("b.json")));
+    let (a, b) = (read(&folder, "a.json"), read(&folder, "b.json"));
+    let (a, b) = (parse(&a), parse(&b));
     assert_eq!((&a["port"], &b["port"]), (&json!(4100), &json!(3000)));
     for pointer in [
         "/uuid",
@@ -651,6 +659,5 @@ fn init_never_overwrites() {
         "Error: mine.json exists already, and init does not overwrite a file\n"
     );
     assert_eq!((run.stdout.as_str(), run.code), ("", Some(2)));
-    let kept = std::fs::read_to_string(folder.join("mine.json")).unwrap_or_default();
-    assert_eq!(kept, "mine");
+    assert_eq!(read(&folder, "mine.json"), "mine");
 }
