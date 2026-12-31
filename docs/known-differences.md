@@ -78,8 +78,13 @@
 - Each body is cut to 64 KiB, in the Admin API, the event stream and `--log-transaction`. A cut body
   has `"truncated": true` next to it. Mockoon keeps bodies whole.
 - A compressed response body that cannot be decompressed is shown as it is.
-- A Transaction is recorded when its answer is ready, not once it has been sent. `urlPath` is the
-  path as received; Mockoon resolves `.` and `..` in it.
+- A Transaction is recorded when its answer is ready, not once it has been sent; for a forwarded
+  request, when the target's answer ends. `urlPath` is the path as received; Mockoon resolves `.`
+  and `..` in it.
+- A forwarded request body is `"truncated": true` if the target's answer ended before it was all
+  sent.
+- With the Admin API on, Proxy Mode forwards nothing under `/mockoon-admin`, so its token does not
+  leave the Mock Server. Mockoon forwards paths there that it does not know.
 - A reader of the event stream gets the kept Transactions on its own connection only; Mockoon sends
   them again to every open stream. A reader that falls more than 1,024 Transactions behind misses
   some.

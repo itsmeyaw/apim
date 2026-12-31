@@ -338,14 +338,17 @@ impl Transactions {
 
     pub(crate) fn push(&self, transaction: Arc<Transaction>) {
         let mut kept = self.kept();
+        let evicted = (self.limit > 0 && kept.len() >= self.limit)
+            .then(|| kept.pop_front())
+            .flatten();
         if self.limit > 0 {
-            if kept.len() >= self.limit {
-                kept.pop_front();
-            }
             kept.push_back(Arc::clone(&transaction));
         }
         // An error means that nobody is listening.
         drop(self.added.send(transaction));
+        drop(kept);
+        // Freed only now: freeing under the lock would hold up every other request.
+        drop(evicted);
     }
 
     /// What is kept now, and then every new Transaction, without a gap between them.
