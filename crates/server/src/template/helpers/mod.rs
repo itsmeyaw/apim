@@ -23,6 +23,7 @@ use crate::json_path;
 pub(crate) use block::block_helper_missing;
 pub(crate) use random::uuid;
 pub(crate) use request::REQUEST_NAMES;
+pub(crate) use state::named;
 pub(crate) use text::encode as base64;
 
 pub(crate) type Helper = fn(&mut Render<'_>, Args<'_>) -> Result<Value, Error>;

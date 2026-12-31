@@ -89,11 +89,16 @@ fn env_var(render: &mut Render<'_>, args: &Args<'_>) -> Result<Value, Error> {
 /// The first Data Bucket with this id, or this in its name, that can be read here.
 fn find_bucket(render: &Render<'_>, name: &Value) -> Result<Option<(usize, Arc<Bucket>)>, Error> {
     let name = name.to_text(MAX_OUTPUT)?;
-    let lower = name.to_lowercase();
     let mut buckets = render.templates.buckets.iter().enumerate();
-    let found = buckets.find(|(_, bucket)| bucket.id == name || bucket.lower_name.contains(&lower));
+    let found = buckets.find(|(_, bucket)| named(&bucket.id, &bucket.lower_name, &name));
     let found = found.filter(|(index, _)| *index < render.visible_buckets);
     Ok(found.map(|(index, bucket)| (index, Arc::clone(bucket))))
+}
+
+/// Whether `wanted` means the Data Bucket with this id and name: its id, or part of its name in
+/// any case.
+pub(crate) fn named(id: &str, lower_name: &str, wanted: &str) -> bool {
+    id == wanted || lower_name.contains(&wanted.to_lowercase())
 }
 
 /// The content of the Data Bucket at `index`, rendered now if it reads the request.

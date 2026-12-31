@@ -6,6 +6,7 @@ mod log;
 mod mcp;
 mod openapi;
 mod start;
+mod strict;
 mod validate;
 
 use std::io::{self, Write as _};

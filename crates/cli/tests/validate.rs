@@ -5,6 +5,8 @@
 
 use std::process::Command;
 
+use serde_json::{Value, json};
+
 struct Run {
     code: Option<i32>,
     stdout: String,
@@ -24,6 +26,10 @@ fn mockaw(args: &[&str]) -> Run {
         stderr: String::from_utf8(output.stderr).expect("utf-8"),
     }
 }
+
+const FAILED: &str = "Error: Environments validation failed
+Hint: `mockaw skill format` describes the file format.
+";
 
 #[test]
 fn an_invalid_file_is_listed_problem_by_problem_and_fails() {
@@ -50,7 +56,7 @@ fn an_invalid_file_is_listed_problem_by_problem_and_fails() {
 ✓ Valid environment: mock1.json
 "
     );
-    assert_eq!(run.stderr, "Error: Environments validation failed\n");
+    assert_eq!(run.stderr, FAILED);
     assert_eq!(run.code, Some(2));
 }
 
@@ -127,4 +133,120 @@ fn data_is_required() {
 
     assert!(run.stderr.contains("--data"), "{}", run.stderr);
     assert_eq!(run.code, Some(2));
+}
+
+/// An Environment File with one mistake of each kind that only `--strict` looks for.
+fn mistaken() -> Value {
+    let mut file: Value =
+        serde_json::from_str(include_str!("../../../skills/mockaw/assets/example.json"))
+            .unwrap_or_default();
+    file["prot"] = json!(3000);
+    file["routes"][0]["responses"][0]["staus"] = json!(200);
+    file["routes"][0]["responses"][0]["headers"] =
+        json!([{ "key": "X", "value": "{{#if true}}", "colour": "red" }]);
+    file["routes"][0]["responses"][0]["bodyType"] = json!("INLINE");
+    file["routes"][0]["responses"][0]["body"] = json!("{{data 'nobody'}} {{data 'users'}}");
+    file["routes"][1]["endpoint"] = json!("users/(");
+    file["routes"][1]["responses"][0]["body"] = json!("{{#each (range 3)}} {{oops");
+    file["routes"][1]["responses"][0]["callbacks"] =
+        json!([{ "uuid": "00000000-0000-4000-8000-000000000000", "latency": 0 }]);
+    file["routes"][2]["responses"][0]["rules"] = json!([{
+        "target": "data_bucket", "modifier": "nothing.0", "value": "1",
+        "invert": false, "operator": "equals"
+    }]);
+    file["routes"][3]["responses"][0]["databucketID"] = json!("gone");
+    file
+}
+
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+fn temporary(name: &str, content: &str) -> String {
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    std::fs::write(&path, content).expect("write");
+    path.to_str().expect("utf-8").to_owned()
+}
+
+#[test]
+fn only_strict_reports_what_the_server_would_stumble_over() {
+    let file = temporary("mistaken.json", &mistaken().to_string());
+
+    let plain = mockaw(&["validate", "--data", &file]);
+    assert_eq!(plain.code, Some(0), "{}", plain.stdout);
+
+    let strict = mockaw(&["validate", "--strict", "--data", &file]);
+    let problems: Vec<&str> = strict.stdout.lines().skip(1).collect();
+    assert_eq!(
+        problems,
+        [
+            "  ⨯ \"routes[0].responses[0].headers[0].colour\" is not a known property",
+            "  ⨯ \"routes[0].responses[0].staus\" is not a known property; did you mean \"statusCode\"?",
+            "  ⨯ \"prot\" is not a known property; did you mean \"port\"?",
+            "  ⨯ \"routes[0].responses[0].headers[0].value\" is not a Template: Parse error on line 1: \
+             if is not closed",
+            "  ⨯ \"routes[0].responses[0].body\" reads the Data Bucket \"nobody\", which does not exist",
+            "  ⨯ \"routes[1].endpoint\" cannot be served: Unexpected ( at index 7",
+            "  ⨯ \"routes[1].responses[0].body\" is not a Template: Parse error on line 1: unclosed tag",
+            "  ⨯ \"routes[1].responses[0].callbacks[0].uuid\" names no Callback of this Environment",
+            "  ⨯ \"routes[2].responses[0].rules[0].modifier\" reads the Data Bucket \"nothing\", which \
+             does not exist",
+            "  ⨯ \"routes[3].responses[0].databucketID\" names no Data Bucket of this Environment",
+        ]
+    );
+    assert_eq!(strict.stderr, FAILED);
+    assert_eq!(strict.code, Some(2));
+}
+
+#[test]
+fn strict_accepts_what_mockaw_and_mockoon_write() {
+    let mut as_written: Value =
+        serde_json::from_str(include_str!("data/mock1.json")).unwrap_or_default();
+    as_written["routes"][0]["responses"][0]["mockawAsWritten"] = json!(true);
+    let as_written = temporary("as-written.json", &as_written.to_string());
+
+    let run = mockaw(&["validate", "--strict", "--data", "mock1.json", &as_written]);
+
+    assert_eq!(run.code, Some(0), "{}", run.stdout);
+}
+
+#[test]
+fn json_output_is_one_document_for_all_files() {
+    let broken = temporary("broken.json", "{");
+    let mut typo: Value = serde_json::from_str(include_str!("data/mock1.json")).unwrap_or_default();
+    typo["port"] = json!("x");
+    let typo = temporary("typo.json", &typo.to_string());
+
+    let run = mockaw(&[
+        "validate",
+        "--json",
+        "--data",
+        "mock1.json",
+        "missing.json",
+        &broken,
+        &typo,
+    ]);
+
+    let document: Value = serde_json::from_str(&run.stdout).unwrap_or_default();
+    assert_eq!(document["valid"], false, "{}", run.stdout);
+    let files = &document["files"];
+    assert_eq!(
+        files[0],
+        json!({ "file": "mock1.json", "valid": true, "problems": [] })
+    );
+    assert_eq!(files[1]["valid"], false);
+    assert_eq!(files[1]["problems"][0]["kind"], "unreadable");
+    assert_eq!(files[2]["problems"][0]["kind"], "syntax");
+    assert_eq!(
+        files[3],
+        json!({ "file": typo, "valid": false, "problems": [
+            { "path": "port", "kind": "schema", "message": "must be a number" }
+        ] })
+    );
+    assert_eq!(run.stderr, FAILED);
+    assert_eq!(run.code, Some(2));
+
+    let run = mockaw(&["validate", "--json", "--data", "mock1.json"]);
+    assert_eq!(
+        serde_json::from_str::<Value>(&run.stdout).unwrap_or_default()["valid"],
+        true
+    );
+    assert_eq!((run.stderr.as_str(), run.code), ("", Some(0)));
 }

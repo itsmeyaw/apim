@@ -3,7 +3,9 @@
 //!
 //! Derived from Mockoon, MIT license, see `THIRD_PARTY_NOTICES.md`.
 
-use serde_json::{Map, Value};
+use std::fmt;
+
+use serde_json::{Map, Value, json};
 
 use crate::migrations::NEWEST;
 use crate::model::{
@@ -188,9 +190,175 @@ const ENVIRONMENT: Fields = &[
     ("callbacks", objects(CALLBACK)),
 ];
 
-/// Repairs an Environment in place and returns what was wrong with it, in Mockoon's wording.
-/// Unknown properties stay.
-pub(crate) fn repair(environment: &mut Map<String, Value>) -> Vec<String> {
+/// Something wrong with an Environment File, in Mockoon's wording.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Problem {
+    /// Such as `routes[0].method`; empty when the message is about the file.
+    pub path: String,
+    pub message: String,
+}
+
+impl fmt::Display for Problem {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.path.as_str() {
+            "" => formatter.write_str(&self.message),
+            path => write!(formatter, "\"{path}\" {}", self.message),
+        }
+    }
+}
+
+/// Our own property of a Response: its headers are sent as written, and no `Content-Type` or
+/// charset is added, when templating is off too.
+pub const AS_WRITTEN: &str = "mockawAsWritten";
+
+/// The properties of this object and the ones in it that the format does not have.
+pub fn unknown_properties(environment: &Value) -> Vec<Problem> {
+    let mut problems = Vec::new();
+    unknown(environment, ENVIRONMENT, "", &mut problems);
+    problems
+}
+
+fn unknown(value: &Value, fields: Fields, path: &str, problems: &mut Vec<Problem>) {
+    let Value::Object(object) = value else {
+        return;
+    };
+    for (key, value) in object {
+        let path = joined(path, key);
+        let Some(&(_, kind)) = fields.iter().find(|(known, _)| known == key) else {
+            if key != AS_WRITTEN {
+                let meant = likely(key, fields)
+                    .map_or_else(String::new, |name| format!("; did you mean \"{name}\"?"));
+                let message = format!("is not a known property{meant}");
+                problems.push(Problem { path, message });
+            }
+            continue;
+        };
+        match kind {
+            Kind::Optional(&Kind::Object(inner)) | Kind::Object(inner) => {
+                unknown(value, inner, &path, problems);
+            }
+            Kind::Objects(inner, _) => {
+                for (index, item) in value.as_array().into_iter().flatten().enumerate() {
+                    unknown(item, inner, &format!("{path}[{index}]"), problems);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The property `key` was most likely meant to be: two letters off at most, or one letter off the
+/// start of a longer name, as `staus` is of `statusCode`.
+fn likely(key: &str, fields: Fields) -> Option<&'static str> {
+    let key = key.to_lowercase();
+    let length = key.chars().count();
+    let near = |name: &str| {
+        let name = name.to_lowercase();
+        let start: String = name.chars().take(length + 1).collect();
+        let whole = distance(&key, &name);
+        if whole <= (length / 2).min(2) {
+            Some(whole)
+        } else {
+            (length >= 4 && distance(&key, &start) <= 1).then_some(3)
+        }
+    };
+    let names = fields
+        .iter()
+        .filter_map(|&(name, _)| Some((near(name)?, name)));
+    names.min_by_key(|&(far, _)| far).map(|(_, name)| name)
+}
+
+/// Levenshtein's: the letters to add, remove or change to get from `a` to `b`.
+fn distance(a: &str, b: &str) -> usize {
+    let mut row: Vec<usize> = (0..=b.chars().count()).collect();
+    for (i, a) in a.chars().enumerate() {
+        let mut diagonal = i;
+        let mut left = i + 1;
+        for (b, cell) in b.chars().zip(row.iter_mut().skip(1)) {
+            let changed = diagonal + usize::from(a != b);
+            diagonal = *cell;
+            left = changed.min(left + 1).min(*cell + 1);
+            *cell = left;
+        }
+        if let Some(first) = row.first_mut() {
+            *first = i + 1;
+        }
+    }
+    row.last().copied().unwrap_or(0)
+}
+
+/// A JSON Schema (draft-07) of the Environment File, made from the same table that [`repair`]
+/// follows. Properties it does not name are allowed, as they are kept when a file is saved.
+pub fn json_schema() -> Value {
+    let mut schema = schema_of(Kind::Object(ENVIRONMENT));
+    schema["$schema"] = "http://json-schema.org/draft-07/schema#".into();
+    schema["title"] = "Environment File".into();
+    schema
+}
+
+fn schema_of(kind: Kind) -> Value {
+    // `validate` also takes a number written as a string, and cuts off a fraction.
+    let number =
+        || json!({ "type": ["number", "string"], "pattern": "^\\s*-?[0-9]+(\\.[0-9]+)?\\s*$" });
+    let mut schema = match kind {
+        Kind::Text(_) | Kind::ShortId => json!({ "type": "string" }),
+        Kind::Filled(_) => json!({ "type": "string", "minLength": 1 }),
+        Kind::Uuid => json!({
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{8}(-?[0-9a-fA-F]{4}){3}-?[0-9a-fA-F]{12}$"
+        }),
+        Kind::Flag(_) => json!({ "type": "boolean" }),
+        Kind::Number { min, max, .. } => {
+            let mut schema = number();
+            // An infinite limit is no limit.
+            for (word, limit) in [("minimum", min), ("maximum", max)] {
+                if limit.is_finite() {
+                    schema[word] = limit.into();
+                }
+            }
+            schema
+        }
+        Kind::OneOf(allowed, _) => json!({ "type": "string", "enum": allowed }),
+        Kind::Nullable(allowed) => {
+            let allowed = allowed.iter().map(|&name| Value::from(name));
+            let allowed: Vec<Value> = [Value::Null].into_iter().chain(allowed).collect();
+            json!({ "enum": allowed })
+        }
+        Kind::Object(fields) => {
+            let required = fields
+                .iter()
+                .filter(|(_, kind)| !matches!(kind, Kind::Optional(_)));
+            let required: Vec<&str> = required.map(|&(name, _)| name).collect();
+            let properties = fields
+                .iter()
+                .map(|&(name, kind)| (name.to_owned(), schema_of(kind)));
+            let properties: Map<String, Value> = properties.collect();
+            json!({ "type": "object", "required": required, "properties": properties })
+        }
+        Kind::Objects(fields, _) => {
+            json!({ "type": "array", "items": schema_of(Kind::Object(fields)) })
+        }
+        Kind::Optional(kind) => return schema_of(*kind),
+    };
+    if matches!(
+        kind,
+        Kind::Text(_) | Kind::Filled(_) | Kind::Flag(_) | Kind::Number { .. } | Kind::OneOf(..)
+    ) {
+        schema["default"] = default(kind);
+    }
+    schema
+}
+
+fn joined(path: &str, key: &str) -> String {
+    if path.is_empty() {
+        key.to_owned()
+    } else {
+        format!("{path}.{key}")
+    }
+}
+
+/// Repairs an Environment in place and returns what was wrong with it. Unknown properties stay.
+pub(crate) fn repair(environment: &mut Map<String, Value>) -> Vec<Problem> {
     let mut walk = Walk::default();
     walk.object(environment, ENVIRONMENT, "");
     walk.problems
@@ -198,21 +366,20 @@ pub(crate) fn repair(environment: &mut Map<String, Value>) -> Vec<String> {
 
 #[derive(Default)]
 struct Walk {
-    problems: Vec<String>,
+    problems: Vec<Problem>,
 }
 
 impl Walk {
     fn report(&mut self, path: &str, problem: &str) {
-        self.problems.push(format!("\"{path}\" {problem}"));
+        self.problems.push(Problem {
+            path: path.to_owned(),
+            message: problem.to_owned(),
+        });
     }
 
     fn object(&mut self, object: &mut Map<String, Value>, fields: Fields, path: &str) {
         for &(key, kind) in fields {
-            let path = if path.is_empty() {
-                key.to_owned()
-            } else {
-                format!("{path}.{key}")
-            };
+            let path = joined(path, key);
             if let Some(value) = object.get_mut(key) {
                 self.value(value, kind, &path);
             } else {

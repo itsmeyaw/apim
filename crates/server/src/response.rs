@@ -12,11 +12,6 @@ use mockaw_core::Header;
 
 use crate::request::BodyError;
 
-/// A property of a Response in an Environment File. With it, and templating off, the headers are
-/// sent as written and no `Content-Type` or charset is added, so that a Route made from a
-/// Transaction gives the answer that was recorded.
-pub const AS_WRITTEN: &str = "mockawAsWritten";
-
 /// What a Transaction shows as the body of a file that was sent as it is.
 pub const BINARY_BODY: &str = "#######BINARY-CONTENT#######";
 
@@ -142,7 +137,7 @@ pub(crate) fn add_headers<'a>(
     }
 }
 
-/// The headers of a Response that is sent [as written](AS_WRITTEN): neither Templates nor a
+/// The headers of a Response that is sent [as written](mockaw_core::AS_WRITTEN): neither Templates nor a
 /// charset. Those HTTP cannot carry are left out.
 pub(crate) fn add_as_written(headers: &mut HeaderMap, added: &[Header]) {
     for Header { key, value, .. } in added {
@@ -159,7 +154,7 @@ pub(crate) fn add_as_written(headers: &mut HeaderMap, added: &[Header]) {
     }
 }
 
-/// Sends the body of a Response [as written](AS_WRITTEN). Only the length is added: for `head`
+/// Sends the body of a Response [as written](mockaw_core::AS_WRITTEN). Only the length is added: for `head`
 /// the one in the headers stays, as it is that of a body that is not sent.
 pub(crate) fn written(
     status: StatusCode,

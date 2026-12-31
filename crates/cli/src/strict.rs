@@ -1,0 +1,188 @@
+//! What `validate --strict` adds: what the format allows but a Mock Server would stumble over.
+
+use mockaw_core::Problem;
+use serde_json::Value;
+
+/// A problem and its kind, as `--json` names it.
+pub(crate) type Found = (&'static str, Problem);
+
+/// Walks the file as it is, so that paths name what is written there.
+struct Check<'a> {
+    file: &'a Value,
+    /// Id and name of each Data Bucket.
+    buckets: Vec<(&'a str, &'a str)>,
+    callbacks: Vec<&'a str>,
+    found: Vec<Found>,
+}
+
+fn text(value: &Value) -> &str {
+    value.as_str().unwrap_or("")
+}
+
+fn items(value: &Value) -> impl Iterator<Item = (usize, &Value)> {
+    value.as_array().into_iter().flatten().enumerate()
+}
+
+impl<'a> Check<'a> {
+    fn report(&mut self, kind: &'static str, path: String, message: String) {
+        self.found.push((kind, Problem { path, message }));
+    }
+
+    fn template(&mut self, path: String, source: &Value) {
+        match mockaw_server::missing_data_buckets(text(source), &self.buckets) {
+            Ok(missing) => {
+                for name in missing {
+                    self.no_data_bucket(path.clone(), &name);
+                }
+            }
+            Err(error) => self.report("template", path, format!("is not a Template: {error}")),
+        }
+    }
+
+    fn no_data_bucket(&mut self, path: String, name: &str) {
+        let message = format!("reads the Data Bucket \"{name}\", which does not exist");
+        self.report("reference", path, message);
+    }
+
+    fn header_values(&mut self, path: &str, headers: &Value) {
+        for (index, header) in items(headers) {
+            self.template(format!("{path}[{index}].value"), &header["value"]);
+        }
+    }
+
+    /// The body, file path and Data Bucket of a Response or Callback: only what its `bodyType`
+    /// uses.
+    fn body(&mut self, path: &str, of: &Value, templated: bool) {
+        let bucket = text(&of["databucketID"]);
+        let file = &of["filePath"];
+        match text(&of["bodyType"]) {
+            "DATABUCKET" if self.buckets.iter().any(|&(id, _)| id == bucket) => return,
+            "DATABUCKET" => {
+                let message = "names no Data Bucket of this Environment".to_owned();
+                self.report("reference", format!("{path}.databucketID"), message);
+                return;
+            }
+            "FILE" if !text(file).is_empty() => {
+                self.template(format!("{path}.filePath"), file);
+                return;
+            }
+            _ => {}
+        }
+        if templated {
+            self.template(format!("{path}.body"), &of["body"]);
+        }
+    }
+
+    /// A Rule that names a Data Bucket: its id or name starts the path.
+    fn rule(&mut self, path: &str, rule: &Value) {
+        let (property, named) = match (text(&rule["target"]), text(&rule["operator"])) {
+            (_, "valid_json_schema") => ("value", text(&rule["value"])),
+            ("data_bucket", _) => ("modifier", text(&rule["modifier"])),
+            _ => return,
+        };
+        // A Template or JSONPath is only known at a request.
+        if named.is_empty() || named.starts_with('$') || named.contains("{{") {
+            return;
+        }
+        let found = self.buckets.iter().any(|&(id, name)| {
+            [id, name].iter().any(|key| {
+                let rest = named.strip_prefix(key);
+                rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+            })
+        });
+        if !found {
+            let first = named.split('.').next().unwrap_or(named);
+            self.no_data_bucket(format!("{path}.{property}"), first);
+        }
+    }
+
+    fn response(&mut self, path: &str, response: &Value) {
+        self.header_values(&format!("{path}.headers"), &response["headers"]);
+        let templated = response["disableTemplating"] != true;
+        self.body(path, response, templated);
+        for (index, sent) in items(&response["callbacks"]) {
+            if !self.callbacks.contains(&text(&sent["uuid"])) {
+                let path = format!("{path}.callbacks[{index}].uuid");
+                let message = "names no Callback of this Environment".to_owned();
+                self.report("reference", path, message);
+            }
+        }
+        for (index, rule) in items(&response["rules"]) {
+            self.rule(&format!("{path}.rules[{index}]"), rule);
+        }
+    }
+
+    fn routes(&mut self) {
+        let file = self.file;
+        let prefix = match text(&file["endpointPrefix"]) {
+            "" => String::new(),
+            prefix => format!("{prefix}/"),
+        };
+        for (index, route) in items(&file["routes"]) {
+            let path = format!("routes[{index}]");
+            let endpoint = format!("{prefix}{}", text(&route["endpoint"]));
+            if let Some(problem) = mockaw_server::path_problem(&endpoint) {
+                let problem = problem.replacen("Invalid route path", "cannot be served", 1);
+                self.report("route-path", format!("{path}.endpoint"), problem);
+            }
+            for (index, response) in items(&route["responses"]) {
+                self.response(&format!("{path}.responses[{index}]"), response);
+            }
+        }
+    }
+
+    fn callbacks(&mut self) {
+        let file = self.file;
+        for (index, callback) in items(&file["callbacks"]) {
+            let path = format!("callbacks[{index}]");
+            self.template(format!("{path}.uri"), &callback["uri"]);
+            self.header_values(&format!("{path}.headers"), &callback["headers"]);
+            self.body(&path, callback, true);
+        }
+    }
+
+    /// The UUIDs that list Routes and Folders must be of one.
+    fn listed(&mut self, path: &str, children: &Value) {
+        for (index, child) in items(children) {
+            let (kind, list) = match text(&child["type"]) {
+                "folder" => ("Folder", "folders"),
+                _ => ("Route", "routes"),
+            };
+            if !items(&self.file[list]).any(|(_, item)| item["uuid"] == child["uuid"]) {
+                let path = format!("{path}[{index}].uuid");
+                let message = format!("names no {kind} of this Environment");
+                self.report("reference", path, message);
+            }
+        }
+    }
+}
+
+pub(crate) fn check(file: &Value) -> Vec<Found> {
+    let unknown = mockaw_core::unknown_properties(file);
+    let buckets = items(&file["data"]);
+    let callbacks = items(&file["callbacks"]);
+    let mut check = Check {
+        file,
+        buckets: buckets
+            .map(|(_, bucket)| (text(&bucket["id"]), text(&bucket["name"])))
+            .collect(),
+        callbacks: callbacks.map(|(_, one)| text(&one["uuid"])).collect(),
+        found: unknown
+            .into_iter()
+            .map(|problem| ("unknown-property", problem))
+            .collect(),
+    };
+    check.listed("rootChildren", &file["rootChildren"]);
+    for (index, folder) in items(&file["folders"]) {
+        check.listed(&format!("folders[{index}].children"), &folder["children"]);
+    }
+    for list in ["headers", "proxyReqHeaders", "proxyResHeaders"] {
+        check.header_values(list, &file[list]);
+    }
+    for (index, bucket) in items(&file["data"]) {
+        check.template(format!("data[{index}].value"), &bucket["value"]);
+    }
+    check.callbacks();
+    check.routes();
+    check.found
+}
