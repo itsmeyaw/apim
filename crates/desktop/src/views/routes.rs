@@ -54,17 +54,26 @@ fn pressed_at(tx: &Tx) -> PointerPress {
     }
 }
 
-fn actions_button(uuid: &str, name: &str, theme: &Theme) -> El {
+/// The button of a row's menu. Away from the selected row it shows on hover and on focus; it is
+/// always there for the keyboard and for assistive technology.
+fn actions_button(uuid: &str, name: &str, selected: bool, theme: &Theme) -> El {
     let k = &theme.kit;
     let target = uuid.to_owned();
-    Button::new("⋯")
+    let button = Button::new("⋯")
         .variant(ButtonVariant::GhostMuted)
         .on_press(move |window: &mut Window, tx: &mut Tx| {
             open_menu(window, MenuTarget::Row(target.clone()), pressed_at(tx));
         })
         .build(k)
         .label(format!("Actions for {name}"))
-        .key(format!("actions-{uuid}"))
+        .key(format!("actions-{uuid}"));
+    if selected {
+        return button;
+    }
+    button
+        .group_opacity(0.0, 1.0)
+        // The row the list focuses is around the group, not in it.
+        .group_focus_within(format!("{LIST}-item-{uuid}"))
 }
 
 /// The name field of the Folder being renamed. Every keystroke renames; Escape takes it back.
@@ -118,7 +127,7 @@ fn folder_item(window: &Window, row_: &Row, name: &str, open: bool, theme: &Them
         .items_center()
         .child(icon(caret, 12.0).color(k.c.icon_muted))
         .child(col().grow(1.0).min_w(0.0).child(title))
-        .child(actions_button(&row_.uuid, name, theme))
+        .child(actions_button(&row_.uuid, name, false, theme))
 }
 
 const DUPLICATE: &str = "Duplicate of an earlier Route";
@@ -176,7 +185,7 @@ fn note_line(note: &str, theme: &Theme) -> El {
         .w_full()
 }
 
-fn route_item(document: &Document, route: &Route, theme: &Theme) -> El {
+fn route_item(document: &Document, route: &Route, selected: bool, theme: &Theme) -> El {
     let k = &theme.kit;
     let disabled = document.disabled.contains(&route.uuid);
     let path = format!("/{}", route.endpoint);
@@ -226,6 +235,7 @@ fn route_item(document: &Document, route: &Route, theme: &Theme) -> El {
         .child(actions_button(
             &route.uuid,
             &format!("{} {path}", method_label(route)),
+            selected,
             theme,
         ))
 }
@@ -251,13 +261,14 @@ fn item(window: &Window, index: usize, theme: &Theme) -> SortableItem {
             let route = &document.environment.routes[index];
             let label = format!("{} /{}", method_label(route), route.endpoint);
             said = mark(route).map(|(_, said)| said);
-            (label, route_item(document, route, theme), None)
+            (label, route_item(document, route, selected, theme), None)
         }
     };
     let menu_target = uuid.clone();
     let k = &theme.kit;
     let content = row()
         .w_full()
+        .hover_group()
         // In line with the heading and the filter above.
         .px(8.0)
         .child(el().w(f32::from(row_.depth) * INDENT))

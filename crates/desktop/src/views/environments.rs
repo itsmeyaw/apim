@@ -110,13 +110,28 @@ fn entry(environment: &OpenEnvironment, selected: bool, theme: &Theme) -> El {
         .build(k)
         .label(format!("Actions for {name}"))
         .key("actions");
+    // Away from the selected row they show on hover and on focus; they are always there for the
+    // keyboard and for assistive technology.
+    let shown = |button: El| {
+        if selected {
+            button
+        } else {
+            button.group_opacity(0.0, 1.0)
+        }
+    };
     ListRow::new(name)
         .description(detail)
         .leading(dot(color))
-        .trailing(row().items_center().child(actions).child(close))
+        .trailing(
+            row()
+                .items_center()
+                .child(shown(actions))
+                .child(shown(close)),
+        )
         .selected(selected)
         .on_press(send(move || Action::Select(id)))
         .build(k)
+        .hover_group()
         .on_secondary_press(move |window: &mut Window, at, _| {
             window.environment_menu = Some((id, at));
         })
