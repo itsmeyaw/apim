@@ -12,7 +12,7 @@ use mockaw_server::{path_problem, route_path, sendable_header, sendable_status, 
 use serde::{Deserialize, de::IntoDeserializer as _};
 use serde_json::{Value, json};
 
-use super::{Done, Mocks, routes};
+use super::{Done, Mocks, read, routes};
 
 /// A Response by its number from 1, or by its label or UUID.
 #[derive(Deserialize)]
@@ -317,7 +317,7 @@ impl Mocks {
         let data = &asked.data;
         let file = self.allowed(data)?;
         let failed = |error: String| format!("cannot change {data}: {error}");
-        let old = fs::read(&file).map_err(|error| failed(error.to_string()))?;
+        let old = read(&file).map_err(failed)?;
         let changed = || {
             failed(
                 "it changed on disk since it was read, so nothing was written. Look at it again \
@@ -333,7 +333,8 @@ impl Mocks {
         let applied = asked.apply(&mut environment)?;
         let new = checked(&environment)?;
         // Nor if a link has taken its place, which could lead out of the allowed folders.
-        let unchanged = || Ok(fs::canonicalize(&file)? == file && fs::read(&file)? == old);
+        let unchanged =
+            || Ok(fs::canonicalize(&file)? == file && read(&file).is_ok_and(|now| now == old));
         let saved = replace_file_if(&file, new.as_bytes(), unchanged)
             .map_err(|error| failed(error.to_string()))?;
         if !saved {

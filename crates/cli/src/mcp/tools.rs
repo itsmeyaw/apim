@@ -8,7 +8,8 @@ mod requests;
 mod routes;
 
 use std::collections::{HashMap, HashSet};
-use std::fs;
+use std::fs::{self, File};
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -21,8 +22,9 @@ use crate::log::{Console, Log};
 use crate::openapi;
 use crate::start::STOP_LIMIT;
 
-/// The largest file that `list_mocks` reads.
-const MAX_LISTED: u64 = 64 << 20;
+/// The largest mock file that a tool reads.
+const MAX_FILE: u64 = 64 << 20;
+const TOO_LARGE: &str = "larger than 64 MiB, the most a tool reads";
 
 #[derive(Deserialize)]
 struct Start {
@@ -48,6 +50,18 @@ impl Done {
             data,
         }
     }
+}
+
+/// What a mock file holds.
+fn read(file: &Path) -> Result<Vec<u8>, String> {
+    let mut content = Vec::new();
+    File::open(file)
+        .and_then(|file| file.take(MAX_FILE + 1).read_to_end(&mut content))
+        .map_err(|error| error.to_string())?;
+    if content.len() as u64 > MAX_FILE {
+        return Err(format!("it is {TOO_LARGE}"));
+    }
+    Ok(content)
 }
 
 fn arguments<'a, T: Deserialize<'a>>(given: &'a Value) -> Result<T, String> {
@@ -138,8 +152,11 @@ impl Mocks {
         let mut lines = Vec::new();
         let mut mocks = Vec::new();
         let mut size = 0;
+        let mut large = Vec::new();
         for file in self.folders.iter().flat_map(|folder| json_files(folder)) {
-            if let Some(mock) = self.describe(&file)
+            if fs::metadata(&file).is_ok_and(|found| found.len() > MAX_FILE) {
+                large.push(file.display().to_string());
+            } else if let Some(mock) = self.describe(&file)
                 && seen.insert(mock.uuid.clone())
             {
                 let line = format!(
@@ -170,26 +187,34 @@ impl Mocks {
             lines.join("\n")
         };
         let mut done = Done::new(text, json!({ "mocks": mocks }));
+        let mut cut = Vec::new();
         if size > limit::RESULT {
-            let cut = format!(
+            cut.push(format!(
                 "Only {} of the {} mocks are listed. Name a narrower folder with --data-dir.",
                 lines.len(),
                 seen.len()
-            );
+            ));
+        }
+        if !large.is_empty() {
+            let count = large.len();
+            large.truncate(10);
+            cut.push(format!(
+                "Files left out, as they are {TOO_LARGE} ({count}): {}",
+                large.join(", ")
+            ));
+        }
+        if !cut.is_empty() {
+            let cut = cut.join(" ");
             done.data["cut"] = cut.as_str().into();
             done.text.push(cut);
         }
         done
     }
 
-    /// What a list says of a mock file. `None` if it is not one, or too large to read for a list.
+    /// What a list says of a mock file. `None` if it is not one.
     fn describe(&self, file: &Path) -> Option<Listed> {
-        let found = file_within(&self.folders, file)?;
-        if fs::metadata(&found).ok()?.len() > MAX_LISTED {
-            return None;
-        }
-        let text = fs::read_to_string(found).ok()?;
-        let mut mock: Value = serde_json::from_str(&text).ok()?;
+        let content = read(&file_within(&self.folders, file)?).ok()?;
+        let mut mock: Value = serde_json::from_slice(&content).ok()?;
         let uuid = mock["uuid"].as_str().filter(|uuid| !uuid.is_empty())?;
         Some(Listed {
             uuid: uuid.to_owned(),
@@ -214,7 +239,7 @@ impl Mocks {
         let file = self.allowed(data)?;
         // Before it is read for good, so that a change in between counts as one.
         let content =
-            fs::read(&file).map_err(|error| format!("could not load file {data}: {error}"))?;
+            read(&file).map_err(|error| format!("could not load file {data}: {error}"))?;
         let name = file
             .to_str()
             .ok_or_else(|| format!("could not load file {data}: its path is not UTF-8"))?;

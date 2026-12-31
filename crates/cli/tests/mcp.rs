@@ -729,22 +729,40 @@ fn mocks_are_listed_from_the_app_folder_and_the_named_folders() {
 }
 
 #[test]
-fn a_file_over_64_mib_is_not_listed() {
+fn a_file_over_64_mib_is_not_read() {
     let home = Home::new("list-large");
     let mut large = environment(FIRST, "large");
     large["routes"][0]["responses"][0]["body"] = "x".repeat(64 << 20).into();
-    home.write("mocks/large.json", &large.to_string());
+    let large = home.write("mocks/large.json", &large.to_string());
     home.write(
         "mocks/small.json",
         &environment(SECOND, "small").to_string(),
     );
+    let mut client = Client::new(home.command(&["--data-dir", "mocks"]));
 
-    let list = Client::new(home.command(&["--data-dir", "mocks"])).list();
+    let result = client.result("list_mocks", &json!({}));
 
+    let list = result["content"][0]["text"].as_str().unwrap_or_default();
     assert!(
         list.contains("] small (") && !list.contains("] large ("),
         "{list}"
     );
+    let left_out = result["structuredContent"]["cut"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        left_out.contains("larger than 64 MiB") && left_out.contains("large.json"),
+        "{left_out}"
+    );
+    for tool in ["get_mock", "start_mock", "set_response"] {
+        let arguments = json!({ "data": large, "method": "get", "path": "/test", "latency": 1 });
+        let (text, failed) = client.call(tool, &arguments);
+        assert!(
+            failed && text.contains("larger than 64 MiB"),
+            "{tool}: {text}"
+        );
+    }
+    client.close();
 }
 
 #[test]
