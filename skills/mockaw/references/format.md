@@ -47,6 +47,7 @@ Every `uuid` is a UUID, and no two are the same. Times are in milliseconds.
 | `streamingInterval` | time between streamed messages |
 
 The first Route that matches method and path answers, so list `users/me` before `users/:id`.
+A `HEAD` request needs its own Route.
 
 ## Response
 
