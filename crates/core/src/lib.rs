@@ -1,10 +1,13 @@
 //! Data model, environment files and migrations. Must not depend on Rune.
 
+mod build;
 mod faker_v8;
 mod file;
 mod migrations;
 mod model;
+pub mod openapi;
 mod refs;
+mod reimport;
 mod save;
 mod schema;
 
@@ -14,3 +17,5 @@ pub use model::{
     FolderChild, Header, KeyOrder, LogicalOperator, Method, ResponseMode, Route, RouteResponse,
     RouteType, Rule, RuleOperator, RuleTarget, StreamingMode, TlsOptions, TlsType,
 };
+pub use reimport::Reimport;
+pub use save::replace_file;

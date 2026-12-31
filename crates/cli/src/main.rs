@@ -2,6 +2,7 @@
 
 mod data;
 mod log;
+mod openapi;
 mod start;
 mod validate;
 
@@ -22,6 +23,8 @@ struct Cli {
 enum Command {
     Start(Box<start::Args>),
     Validate(validate::Args),
+    #[command(flatten)]
+    Openapi(openapi::Command),
 }
 
 /// Mockoon's CLI exits with 2 for every failure, and so does a usage error.
@@ -36,6 +39,7 @@ fn main() -> ExitCode {
                 match command {
                     Command::Start(args) => start::run(&args).await,
                     Command::Validate(args) => validate::run(&args).await,
+                    Command::Openapi(command) => openapi::run(&command),
                 }
             })
         });

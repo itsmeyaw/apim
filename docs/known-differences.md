@@ -44,3 +44,38 @@
 - With `--watch`, a file that cannot be loaded is reported and the server keeps running.
 - The token for data URLs is read from `MOCKAW_TOKEN`, or else from `MOCKOON_PRO_TOKEN`.
 - Cloud features and their flags are left out.
+
+## OpenAPI import
+
+- `$ref` also follows references to other files (`.json`, `.yaml`, `.yml`), relative to the file
+  that has them. Mockoon leaves them unresolved. Only files under the folder of the specification are
+  read, and a file that cannot be read fails the import. `--disable-external-refs` turns this off
+  too. Files loaded with an absolute path follow the same rules.
+- URLs are not accepted yet, neither as `--input` nor in a `$ref`. Use `--disable-external-refs` to
+  import a specification that refers to a URL.
+- `#/...` inside a referenced document points into that document. Mockoon looks in the
+  specification.
+- `~1` and `~0` in a `$ref` mean `/` and `~`.
+- A specification whose references describe more than about 128 MiB of example bodies, or that is
+  nested deeper than 2000 levels, is refused.
+- A missing `info`, `responses` or server variable is not an error. A specification without `paths`
+  is refused with a message.
+- A response header whose example is not text is written as JSON.
+- A Swagger `host` port outside 1 to 65535 is ignored.
+- A `.` or `..` in a server URL's path is kept.
+- An unquoted `0b1` in YAML is a number. Mockoon reads it as text.
+
+## OpenAPI export
+
+- YAML is not folded: long lines stay long. The values are the same.
+
+## OpenAPI reimport
+
+- A Response added to an existing Route is never its Default Response. The Mockoon app can leave a
+  Route with two.
+
+## `import` and `export`
+
+- An Environment File without `lastMigration` is refused. Mockoon asks whether to repair it.
+- The output file is replaced only once it is completely written, and a read-only file is refused.
+- Help and error texts are our own.
