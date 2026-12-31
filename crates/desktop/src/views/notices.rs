@@ -4,6 +4,7 @@ use rune::{El, Tx};
 use rune_kit::{Button, ButtonVariant, Callout};
 
 use crate::Window;
+use crate::motion;
 use crate::state::{Action, Disk, DiskAction, EnvironmentId, OpenEnvironment, Problem, View};
 use crate::theme::Theme;
 use crate::views::environments::failure;
@@ -28,12 +29,13 @@ fn dismissable(
     dismiss: impl Fn() -> Action + 'static,
     theme: &Theme,
 ) -> El {
-    callout
+    let notice = callout
         .banner()
         .closable()
         .on_close_tx(send(dismiss))
         .build(&theme.kit)
-        .key(key)
+        .key(key);
+    motion::notice(notice)
 }
 
 /// Problems that belong to no Environment.
@@ -71,7 +73,7 @@ fn not_saved(window: &Window, environment: &OpenEnvironment, theme: &Theme) -> O
 
 fn notice(callout: Callout, actions: Vec<El>, theme: &Theme) -> El {
     let callout = actions.into_iter().fold(callout, Callout::action);
-    callout.banner().build(&theme.kit).key("not-saved")
+    motion::notice(callout.banner().build(&theme.kit).key("not-saved"))
 }
 
 fn show_repairs(theme: &Theme) -> El {
@@ -188,7 +190,8 @@ pub(super) fn environment(
         if reason.starts_with("Port ") {
             callout = callout.action(change_port(theme));
         }
-        notices.push(callout.build(&theme.kit).key("start-failed"));
+        let notice = callout.build(&theme.kit).key("start-failed");
+        notices.push(motion::notice(notice));
     }
     if !environment.problems.is_empty() {
         let callout = Callout::warning()

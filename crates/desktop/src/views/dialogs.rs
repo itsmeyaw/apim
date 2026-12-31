@@ -5,6 +5,7 @@ use rune::{El, ScrollSpec, col, row, text};
 use rune_kit::{Button, ButtonVariant, Dialog, Kit, Toast, ToastRegion};
 
 use crate::Window;
+use crate::motion;
 use crate::state::{Action, OpenEnvironment};
 use crate::theme::{Theme, space};
 use crate::views::routes::method_label;
@@ -178,7 +179,7 @@ fn note(window: &Window, k: &Kit) -> Option<El> {
         .wrap_title(true)
         .closable()
         .on_close(|window: &mut Window| window.workspace.note = None);
-    Some(toast.build(k))
+    Some(motion::toast(toast.build(k)))
 }
 
 fn toasts(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
@@ -209,7 +210,7 @@ fn undo(window: &Window, theme: &Theme) -> Option<El> {
             window.dispatch(Action::Undo, tx);
         })
         .build(k);
-    Some(toast)
+    Some(motion::toast(toast))
 }
 
 /// Asked before secrets go into a file.

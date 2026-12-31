@@ -4,6 +4,7 @@ use rune::{El, ScrollSpec, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Callout, Dialog, Kit, Progress, glyphs};
 
 use crate::Window;
+use crate::motion;
 use crate::state::{Action, Install, Release, Server, Step, UpdateAction};
 use crate::theme::{Theme, space};
 use crate::update::RELEASES;
@@ -62,7 +63,7 @@ pub(super) fn notice(window: &Window, theme: &Theme) -> Option<El> {
         .on_close_tx(press(|| UpdateAction::HideNotice))
         .build(k)
         .key("update-notice");
-    Some(notice)
+    Some(motion::notice(notice))
 }
 
 /// Who updates a copy that the app must not replace, and the command or address for that.

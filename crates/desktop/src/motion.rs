@@ -95,6 +95,16 @@ pub(crate) fn tab(frame: El, side: Side, key: impl Into<String>, content: El) ->
         .child(content.key(key.into()).transition(faded(from, 0.0)))
 }
 
+/// A notice that comes down from the top edge. What is under it takes its room at once.
+pub(crate) fn notice(notice: El) -> El {
+    notice.transition(faded(0.0, -DROP).springs(SpringPair::new(COME, Spring::NONE)))
+}
+
+/// A notice that comes up from the bottom edge.
+pub(crate) fn toast(toast: El) -> El {
+    toast.transition(faded(0.0, STEP)).motion(COME)
+}
+
 fn over(layer: &mut Vec<El>, below: usize, transition: &Transition) {
     let above = layer.split_off(below);
     layer.extend(above.into_iter().map(|el| el.transition(*transition)));
