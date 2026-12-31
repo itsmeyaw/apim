@@ -113,6 +113,11 @@ struct Reply {
     message: Utf8Bytes,
 }
 
+async fn later(wait: Duration, reply: Reply) -> Reply {
+    sleep(wait).await;
+    reply
+}
+
 /// What a connection sends without being asked.
 enum Source {
     /// Nothing: it replies to messages.
@@ -272,12 +277,37 @@ struct Client {
 }
 
 impl Client {
+    /// A connection does not outlive its Route, or a change of it.
+    fn check_route(&self) -> Result<(), End> {
+        if self.connected.unchanged() {
+            Ok(())
+        } else {
+            Err(End::close(CloseCode::Restart))
+        }
+    }
+
+    /// Takes what the client sent. The reply to it is sent now, or returned to be sent later.
+    async fn message(
+        &mut self,
+        message: Option<Result<Message, Error>>,
+    ) -> Result<Option<(Duration, Reply)>, End> {
+        let message = self.received(message)?;
+        // A streaming Route reads nothing.
+        let message = message.filter(|_| self.connected.route.streaming_mode.is_none());
+        let Some((wait, reply)) = message.and_then(|message| self.reply_to(message)) else {
+            return Ok(None);
+        };
+        if wait.is_zero() {
+            self.reply(reply).await?;
+            return Ok(None);
+        }
+        Ok(Some((wait, reply)))
+    }
+
     async fn serve(&mut self) -> Result<std::convert::Infallible, End> {
         // Before the check, so that no change is missed.
-        let mut changed = self.connected.live.changed.subscribe();
-        if !self.connected.unchanged() {
-            return Err(End::close(CloseCode::Restart));
-        }
+        let mut changed = self.connected.live.sockets.changed.subscribe();
+        self.check_route()?;
         let mut source = self.source();
         let mut pending = FuturesUnordered::new();
         let period = self.connected.live.options.web_socket_ping;
@@ -289,25 +319,11 @@ impl Client {
             let reading = pending.len() < MAX_PENDING;
             tokio::select! {
                 () = stopped(&mut stopping) => return Err(End::close(CloseCode::Away)),
-                Ok(()) = changed.changed() => {
-                    if !self.connected.unchanged() {
-                        return Err(End::close(CloseCode::Restart));
-                    }
-                }
+                Ok(()) = changed.changed() => self.check_route()?,
                 message = self.socket.next(), if reading => {
                     heard = true;
-                    let message = self.received(message)?;
-                    if let (Source::Replies, Some(message)) = (&source, message)
-                        && let Some((wait, reply)) = self.reply_to(message)
-                    {
-                        if wait.is_zero() {
-                            self.reply(reply).await?;
-                        } else {
-                            pending.push(async move {
-                                sleep(wait).await;
-                                reply
-                            });
-                        }
+                    if let Some((wait, reply)) = self.message(message).await? {
+                        pending.push(later(wait, reply));
                     }
                 }
                 Some(reply) = pending.next() => self.reply(reply).await?,
@@ -332,12 +348,14 @@ impl Client {
         match connected.route.streaming_mode {
             None => Source::Replies,
             Some(StreamingMode::Unicast) => Source::Own(ticks(&connected.route)),
-            Some(StreamingMode::Broadcast) => Source::Shared(connected.live.broadcasts.join(
-                &connected.live,
-                &connected.route,
-                &connected.head,
-                connected.peer,
-            )),
+            Some(StreamingMode::Broadcast) => {
+                Source::Shared(connected.live.sockets.broadcasts.join(
+                    &connected.live,
+                    &connected.route,
+                    &connected.head,
+                    connected.peer,
+                ))
+            }
         }
     }
 

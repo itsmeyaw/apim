@@ -19,7 +19,7 @@ use crate::rules::Counters;
 use crate::template::{Globals, Scope, Seeds, Settings, Templates};
 use crate::tls;
 use crate::transaction::{MAX_TRANSACTIONS, Transactions};
-use crate::websocket::Broadcasts;
+use crate::websocket::Sockets;
 
 /// Settings of a Mock Server that are not part of the Environment File.
 #[derive(Clone, Debug)]
@@ -196,9 +196,7 @@ pub(crate) struct Live {
     counters: Counters,
     /// Told when a Data Bucket is rendered, or all of them again.
     pub(crate) processed: Arc<watch::Sender<()>>,
-    /// Told when the Environment is replaced.
-    pub(crate) changed: watch::Sender<()>,
-    pub(crate) broadcasts: Broadcasts,
+    pub(crate) sockets: Sockets,
     pub(crate) options: Options,
     events: Events,
     pub(crate) transactions: Arc<Transactions>,
@@ -251,7 +249,7 @@ impl Live {
         let shared = Shared::new(environment, options, counters, templates, events)?;
         *self.current.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(shared);
         self.processed.send_replace(());
-        self.changed.send_replace(());
+        self.sockets.changed.send_replace(());
         Ok(())
     }
 
@@ -340,8 +338,7 @@ impl MockServer {
             current: RwLock::new(shared),
             counters,
             processed,
-            changed: watch::Sender::default(),
-            broadcasts: Broadcasts::default(),
+            sockets: Sockets::default(),
             options,
             events,
             transactions,

@@ -15,9 +15,10 @@ use hyper::Request;
 use hyper::http::request::Parts;
 use mockaw_core::Route;
 use serde_json::{Value, json};
+use tokio::sync::watch;
 use uuid::Uuid;
 
-pub(crate) use self::broadcast::Broadcasts;
+use self::broadcast::Broadcasts;
 pub(crate) use self::handshake::requested;
 use self::session::Session;
 use crate::handler::Shared;
@@ -25,6 +26,14 @@ use crate::query;
 use crate::response::Response;
 use crate::server::Live;
 use crate::transaction::{Headers, redacted};
+
+/// What the connections of one Mock Server share.
+#[derive(Default)]
+pub(crate) struct Sockets {
+    broadcasts: Broadcasts,
+    /// Told when the Environment is replaced.
+    pub(crate) changed: watch::Sender<()>,
+}
 
 /// Where the handler leaves the connection it has accepted, for the task that serves it.
 pub(crate) type Slot = Arc<Mutex<Option<Session>>>;

@@ -75,6 +75,32 @@
 - The text after `Error while serving the file content:` is our own.
 - A file that becomes shorter while it is sent ends the connection, without a report.
 
+## WebSocket Routes
+
+- `baseUrl` gives the address with its port once. Mockoon writes `localhost:3000:3000`.
+- `urlParam`, `urlParams` and `params` Rules work when the Environment has a prefix. Mockoon finds no
+  parameter then.
+- Header names in Rules and the `header` helper may be written in any case. Mockoon needs lower case.
+- A query such as `a[b]=1` is read as on an HTTP Route. Mockoon keeps `a[b]` as the name.
+- A `templating` Rule, and a Rule's path, see the message. Mockoon fills them from the upgrade
+  request alone.
+- A stopped server closes each connection with code 1001, and a Route that is changed or disabled
+  while it runs with 1012. Mockoon cuts the connections.
+- A client is pinged every 30 seconds. One that sends nothing back until the next ping, or takes no
+  message for a minute, is dropped. Mockoon keeps it.
+- A client that reads too slowly gets fewer messages of a streaming Route: the ticks it misses on a
+  `UNICAST` Route are not made up for, and on a `BROADCAST` Route it misses messages once it is 16
+  behind. At most 64 replies wait for their latency before more messages are read. Mockoon queues
+  without limit.
+- A message larger than `--max-request-body-size` closes the connection with code 1009. Mockoon's
+  limit is always 100 MiB.
+- A `BROADCAST` Route pauses while it has no client and then goes on; the next message is made for
+  the request of the first new client. Mockoon keeps running, for the first client it ever had.
+- A file is sent to every client of a `BROADCAST` Route. Mockoon sends it to the first one only.
+- A file may be at most 32 MiB, templated or not.
+- A WebSocket upgrade on a server without a WebSocket Route is answered as an ordinary request.
+  Mockoon closes the connection without an answer.
+
 ## TLS
 
 - Without a certificate of its own, an Environment gets a self-signed certificate made on this

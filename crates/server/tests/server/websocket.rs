@@ -698,3 +698,37 @@ async fn connections_are_told_of_as_mockoon_logs_them() {
     let headers = entry["request"]["headers"].as_array().expect("headers");
     assert!(headers.contains(&json!({ "key": "authorization", "value": "Bearer [REDACTED]" })));
 }
+
+#[tokio::test]
+async fn files_outside_the_allowed_folders_are_not_sent() {
+    let folder = folder("confined");
+    let allowed = folder.join("allowed");
+    fs::create_dir(&allowed).expect("folder");
+    fs::write(folder.join("secret.txt"), "secret").expect("writes");
+    let mut outside = response("x");
+    outside["bodyType"] = json!("FILE");
+    outside["filePath"] = json!("../secret.txt");
+    let mut escaping = response("y");
+    escaping["bodyType"] = json!("FILE");
+    escaping["filePath"] = json!("{{bodyRaw}}");
+    let routes = [
+        socket("outside", &[outside], json!({})),
+        socket("asked", &[escaping], json!({})),
+    ];
+    let options = Options {
+        folder: allowed.clone(),
+        allowed_folders: Some(vec![allowed]),
+        ..Options::default()
+    };
+    let server = start_with(environment(&routes, json!({})), options).await;
+    for (path, message) in [("/outside", "x"), ("/asked", "../secret.txt")] {
+        let mut client = connect(server.address(), path).await;
+        let told = replies(&mut client, &[message]).await.remove(0);
+        assert!(
+            told.starts_with("Status: 500, File reading error! ("),
+            "{told}"
+        );
+        assert!(!told.contains("secret\n"), "{told}");
+        assert_eq!(closed(&mut client).await, None);
+    }
+}
