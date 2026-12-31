@@ -75,7 +75,7 @@ fn actions(window: &Window, document: &Document, route: &Route, theme: &Theme) -
     };
     let count = route.responses.len();
     let off = |down, to: Option<usize>| {
-        let why = || at_end(down, index, count).unwrap_or("The CRUD operations stay first.");
+        let why = || at_end(down, index, count).unwrap_or("The CRUD operations cannot be moved.");
         (!to.is_some_and(movable)).then(why)
     };
     let copy = edit(Edit::DuplicateResponse);
@@ -117,7 +117,7 @@ fn actions(window: &Window, document: &Document, route: &Route, theme: &Theme) -
 /// The button that makes the Response the Default Response, saying what that one is for.
 fn set_default(route: &Route, response: &RouteResponse, star: &'static Icon, k: &Kit) -> El {
     let off = if route.kind == RouteType::Crud {
-        Some("A CRUD Route always uses its CRUD operations.")
+        Some("A CRUD Route's default is always its CRUD operations.")
     } else if response.is_default {
         Some(match route.response_mode {
             None => "It is the default already, sent when no Rules match.",
@@ -134,7 +134,7 @@ fn set_default(route: &Route, response: &RouteResponse, star: &'static Icon, k: 
     let what = match route.response_mode {
         None => "It is sent when no Rules match.",
         Some(ResponseMode::DisableRules) => "With Rules off, it is always sent.",
-        Some(_) => "This Response mode does not use it.",
+        Some(_) => "This Response mode ignores which one is default.",
     };
     button
         .help(format!("Set as default. {what}"))
@@ -253,10 +253,11 @@ pub(super) fn summary(
     let latency_lens = number_lens(|window: &mut Window| Some(&mut window.form.response.latency));
     let latency_edit = |value| Edit::Response(ResponseField::Latency(value));
     let latency_field = number(&latency, latency_lens, latency_edit, k).key("latency");
-    let wait = if route.kind == RouteType::Ws {
-        "The wait before this message is sent."
-    } else {
-        "The wait before this Response is sent. The Environment's latency comes on top."
+    // server/src/websocket/session.rs delays replies only, and a streaming Route sends none.
+    let wait = match (route.kind, route.streaming_mode) {
+        (RouteType::Ws, None) => "Delays the reply that this Response gives to a message.",
+        (RouteType::Ws, Some(_)) => "Not used while this Route streams.",
+        _ => "Delays this Response. The Environment's latency comes on top.",
     };
     let label = input(
         &window.form.response.label,
@@ -339,8 +340,8 @@ fn crud(
     .width(None)
     .build(k)
     .key("crud-key");
-    let words = "The property that identifies one item, such as id or data.id. A new item without \
-                 it gets one.";
+    let words = "In a list, a request for one item picks the object with the path's id in this \
+                 property, such as id or data.id.";
     let key = explain(key, "input", words);
     let words = "The data that this CRUD Route serves and changes.";
     let bucket = explain(bucket, "bucket-trigger", words);

@@ -192,7 +192,8 @@ pub(super) fn menu(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
         if commands::available(&window.workspace, command) {
             item
         } else {
-            item.help("Open an Environment first.").aria_disabled(true)
+            item.help("No readable Environment is selected.")
+                .aria_disabled(true)
         }
     };
     let Some(at) = &window.files_menu else {
@@ -337,7 +338,7 @@ fn copy_button(words: String, chosen: usize, k: &Kit) -> El {
         .build(k)
         .key("offer-copy");
     if chosen == 0 {
-        button.help("Choose at least one Environment.")
+        button.help("No Environment is chosen.")
     } else {
         button
     }

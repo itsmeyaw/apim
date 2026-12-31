@@ -65,7 +65,7 @@ fn server_buttons(environment: &OpenEnvironment, theme: &Theme) -> Vec<El> {
             );
             // The one shortcut restarts a Mock Server that needs it and stops any other.
             if stale {
-                vec![shortcut(restart, "Restart to apply your changes"), stop]
+                vec![shortcut(restart, "Restart to apply the changes"), stop]
             } else {
                 vec![restart, shortcut(stop, "Stop the Mock Server")]
             }

@@ -6,9 +6,11 @@ mod common;
 mod ui;
 
 use common::{Folder, shown, wait};
+use mockaw_desktop::state::{Action, LibraryAction, Server};
 use mockaw_desktop::{Launch, Places, Window};
 use rune::{ElementInfo, Env, Key, Mods, Runtime, Shortcut};
 use serde_json::{Value, json};
+use std::net::TcpListener;
 use ui::{click, loaded, press, step, tab, tap, view};
 
 const SMALLEST: (f32, f32) = (900.0, 560.0);
@@ -46,6 +48,11 @@ fn environment() -> Value {
     })
 }
 
+fn running(window: &Window) -> bool {
+    let mut environments = window.workspace.environments.iter();
+    environments.any(|e| matches!(e.server, Server::Running { .. }))
+}
+
 fn settle(rt: &mut Runtime<Window>) {
     for _ in 0..90 {
         rt.frame(1.0 / 60.0);
@@ -54,7 +61,11 @@ fn settle(rt: &mut Runtime<Window>) {
 
 /// The smallest window, with one Environment open.
 fn open(folder: &Folder) -> Runtime<Window> {
-    let file = folder.environment("shop.json", &environment());
+    open_as(folder, &environment())
+}
+
+fn open_as(folder: &Folder, environment: &Value) -> Runtime<Window> {
+    let file = folder.environment("shop.json", environment);
     let places = Places {
         data: Some(folder.0.clone()),
         mockoon: Vec::new(),
@@ -142,15 +153,18 @@ fn the_fields_of_the_environment_say_what_they_do() {
     let folder = Folder::new();
     let mut rt = open(&folder);
     view(&mut rt, "Settings");
+    // server/src/listener.rs `bind`: `::` for both families, or else 0.0.0.0.
+    explains(&mut rt, "hostname", "input", "all available interfaces");
+    // server/src/handler.rs `answer` and `forward` wait it; websocket/session.rs does not.
     explains(
         &mut rt,
-        "hostname",
+        "environment-latency",
         "input",
-        "which other computers can reach",
+        "HTTP and CRUD Routes",
     );
-    explains(&mut rt, "environment-latency", "input", "proxied ones too");
     explains(&mut rt, "prefix", "input", "answers at /api/v1/users");
-    explains(&mut rt, "", "cors", "no Route takes");
+    // handler.rs `answer`: only with `cors` on.
+    explains(&mut rt, "", "cors", "When on, an OPTIONS request");
 }
 
 #[test]
@@ -159,7 +173,7 @@ fn the_pointer_shows_a_tooltip_too() {
     let mut rt = open(&folder);
     view(&mut rt, "Settings");
     hover(&mut rt, "environment-latency", "input");
-    assert!(tooltip(&rt).0.contains("proxied ones too"));
+    assert!(tooltip(&rt).0.contains("proxied ones"));
     rt.pointer_move(0.0, 0.0);
     settle(&mut rt);
     assert!(rt.help_tooltip().is_none());
@@ -169,27 +183,15 @@ fn the_pointer_shows_a_tooltip_too() {
 fn a_route_explains_latency_mode_and_callbacks() {
     let folder = Folder::new();
     let mut rt = open(&folder);
-    explains(
-        &mut rt,
-        "latency",
-        "input",
-        "The wait before this Response is sent",
-    );
-    explains(
-        &mut rt,
-        "",
-        "response-mode-trigger",
-        "The first Response whose Rules match",
-    );
+    explains(&mut rt, "latency", "input", "Delays this Response");
+    let words = "The first Response whose Rules match";
+    explains(&mut rt, "", "response-mode-trigger", words);
     tab(&mut rt, "response-tabs", "Callbacks");
-    explains(
-        &mut rt,
-        "delay-0",
-        "input",
-        "between the Response and this Callback",
-    );
+    let words = "between the Response and this Callback";
+    explains(&mut rt, "delay-0", "input", words);
     tab(&mut rt, "response-tabs", "Settings");
-    explains(&mut rt, "", "disable-templating", "are sent as written");
+    // handler.rs `render_body` and file.rs `respond`; headers and Data Buckets are still rendered.
+    explains(&mut rt, "", "disable-templating", "inline body or the file");
 }
 
 #[test]
@@ -197,22 +199,19 @@ fn a_crud_route_and_logs_explain_themselves() {
     let folder = Folder::new();
     let mut rt = open(&folder);
     tap(&mut rt, &format!("route-list-item-{THINGS}"));
-    explains(&mut rt, "crud-key", "input", "identifies one item");
+    // server/src/crud.rs `find`: objects by this property, anything else by position. `create`
+    // does not always add an id, so nothing is said of new items.
+    let words = "picks the object with the path's id";
+    explains(&mut rt, "crud-key", "input", words);
     explains(&mut rt, "", "bucket-trigger", "serves and changes");
     view(&mut rt, "Logs");
-    explains(
-        &mut rt,
-        "",
-        "record",
-        "that no Route answers becomes a Route",
-    );
+    // state/logs.rs `record_new` leaves out known Routes and state/recorded.rs `target` and
+    // `recorded` refuse some requests; `set_recording` starts only a stopped Mock Server.
+    explains(&mut rt, "", "record", "become Routes where possible");
     view(&mut rt, "Proxy");
-    explains(
-        &mut rt,
-        "proxy-host",
-        "input",
-        "keeps its own path and query",
-    );
+    // server/src/proxy.rs `target_path`: the prefix may be taken off.
+    let words = "less a removed path prefix";
+    explains(&mut rt, "proxy-host", "input", words);
 }
 
 #[test]
@@ -271,19 +270,114 @@ fn switched_off_buttons_say_why() {
     assert!(tooltip(&rt).0.contains("already last"));
 }
 
+const UNCHECKED: &str = "The TLS certificate of the target is not checked";
+
+fn check_certificates(rt: &mut Runtime<Window>) {
+    click(rt, "button", "Import, export and settings");
+    click(rt, "menuitem", "Settings…");
+    settle(rt);
+    tap(rt, "proxy-verify");
+    step(rt);
+}
+
+fn proxying() -> Value {
+    let mut environment = environment();
+    environment["proxyMode"] = true.into();
+    environment
+}
+
 #[test]
 fn the_proxy_view_says_that_the_certificate_is_not_checked() {
     let folder = Folder::new();
+    let mut rt = open_as(&folder, &proxying());
+    view(&mut rt, "Proxy");
+    assert!(shown(&rt).contains(UNCHECKED));
+    check_certificates(&mut rt);
+    assert!(!shown(&rt).contains(UNCHECKED));
+}
+
+#[test]
+fn a_proxy_that_is_off_has_no_certificate_to_warn_of() {
+    let folder = Folder::new();
     let mut rt = open(&folder);
     view(&mut rt, "Proxy");
-    let warning = "The TLS certificate of the target is not checked";
-    assert!(shown(&rt).contains(warning));
-    click(&mut rt, "button", "Import, export and settings");
-    click(&mut rt, "menuitem", "Settings…");
+    assert!(!shown(&rt).contains(UNCHECKED));
+}
+
+#[test]
+fn a_running_mock_server_checks_as_it_was_started() {
+    let folder = Folder::new();
+    let mut rt = open_as(&folder, &proxying());
+    view(&mut rt, "Proxy");
+    tap(&mut rt, "start");
+    wait(&mut rt, "the Mock Server", running);
+    check_certificates(&mut rt);
+    press(&mut rt, Key::Escape, Mods::NONE);
     settle(&mut rt);
-    tap(&mut rt, "proxy-verify");
-    step(&mut rt);
-    assert!(!shown(&rt).contains(warning));
+    assert!(shown(&rt).contains(UNCHECKED));
+    assert!(shown(&rt).contains("Restart the Mock Server to turn the check on."));
+}
+
+#[test]
+fn a_fallback_route_needs_proxy_mode_to_forward() {
+    let folder = Folder::new();
+    let mut environment = environment();
+    environment["routes"][0]["responseMode"] = "FALLBACK".into();
+    let mut rt = open_as(&folder, &environment);
+    // server/src/rules.rs `select` passes the Route over; handler.rs `serve` forwards only with a
+    // proxy.
+    let words = "the proxy if Proxy Mode is on";
+    explains(&mut rt, "", "response-mode-trigger", words);
+}
+
+#[test]
+fn a_web_socket_latency_is_that_of_a_reply() {
+    let cases = [
+        (Value::Null, "Delays the reply"),
+        // server/src/websocket/session.rs `message`: a streaming Route reads nothing.
+        (json!("UNICAST"), "Not used while this Route streams."),
+    ];
+    for (streaming, words) in cases {
+        let folder = Folder::new();
+        let mut environment = environment();
+        environment["routes"][0]["type"] = "ws".into();
+        environment["routes"][0]["streamingMode"] = streaming;
+        let mut rt = open_as(&folder, &environment);
+        explains(&mut rt, "latency", "input", words);
+    }
+}
+
+#[test]
+fn a_reimport_being_read_is_not_said_to_have_nothing_new() {
+    let folder = Folder::new();
+    let mut rt = open(&folder);
+    // Takes the connection and never answers.
+    let silent = TcpListener::bind("127.0.0.1:0").expect("a port");
+    let url = format!(
+        "http://{}/pets.yaml",
+        silent.local_addr().expect("an address")
+    );
+    rt.update(move |window, tx| {
+        let id = window.workspace.environments[0].id;
+        let action = Action::Library(LibraryAction::Reimport(id, url));
+        window.dispatch(action, tx);
+    });
+    settle(&mut rt);
+    focus(&mut rt, "openapi-reimport", "reimport-add");
+    assert!(tooltip(&rt).0.contains("still being read"));
+}
+
+#[test]
+fn a_rule_says_which_operators_its_target_does_not_take() {
+    let folder = Folder::new();
+    let mut environment = environment();
+    environment["routes"][0]["responses"][0]["rules"] =
+        json!([{ "target": "method", "modifier": "", "value": "GET", "operator": "equals" }]);
+    let mut rt = open_as(&folder, &environment);
+    tab(&mut rt, "response-tabs", "Rules");
+    tap(&mut rt, "rule-operator-0-trigger");
+    settle(&mut rt);
+    assert!(shown(&rt).contains("not for this target"));
 }
 
 #[test]
@@ -291,5 +385,6 @@ fn a_data_bucket_shows_how_a_template_reads_it() {
     let folder = Folder::new();
     let mut rt = open(&folder);
     view(&mut rt, "Data");
-    assert!(shown(&rt).contains("{{data 'abcd'}}"));
+    // server/src/template/helpers/state.rs `data_at`; a Helper takes `(dataRaw 'id')`, not braces.
+    assert!(shown(&rt).contains("{{data 'abcd'}}, or (dataRaw 'abcd') inside another Helper"));
 }

@@ -403,7 +403,8 @@ fn toolbar(window: &Window, logs: &Logs, width: Option<f32>, theme: &Theme) -> E
         |on| logs_action(LogsAction::Record(on)),
         k,
     );
-    let words = "Each request that no Route answers becomes a Route. Turning this on starts the Mock Server.";
+    let words = "While on, new requests that no Route answers become Routes where possible. Turning \
+                 it on also starts a stopped Mock Server.";
     let record = explain(record, "record", words);
     let some = !logs.rows.is_empty() || !logs.filter.is_empty();
     let clear = some.then(|| {

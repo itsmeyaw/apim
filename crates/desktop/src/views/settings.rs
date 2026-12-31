@@ -70,8 +70,8 @@ fn name_and_host(window: &Window, theme: &Theme) -> [El; 2] {
         lens(|window: &mut Window| Some(&mut window.form.environment.hostname)),
         theme,
     );
-    let words = "Empty listens on :: and 0.0.0.0, which other computers can reach. 127.0.0.1 \
-                 keeps it to this computer.";
+    let words = "Empty listens on all available interfaces, so other computers may connect. \
+                 127.0.0.1 keeps it to this computer.";
     [name, explain(host, "input", words)]
 }
 
@@ -104,8 +104,8 @@ fn numbers(window: &Window, theme: &Theme) -> El {
         k,
     )
     .key("environment-latency");
-    let words =
-        "Waited before every answer, proxied ones too. A Response adds its own latency on top.";
+    let words = "Delays the answers of HTTP and CRUD Routes, and proxied ones. A Response adds its own \
+                 latency.";
     let latency = explain(latency, "input", words);
     halves(
         labelled("Port", port, k),
@@ -137,7 +137,7 @@ fn server(window: &Window, environment: &Environment, theme: &Theme) -> El {
         |on| setting(Setting::Cors(on)),
         k,
     );
-    let words = "An OPTIONS request that no Route takes gets status 200 and CORS headers.";
+    let words = "When on, an OPTIONS request that no Route takes gets status 200 and CORS headers.";
     let cors = explain(cors, "cors", words);
     let [name, host] = name_and_host(window, theme);
     let fields = vec![name, host, numbers(window, theme), prefix, cors];

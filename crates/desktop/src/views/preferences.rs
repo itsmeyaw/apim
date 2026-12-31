@@ -185,7 +185,8 @@ fn seed_field(fields: &PreferenceFields, k: &Kit) -> El {
         .width(None)
         .build(k)
         .key("seed");
-    let words = "With a seed, fake data repeats in the same order after each start.";
+    let words = "With a seed, Templates give the same random values after each start, for the same \
+                 requests in the same order. Dates relative to now still move.";
     let seed = explain(seed, "input", words);
     let mut field = Field::new().label("Seed for fake data").control(seed);
     if fields.seed_invalid {

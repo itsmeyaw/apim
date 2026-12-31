@@ -182,7 +182,7 @@ fn preview_footer(found: bool, theme: &Theme) -> El {
     let add = if found {
         add
     } else {
-        add.help("There is nothing new to add.")
+        add.help("The specification is still being read.")
     };
     row()
         .w_full()

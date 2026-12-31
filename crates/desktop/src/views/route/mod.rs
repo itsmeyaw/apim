@@ -211,11 +211,15 @@ fn response_mode(window: &Window, route: &Route, theme: &Theme, layer: &mut Vec<
         .collect();
     let words = match route.response_mode {
         None => "The first Response whose Rules match is sent, else the default one.",
-        Some(ResponseMode::Random) => "Each request gets a random Response. Rules are ignored.",
+        Some(ResponseMode::Random) => "Responses are picked at random. Rules are ignored.",
         Some(ResponseMode::Sequential) => "The Responses are sent in turn. Rules are ignored.",
         Some(ResponseMode::DisableRules) => "Only the default Response is sent.",
+        Some(ResponseMode::Fallback) if route.kind == RouteType::Ws => {
+            "If no Rules match, nothing is sent."
+        }
         Some(ResponseMode::Fallback) => {
-            "If no Rules match, the request goes to the next matching Route, or the proxy."
+            "If no Rules match, this Route is passed over: a later Route, or the proxy if Proxy \
+             Mode is on, may answer."
         }
     };
     let change = |id: &str| {
