@@ -134,3 +134,52 @@ pub(crate) fn object_path(data: &Value, path: &str) -> Value {
     }
     value.get(&name)
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    const GUIDE: &str = include_str!("../../../../../skills/mockaw/references/templates.md");
+
+    /// The names in the `match` of the function that looks Helpers up: `"name" =>` and
+    /// `"name" | "other" =>`.
+    fn names(source: &str) -> impl Iterator<Item = &str> {
+        let start = ["fn find(", "fn helper("]
+            .iter()
+            .find_map(|start| source.find(&format!("pub(super) {start}")))
+            .or_else(|| source.find("pub(crate) fn helper("));
+        let lines = start.map_or("", |start| &source[start..]).lines();
+        lines
+            .take_while(|line| *line != "}")
+            .filter_map(|line| line.trim_start().split_once(" =>"))
+            .filter(|(pattern, _)| pattern.starts_with('"'))
+            .flat_map(|(pattern, _)| pattern.split('|'))
+            .map(|name| name.trim().trim_matches('"'))
+    }
+
+    #[test]
+    fn the_guide_lists_the_helpers_there_are() {
+        let sources = [
+            include_str!("block.rs"),
+            include_str!("date.rs"),
+            include_str!("list.rs"),
+            include_str!("number.rs"),
+            include_str!("random.rs"),
+            include_str!("request.rs"),
+            include_str!("state.rs"),
+            include_str!("text.rs"),
+            include_str!("../fake/mod.rs"),
+        ];
+        let mut code: BTreeSet<&str> = sources.into_iter().flat_map(names).collect();
+        // What Handlebars calls for a name it does not know, and the one `find` adds itself.
+        code.remove("helperMissing");
+        code.insert("status");
+
+        let list = GUIDE
+            .split("\n## ")
+            .find(|part| part.starts_with("Helpers"));
+        let listed: BTreeSet<&str> = list.unwrap_or("").split('`').skip(1).step_by(2).collect();
+
+        assert_eq!(listed, code);
+    }
+}
