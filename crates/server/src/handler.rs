@@ -26,7 +26,7 @@ use crate::proxy::Proxy;
 use crate::record::{Copied, Tee, record};
 use crate::request::{dedup_slashes, read_body, streamed_body, undecodable_segment};
 use crate::request_data::RequestData;
-use crate::response::{self, AS_WRITTEN, BoxError, Response};
+use crate::response::{self, BoxError, Response};
 use crate::routing::{Compiled, Hit, Routes};
 use crate::rules::{Counters, Looked};
 use crate::server::{Live, Options};
@@ -443,17 +443,14 @@ fn send_body(
     }
 }
 
-/// Adds the headers of a Response. Returns whether it is sent exactly as written: templating has to
-/// be off too, so that switching it on gives the usual Response again.
+/// Adds the headers of a Response. Returns whether it is sent exactly as written.
 fn add_response_headers(
     shared: &Shared,
     chosen: &RouteResponse,
     request: &RequestData,
     headers: &mut HeaderMap,
 ) -> bool {
-    let marked = chosen.extra.get(AS_WRITTEN);
-    let written =
-        chosen.disable_templating && marked.and_then(serde_json::Value::as_bool) == Some(true);
+    let written = response::is_as_written(chosen);
     if written {
         response::add_as_written(headers, &chosen.headers);
     } else {

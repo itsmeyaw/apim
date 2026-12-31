@@ -8,7 +8,7 @@ use http_body_util::{BodyExt as _, Full};
 use hyper::StatusCode;
 use hyper::body::Bytes;
 use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
-use mockaw_core::Header;
+use mockaw_core::{Header, RouteResponse};
 
 use crate::request::BodyError;
 
@@ -77,6 +77,28 @@ pub(crate) fn status(code: u16) -> Option<StatusCode> {
         .filter(|status| !status.is_informational())
 }
 
+/// Whether a Mock Server can send this status.
+pub fn sendable_status(code: u16) -> bool {
+    status(code).is_some()
+}
+
+/// Whether the headers of a Response are sent [as written](AS_WRITTEN). Templating has to be off
+/// too, so that switching it on gives the usual Response again.
+pub(crate) fn is_as_written(response: &RouteResponse) -> bool {
+    let marked = response.extra.get(AS_WRITTEN);
+    response.disable_templating && marked.and_then(serde_json::Value::as_bool) == Some(true)
+}
+
+/// Whether a Mock Server can send this header of `response`, rather than leaving it out. A
+/// Template's result is only known at a request, so its text is what is checked.
+pub fn sendable_header(response: &RouteResponse, added: &Header) -> bool {
+    if is_as_written(response) {
+        as_written(added).is_some()
+    } else {
+        header(added, Cow::Borrowed).is_some()
+    }
+}
+
 /// A header value holds one byte for each character, as Node writes it.
 fn latin1(value: &str) -> Option<Vec<u8>> {
     value.chars().map(|c| u8::try_from(c).ok()).collect()
@@ -124,6 +146,13 @@ pub(crate) fn header<'a>(
     Some((name, value))
 }
 
+/// A header as written, `None` for one that HTTP cannot carry.
+fn as_written(Header { key, value, .. }: &Header) -> Option<(HeaderName, HeaderValue)> {
+    let name = HeaderName::from_bytes(key.as_bytes()).ok()?;
+    let value = latin1(value).and_then(|bytes| HeaderValue::from_bytes(&bytes).ok())?;
+    Some((name, value))
+}
+
 /// Adds headers from an Environment or Response, leaving out those [`header`] refuses. Each
 /// replaces an earlier one, except `Set-Cookie`.
 pub(crate) fn add_headers<'a>(
@@ -145,12 +174,7 @@ pub(crate) fn add_headers<'a>(
 /// The headers of a Response that is sent [as written](AS_WRITTEN): neither Templates nor a
 /// charset. Those HTTP cannot carry are left out.
 pub(crate) fn add_as_written(headers: &mut HeaderMap, added: &[Header]) {
-    for Header { key, value, .. } in added {
-        let name = HeaderName::from_bytes(key.as_bytes()).ok();
-        let value = latin1(value).and_then(|bytes| HeaderValue::from_bytes(&bytes).ok());
-        let Some((name, value)) = name.zip(value) else {
-            continue;
-        };
+    for (name, value) in added.iter().filter_map(as_written) {
         if name == header::SET_COOKIE {
             headers.append(name, value);
         } else {

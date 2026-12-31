@@ -1239,7 +1239,10 @@ fn a_change_that_cannot_be_served_is_not_saved() {
     let mut client = Client::new(home.command(&["--data-dir", "named"]));
 
     for (method, path, change, why) in [
-        ("get", "/ok", json!({ "status": 42 }), "statusCode"),
+        ("get", "/ok", json!({ "status": 42 }), "status 42"),
+        // hyper cannot send these.
+        ("get", "/ok", json!({ "status": 101 }), "status 101"),
+        ("get", "/ok", json!({ "status": 1000 }), "status 1000"),
         ("get", "/ok", json!({}), "at least one"),
         ("fetch", "/new", json!({}), "not a method"),
         ("crud", "/new", json!({}), "not a method"),
@@ -1254,6 +1257,24 @@ fn a_change_that_cannot_be_served_is_not_saved() {
             "get",
             "/ok",
             json!({ "headers": [{ "key": "A", "value": "1\r\nB: 2" }] }),
+            "header",
+        ),
+        (
+            "get",
+            "/ok",
+            json!({ "headers": [{ "key": "X@Bad", "value": "1" }] }),
+            "header",
+        ),
+        (
+            "get",
+            "/ok",
+            json!({ "headers": [{ "key": "X-Euro", "value": "1 \u{20ac}" }] }),
+            "header",
+        ),
+        (
+            "get",
+            "/ok",
+            json!({ "headers": [{ "key": "X-Empty", "value": "" }] }),
             "header",
         ),
         ("get", "/ok", json!({ "body": "{{#if}" }), "Template"),

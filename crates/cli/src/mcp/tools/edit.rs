@@ -8,7 +8,7 @@ use std::path::Path;
 use mockaw_core::{
     BodyType, Environment, Header, Method, RouteResponse, RouteType, replace_file_if,
 };
-use mockaw_server::{path_problem, route_path, template_problem};
+use mockaw_server::{path_problem, route_path, sendable_header, sendable_status, template_problem};
 use serde::{Deserialize, de::IntoDeserializer as _};
 use serde_json::{Value, json};
 
@@ -159,23 +159,6 @@ fn choose(responses: &[RouteResponse], choice: Option<&Choice>) -> Result<usize,
     }
 }
 
-/// Whether HTTP can carry it: no name with a space or `:`, and no line break anywhere.
-fn check_header(header: &NewHeader) -> Result<(), String> {
-    let control = |c: char| c.is_control() && c != '\t';
-    let name = &header.key;
-    let bad_name = name.is_empty()
-        || name
-            .chars()
-            .any(|c| c == ':' || c.is_whitespace() || c.is_control());
-    if bad_name || header.value.chars().any(control) {
-        return Err(format!(
-            "`{}` is not a header that HTTP can carry.",
-            name.escape_debug()
-        ));
-    }
-    Ok(())
-}
-
 /// The new headers, keeping what else the file said of one with the same name.
 fn replaced(old: &[Header], new: &[NewHeader]) -> Vec<Header> {
     let mut old = old.to_vec();
@@ -232,6 +215,25 @@ impl Set {
         Ok(uuid)
     }
 
+    /// What is given must be what a Mock Server can send, by its own rules.
+    fn check_sendable(&self, response: &RouteResponse) -> Result<(), String> {
+        if let Some(status) = self.status
+            && !sendable_status(status)
+        {
+            return Err(format!("A Mock Server cannot send status {status}."));
+        }
+        for NewHeader { key, value } in self.headers.iter().flatten() {
+            if !sendable_header(response, &Header::new(key.as_str(), value.as_str())) {
+                return Err(format!(
+                    "A Mock Server cannot send the header `{}` with that value: HTTP does not \
+                     allow the name or the value, or one of them is empty.",
+                    key.escape_debug()
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// The texts given must be Templates that parse, where they are read as Templates.
     fn check_templates(&self, response: &RouteResponse) -> Result<(), String> {
         let body = self.body.as_ref().filter(|_| !response.disable_templating);
@@ -250,9 +252,6 @@ impl Set {
 
     /// Makes the change in `environment`.
     fn apply(&self, environment: &mut Environment) -> Result<Applied, String> {
-        for header in self.headers.iter().flatten() {
-            check_header(header)?;
-        }
         let route = routes::one(environment, &self.method, &self.path, self.route.as_deref())?;
         let found = route.map(|route| route.uuid.clone());
         let added = found.is_none();
@@ -288,6 +287,7 @@ impl Set {
         if let Some(headers) = &self.headers {
             response.headers = replaced(&response.headers, headers);
         }
+        self.check_sendable(response)?;
         self.check_templates(response)?;
         Ok(Applied {
             added,
