@@ -24,6 +24,7 @@ on:
       - crates/desktop/src/bin/**
       - crates/desktop/src/install.rs
       - crates/desktop/src/main.rs
+      - crates/desktop/src/product.rs
 
 # Only the last job may write anything.
 permissions:
