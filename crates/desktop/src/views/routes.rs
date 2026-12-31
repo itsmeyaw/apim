@@ -224,6 +224,8 @@ fn item(window: &Window, index: usize, theme: &Theme) -> SortableItem {
     let menu_target = uuid.clone();
     let content = row()
         .w_full()
+        // In line with the heading and the filter above.
+        .px(8.0)
         .child(el().w(f32::from(row_.depth) * INDENT))
         .child(col().grow(1.0).min_w(0.0).child(content))
         .on_secondary_press(move |window: &mut Window, at, _| {
