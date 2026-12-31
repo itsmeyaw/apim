@@ -245,6 +245,10 @@ pub fn app(places: Places, files: impl FnOnce() -> Vec<PathBuf> + 'static) -> Ap
         .on_open_files(|window: &mut Window, paths, tx| {
             window.dispatch(Action::Open(paths.to_vec()), tx);
         });
+    // Loading Mesa's Vulkan drivers more than doubles the memory the app uses, so on Linux it draws
+    // with the CPU. `RUNE_CPU_FIRST=auto` uses the GPU again.
+    #[cfg(target_os = "linux")]
+    let app = app.cpu_first(rune::CpuFirst::Only);
     let handle = app.handle();
     app.init(move || {
         let deliver = deliver(handle.clone());
