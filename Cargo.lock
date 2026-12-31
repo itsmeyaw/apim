@@ -790,6 +790,8 @@ dependencies = [
  "clap",
  "mockaw-core",
  "mockaw-server",
+ "rcgen",
+ "rustls",
  "serde_json",
  "tokio",
 ]

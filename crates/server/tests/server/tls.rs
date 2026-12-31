@@ -568,6 +568,25 @@ async fn tls_can_be_disabled() {
 }
 
 #[tokio::test]
+async fn with_tls_disabled_cookies_from_the_proxy_host_lose_secure() {
+    let folder = folder("disabled-proxy");
+    let mut cookie = route("get", "x", "");
+    cookie["responses"][0]["headers"] = json!([{ "key": "Set-Cookie", "value": "a=1; Secure" }]);
+    let target = start_with(environment(&[cookie], json!({})), Options::default()).await;
+    let mut changes = tls(json!({}));
+    changes["proxyMode"] = json!(true);
+    changes["proxyHost"] = json!(format!("http://{}", target.address()));
+    let options = Options {
+        disable_tls: true,
+        ..options(&folder)
+    };
+
+    let server = start_with(environment(&[], changes), options).await;
+
+    assert_eq!(server.get("/x").await.header("set-cookie"), Some("a=1"));
+}
+
+#[tokio::test]
 async fn a_failed_or_silent_client_holds_nobody_up() {
     let folder = folder("handshake");
     let server = start(&folder, json!({})).await;

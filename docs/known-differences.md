@@ -50,6 +50,27 @@
 - PFX files with the old RC2 or 3DES encryption are opened. Node needs an OpenSSL option for RC2.
   Other old algorithms, such as RC4, are refused.
 
+## Proxy Mode
+
+- Headers that belong to one connection are not passed on, in either direction: `Connection` and
+  those it names, `Keep-Alive`, `Proxy-Authenticate`, `Proxy-Authorization`, `Proxy-Connection`,
+  `TE`, `Trailer`, `Transfer-Encoding` and `Upgrade`. Mockoon passes most of them on. A WebSocket
+  upgrade that no Route takes reaches the proxy host as a plain request; Mockoon does not forward it.
+- A `Set-Cookie` proxy response header is added to the target's cookies. Mockoon replaces them with
+  it, unless its name is written in lower case.
+- `Content-Length` and `Transfer-Encoding` proxy headers are ignored.
+- The Environment's prefix is removed only as whole path segments, and is not read as a pattern:
+  with the prefix `api`, `/apiary` is forwarded unchanged. Mockoon forwards `ary`.
+- `//` in a query is forwarded as it is. Mockoon makes it `/`.
+- A query in the proxy host's URL is ignored. Mockoon mangles the forwarded path with it.
+- A proxy host that is not an `http` or `https` URL is reported when the server starts.
+- Bodies are streamed. The target may see the start of a chunked body that then turns out to be
+  over the size limit.
+- Connections to the proxy host are reused for up to 4 idle seconds. Mockoon closes each one.
+- Certificates, when checked, are checked against the system's (or `SSL_CERT_FILE`), not Node's
+  list, and `NODE_EXTRA_CA_CERTS` is not read. TLS 1.0 and 1.1 are not supported.
+- The text after `An error occurred while trying to proxy to …:` is our own.
+
 ## `start`
 
 - Logs name the app `mockaw-server`, and log files are in `~/.mockaw/logs/`.

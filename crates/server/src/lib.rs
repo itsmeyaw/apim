@@ -8,6 +8,7 @@ mod events;
 mod handler;
 mod listener;
 mod pattern;
+mod proxy;
 mod request;
 mod response;
 mod routing;

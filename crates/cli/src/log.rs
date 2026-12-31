@@ -65,13 +65,14 @@ impl Log {
                 method,
                 path,
                 status,
+                proxied,
             } => self.write(
                 "info",
                 "Transaction recorded",
                 [
                     ("requestMethod", method.into()),
                     ("requestPath", path.into()),
-                    ("requestProxied", false.into()),
+                    ("requestProxied", proxied.into()),
                     ("responseStatus", status.into()),
                 ],
             ),

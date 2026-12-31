@@ -3,6 +3,7 @@
 use std::error::Error;
 use std::io;
 use std::net::Ipv4Addr;
+use std::sync::Arc;
 use std::time::Duration;
 
 use http_body_util::{BodyExt as _, Empty, Limited};
@@ -12,7 +13,11 @@ use hyper::{Request, StatusCode, Uri};
 use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder};
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
-use hyper_util::rt::TokioExecutor;
+use hyper_util::rt::{TokioExecutor, TokioTimer};
+use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use rustls::crypto::CryptoProvider;
+use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+use rustls::{ClientConfig, DigitallySignedStruct, SignatureScheme};
 use tokio::time::timeout;
 
 use crate::response::BoxError;
@@ -35,6 +40,91 @@ where
         .enable_http1()
         .build();
     Ok(Client::builder(TokioExecutor::new()).build(connector))
+}
+
+/// Common servers close an idle connection after 5 seconds or more. Giving one up sooner avoids
+/// sending a request on a connection that is closing.
+const PROXY_IDLE: Duration = Duration::from_secs(4);
+
+/// The client for Proxy Mode, which checks certificates only when asked to.
+#[expect(
+    deprecated,
+    reason = "ring keeps the binary small; its lack of post-quantum keys is accepted"
+)]
+pub(crate) fn proxy_client<B>(verify_tls: bool) -> io::Result<HttpClient<B>>
+where
+    B: Body + Send,
+    B::Data: Send,
+{
+    let mut tcp = HttpConnector::new();
+    tcp.enforce_http(false);
+    // Small parts of a streamed body are sent at once.
+    tcp.set_nodelay(true);
+    let provider = rustls::crypto::ring::default_provider();
+    let tls = HttpsConnectorBuilder::new();
+    let tls = if verify_tls {
+        tls.with_provider_and_native_roots(provider)?
+    } else {
+        tls.with_tls_config(unverified(provider)?)
+    };
+    let connector = tls.https_or_http().enable_http1().wrap_connector(tcp);
+    Ok(Client::builder(TokioExecutor::new())
+        .pool_timer(TokioTimer::new())
+        .pool_idle_timeout(PROXY_IDLE)
+        .build(connector))
+}
+
+fn unverified(provider: CryptoProvider) -> io::Result<ClientConfig> {
+    let schemes = provider
+        .signature_verification_algorithms
+        .supported_schemes();
+    let config = ClientConfig::builder_with_provider(Arc::new(provider))
+        .with_safe_default_protocol_versions()
+        .map_err(io::Error::other)?
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(AnyCertificate(schemes)))
+        .with_no_client_auth();
+    Ok(config)
+}
+
+/// Accepts every certificate, as Mockoon's proxy does unless told to verify. Signatures are not
+/// checked either: without a trusted certificate they prove nothing.
+#[derive(Debug)]
+struct AnyCertificate(Vec<SignatureScheme>);
+
+impl ServerCertVerifier for AnyCertificate {
+    fn verify_server_cert(
+        &self,
+        _end_entity: &CertificateDer<'_>,
+        _intermediates: &[CertificateDer<'_>],
+        _server_name: &ServerName<'_>,
+        _ocsp_response: &[u8],
+        _now: UnixTime,
+    ) -> Result<ServerCertVerified, rustls::Error> {
+        Ok(ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        _message: &[u8],
+        _certificate: &CertificateDer<'_>,
+        _signature: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        Ok(HandshakeSignatureValid::assertion())
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        _message: &[u8],
+        _certificate: &CertificateDer<'_>,
+        _signature: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        Ok(HandshakeSignatureValid::assertion())
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.0.clone()
+    }
 }
 
 const MAX_SIZE: usize = 100 * 1024 * 1024;
@@ -62,7 +152,7 @@ pub enum FetchError {
 }
 
 /// An error and what caused it: the client's own errors only name the step that failed.
-fn causes(error: &(dyn Error + 'static)) -> String {
+pub(crate) fn causes(error: &(dyn Error + 'static)) -> String {
     let chain = std::iter::successors(Some(error), |error| (*error).source());
     chain
         .map(ToString::to_string)
