@@ -890,7 +890,7 @@ fn a_row_says_why_its_server_did_not_start_in_the_words_of_the_notice() {
     settle(&mut rt);
     let (failure, changed) = (keyed(&rt, "failure"), keyed(&rt, "attention"));
     assert_eq!(failure.text.as_deref(), Some(&*reason));
-    assert_eq!(changed.text.as_deref(), Some("Changed on disk"));
+    assert_eq!(changed.text.as_deref(), Some("File deleted or moved"));
     assert!(gap(&failure, &changed) >= 0.0);
 }
 

@@ -6,7 +6,7 @@ use rune_kit::{
 };
 
 use crate::Window;
-use crate::state::{Action, Content, EnvironmentId, Listed, OpenEnvironment, Server};
+use crate::state::{Action, Content, Disk, EnvironmentId, Listed, OpenEnvironment, Server};
 use crate::theme::{Theme, space};
 use crate::views::widgets::{lucide, mark, more};
 use crate::views::{self, ROW_PADDING, column_title, detail, library, marked, reveal, send};
@@ -140,12 +140,11 @@ pub(super) fn failure(environment: &OpenEnvironment) -> Option<String> {
 /// What else about an Environment asks for a look.
 fn attention(environment: &OpenEnvironment, state: &'static str) -> Vec<&'static str> {
     let restart = matches!(environment.server, Server::Running { .. }) && environment.needs_restart;
-    let words = [
-        (restart, state),
-        (environment.disk.is_some(), "Changed on disk"),
-    ];
-    let words = words.into_iter();
-    words.filter_map(|(on, word)| on.then_some(word)).collect()
+    let disk = environment.disk.as_ref().map(|disk| match disk {
+        Disk::Gone => "File deleted or moved",
+        Disk::Changed(..) | Disk::Invalid(..) => "Changed on disk",
+    });
+    restart.then_some(state).into_iter().chain(disk).collect()
 }
 
 /// The lines under the name of an Environment, and what they say to screen readers.
