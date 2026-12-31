@@ -5,6 +5,8 @@ mod dockerize;
 mod log;
 mod mcp;
 mod openapi;
+#[cfg(test)]
+mod readme;
 mod start;
 mod validate;
 
