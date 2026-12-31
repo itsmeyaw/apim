@@ -2,6 +2,7 @@
 
 use mockaw_core::DataBucket;
 use rune::{El, col, el, row, text};
+use rune_kit::Kit;
 
 use super::master::{self, Item, Master};
 use crate::Window;
@@ -38,6 +39,20 @@ fn fields(window: &Window, theme: &Theme) -> (El, El) {
     .build(k)
     .key("bucket-documentation");
     (name, documentation)
+}
+
+/// How a Template reads the Data Bucket with `id`.
+fn usage(id: &str, k: &Kit) -> El {
+    let words = format!(
+        "Templates read it with {{{{data '{id}'}}}}, or {{{{dataRaw '{id}'}}}} inside another Helper."
+    );
+    text(words)
+        .key("bucket-use")
+        .font(k.ty.small)
+        .color(k.c.text_muted)
+        .wrap()
+        .w_full()
+        .selectable(true)
 }
 
 fn detail(
@@ -101,6 +116,7 @@ fn detail(
         .child(top)
         .child(documentation)
         .child(bar)
+        .child(usage(&bucket.id, k))
         .child(editor(&code, value, k))
 }
 
