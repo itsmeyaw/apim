@@ -268,6 +268,8 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
 
 - A Response added to an existing Route is never its Default Response. The Mockoon app can leave a
   Route with two.
+- The app lists what is new and adds all of it or nothing. Single Routes and Responses cannot be
+  left out. The list cannot be undone once added.
 
 ## `import` and `export`
 
@@ -318,6 +320,14 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
 - A running Mock Server has a Restart button and a Stop button. Mockoon has one button that becomes
   "restart" only after a change that needs it.
 - A disabled Route says "Disabled" instead of being dimmed.
+- Environments are reordered with "Move up" and "Move down" in their menu, not by dragging.
+- An HTTP Route's streaming is set in the Settings tab of a Response, and that tab says when the
+  Route streams.
+- Instead of a footer under the Response, a body meant as JSON that is not valid JSON and has no
+  Template gets a note that names the Content-Type it is sent with. Bodies above 256 KiB are not
+  checked.
+- An OpenAPI specification imported in the app follows `$ref`s to other files and URLs. There is no
+  switch to turn that off, as `--disable-external-refs` does in the CLI.
 - Open files are watched by default. A change by another program is loaded when there are no
   unsaved edits; otherwise, or when the file was deleted or cannot be read, the user chooses, and
   nothing is written before that. Mockoon's watcher is off by default, and its automatic reload
@@ -352,6 +362,21 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
 - The command palette scores as Mockoon's does. It has no list of recently used commands and does
   not highlight the matched letters. It also jumps to Callbacks. It has no commands to switch proxy
   or recording, clear the logs, add a header, show a part of the Response, or copy to the clipboard.
+
+## Desktop features left out
+
+The Mockoon app has these and Mockaw's does not:
+
+- Selecting several Routes or other items, and actions on all of them.
+- Completions while a Template is typed.
+- A link from a Response to the last Transaction it answered.
+- Importing an OpenAPI specification from pasted text.
+- Moving an Environment File to another folder.
+- A list of recently opened files.
+- Starting Mock Servers when the app is launched.
+- A choice of the timestamp format in the logs.
+- Saving Environment Files as JSON on one line.
+- A setting for the Faker locale: Templates use English.
 
 ## Logs and recorded Routes
 
