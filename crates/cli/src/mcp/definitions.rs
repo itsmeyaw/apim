@@ -126,6 +126,51 @@ pub(super) fn definitions() -> Value {
             output: object(json!({ "environment": kind("object") }), &[]),
             annotations: reads(true),
         },
+        Tool {
+            name: "get_requests",
+            description: "Gives the requests that a mock started in this session received, newest \
+                          first, each with the answer it got, as in the log: secret headers are \
+                          hidden. Each mock keeps its newest 100.",
+            input: object(
+                json!({
+                    "uuid": uuid,
+                    "method": told("string", "Only requests with this method"),
+                    "path": told(
+                        "string",
+                        "Only requests to this path, such as /users/42, or answered by the Route \
+                         with this path, such as /users/:id",
+                    ),
+                    "limit": told("integer", "How many to give, at most 100; 10 without it"),
+                }),
+                &["uuid"],
+            ),
+            output: object(
+                json!({
+                    "requests": array(&kind("object")),
+                    "matching": told("integer", "How many of the kept requests pass the filters"),
+                    "kept": told("integer", "How many requests are kept"),
+                    "cut": told("string", "What was left out and why"),
+                }),
+                &["requests", "matching", "kept"],
+            ),
+            annotations: reads(false),
+        },
+        Tool {
+            name: "reset_mock",
+            description: "Puts a mock started in this session back to how it was at its start: \
+                          Data Buckets, sequences and global variables. Its requests are cleared \
+                          too. Its file is not changed.",
+            input: object(json!({ "uuid": uuid }), &["uuid"]),
+            output: object(
+                json!({
+                    "uuid": kind("string"),
+                    "name": kind("string"),
+                    "requestsCleared": kind("boolean"),
+                }),
+                &["uuid", "name", "requestsCleared"],
+            ),
+            annotations: changes(true, false),
+        },
     ];
     tools
         .into_iter()

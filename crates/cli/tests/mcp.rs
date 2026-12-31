@@ -295,6 +295,8 @@ fn every_tool_says_what_it_does_and_what_it_gives() {
         // What the mock holds in memory is lost.
         ("stop_mock", hints(false, true, true, false)),
         ("get_mock", hints(true, false, true, true)),
+        ("get_requests", hints(true, false, true, false)),
+        ("reset_mock", hints(false, true, true, false)),
     ];
     let expected: Vec<_> = expected
         .into_iter()
@@ -359,12 +361,200 @@ fn a_line_without_an_end_stops_the_server() {
 
 /// The answer to `GET /test` on the local port.
 fn get(port: u16) -> std::io::Result<String> {
+    send(port, "GET /test", "", "")
+}
+
+/// The answer to one request, such as `POST /items`, with more header lines and a body.
+fn send(port: u16, line: &str, headers: &str, body: &str) -> std::io::Result<String> {
     let mut stream = TcpStream::connect(("127.0.0.1", port))?;
     stream.set_read_timeout(Some(PATIENCE))?;
-    stream.write_all(b"GET /test HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")?;
+    let length = body.len();
+    let request = format!(
+        "{line} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\
+         Content-Length: {length}\r\n{headers}\r\n{body}"
+    );
+    stream.write_all(request.as_bytes())?;
     let mut answer = String::new();
     stream.read_to_string(&mut answer)?;
     Ok(answer)
+}
+
+/// The method and path of each request of `get_requests`, such as `get /test`.
+fn requests(found: &Value) -> Vec<String> {
+    let entries = found["requests"].as_array().into_iter().flatten();
+    entries
+        .map(|entry| {
+            let request = &entry["request"];
+            let part = |name: &str| request[name].as_str().unwrap_or_default().to_owned();
+            format!("{} {}", part("method"), part("urlPath"))
+        })
+        .collect()
+}
+
+#[test]
+fn the_requests_a_mock_received_are_given_newest_first_and_without_secrets() {
+    let home = Home::new("requests");
+    let file = home.write("named/first.json", &environment(FIRST, "First").to_string());
+    let mut client = Client::new(home.command(&["--data-dir", "named"]));
+    let port = client.start(&file);
+    let found = client.structured("get_requests", &json!({ "uuid": FIRST }));
+    assert_eq!(found, json!({ "requests": [], "matching": 0, "kept": 0 }));
+    for number in 1..=11 {
+        assert!(send(port, &format!("GET /other/{number}"), "", "").is_ok());
+    }
+    let headers = "Authorization: Bearer hush\r\nX-Api-Key: hush\r\n";
+    assert!(send(port, "POST /test?page=2", headers, "sent").is_ok());
+
+    let found = client.structured("get_requests", &json!({ "uuid": FIRST }));
+
+    // Ten unless asked for otherwise, of all there are.
+    assert_eq!(
+        (&found["matching"], &found["kept"]),
+        (&json!(12), &json!(12))
+    );
+    let asked = requests(&found);
+    assert_eq!(asked.len(), 10);
+    assert_eq!(&asked[..2], ["post /test", "get /other/11"]);
+    let newest = &found["requests"][0];
+    assert_eq!(newest["request"]["body"], "sent");
+    assert_eq!(newest["request"]["query"], "page=2");
+    assert_eq!(newest["response"]["statusCode"], 404);
+    let text = found.to_string();
+    assert!(
+        text.contains("Bearer [REDACTED]") && !text.contains("hush"),
+        "{text}"
+    );
+
+    let all = client.structured("get_requests", &json!({ "uuid": FIRST, "limit": 100 }));
+    assert_eq!(requests(&all).len(), 12);
+    let posts = client.structured("get_requests", &json!({ "uuid": FIRST, "method": "POST" }));
+    assert_eq!(
+        (requests(&posts), &posts["matching"]),
+        (vec!["post /test".to_owned()], &json!(1))
+    );
+    let one = client.structured("get_requests", &json!({ "uuid": FIRST, "path": "other/3" }));
+    assert_eq!(requests(&one), ["get /other/3"]);
+    let none = json!({ "uuid": FIRST, "method": "post", "path": "/other/3" });
+    let none = client.structured("get_requests", &none);
+    assert_eq!((&none["matching"], &none["kept"]), (&json!(0), &json!(12)));
+
+    // Without structured results, the text says the same.
+    let result = client.result("get_requests", &json!({ "uuid": FIRST, "limit": 1 }));
+    let text = result["content"][0]["text"].as_str().unwrap_or_default();
+    assert_eq!(
+        serde_json::from_str::<Value>(text).ok(),
+        Some(result["structuredContent"].clone())
+    );
+    let (text, failed) = client.call("get_requests", &json!({ "uuid": SECOND }));
+    assert!(failed && text.contains("No running mock server"), "{text}");
+    client.close();
+}
+
+#[test]
+fn only_the_newest_requests_are_kept_and_long_ones_are_cut() {
+    let home = Home::new("requests-many");
+    let mut mock = environment(FIRST, "First");
+    mock["routes"][0]["method"] = "all".into();
+    let file = home.write("named/first.json", &mock.to_string());
+    let mut client = Client::new(home.command(&["--data-dir", "named"]));
+    let port = client.start(&file);
+    for number in 1..=105 {
+        assert!(send(port, &format!("GET /other/{number}"), "", "").is_ok());
+    }
+
+    let found = client.structured("get_requests", &json!({ "uuid": FIRST, "limit": 100 }));
+    assert_eq!(
+        (&found["matching"], &found["kept"]),
+        (&json!(100), &json!(100))
+    );
+    assert_eq!(
+        requests(&found).last().map(String::as_str),
+        Some("get /other/6")
+    );
+    let cut = found["cut"].as_str().unwrap_or_default();
+    assert!(
+        cut.contains("Only the newest 100 requests are kept"),
+        "{cut}"
+    );
+
+    let long = "x".repeat(60_000);
+    for _ in 0..30 {
+        assert!(send(port, "POST /test", "", &long).is_ok());
+    }
+    let result = client.result("get_requests", &json!({ "uuid": FIRST, "limit": 100 }));
+    let size = result.to_string().len();
+    assert!(size < 200_000, "{size}");
+    let found = &result["structuredContent"];
+    let newest = &found["requests"][0]["request"];
+    assert_eq!(newest["truncated"], true);
+    assert!(
+        newest["body"]
+            .as_str()
+            .is_some_and(|body| body.len() < 5_000)
+    );
+    assert!(requests(found).len() < 100);
+    let cut = found["cut"].as_str().unwrap_or_default();
+    assert!(cut.contains("of the 100 asked for"), "{cut}");
+    client.close();
+}
+
+#[test]
+fn a_reset_mock_is_as_after_a_start() {
+    let home = Home::new("reset");
+    let mut mock = environment(FIRST, "First");
+    mock["data"] = json!([{ "id": "list", "name": "list", "value": "[{\"id\":1}]" }]);
+    mock["routes"][0]["responses"] = json!([
+        { "uuid": "88b0679d-7a00-4875-8d29-e66eece1b539", "body": "one" },
+        { "uuid": "99b0679d-7a00-4875-8d29-e66eece1b539", "body": "two" },
+    ]);
+    mock["routes"][0]["responseMode"] = "SEQUENTIAL".into();
+    let items = "71ec2669-447e-4b55-a22b-2a1fda1e8da3";
+    let crud = json!({
+        "uuid": items, "type": "crud", "method": "", "endpoint": "items",
+        "responses": [{ "uuid": "11b0679d-7a00-4875-8d29-e66eece1b539",
+            "bodyType": "DATABUCKET", "databucketID": "list", "default": true }],
+    });
+    mock["routes"]
+        .as_array_mut()
+        .into_iter()
+        .for_each(|routes| routes.push(crud.clone()));
+    mock["rootChildren"] = json!([
+        { "type": "route", "uuid": "61ec2669-447e-4b55-a22b-2a1fda1e8da3" },
+        { "type": "route", "uuid": items },
+    ]);
+    let file = home.write("named/first.json", &mock.to_string());
+    let mut client = Client::new(home.command(&["--data-dir", "named"]));
+    let port = client.start(&file);
+    let body = |answer: std::io::Result<String>| {
+        let answer = answer.unwrap_or_default();
+        answer
+            .split_once("\r\n\r\n")
+            .map(|(_, body)| body.to_owned())
+    };
+    let seeded = body(send(port, "GET /items", "", ""));
+    assert!(send(port, "DELETE /items/1", "", "").is_ok());
+    assert_ne!(body(send(port, "GET /items", "", "")), seeded);
+    assert_eq!(body(get(port)).as_deref(), Some("one"));
+    assert_eq!(body(get(port)).as_deref(), Some("two"));
+
+    let reset = client.structured("reset_mock", &json!({ "uuid": FIRST }));
+
+    assert_eq!(
+        reset,
+        json!({ "uuid": FIRST, "name": "First", "requestsCleared": true })
+    );
+    let found = client.structured("get_requests", &json!({ "uuid": FIRST }));
+    assert_eq!(found["kept"], 0);
+    assert_eq!(body(send(port, "GET /items", "", "")), seeded);
+    assert_eq!(body(get(port)).as_deref(), Some("one"));
+    let (text, failed) = client.call("reset_mock", &json!({ "uuid": FIRST }));
+    assert!(!failed && text.contains("requests were cleared"), "{text}");
+    let (text, failed) = client.call("reset_mock", &json!({ "uuid": SECOND }));
+    assert!(failed && text.contains("No running mock server"), "{text}");
+    // The Admin API is off.
+    let admin = send(port, "GET /mockoon-admin/logs", "", "");
+    assert!(admin.is_ok_and(|answer| answer.starts_with("HTTP/1.1 404")));
+    client.close();
 }
 
 #[test]
@@ -401,7 +591,9 @@ fn a_client_initializes_and_sees_the_tools() {
             "start_mock",
             "list_running_mocks",
             "stop_mock",
-            "get_mock"
+            "get_mock",
+            "get_requests",
+            "reset_mock"
         ]
     );
     let start = &listed["result"]["tools"][1]["inputSchema"];

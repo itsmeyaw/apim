@@ -1,6 +1,9 @@
 //! The tools of `mockaw mcp`: those of Mockoon's MCP server, with its names and messages (MIT
 //! license, see `THIRD_PARTY_NOTICES.md`), and `get_mock`.
 
+mod limit;
+mod requests;
+
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -25,7 +28,7 @@ struct Start {
 }
 
 #[derive(Deserialize)]
-struct Stop {
+struct Named {
     uuid: String,
 }
 
@@ -96,14 +99,16 @@ impl Mocks {
                 Err(message) => Err(message),
             },
             "list_running_mocks" => Ok(self.list_running()),
-            "stop_mock" => match arguments(given) {
-                Ok(stop) => self.stop(stop).await,
+            "stop_mock" => match arguments::<Named>(given) {
+                Ok(named) => self.stop(&named.uuid).await,
                 Err(message) => Err(message),
             },
             "get_mock" => match arguments::<Get>(given) {
                 Ok(get) => self.get(&get.data).await,
                 Err(message) => Err(message),
             },
+            "get_requests" => arguments(given).and_then(|asked| self.requests(&asked)),
+            "reset_mock" => arguments::<Named>(given).and_then(|named| self.reset(&named.uuid)),
             _ => return None,
         })
     }
@@ -207,9 +212,9 @@ impl Mocks {
         let options = Options {
             folder,
             allowed_folders: Some(self.folders.clone()),
-            // Nothing here reads them.
+            // What a tool does with a mock, it does here, not over the network.
             admin_api: None,
-            max_transactions: 0,
+            max_transactions: requests::KEPT,
             ..Options::default()
         };
         let events = Arc::clone(&log);
@@ -258,11 +263,18 @@ impl Mocks {
         Done::new(lines.join("\n"), data)
     }
 
-    async fn stop(&mut self, stop: Stop) -> Result<Done, String> {
-        let uuid = stop.uuid;
+    /// Where the mock server with this UUID is in the list of the running ones.
+    fn position(&self, uuid: &str) -> Result<usize, String> {
         let index = self.running.iter().position(|running| running.uuid == uuid);
-        let index =
-            index.ok_or_else(|| format!("No running mock server found with UUID '{uuid}'."))?;
+        index.ok_or_else(|| format!("No running mock server found with UUID '{uuid}'."))
+    }
+
+    fn find(&self, uuid: &str) -> Result<&Running, String> {
+        Ok(&self.running[self.position(uuid)?])
+    }
+
+    async fn stop(&mut self, uuid: &str) -> Result<Done, String> {
+        let index = self.position(uuid)?;
         let running = self.running.remove(index);
         let stopped = Done::new(
             format!("Mock server '{}' stopped.", running.name),

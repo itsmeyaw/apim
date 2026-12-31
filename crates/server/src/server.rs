@@ -412,6 +412,13 @@ impl MockServer {
         self.live.replace(environment, &options, true)
     }
 
+    /// Puts everything back to how it was at the start, as the Admin API's state purge does: no
+    /// Transactions or global variables, new Data Buckets and Routes that count from the start.
+    /// The Environment stays as it was last given.
+    pub fn reset(&self) -> io::Result<()> {
+        self.live.reset()
+    }
+
     /// The bearer token of the Admin API, given or generated. `None` if the API is disabled.
     pub fn admin_token(&self) -> Option<&str> {
         self.live.options.admin_api.as_ref().and_then(admin::token)
