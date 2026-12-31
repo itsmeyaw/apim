@@ -62,7 +62,7 @@ regress = "0.12"
 # One socket that accepts IPv4 and IPv6 on every platform.
 socket2 = "0.6"
 thiserror = "2"
-tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "time"] }
+tokio = { workspace = true, features = ["fs", "macros", "net", "rt", "sync", "time"] }
 
 [dev-dependencies]
 # Certificates for a TLS target in tests.

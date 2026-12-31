@@ -417,7 +417,6 @@ const OPTIONS: &str = "abbreviated addLeadingZeros aircraftType allowLeadingZero
 
 /// A request can reach a method's arguments, so none may stop the server.
 #[tokio::test]
-#[expect(clippy::expect_used, reason = "a test fails")]
 async fn no_argument_makes_a_method_fail_the_server() {
     let values = [
         "-1",
@@ -447,9 +446,9 @@ async fn no_argument_makes_a_method_fail_the_server() {
     let names: Vec<Value> = serde_json::from_str(REFERENCE).expect("the reference");
     for expected in &names {
         let name = expected["name"].as_str().unwrap_or_default();
-        for index in 0..bodies.len() {
+        for (index, arguments) in arguments.iter().enumerate() {
             let answer = server.get(&format!("/{index}?n={name}")).await;
-            assert_eq!(answer.status, 200, "{name} {}", arguments[index]);
+            assert_eq!(answer.status, 200, "{name} {arguments}");
             // The method was reached.
             assert!(!answer.text().contains("Faker method"), "{}", answer.text());
         }

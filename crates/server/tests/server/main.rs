@@ -2,6 +2,7 @@
 
 mod admin;
 mod faker;
+mod files;
 mod lifecycle;
 mod proxy;
 mod responses;

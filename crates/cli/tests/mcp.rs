@@ -91,6 +91,7 @@ fn environment(uuid: &str, name: &str) -> Value {
 
 const FIRST: &str = "70d8639e-ef20-4d52-9749-c47d9ffc5c67";
 const SECOND: &str = "0f6a1f43-3b7d-4a27-9d0c-6a7b0c6a1f43";
+const THIRD: &str = "1b2c1f43-3b7d-4a27-9d0c-6a7b0c6a1f43";
 
 /// A running `mockaw mcp` and the client's end of its pipes.
 struct Client {
@@ -588,7 +589,12 @@ fn a_mock_cannot_name_files_outside_the_allowed_folders() {
         "pfxPath": "", "caPath": "", "passphrase": "",
     });
     let tls = home.write("named/tls.json", &tls.to_string());
-    // A file body, which the server must never fill from outside.
+    home.write("named/inside.txt", "Inside");
+    // A file body, which the server never fills from outside.
+    let mut inside = environment(THIRD, "Inside");
+    inside["routes"][0]["responses"][0]["bodyType"] = "FILE".into();
+    inside["routes"][0]["responses"][0]["filePath"] = "inside.txt".into();
+    let inside = home.write("named/inside.json", &inside.to_string());
     let mut body = environment(SECOND, "Body");
     body["routes"][0]["responses"][0]["bodyType"] = "FILE".into();
     body["routes"][0]["responses"][0]["filePath"] = "../secret.txt".into();
@@ -606,7 +612,22 @@ fn a_mock_cannot_name_files_outside_the_allowed_folders() {
     assert!(failed, "{text}");
     assert!(text.contains("outside the allowed folders"), "{text}");
     let port = client.start(&body);
-    assert!(get(port).is_ok_and(|answer| !answer.contains("Secret")));
+    let answer = get(port);
+    assert!(
+        answer
+            .as_ref()
+            .is_ok_and(|answer| !answer.contains("Secret")
+                && answer.contains("outside the allowed folders")),
+        "{answer:?}"
+    );
+    let port = client.start(&inside);
+    let answer = get(port);
+    assert!(
+        answer
+            .as_ref()
+            .is_ok_and(|answer| answer.ends_with("Inside")),
+        "{answer:?}"
+    );
     let (text, _) = client.call("get_mock", &json!({ "data": specification }));
     assert!(!text.contains("Secret"), "{text}");
     client.close();

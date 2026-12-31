@@ -22,9 +22,25 @@ pub(crate) struct Logged(pub(crate) Bytes);
 
 fn response(status: StatusCode, headers: HeaderMap, body: Bytes) -> Response {
     let body = Full::new(body).map_err(|never| match never {}).boxed();
+    boxed(status, headers, body)
+}
+
+fn boxed(status: StatusCode, headers: HeaderMap, body: BoxBody<Bytes, BoxError>) -> Response {
     let mut response = hyper::Response::new(body);
     *response.status_mut() = status;
     *response.headers_mut() = headers;
+    response
+}
+
+/// A file sent as it is, which a Transaction only marks.
+pub(crate) fn binary(
+    status: StatusCode,
+    headers: HeaderMap,
+    body: BoxBody<Bytes, BoxError>,
+) -> Response {
+    let mut response = boxed(status, headers, body);
+    let marker = Bytes::from_static(b"#######BINARY-CONTENT#######");
+    response.extensions_mut().insert(Logged(marker));
     response
 }
 
@@ -89,18 +105,30 @@ pub(crate) fn add_headers<'a>(
     added: &'a [Header],
     mut parse: impl FnMut(&'a str) -> Cow<'a, str>,
 ) {
-    for (name, mut value) in added.iter().filter_map(|added| header(added, &mut parse)) {
+    for (name, value) in added.iter().filter_map(|added| header(added, &mut parse)) {
         if name == header::SET_COOKIE {
             headers.append(name, value);
-            continue;
+        } else if name == header::CONTENT_TYPE {
+            headers.insert(name, typed(value));
+        } else {
+            headers.insert(name, value);
         }
-        if name == header::CONTENT_TYPE
-            && is_text_type(value.as_bytes())
-            && charset_value(value.as_bytes()).is_none()
-        {
-            value = with_utf8_charset(&value).unwrap_or(value);
-        }
-        headers.insert(name, value);
+    }
+}
+
+/// A Content-Type as Express sets it: text gets a charset.
+fn typed(content_type: HeaderValue) -> HeaderValue {
+    let bytes = content_type.as_bytes();
+    if is_text_type(bytes) && charset_value(bytes).is_none() {
+        with_utf8_charset(&content_type).unwrap_or(content_type)
+    } else {
+        content_type
+    }
+}
+
+pub(crate) fn set_content_type(headers: &mut HeaderMap, content_type: &str) {
+    if let Ok(content_type) = HeaderValue::from_str(content_type) {
+        headers.insert(header::CONTENT_TYPE, typed(content_type));
     }
 }
 

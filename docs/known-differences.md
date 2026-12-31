@@ -38,6 +38,14 @@
 - A `Content-Type` without a slash, such as `json`, is sent as written. Mockoon expands it.
 - A stopped server gives requests in progress up to a second to finish. Mockoon cuts them off.
 
+## File bodies
+
+- A file that is a Template may hold at most 32 MiB; a larger one needs templating disabled. Mockoon
+  has no limit. Other files are sent in parts and may be of any size.
+- A pipe, a device or a folder is not opened; it counts as a file that cannot be read.
+- The text after `Error while serving the file content:` is our own.
+- A file that becomes shorter while it is sent ends the connection, without a report.
+
 ## TLS
 
 - Without a certificate of its own, an Environment gets a self-signed certificate made on this
@@ -172,7 +180,7 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
 - Only the app's data folder (`id.itsmeyaw.mockaw`) and the folders given with `--data-dir` are
   read. Mockoon reads any path the assistant names. Its storage folder is not searched, and
   `MOCKOON_DATA_DIRS` is not read: pass `--data-dir` instead. The same holds for the TLS files an
-  Environment names. Links and `..` are followed first.
+  Environment names and the files its Responses send. Links and `..` are followed first.
 - `start_mock` takes local files only, not URLs, and refuses a file without `lastMigration`.
   Mockoon repairs it.
 - A mock without a hostname listens on `127.0.0.1` only. Mockoon listens on every interface.

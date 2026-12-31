@@ -196,21 +196,6 @@ impl Mocks {
         Ok((environment, folder))
     }
 
-    /// Refuses an Environment whose Mock Server would read a file elsewhere.
-    fn check_files(&self, environment: &Environment, folder: &Path) -> Result<(), String> {
-        let tls = &environment.tls_options;
-        let named = [&tls.pfx_path, &tls.cert_path, &tls.key_path, &tls.ca_path];
-        let outside = named.into_iter().filter(|_| tls.enabled).find(|named| {
-            !named.is_empty() && file_within(&self.folders, &folder.join(named)).is_none()
-        });
-        match outside {
-            Some(named) => Err(format!(
-                "its TLS file {named} is missing or outside the allowed folders"
-            )),
-            None => Ok(()),
-        }
-    }
-
     async fn start(&mut self, start: Start) -> Result<String, String> {
         let failed = |error: String| format!("Failed to start mock server: {error}");
         let (mut environment, folder) = self.load(&start.data).await.map_err(failed)?;
@@ -220,7 +205,6 @@ impl Mocks {
             return Err(format!("Server for mock '{name}' is already running."));
         }
         let failed = |error: String| format!("Failed to start mock server '{name}': {error}");
-        self.check_files(&environment, &folder).map_err(failed)?;
         if let Some(port) = start.port {
             environment.port = port;
         }
@@ -231,6 +215,7 @@ impl Mocks {
         let log = Arc::new(Log::new(&environment, true, false, Console::Errors));
         let options = Options {
             folder,
+            allowed_folders: Some(self.folders.clone()),
             // Nothing here reads them.
             admin_api: None,
             max_transactions: 0,
