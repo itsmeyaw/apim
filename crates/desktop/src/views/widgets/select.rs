@@ -1,0 +1,39 @@
+//! A choice from a list.
+
+use rune::{El, Tx};
+use rune_kit::{Kit, Select, SelectOption, SelectState};
+
+use crate::Window;
+use crate::state::Action;
+
+pub(crate) struct Choice<'a> {
+    pub(crate) key: &'static str,
+    /// The accessible name.
+    pub(crate) label: &'a str,
+    /// The id and the words of each choice.
+    pub(crate) options: &'a [SelectOption],
+    /// The id of the chosen one.
+    pub(crate) current: &'a str,
+}
+
+/// The open list goes into `layer`.
+pub(crate) fn select(
+    window: &Window,
+    choice: &Choice<'_>,
+    change: impl Fn(&str) -> Action + Clone + 'static,
+    k: &Kit,
+    layer: &mut Vec<El>,
+) -> El {
+    let key = choice.key;
+    let open = window.selects.get(key).copied().unwrap_or_default();
+    Select::options(key, choice.options)
+        .current(Some(choice.current))
+        .label(choice.label)
+        .open_state(&open, move |window: &mut Window| -> &mut SelectState {
+            window.selects.entry(key).or_default()
+        })
+        .on_choose(move |window: &mut Window, id: &str, tx: &mut Tx| {
+            window.dispatch(change(id), tx);
+        })
+        .build(k, layer)
+}

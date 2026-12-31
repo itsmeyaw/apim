@@ -1,17 +1,24 @@
 //! The desktop app.
 
+pub mod form;
 pub mod state;
 
 mod background;
+mod files;
 mod store;
 mod theme;
 mod views;
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 
-use rune::{App, AppSpec, LiveRegion, Tx};
+use rune::{
+    App, AppSpec, CloseResponse, LiveRegion, PointerPress, QuitReason, QuitResponse, TextEdit, Tx,
+};
+use rune_kit::{SelectState, SortableState};
 
 use crate::background::Background;
+use crate::form::Form;
 use crate::state::{Action, Effect, Workspace};
 
 /// Names the app's folder for its own files.
@@ -29,10 +36,42 @@ const SANS: &str = if cfg!(target_os = "macos") {
     "Cantarell, Ubuntu, Noto Sans, DejaVu Sans, Liberation Sans"
 };
 
+/// What an open menu is about.
+#[derive(Clone, Debug)]
+enum MenuTarget {
+    /// New Routes and Folders at the root.
+    Add,
+    /// The Route or Folder with this UUID.
+    Row(String),
+}
+
+#[derive(Debug)]
+struct RowMenu {
+    target: MenuTarget,
+    at: PointerPress,
+}
+
+/// The Folder whose name is being typed, and the name it had.
+struct Renaming {
+    uuid: String,
+    edit: TextEdit,
+    original: String,
+}
+
 /// The state of the window.
 pub struct Window {
     pub workspace: Workspace,
+    /// The text in the editable fields.
+    pub form: Form,
     background: Option<Background>,
+    menu: Option<RowMenu>,
+    renaming: Option<Renaming>,
+    /// Which lists of choices are open.
+    selects: HashMap<&'static str, SelectState>,
+    /// Drags in the Route list and among the Responses.
+    sortable: SortableState,
+    responses_sortable: SortableState,
+    repairs_open: bool,
     /// Width of the Environment column, as a share of the window.
     environments_width: f32,
     /// Width of the Route column, as a share of what the Environment column leaves.
@@ -42,12 +81,25 @@ pub struct Window {
 impl Window {
     /// Applies `action` and carries out what follows from it.
     pub fn dispatch(&mut self, action: Action, tx: &mut Tx) {
-        for effect in self.workspace.apply(action) {
+        let effects = self.workspace.apply(action);
+        self.form.sync(&self.workspace);
+        for effect in effects {
             match effect {
                 Effect::Announce(text) => tx.announce(text, LiveRegion::Polite),
+                Effect::Quit => tx.quit(),
                 effect => self.send(effect),
             }
         }
+    }
+
+    /// Whether the app can end now. Otherwise the unsaved files are written first, and the app
+    /// ends once they are.
+    fn may_quit(&mut self, tx: &mut Tx) -> bool {
+        let saved = self.workspace.unsaved().next().is_none();
+        if !saved {
+            self.dispatch(Action::Quit, tx);
+        }
+        saved
     }
 
     fn send(&mut self, effect: Effect) {
@@ -69,11 +121,30 @@ pub fn app(
         families: (SANS, "ui-monospace"),
         ..AppSpec::without_init("Mockaw", SIZE, views::root)
     };
-    let app = App::new(spec).on_quit(|window, _| {
-        if let Some(background) = &mut window.background {
-            background.close();
-        }
-    });
+    let app = App::new(spec)
+        .on_close_request(|window: &mut Window, tx| {
+            if window.may_quit(tx) {
+                CloseResponse::Close
+            } else {
+                CloseResponse::Defer
+            }
+        })
+        .on_quit_request_with_reason(|window: &mut Window, reason, tx| {
+            // The system does not wait for an answer when the session ends.
+            if reason == QuitReason::SessionEnd || window.may_quit(tx) {
+                QuitResponse::Quit
+            } else {
+                QuitResponse::Defer
+            }
+        })
+        .on_quit(|window, _| {
+            for effect in window.workspace.apply(Action::Flush) {
+                window.send(effect);
+            }
+            if let Some(background) = &mut window.background {
+                background.close();
+            }
+        });
     let handle = app.handle();
     app.init(move || {
         let deliver = move |action| {
@@ -81,7 +152,14 @@ pub fn app(
         };
         let mut window = Window {
             workspace: Workspace::default(),
+            form: Form::default(),
             background: None,
+            menu: None,
+            renaming: None,
+            selects: HashMap::new(),
+            sortable: SortableState::default(),
+            responses_sortable: SortableState::default(),
+            repairs_open: false,
             environments_width: 0.22,
             routes_width: 0.32,
         };

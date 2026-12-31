@@ -1,6 +1,6 @@
 //! The selected Environment's name, address and server controls, and the view tabs.
 
-use rune::{El, col, el, row, text};
+use rune::{Color, El, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, SegmentedControl};
 
 use crate::Window;
@@ -38,11 +38,30 @@ fn server_buttons(environment: &OpenEnvironment, theme: &Theme) -> Vec<El> {
             )]
         }
         Server::Running { .. } => vec![
-            button("Restart", "restart", ButtonVariant::Ghost, Action::Restart),
+            button(
+                "Restart",
+                "restart",
+                if environment.needs_restart {
+                    ButtonVariant::Warning
+                } else {
+                    ButtonVariant::Ghost
+                },
+                Action::Restart,
+            ),
             button("Stop", "stop", ButtonVariant::Neutral, Action::Stop),
         ],
         Server::Starting => vec![busy("Starting…")],
         Server::Stopping => vec![busy("Stopping…")],
+    }
+}
+
+/// What of the Environment is not in its file yet, in words and as their colour.
+fn saving(environment: &OpenEnvironment, theme: &Theme) -> Option<(&'static str, Color)> {
+    let c = &theme.kit.c;
+    match environment.save.problem {
+        Some(_) => Some(("Not saved", c.danger.fg)),
+        None if environment.save.dirty() => Some(("Saving…", c.text_muted)),
+        None => None,
     }
 }
 
@@ -62,7 +81,8 @@ fn tabs(shown: View, theme: &Theme) -> El {
         .key("views")
 }
 
-pub(super) fn view(environment: &OpenEnvironment, shown: View, theme: &Theme) -> El {
+/// The state of the Mock Server, its address and what is not yet saved.
+fn server_line(environment: &OpenEnvironment, theme: &Theme) -> El {
     let k = &theme.kit;
     let (state, color) = environments::status(environment, theme);
     let mut server = row()
@@ -85,6 +105,20 @@ pub(super) fn view(environment: &OpenEnvironment, shown: View, theme: &Theme) ->
                 .selectable(true),
         );
     }
+    if let Some((words, color)) = saving(environment, theme) {
+        server = server.child(
+            text(words)
+                .key("save-state")
+                .font(k.ty.small_medium)
+                .color(color),
+        );
+    }
+    server
+}
+
+pub(super) fn view(environment: &OpenEnvironment, shown: View, theme: &Theme) -> El {
+    let k = &theme.kit;
+    let server = server_line(environment, theme);
     let title = col()
         .grow(1.0)
         .min_w(0.0)
@@ -97,14 +131,16 @@ pub(super) fn view(environment: &OpenEnvironment, shown: View, theme: &Theme) ->
                 .truncate(),
         )
         .child(server);
-    let tabs = environment
-        .document()
-        .map(|_| row().w_full().px(12.0).pb(8.0).child(tabs(shown, theme)));
+    let tabs = environment.document().map(|_| {
+        let bar = row().key("tab-bar").w_full().px(12.0).pb(8.0);
+        bar.child(tabs(shown, theme))
+    });
     col()
         .key("header")
         .w_full()
         .child(
             row()
+                .key("title")
                 .w_full()
                 .px(16.0)
                 .py(10.0)

@@ -1,0 +1,157 @@
+//! One entry of the list of open Environments.
+
+use std::path::PathBuf;
+
+use mockaw_core::TlsOptions;
+
+use super::{Document, EnvironmentId, Save};
+
+#[derive(Debug)]
+pub struct OpenEnvironment {
+    pub id: EnvironmentId,
+    pub path: PathBuf,
+    pub content: Content,
+    pub server: Server,
+    pub save: Save,
+    /// The running Mock Server listens differently from what the Environment now says.
+    pub needs_restart: bool,
+    /// Something changed that the Mock Server being started does not have.
+    pub(super) stale: bool,
+    /// The user asked to close it, and it has edits that are not in its file.
+    pub closing: bool,
+    /// What was replaced by a default when the file was opened.
+    pub repairs: Vec<String>,
+    /// What the Mock Server reported since it was last started.
+    pub problems: Vec<String>,
+}
+
+#[derive(Debug)]
+pub enum Content {
+    Loading,
+    Loaded(Box<Document>),
+    /// Why the file cannot be opened.
+    Failed(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Server {
+    Stopped,
+    Starting,
+    Running {
+        port: u16,
+    },
+    Stopping,
+    /// Why it did not start.
+    Failed(String),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum View {
+    #[default]
+    Routes,
+    Data,
+    Headers,
+    Callbacks,
+    Logs,
+    Proxy,
+    Settings,
+}
+
+impl View {
+    pub const ALL: [Self; 7] = [
+        Self::Routes,
+        Self::Data,
+        Self::Headers,
+        Self::Callbacks,
+        Self::Logs,
+        Self::Proxy,
+        Self::Settings,
+    ];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Routes => "Routes",
+            Self::Data => "Data",
+            Self::Headers => "Headers",
+            Self::Callbacks => "Callbacks",
+            Self::Logs => "Logs",
+            Self::Proxy => "Proxy",
+            Self::Settings => "Settings",
+        }
+    }
+}
+
+impl OpenEnvironment {
+    pub(super) fn new(id: EnvironmentId, path: PathBuf) -> Self {
+        Self {
+            id,
+            path,
+            content: Content::Loading,
+            server: Server::Stopped,
+            save: Save::default(),
+            needs_restart: false,
+            stale: false,
+            closing: false,
+            repairs: Vec::new(),
+            problems: Vec::new(),
+        }
+    }
+
+    /// The Environment's name, or the file's while there is none to show.
+    pub fn name(&self) -> String {
+        match &self.content {
+            Content::Loaded(document) if !document.environment.name.is_empty() => {
+                document.environment.name.clone()
+            }
+            _ => self.path.file_name().map_or_else(
+                || self.path.display().to_string(),
+                |name| name.to_string_lossy().into_owned(),
+            ),
+        }
+    }
+
+    pub fn document(&self) -> Option<&Document> {
+        match &self.content {
+            Content::Loaded(document) => Some(document),
+            Content::Loading | Content::Failed(_) => None,
+        }
+    }
+
+    pub(super) fn document_mut(&mut self) -> Option<&mut Document> {
+        match &mut self.content {
+            Content::Loaded(document) => Some(document),
+            Content::Loading | Content::Failed(_) => None,
+        }
+    }
+
+    /// The settings a running Mock Server only reads when it starts.
+    pub(super) fn listens_on(&self) -> Option<(String, u16, TlsOptions)> {
+        let environment = &self.document()?.environment;
+        Some((
+            environment.hostname.clone(),
+            environment.port,
+            environment.tls_options.clone(),
+        ))
+    }
+
+    /// Where clients reach the Mock Server.
+    pub fn address(&self) -> Option<String> {
+        let environment = &self.document()?.environment;
+        let scheme = if environment.tls_options.enabled {
+            "https"
+        } else {
+            "http"
+        };
+        let host = match environment.hostname.as_str() {
+            "" => "localhost".to_owned(),
+            host if host.contains(':') => format!("[{host}]"),
+            host => host.to_owned(),
+        };
+        let port = match self.server {
+            Server::Running { port } => port,
+            _ => environment.port,
+        };
+        let prefix = environment.endpoint_prefix.trim_matches('/');
+        Some(format!("{scheme}://{host}:{port}/{prefix}"))
+    }
+}

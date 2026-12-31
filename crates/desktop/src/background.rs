@@ -2,7 +2,7 @@
 //! results go back as [`Action`]s.
 
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -13,8 +13,10 @@ use mockaw_server::{Event, MockServer, Options};
 use tokio::runtime::Builder;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::task::{spawn, spawn_blocking};
+use tokio::time::sleep;
 
-use crate::state::{Action, Effect, EnvironmentId, MAX_PROBLEMS};
+use crate::files::Files;
+use crate::state::{Action, Effect, EnvironmentId, MAX_PROBLEMS, Problem};
 use crate::store;
 
 /// How long requests in progress get when a Mock Server stops.
@@ -25,6 +27,7 @@ type Deliver = Arc<dyn Fn(Action) + Send + Sync>;
 
 enum Command {
     Run(Box<Environment>, Box<Options>),
+    Update(Box<Environment>, Vec<String>),
     Stop,
 }
 
@@ -81,33 +84,30 @@ impl Drop for Background {
 }
 
 async fn run(mut effects: UnboundedReceiver<Effect>, folder: Option<PathBuf>, deliver: Deliver) {
+    let files = Files::default();
+    let (writes, received) = unbounded_channel();
+    let writing = spawn(write(
+        received,
+        folder.clone(),
+        files.clone(),
+        Arc::clone(&deliver),
+    ));
     let mut servers: HashMap<EnvironmentId, UnboundedSender<Command>> = HashMap::new();
     while let Some(effect) = effects.recv().await {
         match effect {
-            // Awaited, so that reads and writes of the list stay in order.
+            // Awaited, so that the list is read before anything is written.
             Effect::ReadList => {
                 let folder = folder.clone();
                 let read = spawn_blocking(move || store::read(folder.as_deref())).await;
                 deliver(read.unwrap_or_else(|error| Action::Failed(error.to_string())));
             }
-            Effect::SaveList(paths) => {
-                let Some(folder) = folder.clone() else {
-                    continue;
-                };
-                let written = spawn_blocking(move || store::write(&folder, &paths)).await;
-                let written = written.unwrap_or_else(|error| Err(error.to_string()));
-                if let Err(message) = written {
-                    deliver(Action::Failed(message));
+            Effect::SaveList(_) | Effect::Write { .. } => {
+                if writes.send(effect).is_err() {
+                    deliver(Action::Failed("The writer task failed".to_owned()));
                 }
             }
-            Effect::Load(id, path) => {
-                let deliver = Arc::clone(&deliver);
-                spawn(async move {
-                    let opened = spawn_blocking(move || load(&path)).await;
-                    let opened = opened.unwrap_or_else(|error| Err(error.to_string()));
-                    deliver(Action::Loaded(id, opened.map(Box::new)));
-                });
-            }
+            Effect::Load(id, path) => load(id, path, &files, &deliver),
+            Effect::Later(delay, action) => later(delay, *action, &deliver),
             Effect::Start {
                 id,
                 environment,
@@ -122,15 +122,78 @@ async fn run(mut effects: UnboundedReceiver<Effect>, folder: Option<PathBuf>, de
                 let command = Command::Run(environment, Box::new(options));
                 send_to_server(&mut servers, id, command, &deliver);
             }
+            Effect::Update {
+                id,
+                environment,
+                disabled_routes,
+            } => {
+                let command = Command::Update(environment, disabled_routes);
+                send_to_server(&mut servers, id, command, &deliver);
+            }
             Effect::Stop(id) => send_to_server(&mut servers, id, Command::Stop, &deliver),
             // The window's own work.
-            Effect::Announce(_) => {}
+            Effect::Announce(_) | Effect::Quit => {}
         }
+    }
+    // Everything that was sent gets written before the app ends.
+    drop(writes);
+    if writing.await.is_err() {
+        deliver(Action::Failed("The writer task failed".to_owned()));
     }
 }
 
-fn load(path: &Path) -> Result<mockaw_core::Opened, String> {
-    Environment::open(path).map_err(|error| error.to_string())
+fn later(delay: Duration, action: Action, deliver: &Deliver) {
+    let deliver = Arc::clone(deliver);
+    spawn(async move {
+        sleep(delay).await;
+        deliver(action);
+    });
+}
+
+fn load(id: EnvironmentId, path: PathBuf, files: &Files, deliver: &Deliver) {
+    let (files, deliver) = (files.clone(), Arc::clone(deliver));
+    spawn(async move {
+        let opened = spawn_blocking(move || files.load(&path)).await;
+        let opened = opened.unwrap_or_else(|error| Err(error.to_string()));
+        deliver(Action::Loaded(id, opened.map(Box::new)));
+    });
+}
+
+/// Writes Environment Files and the list, one at a time and in the order asked.
+async fn write(
+    mut writes: UnboundedReceiver<Effect>,
+    folder: Option<PathBuf>,
+    files: Files,
+    deliver: Deliver,
+) {
+    while let Some(effect) = writes.recv().await {
+        match effect {
+            Effect::SaveList(remembered) => {
+                let Some(folder) = folder.clone() else {
+                    continue;
+                };
+                let written = spawn_blocking(move || store::write(&folder, &remembered)).await;
+                let written = written.unwrap_or_else(|error| Err(error.to_string()));
+                if let Err(message) = written {
+                    deliver(Action::Failed(message));
+                }
+            }
+            Effect::Write {
+                id,
+                path,
+                environment,
+                revision,
+                force,
+            } => {
+                let files = files.clone();
+                let written = spawn_blocking(move || files.save(&path, &environment, force)).await;
+                let written =
+                    written.unwrap_or_else(|error| Err(Problem::Failed(error.to_string())));
+                deliver(Action::Saved(id, revision, written));
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Each Environment has its own task, so that a slow one holds up nothing else.
@@ -162,6 +225,10 @@ fn send_to_server(
 async fn serve(id: EnvironmentId, mut commands: UnboundedReceiver<Command>, deliver: Deliver) {
     let mut server: Option<MockServer> = None;
     while let Some(command) = commands.recv().await {
+        if let Command::Update(environment, disabled_routes) = command {
+            update(id, server.as_ref(), *environment, disabled_routes, &deliver);
+            continue;
+        }
         if let Some(running) = server.take() {
             running.stop(STOP_LIMIT).await;
         }
@@ -182,10 +249,26 @@ async fn serve(id: EnvironmentId, mut commands: UnboundedReceiver<Command>, deli
                 deliver(Action::Started(id, result));
             }
             Command::Stop => deliver(Action::Stopped(id)),
+            // Handled above, without stopping.
+            Command::Update(..) => {}
         }
     }
     if let Some(running) = server {
         running.stop(STOP_LIMIT).await;
+    }
+}
+
+fn update(
+    id: EnvironmentId,
+    server: Option<&MockServer>,
+    environment: Environment,
+    disabled_routes: Vec<String>,
+    deliver: &Deliver,
+) {
+    let updated = server.map(|server| server.update(environment, disabled_routes));
+    if let Some(Err(error)) = updated {
+        let problem = format!("The changes are not served: {error}");
+        deliver(Action::ServerProblem(id, problem));
     }
 }
 

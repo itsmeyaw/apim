@@ -38,6 +38,7 @@ const LIGHT: Colors = Colors {
     ],
 };
 
+#[derive(Clone)]
 pub(crate) struct Theme {
     pub(crate) kit: Kit,
     colors: &'static Colors,

@@ -26,6 +26,23 @@ pub(super) fn choose_files(_: &mut Window, tx: &mut Tx) {
     });
 }
 
+pub(super) fn choose_new_file(_: &mut Window, tx: &mut Tx) {
+    let options = FileDialogOptions {
+        title: "New Environment".into(),
+        file_name: Some("new-environment.json".into()),
+        ..FileDialogOptions::default()
+    }
+    .filter("Environment Files", &["json"]);
+    tx.save_file(options, |window: &mut Window, answer, tx| {
+        let action = match answer {
+            Ok(Some(path)) => Action::Create(path),
+            Ok(None) => return,
+            Err(error) => Action::Failed(format!("Cannot show the file dialog: {error}.")),
+        };
+        window.dispatch(action, tx);
+    });
+}
+
 /// The state of an entry, in words and as the colour of its dot.
 pub(super) fn status(environment: &OpenEnvironment, theme: &Theme) -> (&'static str, Color) {
     let c = &theme.kit.c;
@@ -34,6 +51,7 @@ pub(super) fn status(environment: &OpenEnvironment, theme: &Theme) -> (&'static 
         (Content::Loading, _) => ("Loading", c.text_faint),
         (_, Server::Stopped) => ("Stopped", c.text_faint),
         (_, Server::Starting) => ("Starting", c.warning.fg),
+        (_, Server::Running { .. }) if environment.needs_restart => ("Needs restart", c.warning.fg),
         (_, Server::Running { .. }) => ("Running", c.success.fg),
         (_, Server::Stopping) => ("Stopping", c.warning.fg),
         (_, Server::Failed(_)) => ("Did not start", c.danger.fg),
@@ -81,18 +99,20 @@ fn port(environment: &OpenEnvironment, configured: u16) -> u16 {
 
 pub(super) fn view(workspace: &Workspace, theme: &Theme) -> El {
     let k = &theme.kit;
-    let title = row()
+    let heading = text("Environments")
+        .font(k.ty.ui_medium)
+        .color(k.c.text_base)
+        .truncate();
+    let files = row()
         .w_full()
-        .px(12.0)
-        .py(10.0)
         .gap(8.0)
-        .items_center()
         .child(
-            text("Environments")
-                .font(k.ty.ui_medium)
-                .color(k.c.text_base)
-                .truncate()
-                .grow(1.0),
+            Button::new("New…")
+                .variant(ButtonVariant::Neutral)
+                .help("Create an Environment File")
+                .on_press(choose_new_file)
+                .build(k)
+                .key("new"),
         )
         .child(
             Button::new("Open…")
@@ -102,6 +122,14 @@ pub(super) fn view(workspace: &Workspace, theme: &Theme) -> El {
                 .build(k)
                 .key("open"),
         );
+    let title = col()
+        .key("environments-title")
+        .w_full()
+        .px(12.0)
+        .py(10.0)
+        .gap(8.0)
+        .child(heading)
+        .child(files);
     let entries = workspace
         .environments
         .iter()

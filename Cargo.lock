@@ -1412,6 +1412,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "rune-highlights"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=ac9d103e3622c4b952013478ea397279378899c9#ac9d103e3622c4b952013478ea397279378899c9"
+dependencies = [
+ "js-sys",
+ "procwatch",
+ "rune-core",
+ "rune-unicode",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
 name = "rune-host"
 version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=ac9d103e3622c4b952013478ea397279378899c9#ac9d103e3622c4b952013478ea397279378899c9"
@@ -1489,6 +1502,7 @@ dependencies = [
  "rune",
  "rune-core",
  "rune-headless",
+ "rune-highlights",
  "rune-motion",
  "rune-unicode",
 ]

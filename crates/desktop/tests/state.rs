@@ -3,15 +3,24 @@
 use std::path::PathBuf;
 
 use mockaw_core::Environment;
-use mockaw_desktop::state::{Action, Effect, EnvironmentId, MAX_PROBLEMS, Server, Workspace};
+use mockaw_desktop::state::{
+    Action, Effect, EnvironmentId, MAX_PROBLEMS, Remembered, Server, Workspace,
+};
 
 fn paths(names: &[&str]) -> Vec<PathBuf> {
     names.iter().map(PathBuf::from).collect()
 }
 
+fn remembered(paths: Vec<PathBuf>) -> Remembered {
+    Remembered {
+        paths,
+        ..Remembered::default()
+    }
+}
+
 fn saved(effects: &[Effect]) -> Option<&Vec<PathBuf>> {
     effects.iter().find_map(|e| match e {
-        Effect::SaveList(paths) => Some(paths),
+        Effect::SaveList(remembered) => Some(&remembered.paths),
         _ => None,
     })
 }
@@ -21,7 +30,7 @@ fn workspace(listed: &[&str]) -> Workspace {
     let mut workspace = Workspace::default();
     workspace.apply(Action::Launch(Vec::new()));
     let effects = workspace.apply(Action::ListRead {
-        paths: paths(listed),
+        remembered: remembered(paths(listed)),
         problem: None,
         writable: true,
     });
@@ -55,7 +64,7 @@ fn files_asked_for_at_launch_come_after_the_remembered_ones_and_are_selected() {
     assert!(matches!(effects[..], [Effect::ReadList]));
 
     let effects = workspace.apply(Action::ListRead {
-        paths: paths(&["/a"]),
+        remembered: remembered(paths(&["/a"])),
         problem: None,
         writable: true,
     });
@@ -74,7 +83,7 @@ fn nothing_is_saved_before_the_list_is_read_or_when_it_must_not_be() {
     let effects = workspace.apply(Action::Open(paths(&["/b"])));
     assert_eq!(saved(&effects), None);
     let effects = workspace.apply(Action::ListRead {
-        paths: paths(&["/a"]),
+        remembered: remembered(paths(&["/a"])),
         problem: None,
         writable: true,
     });
@@ -82,7 +91,7 @@ fn nothing_is_saved_before_the_list_is_read_or_when_it_must_not_be() {
 
     let mut workspace = Workspace::default();
     workspace.apply(Action::ListRead {
-        paths: Vec::new(),
+        remembered: remembered(Vec::new()),
         problem: Some("unreadable".to_owned()),
         writable: false,
     });
