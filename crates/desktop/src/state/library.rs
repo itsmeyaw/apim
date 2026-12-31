@@ -387,6 +387,7 @@ impl Workspace {
         let opened = Opened {
             environment,
             repairs: Vec::new(),
+            explained: Vec::new(),
             disabled_routes: Vec::new(),
             collapsed_folders: Vec::new(),
         };

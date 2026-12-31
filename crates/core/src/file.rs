@@ -16,6 +16,8 @@ pub struct Opened {
     pub environment: Environment,
     /// What was wrong in the file and has been replaced by a default.
     pub repairs: Vec<String>,
+    /// The same, worded for a person: what was there and what is there now.
+    pub explained: Vec<String>,
     /// UUIDs of Routes an old file had switched off. The format no longer stores this.
     pub disabled_routes: Vec<String>,
     /// UUIDs of Folders an old file had collapsed. The format no longer stores this.
@@ -55,7 +57,7 @@ pub fn check(json: &str) -> Result<Vec<String>, serde_json::Error> {
     Ok(match read(json) {
         Ok((mut object, version)) => match version.filter(|&v| v > f64::from(NEWEST)) {
             Some(newer) => vec![OpenError::TooNew(newer).to_string()],
-            None => schema::repair(&mut object),
+            None => schema::repair(&mut object).0,
         },
         Err(OpenError::Json(error)) => return Err(error),
         Err(_) => vec!["\"value\" must be of type object".to_owned()],
@@ -101,13 +103,14 @@ impl Environment {
         // Like Mockoon, a file without a version is repaired but not migrated.
         let moved = version.map(|from| migrations::migrate(&mut object, from));
         let moved = moved.unwrap_or_default();
-        let repairs = schema::repair(&mut object);
+        let (repairs, explained) = schema::repair(&mut object);
         // Not `Environment::deserialize`, which is the plain derive and forgets the key order.
         let mut environment: Environment = serde_json::from_value(Value::Object(object))?;
         environment.renew_duplicate_uuids(&mut HashSet::new());
         Ok(Opened {
             environment,
             repairs,
+            explained,
             disabled_routes: moved.disabled_routes,
             collapsed_folders: moved.collapsed_folders,
         })

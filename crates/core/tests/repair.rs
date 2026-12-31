@@ -101,6 +101,36 @@ fn wrong_values_are_replaced_and_reported() {
 }
 
 #[test]
+fn each_repair_is_also_worded_for_a_person() {
+    let opened = open(&json!({
+        "lastMigration": 33,
+        "port": "x",
+        "headers": [null],
+        "rootChildren": [{ "type": "file", "uuid": "11111111-1111-4111-8111-111111111111" }],
+        "routes": [{ "uuid": "x", "responses": [{ "callbacks": [5] }] }],
+    }));
+    for line in [
+        "\"latency\" was missing and is now 0",
+        "\"hostname\" was missing and is now empty",
+        "\"cors\" was missing and is now true",
+        "\"data\" was missing and is now an empty list",
+        "\"port\" must be a number, so it is now 3000",
+        "\"routes[0].uuid\" must be a valid GUID, so it is now a new id",
+        "\"headers[0]\" must be of type object, so it was replaced by the defaults",
+        "\"routes[0].responses[0].callbacks[0]\" could not be used and was removed",
+        "\"rootChildren[0]\" could not be used and was removed",
+    ] {
+        assert!(
+            opened.explained.iter().any(|repair| repair == line),
+            "{line} not in {:#?}",
+            opened.explained
+        );
+    }
+    let text = opened.explained.join("\n");
+    assert!(!text.contains("is required"), "{text}");
+}
+
+#[test]
 fn duplicated_uuids_are_renewed_and_the_first_keeps_its_place() {
     let id = "11111111-1111-4111-8111-111111111111";
     let folder = "22222222-2222-4222-8222-222222222222";

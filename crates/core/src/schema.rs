@@ -188,22 +188,24 @@ const ENVIRONMENT: Fields = &[
     ("callbacks", objects(CALLBACK)),
 ];
 
-/// Repairs an Environment in place and returns what was wrong with it, in Mockoon's wording.
-/// Unknown properties stay.
-pub(crate) fn repair(environment: &mut Map<String, Value>) -> Vec<String> {
+/// Repairs an Environment in place and returns what was wrong with it, first in Mockoon's wording
+/// and then worded for a person: what was there and what is there now. Unknown properties stay.
+pub(crate) fn repair(environment: &mut Map<String, Value>) -> (Vec<String>, Vec<String>) {
     let mut walk = Walk::default();
     walk.object(environment, ENVIRONMENT, "");
-    walk.problems
+    (walk.problems, walk.explained)
 }
 
 #[derive(Default)]
 struct Walk {
     problems: Vec<String>,
+    explained: Vec<String>,
 }
 
 impl Walk {
-    fn report(&mut self, path: &str, problem: &str) {
+    fn report(&mut self, path: &str, problem: &str, explained: &str) {
         self.problems.push(format!("\"{path}\" {problem}"));
+        self.explained.push(format!("\"{path}\" {explained}"));
     }
 
     fn object(&mut self, object: &mut Map<String, Value>, fields: Fields, path: &str) {
@@ -216,10 +218,12 @@ impl Walk {
             if let Some(value) = object.get_mut(key) {
                 self.value(value, kind, &path);
             } else {
+                let value = default(kind);
                 if !matches!(kind, Kind::Optional(_)) {
-                    self.report(&path, "is required");
+                    let now = format!("was missing and is now {}", said(&value, kind));
+                    self.report(&path, "is required", &now);
                 }
-                object.insert(key.to_owned(), default(kind));
+                object.insert(key.to_owned(), value);
             }
         }
     }
@@ -240,8 +244,10 @@ impl Walk {
                 Err(problem) => problem,
             },
         };
-        self.report(path, &problem);
-        *value = default(kind);
+        let replacement = default(kind);
+        let now = format!("{problem}, so it is now {}", said(&replacement, kind));
+        self.report(path, &problem, &now);
+        *value = replacement;
     }
 
     fn items(
@@ -256,11 +262,20 @@ impl Walk {
             let path = format!("{path}[{index}]");
             index += 1;
             let kept = keep.is_none_or(|keep| keep(item));
+            let before = self.explained.len();
             if !item.is_object() {
-                self.report(&path, "must be of type object");
+                let problem = "must be of type object";
+                let now = format!("{problem}, so it was replaced by the defaults");
+                self.report(&path, problem, &now);
                 *item = default(Kind::Object(fields));
             } else if let Value::Object(object) = item {
                 self.object(object, fields, &path);
+            }
+            if !kept {
+                // What was replaced inside it is gone with it.
+                self.explained.truncate(before);
+                let removed = format!("\"{path}\" could not be used and was removed");
+                self.explained.push(removed);
             }
             kept
         });
@@ -345,6 +360,18 @@ pub(crate) fn new_short_id() -> String {
             char::from_digit(digit, 36)
         })
         .collect()
+}
+
+/// A default as a person reads it.
+fn said(value: &Value, kind: Kind) -> String {
+    match (kind, value) {
+        (Kind::Uuid | Kind::ShortId, _) => "a new id".to_owned(),
+        (_, Value::String(text)) if text.is_empty() => "empty".to_owned(),
+        (_, Value::Array(_)) => "an empty list".to_owned(),
+        (_, Value::Object(_)) => "the defaults".to_owned(),
+        (_, Value::Null) => "not set".to_owned(),
+        _ => value.to_string(),
+    }
 }
 
 fn default(kind: Kind) -> Value {

@@ -133,7 +133,7 @@ impl Workspace {
         entry.disk = None;
         entry.save.problem = None;
         entry.save.saved = entry.save.revision;
-        entry.repairs.clone_from(&theirs.repairs);
+        entry.repairs.clone_from(&theirs.explained);
         let mut document = Document::new(theirs);
         if let Content::Loaded(old) = &entry.content {
             document.carry_over(old);

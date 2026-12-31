@@ -816,7 +816,7 @@ impl Workspace {
         let entry = &mut self.environments[position];
         match result {
             Ok(mut opened) => {
-                entry.repairs = mem::take(&mut opened.repairs);
+                entry.repairs = mem::take(&mut opened.explained);
                 let mut document = Document::new(*opened);
                 if let Some(disabled) = self.remembered.disabled_routes.get(&entry.path) {
                     document.disabled = disabled.iter().cloned().collect();

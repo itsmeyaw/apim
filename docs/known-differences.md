@@ -321,6 +321,8 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
 
 - A file that is missing or cannot be read stays in the list of open Environments with its error.
   Mockoon drops it from the list.
+- What was repaired on open is worded for a person: `"latency" was missing and is now 0`.
+  `validate` prints Mockoon's wording.
 - A running Mock Server has a Restart button and a Stop button. Mockoon has one button that becomes
   "restart" only after a change that needs it.
 - A disabled Route says "Disabled" instead of being dimmed.
