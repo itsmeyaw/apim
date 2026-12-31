@@ -254,18 +254,7 @@ impl Environment {
     pub fn step_child(&mut self, uuid: &str, down: bool) -> bool {
         let folder = self.folder_of(uuid).map(str::to_owned);
         let children = self.children_mut(folder.as_deref());
-        let Some(from) = children.iter().position(|c| c.uuid == uuid) else {
-            return false;
-        };
-        let to = if down {
-            Some(from + 1).filter(|&to| to < children.len())
-        } else {
-            from.checked_sub(1)
-        };
-        to.is_some_and(|to| {
-            children.swap(from, to);
-            true
-        })
+        step(children, uuid, down, |child| &child.uuid)
     }
 
     /// Deletes a Route, or a Folder that is empty.
