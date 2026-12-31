@@ -3,12 +3,16 @@
 
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use mockaw_core::openapi::Format;
 use mockaw_core::{Environment, Opened, Route, RouteType};
 use mockaw_server::is_url;
 
 use super::{Content, Document, Effect, EnvironmentId, View, Workspace};
+
+/// How often a question that waits for another file dialog is tried again.
+const RETRY_DIALOG: Duration = Duration::from_millis(500);
 
 /// An Environment of Mockoon's that can be copied.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -112,6 +116,13 @@ pub enum LibraryAction {
     ApplyReimport,
     DismissReimport,
     Export(EnvironmentId, PathBuf, Format),
+    /// The file of this entry is an `OpenAPI` specification, which is imported and not opened.
+    Specification(EnvironmentId),
+    /// Says something for a moment about files that wait.
+    Tell(String),
+    /// Another file dialog is open: asks again in a moment where to save.
+    AskLater,
+    AskDestination,
     Done(Report),
 }
 
@@ -206,6 +217,13 @@ impl Workspace {
                 Vec::new()
             }
             LibraryAction::Export(id, to, format) => self.export(id, to, format),
+            LibraryAction::Specification(id) => self.specification(id),
+            LibraryAction::Tell(words) => self.tell(words),
+            LibraryAction::AskLater => {
+                let again = super::Action::Library(LibraryAction::AskDestination);
+                vec![Effect::Later(RETRY_DIALOG, Box::new(again))]
+            }
+            LibraryAction::AskDestination => vec![Effect::AskDestination(None)],
             LibraryAction::Done(report) => self.done(report),
         }
     }
@@ -221,6 +239,26 @@ impl Workspace {
             specification,
             into,
         }));
+        effects
+    }
+
+    /// Takes the entry of a specification off the list again and has it imported.
+    fn specification(&mut self, id: EnvironmentId) -> Vec<Effect> {
+        let Some(position) = self.environments.iter().position(|e| e.id == id) else {
+            return Vec::new();
+        };
+        let entry = &self.environments[position];
+        let (path, before) = (entry.path.clone(), entry.before);
+        // Without one opened after it, the selection goes back to where it was.
+        let last = position + 1 == self.environments.len();
+        if self.selected == Some(id)
+            && last
+            && let Some(before) = before.filter(|&before| self.environment(before).is_some())
+        {
+            self.selected = Some(before);
+        }
+        let mut effects = self.remove(id);
+        effects.push(Effect::AskDestination(Some(path)));
         effects
     }
 

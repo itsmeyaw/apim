@@ -162,7 +162,8 @@ async fn run(
                 to_server(&mut servers, effect, &deliver);
             }
             // The window's own work.
-            Effect::Announce(_)
+            Effect::AskDestination(_)
+            | Effect::Announce(_)
             | Effect::Copy(_)
             | Effect::Quit
             | Effect::Relaunch
@@ -252,8 +253,12 @@ fn load(id: EnvironmentId, path: PathBuf, files: &Files, deliver: &Deliver) {
     let (files, deliver) = (files.clone(), Arc::clone(deliver));
     spawn(async move {
         let opened = spawn_blocking(move || files.load(&path)).await;
-        let opened = opened.unwrap_or_else(|error| Err(error.to_string()));
-        deliver(Action::Loaded(id, opened.map(Box::new)));
+        deliver(match opened {
+            Ok(Ok(Some(opened))) => Action::Loaded(id, Ok(Box::new(opened))),
+            Ok(Ok(None)) => Action::Library(LibraryAction::Specification(id)),
+            Ok(Err(reason)) => Action::Loaded(id, Err(reason)),
+            Err(error) => Action::Loaded(id, Err(error.to_string())),
+        });
     });
 }
 

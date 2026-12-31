@@ -17,7 +17,7 @@ mod theme;
 mod views;
 mod watch;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 
 pub use background::Places;
@@ -33,7 +33,7 @@ use rune_kit::{ComboboxState, MenubarState, SelectState, SortableState};
 use crate::background::Background;
 use crate::form::Form;
 use crate::state::{
-    Action, Effect, EnvironmentId, ThemeChoice, UpdateAction, WatchMode, Workspace,
+    Action, Effect, EnvironmentId, LibraryAction, ThemeChoice, UpdateAction, WatchMode, Workspace,
 };
 use crate::views::Tab;
 use crate::views::commands::{self, COMMANDS};
@@ -101,6 +101,10 @@ pub struct Window {
     environment_menu: Option<(EnvironmentId, PointerPress)>,
     /// Where an `OpenAPI` specification is to be read from, while that is asked.
     specification: Option<Source>,
+    /// Specifications to import. The first is being asked about.
+    specifications: VecDeque<PathBuf>,
+    /// The specification the user was told waits for another file dialog.
+    told_waiting: Option<PathBuf>,
     /// The fields of the settings dialog, while it is open.
     preferences: Option<PreferenceFields>,
     /// Width of the list of requests, as a share of the Logs view.
@@ -134,6 +138,8 @@ impl Window {
             files_menu: None,
             environment_menu: None,
             specification: None,
+            specifications: VecDeque::new(),
+            told_waiting: None,
             preferences: None,
             logs_width: 0.4,
             menubar: MenubarState::default(),
@@ -159,6 +165,8 @@ impl Window {
                     ThemeChoice::Dark => ColorScheme::Dark,
                     ThemeChoice::Light => ColorScheme::Light,
                 }),
+                Effect::AskDestination(Some(path)) => views::import(self, path, tx),
+                Effect::AskDestination(None) => views::ask_destination(self, tx),
                 effect => self.send(effect),
             }
         }
@@ -219,6 +227,14 @@ impl Window {
     }
 }
 
+/// A file is dragged onto the window, or away from it.
+fn file_dragged(window: &mut Window, entered: bool, tx: &mut Tx) {
+    if entered && views::dialog_open(window) {
+        let words = "Close the dialog before you drop files".to_owned();
+        window.dispatch(Action::Library(LibraryAction::Tell(words)), tx);
+    }
+}
+
 /// Passes what the background reports to the window.
 fn deliver(handle: AppHandle<Window>) -> impl Fn(Action) + Send + Sync + 'static {
     move |action| {
@@ -251,7 +267,7 @@ fn availability(workspace: &Workspace) -> Vec<bool> {
 /// What was asked for when the app was started.
 #[derive(Clone, Debug, Default)]
 pub struct Launch {
-    /// Environment Files to open besides the remembered ones.
+    /// Environment Files to open besides the remembered ones, and specifications to import.
     pub files: Vec<PathBuf>,
     /// Whether their Mock Servers start as soon as they are read.
     pub start: bool,
@@ -290,6 +306,7 @@ pub fn app(places: Places, launch: impl FnOnce() -> Launch + 'static) -> App<Win
                 background.close();
             }
         })
+        .on_file_drag(file_dragged)
         // macOS: "Open With" and files dropped on the Dock icon.
         .on_open_files(|window: &mut Window, paths, tx| {
             window.dispatch(Action::Open(paths.to_vec()), tx);

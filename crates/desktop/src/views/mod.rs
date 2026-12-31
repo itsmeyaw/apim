@@ -38,6 +38,7 @@ use crate::Window;
 use crate::state::{Action, Columns, Content, OpenEnvironment, ThemeChoice, View};
 use crate::theme::{Theme, space};
 
+pub(crate) use library::{ask_destination, import};
 pub(crate) use route::Tab;
 
 /// The sizes of the last frame's editor box and Route editor.
@@ -121,6 +122,26 @@ pub(crate) fn root(window: &Window, cx: &mut Cx<Window>) -> El {
     update::dialog(window, &theme, &mut layer);
     palette::view(window, &theme, &mut layer);
     with_overlays(page, layer)
+}
+
+/// Whether one of the app's dialogs is open. Rune refuses drops then.
+pub(crate) fn dialog_open(window: &Window) -> bool {
+    let workspace = &window.workspace;
+    let unwritten = |e: &OpenEnvironment| e.save.problem.is_some();
+    let repairs = workspace.selected_environment();
+    window.preferences.is_some()
+        || window.specification.is_some()
+        || window.palette.is_some()
+        || window.duplicating
+        || window.repairs_open && repairs.is_some_and(|e| !e.repairs.is_empty())
+        || workspace.offer.is_some()
+        || workspace.reimport.is_some()
+        || workspace.update.open
+        || workspace.quitting && workspace.unsaved().any(unwritten)
+        || workspace
+            .environments
+            .iter()
+            .any(|e| e.closing && unwritten(e))
 }
 
 fn main_area(window: &Window, room: Room, theme: &Theme, layer: &mut Vec<El>) -> El {

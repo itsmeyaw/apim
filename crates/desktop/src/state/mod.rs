@@ -260,6 +260,9 @@ pub enum Effect {
     /// The Environment was closed: its file is no longer of interest.
     Forget(EnvironmentId, PathBuf),
     Job(Job),
+    /// Asks where to save the Environment made from a specification: this one, after those that
+    /// wait, or else the first of those.
+    AskDestination(Option<PathBuf>),
     AppUpdate(UpdateEffect),
     /// The installer waits: end the app and start it again.
     Relaunch,
@@ -678,11 +681,15 @@ impl Workspace {
         let mut effects = Vec::new();
         let mut first = None;
         let before = self.environments.len();
+        let selected = self.selected;
         for path in paths {
             let (id, new) = self.add(self.environments.len(), path.clone());
             first.get_or_insert(id);
             // Asking for a file that could not be opened reads it again.
             if new {
+                if let Some(entry) = self.environment_mut(id) {
+                    entry.before = selected;
+                }
                 effects.push(Effect::Load(id, path));
             } else {
                 effects.extend(self.retry(id));
@@ -747,8 +754,7 @@ impl Workspace {
         } else {
             List::ReadOnly
         };
-        let requested = mem::take(&mut self.requested);
-        effects.extend(self.open(requested));
+        // Before the files asked for are opened, so that they know what was selected.
         self.selected = self.selected.or_else(|| {
             let last = self
                 .environments
@@ -756,6 +762,9 @@ impl Workspace {
                 .find(|e| Some(&e.path) == selected.as_ref());
             last.or(self.environments.first()).map(|e| e.id)
         });
+        let requested = mem::take(&mut self.requested);
+        effects.extend(self.open(requested));
+        self.selected = self.selected.or(self.environments.first().map(|e| e.id));
         // `open` saves if it added a file; this covers files opened before the list arrived.
         let saved = effects.iter().any(|e| matches!(e, Effect::SaveList(_)));
         if !saved && self.environments.iter().map(|e| &e.path).ne(&listed) {
