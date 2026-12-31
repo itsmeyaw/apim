@@ -57,6 +57,12 @@ pub(crate) struct Args {
     /// Restart a server when its local file changes
     #[arg(short, long)]
     watch: bool,
+    /// Override the Environment's Proxy Mode setting
+    #[arg(long, value_enum)]
+    proxy: Option<Switch>,
+    /// Check the certificate of an HTTPS proxy host
+    #[arg(long)]
+    proxy_verify_tls: bool,
     /// How often to look for changes, in milliseconds
     #[arg(long, value_name = "MS", default_value_t = 2000,
           value_parser = clap::value_parser!(u64).range(1..))]
@@ -64,6 +70,12 @@ pub(crate) struct Args {
     /// Bearer token for data URLs; also read from `MOCKAW_TOKEN`
     #[arg(short = 'k', long)]
     token: Option<String>,
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum Switch {
+    Enabled,
+    Disabled,
 }
 
 /// Mockoon's byte sizes: `1024`, `100MB`, `1.5 kb`.
@@ -164,6 +176,9 @@ impl Args {
         if let Some(hostname) = self.hostname.get(index) {
             environment.hostname.clone_from(hostname);
         }
+        if let Some(proxy) = self.proxy {
+            environment.proxy_mode = matches!(proxy, Switch::Enabled);
+        }
         Ok(environment)
     }
 
@@ -180,7 +195,7 @@ impl Args {
             random_latency: self.enable_random_latency,
             route_metadata_headers: self.enable_route_metadata_headers,
             max_request_body_size: self.max_request_body_size,
-            proxy_verify_tls: false,
+            proxy_verify_tls: self.proxy_verify_tls,
         };
         let events = Arc::clone(&log);
         let server = MockServer::start(environment, options, move |event| events.event(event));

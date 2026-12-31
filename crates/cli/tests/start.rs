@@ -6,10 +6,13 @@ use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
+use rustls::{ServerConfig, ServerConnection, StreamOwned};
 use serde_json::{Value, json};
 
 const PATIENCE: Duration = Duration::from_secs(30);
@@ -72,9 +75,13 @@ struct Running {
 }
 
 impl Running {
-    #[expect(clippy::expect_used, reason = "a test helper fails the test")]
     fn new(folder: &Path, args: &[&str]) -> Self {
-        let mut child = command(folder, args).spawn().expect("runs");
+        Self::spawn(command(folder, args))
+    }
+
+    #[expect(clippy::expect_used, reason = "a test helper fails the test")]
+    fn spawn(mut command: Command) -> Self {
+        let mut child = command.spawn().expect("runs");
         let stdout = BufReader::new(child.stdout.take().expect("piped"));
         let (send, lines) = channel();
         thread::spawn(move || {
@@ -492,4 +499,75 @@ fn a_signal_stops_the_servers_and_succeeds() {
         }
         assert!(server.child.wait().expect("ended").success(), "{signal}");
     }
+}
+
+/// An HTTPS server with a certificate of its own, answering every request with `secure`. Returns
+/// its URL and writes the certificate to `certificate`.
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+fn tls_target(certificate: &Path) -> String {
+    let signed = rcgen::generate_simple_self_signed(["127.0.0.1".to_owned()]).expect("certificate");
+    std::fs::write(certificate, signed.cert.pem()).expect("write");
+    let key = PrivatePkcs8KeyDer::from(signed.signing_key.serialize_der());
+    #[expect(deprecated, reason = "the same provider as the program under test")]
+    let provider = rustls::crypto::ring::default_provider();
+    let config = ServerConfig::builder_with_provider(Arc::new(provider))
+        .with_safe_default_protocol_versions()
+        .expect("versions")
+        .with_no_client_auth()
+        .with_single_cert(vec![signed.cert.der().clone()], PrivateKeyDer::Pkcs8(key))
+        .expect("config");
+    let config = Arc::new(config);
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let address = listener.local_addr().expect("address");
+    thread::spawn(move || {
+        for stream in listener.incoming().map_while(Result::ok) {
+            let session = ServerConnection::new(Arc::clone(&config)).expect("a session");
+            let mut stream = StreamOwned::new(session, stream);
+            // Fails when the client does not trust the certificate.
+            if stream.read(&mut [0; 4096]).is_ok() {
+                let answer = b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\
+                    Connection: close\r\n\r\nsecure";
+                drop(stream.write_all(answer));
+                stream.conn.send_close_notify();
+                drop(stream.flush());
+            }
+        }
+    });
+    format!("https://{address}")
+}
+
+#[test]
+fn proxy_flags_override_the_environment_and_check_certificates() {
+    let folder = folder("proxy");
+    let certificate = folder.join("target.pem");
+    let mut forwarding = environment("proxy", "own");
+    forwarding["proxyHost"] = json!(tls_target(&certificate));
+    write(&folder, "off.json", &forwarding);
+    forwarding["proxyMode"] = json!(true);
+    write(&folder, "on.json", &forwarding);
+    let start = |file: &str, flags: &[&str], trusted: Option<&Path>| {
+        let base = ["start", "-d", file, "-p", "0", "-l", "127.0.0.1", "-X"];
+        let mut command = command(&folder, &[&base[..], flags].concat());
+        if let Some(certificate) = trusted {
+            command.env("SSL_CERT_FILE", certificate);
+        }
+        Running::spawn(command)
+    };
+
+    let server = start("off.json", &[], None);
+    assert_eq!(get(server.started(), "/away").0, 404);
+    let server = start("on.json", &["--proxy", "disabled"], None);
+    assert_eq!(get(server.started(), "/away").0, 404);
+
+    let server = start("off.json", &["--proxy", "enabled"], None);
+    let port = server.started();
+    assert_eq!(get(port, "/away"), (200, "secure".to_owned()));
+    let logged = server.line();
+    assert_eq!(logged["requestProxied"], true);
+    assert_eq!(get(port, "/api/test"), (200, "own".to_owned()));
+
+    let server = start("on.json", &["--proxy-verify-tls"], None);
+    assert_eq!(get(server.started(), "/away").0, 504);
+    let server = start("on.json", &["--proxy-verify-tls"], Some(&certificate));
+    assert_eq!(get(server.started(), "/away"), (200, "secure".to_owned()));
 }
