@@ -39,27 +39,9 @@ fn method_select(window: &Window, callback: &Callback, theme: &Theme, layer: &mu
     col().w(110.0).child(built)
 }
 
-/// The Helpers that give what the caller sent.
-const FROM_REQUEST: [&str; 14] = [
-    "bodyRaw",
-    "body",
-    "method",
-    "ip",
-    "urlParam",
-    "urlParams",
-    "queryParam",
-    "queryParamRaw",
-    "queryParams",
-    "header",
-    "headers",
-    "cookie",
-    "baseUrl",
-    "hostname",
-];
-
-/// Whether what a caller sends can name the server that is called, as Mockoon warns of.
+/// Whether what a caller sends may name the server that is called, as Mockoon warns of.
 fn request_picks_host(uri: &str) -> bool {
-    let Some((before, template)) = uri.split_once("{{") else {
+    let Some((before, _)) = uri.split_once("{{") else {
         return false;
     };
     let lower = before.to_ascii_lowercase();
@@ -69,12 +51,7 @@ fn request_picks_host(uri: &str) -> bool {
     // A relative URL goes to the Mock Server itself, and a written host is followed by its path.
     let fixed =
         before.starts_with('/') || absolute.is_some_and(|rest| rest.contains(['/', '?', '#']));
-    let asks_request = template
-        .split("{{")
-        .filter_map(|part| part.split("}}").next())
-        .flat_map(|inside| inside.split(|c: char| !c.is_alphanumeric()))
-        .any(|word| FROM_REQUEST.contains(&word));
-    !fixed && asks_request
+    !fixed && mockaw_server::reads_request(uri)
 }
 
 /// The name, documentation and address fields.
@@ -210,8 +187,8 @@ fn detail(
     let actions = master::actions(window, "Callback", place, edits, theme);
     let (name, documentation, uri) = fields(window, theme);
     let warning = request_picks_host(&callback.uri).then(|| {
-        let words = "A Template here lets the request choose where this Callback goes. Use it only \
-                     with clients you trust.";
+        let words = "This URL's Template reads the request, so a client may choose where the \
+                     Callback goes. Use it only with clients you trust.";
         muted(words, theme)
             .key("open-destination")
             .color(theme.kit.c.warning.fg)
@@ -292,6 +269,8 @@ mod tests {
             "http://{{queryParam 'host'}}/hook",
             "https://api.{{body 'domain'}}",
             "http://a.test{{urlParam 'rest'}}",
+            "{{hostname}}",
+            "http://{{concat (header 'x-host') '.test'}}",
         ] {
             assert!(request_picks_host(uri), "{uri}");
         }
@@ -301,6 +280,10 @@ mod tests {
             "{{getEnvVar 'TARGET'}}/hook",
             "http://a.test",
             "",
+            // The name of a request Helper as the argument of another is not a call of it.
+            "https://{{getEnvVar 'hostname'}}",
+            "{{getEnvVar 'body'}}/hook",
+            "{{getVar 'header'}}",
         ] {
             assert!(!request_picks_host(uri), "{uri}");
         }
