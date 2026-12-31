@@ -1,8 +1,11 @@
 //! Mockoon's schema of the file format (`environment-schema.constants.ts`): what every property may
 //! hold, and what replaces it when it holds something else or is missing.
+//!
+//! Derived from Mockoon, MIT license, see `THIRD_PARTY_NOTICES.md`.
 
 use serde_json::{Map, Value};
 
+use crate::migrations::NEWEST;
 use crate::model::{
     BodyType, ChildType, LogicalOperator, Method, ResponseMode, RouteType, RuleOperator,
     RuleTarget, StreamingMode, TlsType,
@@ -161,7 +164,10 @@ const ROUTE: Fields = &[
 
 const ENVIRONMENT: Fields = &[
     ("uuid", Kind::Uuid),
-    ("lastMigration", number(f64::NEG_INFINITY, 33.0, 33)),
+    (
+        "lastMigration",
+        number(f64::NEG_INFINITY, NEWEST as f64, NEWEST),
+    ),
     ("name", Kind::Text("New environment")),
     ("endpointPrefix", TEXT),
     ("latency", MILLISECONDS),

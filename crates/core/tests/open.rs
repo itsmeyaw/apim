@@ -8,7 +8,8 @@ fn refusal(file: &str) -> String {
 
 #[test]
 fn a_file_newer_than_mockoon_migration_33_is_refused() {
-    let file = include_str!("data/full.json").replace("\"lastMigration\": 33", "\"lastMigration\": 34");
+    let file =
+        include_str!("data/full.json").replace("\"lastMigration\": 33", "\"lastMigration\": 34");
 
     assert_eq!(
         refusal(&file),
@@ -32,7 +33,10 @@ fn json_errors_say_where() {
 
 #[test]
 fn json_that_is_not_an_object_is_not_an_environment() {
-    assert_eq!(refusal("[1, 2]"), "not an Environment File: the JSON is not an object");
+    assert_eq!(
+        refusal("[1, 2]"),
+        "not an Environment File: the JSON is not an object"
+    );
 }
 
 #[test]

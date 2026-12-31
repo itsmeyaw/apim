@@ -4,11 +4,9 @@ use std::collections::HashSet;
 
 use serde_json::{Map, Value};
 
+use crate::migrations::{self, NEWEST};
 use crate::model::Environment;
 use crate::schema;
-
-/// The newest format this version reads: Mockoon's last migration.
-const NEWEST_MIGRATION: u32 = 33;
 
 /// An Environment read from a file.
 #[derive(Debug)]
@@ -16,6 +14,10 @@ pub struct Opened {
     pub environment: Environment,
     /// What was wrong in the file and has been replaced by a default.
     pub repairs: Vec<String>,
+    /// UUIDs of Routes an old file had switched off. The format no longer stores this.
+    pub disabled_routes: Vec<String>,
+    /// UUIDs of Folders an old file had collapsed. The format no longer stores this.
+    pub collapsed_folders: Vec<String>,
 }
 
 /// Why a file cannot be opened.
@@ -27,7 +29,7 @@ pub enum OpenError {
     NotAnObject,
     #[error(
         "this file is from a newer version (lastMigration {0}, newest supported is \
-         {NEWEST_MIGRATION}); update apim to open it"
+         {NEWEST}); update apim to open it"
     )]
     TooNew(f64),
     #[error("no lastMigration: this is not an Environment File, or it is too old or damaged")]
@@ -65,9 +67,12 @@ impl Environment {
         mut object: Map<String, Value>,
         version: Option<f64>,
     ) -> Result<Opened, OpenError> {
-        if let Some(newer) = version.filter(|&v| v > f64::from(NEWEST_MIGRATION)) {
+        if let Some(newer) = version.filter(|&v| v > f64::from(NEWEST)) {
             return Err(OpenError::TooNew(newer));
         }
+        // Like Mockoon, a file without a version is repaired but not migrated.
+        let moved = version.map(|from| migrations::migrate(&mut object, from));
+        let moved = moved.unwrap_or_default();
         let repairs = schema::repair(&mut object);
         // Not `Environment::deserialize`, which is the plain derive and forgets the key order.
         let mut environment: Environment = serde_json::from_value(Value::Object(object))?;
@@ -75,6 +80,8 @@ impl Environment {
         Ok(Opened {
             environment,
             repairs,
+            disabled_routes: moved.disabled_routes,
+            collapsed_folders: moved.collapsed_folders,
         })
     }
 

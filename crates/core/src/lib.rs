@@ -1,6 +1,8 @@
 //! Data model, environment files and migrations. Must not depend on Rune.
 
+mod faker_v8;
 mod file;
+mod migrations;
 mod model;
 mod refs;
 mod schema;

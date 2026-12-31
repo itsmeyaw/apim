@@ -13,7 +13,8 @@ fn is_uuid(text: &str) -> bool {
 
 #[test]
 fn missing_properties_get_mockoons_defaults() {
-    let opened = open(&json!({"lastMigration": 33, "routes": [{}], "data": [{}, {}], "callbacks": [{}]}));
+    let opened =
+        open(&json!({"lastMigration": 33, "routes": [{}], "data": [{}, {}], "callbacks": [{}]}));
     let environment = opened.environment;
 
     assert!(is_uuid(&environment.uuid));
@@ -120,8 +121,14 @@ fn duplicated_uuids_are_renewed_and_the_first_keeps_its_place() {
     uuids.sort();
     uuids.dedup();
     assert_eq!(uuids.len(), 4);
-    assert_eq!(environment.folders[0].children[0].uuid, environment.routes[0].uuid);
-    assert_eq!(environment.root_children[1].uuid, environment.routes[1].uuid);
+    assert_eq!(
+        environment.folders[0].children[0].uuid,
+        environment.routes[0].uuid
+    );
+    assert_eq!(
+        environment.root_children[1].uuid,
+        environment.routes[1].uuid
+    );
 }
 
 #[test]
