@@ -8,6 +8,7 @@ mod cors;
 mod date;
 mod env_vars;
 mod events;
+mod file;
 mod handler;
 mod jmes_path;
 mod json_path;

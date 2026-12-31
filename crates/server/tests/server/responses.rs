@@ -331,19 +331,16 @@ async fn a_request_head_over_16_kib_is_refused() {
 }
 
 #[tokio::test]
-async fn file_and_data_bucket_bodies_are_refused_for_now() {
-    let routes = [answering(
-        "file",
-        json!({ "bodyType": "FILE", "filePath": "x" }),
-    )];
+async fn data_bucket_bodies_are_refused_for_now() {
+    let routes = [answering("bucket", json!({ "bodyType": "DATABUCKET" }))];
     let server = start(&routes, json!({})).await;
 
-    let reply = server.get("/file").await;
+    let reply = server.get("/bucket").await;
 
     assert_eq!(reply.status, 500);
     assert_eq!(
         reply.text(),
-        "Error while serving the content: file and Data Bucket bodies are not supported yet"
+        "Error while serving the content: Data Bucket bodies are not supported yet"
     );
 }
 
