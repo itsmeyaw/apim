@@ -11,7 +11,8 @@ use mockaw_core::{
 use crate::events::{Event, RouteRef};
 use crate::pattern::Pattern;
 use crate::request::dedup_slashes;
-use crate::template::value::Object;
+use crate::rules::{Counters, Looked, Selector};
+use crate::template::value::{Object, Value};
 
 /// The enabled Routes, in the order they are tried.
 pub(crate) struct Routes(Vec<Compiled>);
@@ -20,6 +21,7 @@ pub(crate) struct Compiled {
     pattern: Pattern,
     route: Route,
     path: String,
+    selector: Selector,
 }
 
 impl Compiled {
@@ -35,16 +37,23 @@ impl Compiled {
         self.pattern.params(path)
     }
 
+    /// Express's `req.params`, as Templates and Rules read them.
     pub(crate) fn template_params(&self, path: &str) -> Object {
-        self.pattern.template_params(path)
+        let params = self.pattern.params(path).into_iter();
+        params
+            .map(|(name, value)| (name.into(), Value::string(value)))
+            .collect()
     }
 
-    /// The Default Response and its number in the list, counted from 1.
-    pub(crate) fn default_response(&self) -> (usize, &RouteResponse) {
-        let responses = &self.route.responses;
-        let index = responses.iter().position(|r| r.is_default).unwrap_or(0);
-        // `Routes::new` leaves out Routes without Responses.
-        (index + 1, &responses[index])
+    /// The Response for this request and its number in the list, counted from 1. `None` when
+    /// the request goes on to the next Route.
+    pub(crate) fn choose(
+        &self,
+        looked: &Looked<'_>,
+    ) -> Result<Option<(usize, &RouteResponse)>, String> {
+        let chosen = self.selector.choose(&self.route, looked)?;
+        let found = chosen.and_then(|index| Some((index + 1, self.route.responses.get(index)?)));
+        Ok(found)
     }
 }
 
@@ -53,6 +62,7 @@ impl Routes {
     pub(crate) fn new(
         environment: &Environment,
         disabled: &[String],
+        counters: &Counters,
         report: impl Fn(Event),
     ) -> Self {
         let compiled = Listing::new(environment, disabled)
@@ -66,6 +76,7 @@ impl Routes {
                 match Pattern::new(&path) {
                     Ok(pattern) => Some(Compiled {
                         pattern,
+                        selector: Selector::new(route, counters.of(&route.uuid)),
                         route: route.clone(),
                         path,
                     }),
@@ -84,12 +95,18 @@ impl Routes {
         Self(compiled.collect())
     }
 
-    pub(crate) fn find(&self, method: &str, path: &str) -> Option<&Compiled> {
-        let answers =
-            |wanted: Method| wanted == Method::All || wanted.as_str().eq_ignore_ascii_case(method);
-        self.0
-            .iter()
-            .find(|compiled| answers(compiled.route.method) && compiled.pattern.matches(path))
+    /// The Routes this request matches, in the order they are tried.
+    pub(crate) fn matching<'a>(
+        &'a self,
+        method: &'a str,
+        path: &'a str,
+    ) -> impl Iterator<Item = &'a Compiled> {
+        let answers = move |wanted: Method| {
+            wanted == Method::All || wanted.as_str().eq_ignore_ascii_case(method)
+        };
+        self.0.iter().filter(move |compiled| {
+            answers(compiled.route.method) && compiled.pattern.matches(path)
+        })
     }
 }
 

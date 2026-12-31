@@ -25,6 +25,15 @@ impl Globals {
         self.lock().get(name).map(|(value, _)| value.clone())
     }
 
+    /// Every variable, as one object.
+    pub(crate) fn all(&self) -> Value {
+        let globals = self.lock();
+        let all = globals
+            .iter()
+            .map(|(name, (value, _))| (Arc::clone(name), value.clone()));
+        Value::shallow_object(all.collect())
+    }
+
     /// Returns the size of what was stored.
     pub(crate) fn set(&self, name: Arc<str>, value: Value) -> Result<usize, Error> {
         let json = value.to_json(0, MAX_GLOBALS_SIZE)?;

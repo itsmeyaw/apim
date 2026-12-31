@@ -5,9 +5,10 @@ use std::sync::Arc;
 use super::number::integer;
 use super::{Args, Helper, value_at};
 use crate::env_vars;
+use crate::request_data::RequestData;
 use crate::template::render::Render;
-use crate::template::value::Value;
-use crate::template::{Error, MAX_OUTPUT, Scope};
+use crate::template::value::{Object, Value};
+use crate::template::{Error, MAX_OUTPUT, Scope, Templates};
 
 /// Data Buckets that read the request, parsed inside each other.
 const MAX_BUCKET_DEPTH: usize = 4;
@@ -94,7 +95,16 @@ fn bucket(render: &mut Render<'_>, name: &Value) -> Result<Option<Value>, Error>
         .iter()
         .enumerate()
         .find(|(_, bucket)| bucket.id == name || bucket.name.contains(&lower));
-    let Some((index, bucket)) = found.filter(|(index, _)| *index < render.visible_buckets) else {
+    let Some((index, _)) = found.filter(|(index, _)| *index < render.visible_buckets) else {
+        return Ok(None);
+    };
+    content(render, index)
+}
+
+/// The content of the Data Bucket at `index`, parsed now if it reads the request.
+fn content(render: &mut Render<'_>, index: usize) -> Result<Option<Value>, Error> {
+    let templates = render.templates;
+    let Some(bucket) = templates.buckets.get(index) else {
         return Ok(None);
     };
     if let Some(value) = bucket.value.get() {
@@ -118,6 +128,35 @@ fn bucket(render: &mut Render<'_>, name: &Value) -> Result<Option<Value>, Error>
     let value = templates.parse_bucket(bucket, &mut inner);
     // Whichever request got here first decides.
     Ok(Some(bucket.value.get_or_init(|| value).clone()))
+}
+
+impl Templates {
+    /// The Data Buckets as Rules see them, under their ids and names. Of those that read the
+    /// request, only the ones `path` names are parsed, so that others are not parsed early.
+    pub(crate) fn bucket_values(&self, path: &str, request: &RequestData) -> Value {
+        let path = path.replace("\\.", ".");
+        let names = |key: &str| {
+            let rest = path.strip_prefix(key);
+            rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+                || path.starts_with('$') && path.contains(key)
+        };
+        let scope = Scope {
+            request: Some(request),
+            response: false,
+        };
+        let mut all = Object::new();
+        for (index, bucket) in self.buckets.iter().enumerate() {
+            if bucket.value.get().is_none() && !names(&bucket.id) && !names(&bucket.title) {
+                continue;
+            }
+            // One that cannot be parsed is not there.
+            if let Ok(Some(value)) = content(&mut Render::new(self, scope), index) {
+                all.insert(bucket.id.as_str().into(), value.clone());
+                all.insert(bucket.title.as_str().into(), value);
+            }
+        }
+        Value::shallow_object(all)
+    }
 }
 
 fn data_at(render: &mut Render<'_>, args: &Args<'_>) -> Result<Option<Value>, Error> {

@@ -15,7 +15,7 @@ use crate::admin::{self, AdminApi};
 use crate::events::{Event, Events};
 use crate::handler::Shared;
 use crate::listener;
-use crate::proxy::Proxy;
+use crate::rules::Counters;
 use crate::template::{Globals, Scope, Settings, Templates};
 use crate::tls;
 use crate::transaction::{MAX_TRANSACTIONS, Transactions};
@@ -125,6 +125,7 @@ pub(crate) struct Live {
     current: RwLock<Arc<Shared>>,
     /// Whether the port is served over TLS.
     tls: bool,
+    counters: Counters,
     pub(crate) options: Options,
     events: Events,
     pub(crate) transactions: Arc<Transactions>,
@@ -141,20 +142,22 @@ impl Live {
     pub(crate) fn update(&self, mut environment: Environment) -> io::Result<()> {
         // The listener stays as it is.
         environment.tls_options.enabled = self.tls;
-        let proxy = Proxy::new(&environment, self.options.proxy_verify_tls, &self.events)?;
         let old = self.current();
         let globals = Arc::clone(&old.templates.globals);
         let settings = settings(&self.options, old.templates.port, globals);
         let templates = Templates::new(&environment, settings);
         let events = Arc::clone(&self.events);
-        let shared = Shared::new(environment, &self.options, templates, proxy, events);
+        let counters = &self.counters;
+        let shared = Shared::new(environment, &self.options, counters, templates, events)?;
         *self.current.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(shared);
         Ok(())
     }
 
-    /// Mockoon's state purge: no Transactions or global variables, and new Data Buckets.
+    /// Mockoon's state purge: no Transactions or global variables, new Data Buckets, and Routes
+    /// that count from the start.
     pub(crate) fn reset(&self) -> io::Result<()> {
         let current = self.current();
+        self.counters.clear();
         self.update(current.environment.clone())?;
         // After the Data Buckets, as they may set some.
         current.templates.globals.clear();
@@ -203,8 +206,6 @@ impl MockServer {
             })
             .transpose()
             .map_err(StartError::Tls)?;
-        let proxy = Proxy::new(&environment, options.proxy_verify_tls, &events)
-            .map_err(StartError::Other)?;
         let listener = listener::bind(&environment.hostname, environment.port).await?;
         let address = listener.local_addr().map_err(StartError::Other)?;
         // Port 0 has become a real one.
@@ -212,7 +213,15 @@ impl MockServer {
         if let Some(admin) = &mut options.admin_api {
             admin.ensure_token().map_err(StartError::Other)?;
         }
-        let shared = Shared::new(environment, &options, templates, proxy, Arc::clone(&events));
+        let counters = Counters::default();
+        let shared = Shared::new(
+            environment,
+            &options,
+            &counters,
+            templates,
+            Arc::clone(&events),
+        )
+        .map_err(StartError::Other)?;
         let shared = Arc::new(shared);
         let acceptor = tls.map(|tls| {
             if let Some(message) = tls.warning {
@@ -227,6 +236,7 @@ impl MockServer {
         let live = Arc::new(Live {
             tls: acceptor.is_some(),
             current: RwLock::new(shared),
+            counters,
             options,
             events,
             transactions,

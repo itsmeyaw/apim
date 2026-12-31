@@ -268,7 +268,7 @@ async fn wildcards_and_cookies_are_read_from_the_request() {
                    Cookie: a=1%202\r\n\r\n";
     assert_eq!(
         send(server.address(), request).await.text(),
-        "{\n  &quot;wildcard0&quot;: [\n    &quot;x y&quot;,\n    &quot;z&quot;\n  ]\n} 1 2"
+        "{\n  &quot;wildcard0&quot;: &quot;x y/z&quot;\n} 1 2"
     );
 }
 

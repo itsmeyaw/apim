@@ -5,6 +5,7 @@ mod lifecycle;
 mod proxy;
 mod responses;
 mod routing;
+mod rules;
 mod support;
 mod templates;
 mod tls;

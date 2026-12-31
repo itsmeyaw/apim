@@ -18,6 +18,7 @@ use std::sync::{Arc, OnceLock};
 use mockaw_core::{Environment, Header};
 
 pub(crate) use self::globals::Globals;
+pub(crate) use self::helpers::object_path;
 use self::parser::Template;
 use self::render::Render;
 use self::value::Value;
@@ -84,6 +85,8 @@ pub(crate) struct Settings {
 struct Bucket {
     id: String,
     name: String,
+    /// As written, for Rules.
+    title: String,
     source: String,
     /// Read from the request, so parsed at the first request that asks for it.
     per_request: bool,
@@ -144,6 +147,7 @@ impl Templates {
         let buckets = environment.data.iter().map(|bucket| Bucket {
             id: bucket.id.clone(),
             name: bucket.name.to_lowercase(),
+            title: bucket.name.clone(),
             source: bucket.value.clone(),
             per_request: matches!(
                 parsed.get(&bucket.value),

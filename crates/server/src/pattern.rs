@@ -9,7 +9,6 @@ use std::cell::Cell;
 use regress::Regex;
 
 use crate::request::percent_decode;
-use crate::template::value::{Object, Value};
 
 const MAX_COMBINATIONS: usize = 256;
 /// Deeper groups could not be told apart within `MAX_COMBINATIONS`, and would exhaust the stack.
@@ -33,8 +32,8 @@ pub(crate) enum PatternError {
 
 pub(crate) struct Pattern {
     regex: Regex,
-    /// The name of each capture group of `regex`, and whether it is a wildcard.
-    names: Vec<(String, bool)>,
+    /// The name of each capture group of `regex`.
+    names: Vec<String>,
 }
 
 impl Pattern {
@@ -56,8 +55,7 @@ impl Pattern {
             .iter()
             .flatten()
             .filter_map(|token| match token {
-                Token::Param(name) => Some((name.clone(), false)),
-                Token::Wildcard(name) => Some((name.clone(), true)),
+                Token::Param(name) | Token::Wildcard(name) => Some(name.clone()),
                 Token::Text(_) | Token::Group(_) => None,
             })
             .collect();
@@ -71,40 +69,19 @@ impl Pattern {
         self.regex.find(path).is_some()
     }
 
-    /// The parameters of a path that matches, decoded as Express decodes them.
+    /// The parameters of a path that matches, decoded as Express decodes them. A wildcard is its
+    /// segments as one text, as Mockoon joins them.
     pub(crate) fn params(&self, path: &str) -> Vec<(String, String)> {
-        let params = self.captured(path);
-        params
-            .map(|(name, value, _)| (name.to_owned(), decoded(value)))
-            .collect()
-    }
-
-    /// Express's `req.params`, in which a wildcard is the list of its segments.
-    pub(crate) fn template_params(&self, path: &str) -> Object {
-        let params = self.captured(path).map(|(name, value, wildcard)| {
-            let value = if wildcard {
-                let segments = value.split('/').map(|one| Value::string(decoded(one)));
-                Value::shallow_array(segments.collect())
-            } else {
-                Value::string(decoded(value))
-            };
-            (name.into(), value)
-        });
-        params.collect()
-    }
-
-    /// Each parameter as it is in `path`: its name, value and whether it is a wildcard.
-    fn captured<'a>(&'a self, path: &'a str) -> impl Iterator<Item = (&'a str, &'a str, bool)> {
         let found = (!self.names.is_empty())
             .then(|| self.regex.find(path))
             .flatten();
-        found.into_iter().flat_map(move |found| {
-            let values: Vec<_> = found.groups().skip(1).collect();
-            let params = self.names.iter().zip(values);
-            params.filter_map(move |((name, wildcard), range)| {
-                Some((name.as_str(), &path[range?], *wildcard))
-            })
-        })
+        let Some(found) = found else {
+            return Vec::new();
+        };
+        let values = self.names.iter().zip(found.groups().skip(1));
+        values
+            .filter_map(|(name, range)| Some((name.clone(), decoded(&path[range?]))))
+            .collect()
     }
 }
 

@@ -84,12 +84,17 @@ impl RequestData {
     }
 
     /// Express's `req.get`: any case, and `Referrer` is `Referer`.
-    pub(crate) fn header(&self, name: &str) -> Option<Arc<str>> {
+    pub(crate) fn header_value(&self, name: &str) -> Value {
         let mut name = name.to_ascii_lowercase();
         if name == "referrer" {
             "referer".clone_into(&mut name);
         }
-        match self.headers().get(&name) {
+        self.headers().get(&name)
+    }
+
+    /// The text of [`RequestData::header_value`], if there is any.
+    pub(crate) fn header(&self, name: &str) -> Option<Arc<str>> {
+        match self.header_value(name) {
             Value::String(value) if !value.is_empty() => Some(value),
             Value::Array(values) => {
                 let values = Value::Array(values).to_text(1024 * 1024);
@@ -112,6 +117,11 @@ impl RequestData {
             // Express's `extended` query parser: `qs` with its defaults.
             form::parse(self.head.uri.query().unwrap_or(""), 5)
         })
+    }
+
+    /// The body as received, to send it on.
+    pub(crate) fn bytes(&self) -> Bytes {
+        self.raw.clone()
     }
 
     /// The body as received.
