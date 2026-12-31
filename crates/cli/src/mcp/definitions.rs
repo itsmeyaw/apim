@@ -332,6 +332,27 @@ fn set_response() -> Tool {
     }
 }
 
+fn get_guide() -> Tool {
+    Tool {
+        name: "get_guide",
+        description: "Gives the guide to mock files and to these tools: how to write Routes, \
+                      Responses, Rules, Templates and Data Buckets. Read it before you write or \
+                      change a mock. Without a topic, the overview.",
+        input: object(
+            json!({
+                "topic": told(
+                    "string",
+                    "One part in detail: format, rules, templates, data, testing, openapi or \
+                     schema (the JSON Schema of the file)",
+                ),
+            }),
+            &[],
+        ),
+        output: object(json!({ "text": kind("string") }), &["text"]),
+        annotations: reads(false),
+    }
+}
+
 pub(super) fn definitions() -> Value {
     let tools = [
         list_mocks(),
@@ -342,6 +363,7 @@ pub(super) fn definitions() -> Value {
         get_requests(),
         reset_mock(),
         set_response(),
+        get_guide(),
     ];
     tools
         .into_iter()

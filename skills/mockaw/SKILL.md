@@ -12,6 +12,23 @@ on a Response choose it. A **Data Bucket** is data kept in memory while the serv
 This is the overview. `mockaw skill <topic>` prints the details; read the topic before you write
 what it covers. `mockaw <command> --help` lists every flag.
 
+## Over MCP
+
+With the tools of `mockaw mcp` you need no shell. `get_guide` with `topic` gives what
+`mockaw skill <topic>` prints. In place of the commands below:
+
+| To | Use the tool |
+|---|---|
+| find a mock file, and read it | `list_mocks`, `get_mock` |
+| start it (an OpenAPI file too), see what runs, stop it | `start_mock`, `list_running_mocks`, `stop_mock` |
+| see what arrived | `get_requests` (these mocks have no Admin API) |
+| start over | `reset_mock` |
+| change a Response, or add a Route with `add: true` | `set_response` |
+
+`set_response` saves and the running mock answers that way at once. It refuses what
+`validate --strict` would newly report. No tool makes a file, adds a Response to a Route, or changes
+Rules or Data Buckets: edit the file for that, or ask the user to.
+
 ## The loop
 
 1. Make: `mockaw init mock.json` writes a working example: a list, one item with a 404, a POST with

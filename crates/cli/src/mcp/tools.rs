@@ -20,6 +20,7 @@ use serde_json::{Value, json};
 
 use crate::log::{Console, Log};
 use crate::openapi;
+use crate::skill;
 use crate::start::STOP_LIMIT;
 
 /// The largest mock file that a tool reads.
@@ -35,6 +36,18 @@ struct Start {
 #[derive(Deserialize)]
 struct Named {
     uuid: String,
+}
+
+#[derive(Deserialize)]
+struct Guide {
+    topic: Option<String>,
+}
+
+/// The guide of `mockaw skill`, or one topic of it.
+fn guide(asked: &Guide) -> Result<Done, String> {
+    let text = skill::guide(asked.topic.as_deref())?.into_owned();
+    let data = json!({ "text": text });
+    Ok(Done::new(text, data))
 }
 
 /// What a tool that worked gives: text for every client, and the same as data for newer ones.
@@ -134,6 +147,7 @@ impl Mocks {
             "get_requests" => arguments(given).and_then(|asked| self.requests(&asked)),
             "reset_mock" => arguments::<Named>(given).and_then(|named| self.reset(&named.uuid)),
             "set_response" => arguments(given).and_then(|asked| self.set(&asked)),
+            "get_guide" => arguments(given).and_then(|asked| guide(&asked)),
             _ => return None,
         })
     }

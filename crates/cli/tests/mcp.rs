@@ -299,6 +299,7 @@ fn every_tool_says_what_it_does_and_what_it_gives() {
         ("get_requests", hints(true, false, true, false)),
         ("reset_mock", hints(false, true, true, false)),
         ("set_response", hints(false, true, true, false)),
+        ("get_guide", hints(true, false, true, false)),
     ];
     let expected: Vec<_> = expected
         .into_iter()
@@ -596,7 +597,8 @@ fn a_client_initializes_and_sees_the_tools() {
             "get_mock",
             "get_requests",
             "reset_mock",
-            "set_response"
+            "set_response",
+            "get_guide"
         ]
     );
     let start = &listed["result"]["tools"][1]["inputSchema"];
@@ -789,6 +791,56 @@ fn the_running_mocks_fit_in_one_result() {
     let text = result["content"][0]["text"].as_str().unwrap_or_default();
     assert_eq!(text.lines().count(), listed);
     assert_eq!(result["content"][1]["text"], cut);
+    client.close();
+}
+
+#[test]
+fn the_guide_is_read_without_a_shell() {
+    const SKILL: &str = include_str!("../../../skills/mockaw/SKILL.md");
+    let home = Home::new("guide");
+    let mut client = Client::new(home.command(&[]));
+
+    for method in ["initialize", "server/discover"] {
+        let said = client.request(method, &json!({ "protocolVersion": "2025-11-25" }));
+        let instructions = said["result"]["instructions"].as_str().unwrap_or_default();
+        assert!(instructions.contains("get_guide"), "{method}: {said}");
+    }
+    assert_eq!(client.structured("get_guide", &json!({}))["text"], SKILL);
+    for topic in [
+        "format",
+        "rules",
+        "templates",
+        "data",
+        "testing",
+        "openapi",
+        "schema",
+    ] {
+        let printed = home.command(&[]).get_program().to_owned();
+        let printed = Command::new(printed).args(["skill", topic]).output();
+        let printed = printed.map(|run| String::from_utf8_lossy(&run.stdout).into_owned());
+        let (text, failed) = client.call("get_guide", &json!({ "topic": topic }));
+        assert!(
+            !failed && printed.is_ok_and(|printed| printed == text),
+            "{topic}"
+        );
+    }
+    let (text, failed) = client.call("get_guide", &json!({ "topic": "crud" }));
+    assert!(
+        failed && text.contains("there is no topic `crud`"),
+        "{text}"
+    );
+    // What the guide does with a shell, it says which tool does.
+    let section = SKILL
+        .split_once("## Over MCP\n")
+        .map_or("", |(_, rest)| rest);
+    let section = section
+        .split_once("\n## ")
+        .map_or("", |(section, _)| section);
+    let tools = client.request("tools/list", &json!({}))["result"]["tools"].take();
+    for tool in tools.as_array().into_iter().flatten() {
+        let name = tool["name"].as_str().unwrap_or_default();
+        assert!(section.contains(&format!("`{name}`")), "{name}: {section}");
+    }
     client.close();
 }
 

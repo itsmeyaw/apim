@@ -67,6 +67,11 @@ impl Refused {
     }
 }
 
+/// What an assistant is told before it uses a tool.
+const INSTRUCTIONS: &str = "Mock HTTP APIs, each described by one JSON file. Before you write or \
+    change a mock, call get_guide: it explains the file and which tool does what. get_guide with a \
+    topic gives the details.";
+
 fn versions() -> Vec<&'static str> {
     [STATELESS].into_iter().chain(HANDSHAKE).collect()
 }
@@ -109,12 +114,14 @@ async fn dispatch(mocks: &mut Mocks, method: &str, params: &Value) -> Result<Val
                 "protocolVersion": version.unwrap_or(&HANDSHAKE[0]),
                 "capabilities": { "tools": {} },
                 "serverInfo": server_info(),
+                "instructions": INSTRUCTIONS,
             }))
         }
         "ping" => Ok(json!({})),
         "server/discover" => Ok(cached(json!({
             "supportedVersions": versions(),
             "capabilities": { "tools": {} },
+            "instructions": INSTRUCTIONS,
         }))),
         "tools/list" => Ok(cached(json!({ "tools": definitions::definitions() }))),
         "tools/call" => {
