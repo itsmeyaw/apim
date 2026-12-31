@@ -1,6 +1,6 @@
 //! An Environment read from its file: what is selected in it and the Route list as it is shown.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use mockaw_core::{ChildType, Environment, FolderChild, Opened, Route, RouteResponse, RouteType};
 
@@ -38,6 +38,8 @@ pub struct Document {
     pub disabled: BTreeSet<String>,
     /// Only Routes that match it are listed.
     pub filter: String,
+    /// UUIDs of Routes whose requests an earlier Route of the list takes.
+    pub duplicates: HashSet<String>,
     /// The Route list in the order it is shown.
     pub rows: Vec<Row>,
     /// Counts the changes to `rows`.
@@ -113,6 +115,24 @@ fn rows(environment: &Environment, collapsed: &BTreeSet<String>, filter: &str) -
     list
 }
 
+/// The Routes whose requests an earlier Route of the list takes. Only Routes of the same path can.
+fn duplicates(environment: &Environment) -> HashSet<String> {
+    let mut earlier: HashMap<&str, Vec<&Route>> = HashMap::new();
+    let mut found = HashSet::new();
+    for row in rows(environment, &BTreeSet::new(), "") {
+        let RowItem::Route { index } = row.item else {
+            continue;
+        };
+        let route = &environment.routes[index];
+        let same = earlier.entry(&route.endpoint).or_default();
+        if same.iter().any(|other| other.covers(route)) {
+            found.insert(row.uuid);
+        }
+        same.push(route);
+    }
+    found
+}
+
 impl Document {
     pub(super) fn new(opened: Opened) -> Self {
         let bucket = opened.environment.data.first().map(|b| b.uuid.clone());
@@ -126,6 +146,7 @@ impl Document {
             collapsed: opened.collapsed_folders.into_iter().collect(),
             disabled: opened.disabled_routes.into_iter().collect(),
             filter: String::new(),
+            duplicates: HashSet::new(),
             rows: Vec::new(),
             version: 0,
         };
@@ -169,6 +190,7 @@ impl Document {
     /// Builds the rows again after a change.
     pub(super) fn refresh(&mut self) {
         self.rows = rows(&self.environment, &self.collapsed, &self.filter);
+        self.duplicates = duplicates(&self.environment);
         self.version += 1;
     }
 
@@ -235,16 +257,8 @@ impl Document {
 
     /// Whether an earlier Route of the list takes the requests of the selected one.
     pub fn is_duplicate_route(&self) -> bool {
-        let Some(route) = self.selected_route() else {
-            return false;
-        };
-        let all = rows(&self.environment, &BTreeSet::new(), "");
-        let listed = all.iter().filter_map(|row| match row.item {
-            RowItem::Route { index } => self.environment.routes.get(index),
-            RowItem::Folder { .. } => None,
-        });
-        let mut earlier = listed.take_while(|other| other.uuid != route.uuid);
-        earlier.any(|other| other.covers(route))
+        let route = self.route.as_ref();
+        route.is_some_and(|uuid| self.duplicates.contains(uuid))
     }
 
     /// Whether this is the Response a CRUD Route serves its Data Bucket with.

@@ -8,7 +8,7 @@ mod settings;
 
 use mockaw_core::{Method, ResponseMode, Route, RouteType, StreamingMode};
 use rune::{El, ScrollSpec, Tx, col, row, text};
-use rune_kit::{SegmentedControl, SelectOption, glyphs};
+use rune_kit::{Button, ButtonVariant, SegmentedControl, SelectOption, glyphs};
 
 use crate::Window;
 use crate::state::{Action, Document, Edit, RouteField, clean_path};
@@ -90,7 +90,25 @@ fn path_field(window: &Window, invalid: bool, theme: &Theme) -> El {
     .key("path")
 }
 
-/// Method, path, on or off, copy and delete.
+/// Opens the Route in a browser, while that can answer.
+fn open_button(window: &Window, theme: &Theme) -> Option<El> {
+    let url = window.workspace.route_url()?;
+    let button = Button::new("Open")
+        .variant(ButtonVariant::Ghost)
+        .help("Open in browser")
+        .on_press(move |window: &mut Window, tx: &mut Tx| {
+            if let Err(error) = tx.open_url(&url) {
+                let message = format!("Cannot open {url}: {error}.");
+                window.dispatch(Action::Failed(message), tx);
+            }
+        })
+        .build(&theme.kit)
+        .label("Open in browser")
+        .key("open-in-browser");
+    Some(button)
+}
+
+/// Method, path, on or off, open, copy and delete.
 fn address(
     window: &Window,
     document: &Document,
@@ -140,6 +158,7 @@ fn address(
                 .child(path_field(window, invalid, theme)),
         )
         .child(enabled)
+        .children(open_button(window, theme))
         .child(act(&glyphs::COPY, "Duplicate Route", true, copy, k).key("duplicate"))
         .child(confirm(window, delete, remove, k))
 }

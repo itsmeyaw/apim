@@ -139,27 +139,6 @@ pub fn clean_path(path: &str) -> String {
     clean
 }
 
-impl Edit {
-    /// Whether this changes a value, not which things there are or their order in the Route list.
-    fn changes_a_field(&self) -> bool {
-        !matches!(
-            self,
-            Self::AddRoute(..)
-                | Self::AddFolder(_)
-                | Self::Duplicate(_)
-                | Self::Delete(_)
-                | Self::Move(..)
-                | Self::MoveIn(_)
-                | Self::MoveOut(_)
-                | Self::Drop { .. }
-                | Self::Step { .. }
-                | Self::RenameFolder(..)
-                | Self::ToggleRoute(_)
-                | Self::ToggleRoutesIn(_)
-        )
-    }
-}
-
 /// Stores `value` and says whether that changed anything.
 pub(super) fn set<T: PartialEq>(field: &mut T, value: T) -> bool {
     let changed = *field != value;
@@ -468,8 +447,6 @@ impl Workspace {
             return Vec::new();
         };
         let toggles = matches!(edit, Edit::ToggleRoute(_) | Edit::ToggleRoutesIn(_));
-        // Only a filtered list depends on what is in the fields.
-        let field = edit.changes_a_field();
         let (changed, removed) = match edit {
             Edit::Delete(uuid) => {
                 let removed = document.delete(&uuid);
@@ -489,7 +466,8 @@ impl Workspace {
             }
             edit => (document.apply(edit), None),
         };
-        if changed && (!field || !document.filter.is_empty()) {
+        // Rows show much of a Route: its path, mode, Responses and whether it is ever reached.
+        if changed || toggles {
             document.refresh();
         }
         let mut effects = Vec::new();

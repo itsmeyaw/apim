@@ -3,6 +3,8 @@
 use std::mem;
 use std::sync::Arc;
 
+use mockaw_core::{Method, RouteType};
+
 use super::environment::Started;
 use super::preferences::Served;
 use super::{Action, Content, Effect, EnvironmentId, OpenEnvironment, Server, Workspace};
@@ -24,6 +26,23 @@ impl OpenEnvironment {
 }
 
 impl Workspace {
+    /// Where a browser reaches the selected Route, if it answers a `GET` and its Mock Server runs.
+    pub fn route_url(&self) -> Option<String> {
+        let environment = self.selected_environment()?;
+        let route = environment.document()?.selected_route()?;
+        let gets = match route.kind {
+            RouteType::Http => matches!(route.method, Method::Get | Method::All),
+            RouteType::Crud => true,
+            RouteType::Ws => false,
+        };
+        let running = matches!(environment.server, Server::Running { .. });
+        let address = environment.address().filter(|_| gets && running)?;
+        // A browser cannot ask the address that means every interface.
+        let address = address.replace("//0.0.0.0:", "//localhost:");
+        let base = address.trim_end_matches('/');
+        Some(format!("{base}/{}", route.endpoint))
+    }
+
     pub(super) fn server(&mut self, action: &Action) -> Vec<Effect> {
         match *action {
             Action::Start(id) => self.start(id, false),

@@ -3,11 +3,11 @@
 
 use std::borrow::Cow;
 
-use mockaw_core::{Environment, Place, Route, RouteType};
+use mockaw_core::{Environment, Place, ResponseMode, Route, RouteType};
 use rune::{El, Key, KeyEvent, PointerPress, TextEdit, Tx, col, el, icon, row, text};
 use rune_kit::{
-    Button, ButtonVariant, Menu, MenuItem, SortableDropOnto, SortableItem, SortableKeyboardMode,
-    SortableList, SortableMove, context_menu,
+    Badge, Button, ButtonVariant, Menu, MenuItem, SortableDropOnto, SortableItem,
+    SortableKeyboardMode, SortableList, SortableMove, context_menu,
 };
 
 use crate::state::{Action, Document, Edit, Row, RowItem};
@@ -121,14 +121,34 @@ fn folder_item(window: &Window, row_: &Row, name: &str, open: bool, theme: &Them
         .child(actions_button(&row_.uuid, name, theme))
 }
 
+const DUPLICATE: &str = "Duplicate of an earlier Route";
+
 /// The second line of a Route's row, if it has one.
 fn note<'a>(document: &Document, route: &'a Route) -> Option<&'a str> {
     let note = if document.disabled.contains(&route.uuid) {
         "Disabled"
+    } else if document.duplicates.contains(&route.uuid) {
+        DUPLICATE
     } else {
         route.documentation.as_str()
     };
     (!note.is_empty()).then_some(note)
+}
+
+/// How a Route picks its Response if not by the Rules, or else how many it has: as shown on its
+/// row and as said.
+fn mark(route: &Route) -> Option<(String, String)> {
+    let (shown, said) = match route.response_mode {
+        Some(ResponseMode::Random) => ("random", "Random Responses"),
+        Some(ResponseMode::Sequential) => ("sequence", "Sequential Responses"),
+        Some(ResponseMode::DisableRules) => ("no rules", "Rules off"),
+        Some(ResponseMode::Fallback) => ("fallback", "Fallback mode"),
+        None => {
+            let count = route.responses.len();
+            return (count > 1).then(|| (count.to_string(), format!("{count} Responses")));
+        }
+    };
+    Some((shown.to_owned(), said.to_owned()))
 }
 
 fn row_height(document: &Document, row_: &Row) -> f32 {
@@ -166,16 +186,23 @@ fn route_item(document: &Document, route: &Route, theme: &Theme) -> El {
                 })
                 .truncate()
                 .grow(1.0),
-        );
+        )
+        // Read out as the row's description, not as part of its name.
+        .children(mark(route).map(|(shown, _)| Badge::new(shown).build(k).a11y_hidden()));
     let height = if note.is_some() {
         NOTED_HEIGHT
     } else {
         ROUTE_HEIGHT
     };
     let note = note.map(|note| {
+        let color = if note == DUPLICATE {
+            k.c.warning.fg
+        } else {
+            k.c.text_muted
+        };
         text(note.to_owned())
             .font(k.ty.small)
-            .color(k.c.text_muted)
+            .color(color)
             .truncate()
             .w_full()
     });
@@ -209,6 +236,7 @@ fn item(window: &Window, index: usize, theme: &Theme) -> SortableItem {
     let selected = document.route.as_deref() == Some(row_.uuid.as_str());
     let filtered = !document.filter.trim().is_empty();
     let renaming = window.renaming.as_ref().is_some_and(|r| r.uuid == uuid);
+    let mut said = None;
     let (label, content, folder) = match row_.item {
         RowItem::Folder { index, open } => {
             let name = &document.environment.folders[index].name;
@@ -218,6 +246,7 @@ fn item(window: &Window, index: usize, theme: &Theme) -> SortableItem {
         RowItem::Route { index } => {
             let route = &document.environment.routes[index];
             let label = format!("{} /{}", method_label(route), route.endpoint);
+            said = mark(route).map(|(_, said)| said);
             (label, route_item(document, route, theme), None)
         }
     };
@@ -250,6 +279,10 @@ fn item(window: &Window, index: usize, theme: &Theme) -> SortableItem {
         .draggable(!filtered && !renaming)
         .allow_drop_onto(folder.is_some())
         .on_press(send(action));
+    let item = match said {
+        Some(said) => item.description(said),
+        None => item,
+    };
     match folder {
         Some(open) => item.expanded(open),
         None => item,
