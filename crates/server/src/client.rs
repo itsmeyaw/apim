@@ -1,5 +1,6 @@
 //! The HTTPS client for everything that sends requests.
 
+use std::error::Error;
 use std::io;
 use std::net::Ipv4Addr;
 use std::time::Duration;
@@ -56,8 +57,17 @@ pub enum FetchError {
     NotFound,
     #[error("Data request returned HTTP {0}.")]
     Status(u16),
-    #[error("Cannot fetch the URL: {0}")]
+    #[error("Cannot fetch the URL: {}", causes(.0.as_ref()))]
     Failed(BoxError),
+}
+
+/// An error and what caused it: the client's own errors only name the step that failed.
+fn causes(error: &(dyn Error + 'static)) -> String {
+    let chain = std::iter::successors(Some(error), |error| (*error).source());
+    chain
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(": ")
 }
 
 /// Downloads a text file, sending `token` as a bearer token. A token is only sent encrypted or to
