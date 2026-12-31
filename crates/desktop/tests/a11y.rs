@@ -140,7 +140,8 @@ fn the_dialogs_have_names_and_keep_the_keyboard() {
     let mut rt = open(&folder);
     let close = |rt: &mut Runtime<Window>| press(rt, Key::Escape, Mods::NONE);
 
-    press(&mut rt, Key::Command(','), CMD);
+    click(&mut rt, "button", "Import, export and settings");
+    click(&mut rt, "menuitem", "Settings…");
     audit(&mut rt, "settings");
     walk(&mut rt, "settings");
     close(&mut rt);
@@ -199,7 +200,9 @@ fn focus_returns_after_a_dialog_and_a_start_is_said_aloud() {
     assert!(said.iter().any(|words| words.contains("Shop")), "{said:?}");
 
     tap(&mut rt, "path");
-    press(&mut rt, Key::Command(','), CMD);
+    // Settings has its shortcut in the system's menu on macOS, which headless tests do not have.
+    let dialog = if cfg!(target_os = "macos") { 'p' } else { ',' };
+    press(&mut rt, Key::Command(dialog), CMD);
     assert_ne!(focused(&rt).as_deref(), Some("Path"));
     press(&mut rt, Key::Escape, Mods::NONE);
     step(&mut rt);

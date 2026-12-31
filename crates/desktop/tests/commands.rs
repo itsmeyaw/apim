@@ -110,6 +110,10 @@ fn the_shortcuts_of_mockoon_work() {
         Some("")
     );
 
+    // The system's menu has this one on macOS, which headless tests do not have.
+    if cfg!(target_os = "macos") {
+        return;
+    }
     shortcut(&mut rt, ',', CMD);
     assert!(rt.find_by_role("dialog", "Settings").is_ok());
     // Nothing happens behind a dialog.
