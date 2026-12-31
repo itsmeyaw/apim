@@ -27,7 +27,7 @@ use rune_kit::{ComboboxState, MenubarState, SelectState, SortableState};
 
 use crate::background::Background;
 use crate::form::Form;
-use crate::state::{Action, Effect, ThemeChoice, WatchMode, Workspace};
+use crate::state::{Action, Effect, EnvironmentId, ThemeChoice, WatchMode, Workspace};
 use crate::views::Tab;
 use crate::views::commands::{self, COMMANDS};
 use crate::views::palette::Palette;
@@ -89,6 +89,8 @@ pub struct Window {
     repairs_open: bool,
     /// The menu of the Environment column, while it is open.
     files_menu: Option<PointerPress>,
+    /// The Environment whose menu is open, and where.
+    environment_menu: Option<(EnvironmentId, PointerPress)>,
     /// The fields of the settings dialog, while it is open.
     preferences: Option<PreferenceFields>,
     /// Width of the list of requests, as a share of the Logs view.
@@ -120,6 +122,7 @@ impl Window {
             sortable: SortableState::default(),
             repairs_open: false,
             files_menu: None,
+            environment_menu: None,
             preferences: None,
             logs_width: 0.4,
             menubar: MenubarState::default(),

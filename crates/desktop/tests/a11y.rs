@@ -200,6 +200,9 @@ fn the_questions_menus_and_notices_have_names() {
     click(&mut rt, "button", "Import, export and settings");
     audit(&mut rt, "files menu");
     escape(&mut rt);
+    click(&mut rt, "button", "Actions for Shop");
+    audit(&mut rt, "Environment menu");
+    escape(&mut rt);
     click(&mut rt, "button", "Actions for GET /hello");
     audit(&mut rt, "Route menu");
     escape(&mut rt);

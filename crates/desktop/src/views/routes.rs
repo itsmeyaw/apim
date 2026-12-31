@@ -352,6 +352,8 @@ fn list(window: &Window, document: &Document, theme: &Theme) -> El {
         })
         .build(k);
     col()
+        // Keeps the list's state when the "No Routes" line comes and goes above it.
+        .key("list")
         .w_full()
         .grow(1.0)
         .min_h(0.0)

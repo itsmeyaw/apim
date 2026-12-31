@@ -158,6 +158,9 @@ pub enum Action {
     Prefer(Box<Settings>),
     Library(LibraryAction),
     Resize(Columns),
+    /// Swaps an Environment with the one below or above it in the list.
+    MoveEnvironment(EnvironmentId, bool),
+    CopyAddress(EnvironmentId),
     /// The columns have not been resized for a moment since the resize with this number.
     LayoutDue(u64),
     /// The time of this note is over.
@@ -420,7 +423,9 @@ impl Workspace {
             | Action::Prefer(_)
             | Action::Library(_)
             | Action::Resize(_)
-            | Action::LayoutDue(_) => self.keep(action),
+            | Action::LayoutDue(_)
+            | Action::MoveEnvironment(..)
+            | Action::CopyAddress(_) => self.keep(action),
             Action::DismissUndo
             | Action::Disarm(_)
             | Action::HideUndo(_)
@@ -455,8 +460,35 @@ impl Workspace {
             Action::Library(action) => self.library(action),
             Action::Resize(columns) => self.resize(columns),
             Action::LayoutDue(number) => self.layout_due(number),
+            Action::MoveEnvironment(id, down) => self.move_environment(id, down),
+            Action::CopyAddress(id) => self.copy_address(id),
             _ => Vec::new(),
         }
+    }
+
+    fn move_environment(&mut self, id: EnvironmentId, down: bool) -> Vec<Effect> {
+        let from = self.environments.iter().position(|e| e.id == id);
+        let to = from.and_then(|from| {
+            if down {
+                Some(from + 1).filter(|&to| to < self.environments.len())
+            } else {
+                from.checked_sub(1)
+            }
+        });
+        let Some((from, to)) = from.zip(to) else {
+            return Vec::new();
+        };
+        self.environments.swap(from, to);
+        self.remember()
+    }
+
+    fn copy_address(&mut self, id: EnvironmentId) -> Vec<Effect> {
+        let Some(address) = self.environment(id).and_then(OpenEnvironment::address) else {
+            return Vec::new();
+        };
+        let mut effects = vec![Effect::Copy(address.clone())];
+        effects.extend(self.tell(format!("Copied {address}")));
+        effects
     }
 
     fn resize(&mut self, columns: Columns) -> Vec<Effect> {

@@ -6,6 +6,7 @@ mod common;
 #[expect(dead_code, reason = "shared with the other tests")]
 mod ui;
 
+use std::fs;
 use std::path::PathBuf;
 
 use common::{Folder, port, shown, wait, window};
@@ -93,4 +94,59 @@ fn a_get_route_of_a_running_server_opens_in_the_browser() {
 
     click(&mut rt, "treeitem", "POST /orders");
     assert!(!button(&rt));
+}
+
+fn names(rt: &Runtime<Window>) -> Vec<String> {
+    let entries = rt.state.workspace.environments.iter();
+    entries.map(|e| e.name()).collect()
+}
+
+fn choose_for(rt: &mut Runtime<Window>, environment: &str, choice: &str) {
+    click(rt, "button", &format!("Actions for {environment}"));
+    click(rt, "menuitem", choice);
+}
+
+#[test]
+fn an_environments_menu_copies_shows_moves_and_closes_it() {
+    let folder = Folder::new();
+    let mut secure = shop(&[]);
+    secure["port"] = json!(4001);
+    secure["tlsOptions"] = json!({ "enabled": true });
+    secure["proxyMode"] = json!(true);
+    secure["proxyHost"] = json!("http://a.test");
+    let mut bank = shop(&[]);
+    bank["name"] = json!("Bank");
+    let shop_file = folder.environment("shop.json", &secure);
+    let bank_file = folder.environment("bank.json", &bank);
+    let data = Folder::new();
+    let mut rt = window(&data, &[&shop_file, &bank_file]);
+    wait(&mut rt, "the files", loaded);
+    step(&mut rt);
+    assert!(shown(&rt).contains("TLS · Proxy"), "{}", shown(&rt));
+
+    choose_for(&mut rt, "Shop", "Copy address");
+    assert_eq!(
+        rt.take_copy_request().as_deref(),
+        Some("https://127.0.0.1:4001/")
+    );
+
+    choose_for(&mut rt, "Bank", "Show in file manager");
+    let shown_files: Vec<PathBuf> = rt
+        .take_path_requests()
+        .into_iter()
+        .map(|r| r.path)
+        .collect();
+    assert_eq!(shown_files, [bank_file.clone()]);
+
+    choose_for(&mut rt, "Shop", "Move down");
+    assert_eq!(names(&rt), ["Bank", "Shop"]);
+    // The order is there again at the next start.
+    wait(&mut rt, "the list", |_| {
+        let list = fs::read_to_string(data.0.join("environments.json")).unwrap_or_default();
+        let at = |file: &str| list.find(file);
+        at("bank.json") < at("shop.json")
+    });
+
+    choose_for(&mut rt, "Bank", "Close");
+    assert_eq!(names(&rt), ["Shop"]);
 }

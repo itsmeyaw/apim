@@ -26,6 +26,8 @@ mod widgets;
 
 pub(crate) use widgets::pretty;
 
+use std::path::Path;
+
 use rune::{Cx, El, KeyPlatform, Tx, col, el, row, text};
 use rune_kit::shell::SplitPane;
 use rune_kit::{Button, ButtonVariant, Kit, native_menu_bar, root as with_overlays};
@@ -176,6 +178,14 @@ fn content(
             View::Settings => settings::view(window, &document.environment, theme, layer),
             View::Logs => logs::view(window, environment, theme),
         },
+    }
+}
+
+/// Shows a file in the system's file manager.
+fn reveal(window: &mut Window, path: &Path, tx: &mut Tx) {
+    if let Err(error) = tx.reveal_path(path) {
+        let message = format!("Cannot show {}: {error}.", path.display());
+        window.dispatch(Action::Failed(message), tx);
     }
 }
 

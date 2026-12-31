@@ -392,6 +392,7 @@ pub(crate) fn run(window: &mut Window, command: Command, tx: &mut Tx) {
     use Command as C;
     window.menu = None;
     window.files_menu = None;
+    window.environment_menu = None;
     if command == C::Palette {
         if window.palette.take().is_none() && !modal_open(window) {
             window.palette = Some(Palette::default());
