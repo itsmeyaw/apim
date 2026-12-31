@@ -4,53 +4,63 @@
 //! Without sensitive data, bodies and queries are left out and secrets hidden. The user name and
 //! password of a URL are left out either way.
 
+use std::io::{self, Write};
 use std::sync::Arc;
 
 use jiff::Timestamp;
 use serde_json::{Value, json};
 
 use crate::request::percent_decode;
-use crate::response::encode_url;
-use crate::transaction::{Body, Headers, MAX_STORED_BODY, Transaction, readable, redact_header};
+use crate::response::{BINARY_BODY, encode_url};
+use crate::transaction::{
+    Body, Decoded, Headers, MAX_STORED_BODY, Transaction, readable, redact_header,
+};
 
 /// How much of the path a file name takes, as in Mockoon.
 const NAMED: usize = 80;
 
-/// A HAR file of some Transactions, and what to tell of it.
+/// What to tell of a HAR file that was written.
 #[derive(Debug)]
 pub struct Har {
-    pub json: Value,
     /// How many requests are in it.
     pub entries: usize,
     /// How many bodies in it are only the start.
     pub cut: usize,
 }
 
-/// The requests of `transactions`, which a Mock Server at `origin` received or sent. `sockets` are
-/// the WebSocket connections that were to be exported too, which a HAR cannot hold.
+/// Writes the requests of `transactions`, which a Mock Server at `origin` received or sent, to
+/// `out`, one at a time. `sockets` are the WebSocket connections that were to be exported too, which
+/// a HAR cannot hold.
 pub fn har(
     transactions: &[Arc<Transaction>],
     origin: &str,
     sensitive: bool,
     sockets: usize,
-) -> Har {
-    let mut cut = 0;
-    let entries: Vec<Value> = transactions
-        .iter()
-        .filter_map(|transaction| entry(transaction, origin, sensitive, &mut cut))
-        .collect();
-    let count = entries.len();
-    let json = json!({ "log": {
-        "version": "1.2",
-        "creator": { "name": "Mockaw", "version": env!("CARGO_PKG_VERSION") },
-        "comment": comment(sensitive, sockets, transactions.len() - count),
-        "entries": entries,
-    } });
-    Har {
-        json,
+    out: &mut dyn Write,
+) -> io::Result<Har> {
+    let creator = json!({ "name": "Mockaw", "version": env!("CARGO_PKG_VERSION") });
+    write!(
+        out,
+        r#"{{"log":{{"version":"1.2","creator":{creator},"entries":["#
+    )?;
+    let (mut count, mut cut) = (0, 0);
+    for transaction in transactions {
+        let Some(entry) = entry(transaction, origin, sensitive, &mut cut) else {
+            continue;
+        };
+        if count > 0 {
+            out.write_all(b",")?;
+        }
+        serde_json::to_writer(&mut *out, &entry)?;
+        count += 1;
+    }
+    // After the entries, as only then it is known how many are left out.
+    let comment = Value::from(comment(sensitive, sockets, transactions.len() - count));
+    write!(out, r#"],"comment":{comment}}}}}"#)?;
+    Ok(Har {
         entries: count,
         cut,
-    }
+    })
 }
 
 /// What a reader of the file should know about it.
@@ -62,7 +72,8 @@ fn comment(sensitive: bool, sockets: usize, unusable: usize) -> String {
             .to_owned(),
     ];
     if !sensitive {
-        let hidden = "Bodies and query strings are left out, and known secrets are hidden.";
+        let hidden = "Bodies, their sizes and query strings are left out, and known secrets are \
+                      hidden.";
         said.push(hidden.to_owned());
     }
     match sockets {
@@ -109,16 +120,14 @@ fn entry(
     let sent = transaction.request_body.as_ref().filter(|_| sensitive);
     if let Some(body) = sent {
         let mut post = json!({ "mimeType": request_type });
-        if put_body(&mut post, body, cut) > 0 {
+        if !put_body(&mut post, body, cut).bytes.is_empty() {
             request["postData"] = post;
         }
     }
 
     let mut content = json!({ "size": 0, "mimeType": response_type });
-    let answered = transaction.response_body.as_ref().filter(|_| sensitive);
-    if let Some(body) = answered {
-        put_body(&mut content, body, cut);
-        content["size"] = content["text"].as_str().map_or(0, str::len).into();
+    if sensitive {
+        put_content(&mut content, transaction, cut);
     }
     let redirect = header(&transaction.response_headers, "location").filter(|_| sensitive);
 
@@ -141,14 +150,50 @@ fn entry(
         "timings": { "send": 0, "wait": took, "receive": 0 },
     });
     if let Some(name) = &transaction.callback {
-        entry["comment"] = format!("Sent by the Callback {name}").into();
+        // A name is the user's own text, and can tell what a secret would.
+        entry["comment"] = if sensitive {
+            format!("Sent by the Callback {name}").into()
+        } else {
+            "Sent by a Callback".into()
+        };
     }
     Some(entry)
 }
 
+/// The response body and its `size`: how long all of it was, or -1 if that cannot be told.
+fn put_content(content: &mut Value, transaction: &Transaction, cut: &mut usize) {
+    let headers = &transaction.response_headers;
+    let encoded = header(headers, "content-encoding").is_some();
+    // A `Content-Length` of compressed bytes does not tell how long the content is.
+    let declared = header(headers, "content-length")
+        .filter(|_| !encoded)
+        .and_then(|length| length.parse::<usize>().ok());
+    let bodiless = transaction.method == "HEAD" || matches!(transaction.status, 204 | 304);
+    let Some(body) = &transaction.response_body else {
+        // Such as the page for an unknown path.
+        if let Some(length) = declared.filter(|length| *length > 0 && !bodiless) {
+            content["size"] = length.into();
+            content["comment"] = "The body was not kept.".into();
+        }
+        return;
+    };
+    let decoded = put_body(content, body, cut);
+    let size = if *decoded.bytes == *BINARY_BODY.as_bytes() {
+        // Only marked: the file itself was never held.
+        if bodiless { Some(0) } else { declared }
+    } else if !decoded.cut {
+        Some(decoded.bytes.len())
+    } else if encoded {
+        None
+    } else {
+        body.length().or(declared)
+    };
+    content["size"] = size.map_or_else(|| (-1).into(), Value::from);
+}
+
 /// Writes a body into a `postData` or `content` object as far as it can stand there, with a comment
-/// about what is missing. Returns how many bytes of it were kept.
-fn put_body(object: &mut Value, body: &Body, cut: &mut usize) -> usize {
+/// about what is missing. Returns what was kept of it.
+fn put_body<'a>(object: &mut Value, body: &'a Body, cut: &mut usize) -> Decoded<'a> {
     let decoded = body.decode(MAX_STORED_BODY);
     let text = readable(&decoded.bytes, decoded.cut);
     if let Some(text) = text {
@@ -166,7 +211,7 @@ fn put_body(object: &mut Value, body: &Body, cut: &mut usize) -> usize {
     if let Some(comment) = comment {
         object["comment"] = comment.into();
     }
-    decoded.bytes.len()
+    decoded
 }
 
 /// The first header named `name`.

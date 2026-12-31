@@ -794,7 +794,7 @@ fn all_requests_and_one_are_exported_without_secrets() {
     let written = har(&all);
     assert_eq!(entries(&written), 4);
     let text = written.to_string();
-    for expected in ["Sent by the Callback answered", "Bearer [REDACTED]"] {
+    for expected in ["Sent by a Callback", "Bearer [REDACTED]"] {
         assert!(text.contains(expected), "{expected}: {text}");
     }
     assert!(!text.contains("fake-secret"), "{text}");

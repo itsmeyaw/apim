@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use mockaw_core::openapi;
-use mockaw_core::{Environment, replace_file, replace_private_file};
+use mockaw_core::{Environment, replace_file, replace_file_with};
 use mockaw_server::{fetch_text, is_url, reference_loader};
 use tokio::runtime::Handle;
 
@@ -135,35 +135,36 @@ fn export_har(export: &HarExport, to: &Path) -> Result<String, String> {
         sockets,
         ..
     } = export;
-    let har = mockaw_server::har(transactions, origin, *sensitive, *sockets);
-    if har.entries == 0 {
-        return Err("There are no HTTP requests that a HAR file can hold.".to_owned());
-    }
-    let json = serde_json::to_vec_pretty(&har.json).map_err(|error| failed(&error))?;
-    let write = if *sensitive {
-        replace_private_file
-    } else {
-        replace_file
-    };
-    write(to, &json).map_err(|error| failed(&error))?;
+    let (mut entries, mut cut) = (0, 0);
+    replace_file_with(to, *sensitive, |out| {
+        let har = mockaw_server::har(transactions, origin, *sensitive, *sockets, out)?;
+        // Nothing to keep: the file that is there stays.
+        if har.entries == 0 {
+            let none = "there is no request that a HAR file can hold";
+            return Err(io::Error::other(none));
+        }
+        (entries, cut) = (har.entries, har.cut);
+        Ok(())
+    })
+    .map_err(|error| failed(&error))?;
     let with = if *sensitive {
         " with sensitive data"
     } else {
         ""
     };
-    let requests = counted(har.entries, "request", "requests");
+    let requests = counted(entries, "request", "requests");
     let mut words = format!("Exported {requests}{with} to {}.", to.display());
     if *sockets > 0 {
         let left = counted(*sockets, "WebSocket connection", "WebSocket connections");
         words = format!("{words} Left out: {left}.");
     }
-    let unusable = transactions.len() - har.entries;
+    let unusable = transactions.len() - entries;
     if unusable > 0 {
         let left = counted(unusable, "request", "requests");
         words = format!("{words} Left out: {left} without a usable URL.");
     }
-    if har.cut > 0 {
-        let cut = counted(har.cut, "body is", "bodies are");
+    if cut > 0 {
+        let cut = counted(cut, "body is", "bodies are");
         words = format!("{words} {cut} cut to 64 KiB and marked so.");
     }
     Ok(words)

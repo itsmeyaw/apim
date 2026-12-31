@@ -1,9 +1,10 @@
 //! Saving must never leave a half written or missing file.
 
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
-use mockaw_core::Environment;
+use mockaw_core::{Environment, replace_file_with};
 
 /// An empty directory that is removed again.
 struct Directory(PathBuf);
@@ -56,6 +57,30 @@ fn a_saved_file_opens_as_the_same_environment() {
     );
     assert_eq!(Environment::open(&path).expect("opens").environment, full());
     assert_eq!(directory.names(), ["env.json"]);
+}
+
+#[test]
+fn a_file_is_replaced_only_when_all_of_it_was_written() {
+    let directory = Directory::new("save-written");
+    let path = directory.0.join("file");
+    fs::write(&path, "old").expect("write");
+
+    let failed = replace_file_with(&path, false, |out| {
+        out.write_all(&vec![b'x'; 100_000])?;
+        Err(io::Error::other("stopped"))
+    });
+
+    assert_eq!(
+        failed.map_err(|error| error.to_string()),
+        Err("stopped".to_owned())
+    );
+    assert_eq!(fs::read_to_string(&path).expect("read"), "old");
+    assert_eq!(directory.names(), ["file"]);
+
+    replace_file_with(&path, false, |out| out.write_all(b"new")).expect("written");
+
+    assert_eq!(fs::read_to_string(&path).expect("read"), "new");
+    assert_eq!(directory.names(), ["file"]);
 }
 
 #[test]

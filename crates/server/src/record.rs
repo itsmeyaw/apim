@@ -19,6 +19,8 @@ use crate::transaction::{self, MAX_STORED_BODY, Transaction};
 #[derive(Default)]
 pub(crate) struct Copied {
     bytes: Vec<u8>,
+    /// How much passed, kept or not.
+    length: usize,
     /// The body was read to its end.
     complete: bool,
 }
@@ -27,6 +29,7 @@ pub(crate) type Copy = Arc<Mutex<Copied>>;
 
 impl Copied {
     fn add(&mut self, data: &[u8]) {
+        self.length += data.len();
         let room = (MAX_STORED_BODY + 1).saturating_sub(self.bytes.len());
         self.bytes.extend_from_slice(&data[..data.len().min(room)]);
     }
@@ -45,7 +48,8 @@ impl Copied {
     fn body(copy: &Copy, encoding: Option<header::HeaderValue>) -> transaction::Body {
         let mut copied = lock(copy);
         let bytes = Bytes::from(std::mem::take(&mut copied.bytes));
-        transaction::Body::new(bytes, !copied.complete, encoding)
+        let length = copied.complete.then_some(copied.length);
+        transaction::Body::new(bytes, length, encoding)
     }
 }
 

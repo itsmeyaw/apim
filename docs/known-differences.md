@@ -490,8 +490,10 @@ The file holds what Mockoon's holds, with these differences.
 - Header names are in lower case, and `statusText` is always the standard reason of the status.
 - A body of which only the first 64 KiB were kept has a `comment` that says so. A binary body is left
   out, with a `comment`, also from the request.
+- With sensitive data, `content.size` is how long the whole response body was, also when it is cut or
+  left out, and -1 when that cannot be told. Without it, sizes are 0 and the file says so.
 - The `comment` of the file says how many WebSocket connections were left out.
-- A Callback's entry has a `comment` with the Callback's name.
+- A Callback's entry has a `comment`, with the Callback's name only with sensitive data.
 - "Export all" takes every kept request of the Environment, also those the filter hides.
 - A request's URL is built from where the Mock Server listens now.
 - A file with sensitive data can be read by its owner only, on macOS and Linux.

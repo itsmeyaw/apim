@@ -148,24 +148,38 @@ fn separator(name: &str) -> Option<&'static str> {
 #[derive(Clone, Debug)]
 pub struct Body {
     bytes: Bytes,
-    cut: bool,
+    /// How long all of it was, if that is known.
+    length: Option<usize>,
     /// Its `Content-Encoding`.
     encoding: Option<HeaderValue>,
 }
 
 impl Body {
-    /// `cut` when `bytes` are already only the start.
-    pub(crate) fn new(mut bytes: Bytes, cut: bool, encoding: Option<HeaderValue>) -> Self {
-        let long = bytes.len() > MAX_STORED_BODY;
-        if long {
+    /// `bytes` may be only the start of a body that was `length` long, `None` if it was not read
+    /// to its end.
+    pub(crate) fn new(
+        mut bytes: Bytes,
+        length: Option<usize>,
+        encoding: Option<HeaderValue>,
+    ) -> Self {
+        if bytes.len() > MAX_STORED_BODY {
             // A copy, so that the rest is freed.
             bytes = Bytes::copy_from_slice(&bytes[..MAX_STORED_BODY]);
         }
         Self {
             bytes,
-            cut: cut || long,
+            length,
             encoding,
         }
+    }
+
+    /// How long the body was before any decompression, if that is known.
+    pub(crate) fn length(&self) -> Option<usize> {
+        self.length
+    }
+
+    fn cut(&self) -> bool {
+        self.length != Some(self.bytes.len())
     }
 
     /// The body as Mockoon shows it, decompressed and read as UTF-8, and whether it was cut to
@@ -186,12 +200,12 @@ impl Body {
         match encoding.and_then(|encoding| decompress(encoding, &self.bytes, limit)) {
             Some((bytes, cut)) => Decoded {
                 bytes: bytes.into(),
-                cut: cut || self.cut,
+                cut: cut || self.cut(),
                 decompressed: true,
             },
             None => Decoded {
                 bytes: self.bytes.as_ref().into(),
-                cut: self.cut,
+                cut: self.cut(),
                 decompressed: false,
             },
         }
@@ -242,7 +256,8 @@ impl Transaction {
         let logged = response.extensions_mut().remove::<Logged>();
         let route = response.extensions_mut().remove::<Matched>();
         let encoding = response.headers().get(header::CONTENT_ENCODING);
-        let response_body = logged.map(|Logged(bytes)| Body::new(bytes, false, encoding.cloned()));
+        let response_body = logged
+            .map(|Logged(bytes)| Body::new(bytes.clone(), Some(bytes.len()), encoding.cloned()));
         let transaction = Self {
             uuid: new_uuid(),
             time: SystemTime::now(),
