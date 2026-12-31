@@ -5,6 +5,8 @@ templates, with Mockoon's helpers. `{{helper 'argument' key=value}}` calls one, 
 {{/helper}}` is a block, `(helper …)` passes a result to another helper.
 
 - `{{ }}` escapes `& < > " ' =` as HTML. `{{{ }}}` does not: use it in JSON.
+- `body`, `queryParam` and `data` are never escaped. Without their `true` (below), a `"` in the value
+  breaks your JSON.
 - A name that is no helper gives nothing, without an error.
 - A Template that fails gives `Error while serving the content: …` as the body, with the
   Response's status. `mockaw validate --strict` finds those that cannot be parsed.

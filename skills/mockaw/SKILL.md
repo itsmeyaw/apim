@@ -23,7 +23,7 @@ what it covers. `mockaw <command> --help` lists every flag.
 ```sh
 mockaw start --data mock.json --port 3000 --log-transaction --admin-api-token secret > mock.log 2>&1 &
 pid=$!
-until grep -q 'Server started on port' mock.log; do kill -0 $pid || break; sleep 0.2; done
+until grep -q 'Server started on port' mock.log; do kill -0 $pid || { cat mock.log; break; }; sleep 0.2; done
 ```
 
 4. Call it: `curl -i http://127.0.0.1:3000/users`
@@ -73,7 +73,8 @@ Every property below has to be there. `uuid` values are UUIDs, different from ea
   gets the default Response. `mockaw skill rules` shows a check that catches it.
 - **A failing Template is not a failing request**: the answer keeps its status (often 200) and the
   body says `Error while serving the content: …`. Look at bodies, not only statuses.
-- **Escaping**: `{{ }}` escapes `"`, `<` and the like as HTML. In JSON use `{{{ }}}`.
+- **Quotes in JSON**: write `{{body 'name' '' true}}` for a value from the request: without `true` a
+  `"` in it breaks the JSON. Other helpers escape as HTML; use `{{{ }}}` for them.
 - **Latency**: `latency` in milliseconds, on a Response, or on the file for every Route. They add up.
 - **Random failures**: `"responseMode": "RANDOM"` picks any Response of the Route, each as likely.
   For one that repeats use `"SEQUENTIAL"`. See `mockaw skill rules`.

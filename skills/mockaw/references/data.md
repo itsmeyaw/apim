@@ -32,13 +32,16 @@ One Route that lists, reads, creates, changes and deletes the items of a Data Bu
 | --- | --- | --- |
 | `GET /todos` | the list | 200 |
 | `GET /todos/1` | one item | 200, or 404 |
-| `POST /todos` | adds the body; gives it an `id` if it has none | 201 |
+| `POST /todos` | adds the body, with an `id` if it has none | 201 |
 | `PUT /todos` | replaces the list | 200 |
 | `PUT /todos/1` | replaces one item | 200, or 404 |
 | `PATCH /todos/1` | merges into one item | 200, or 404 |
 | `PATCH /todos` | appends a list | 200 |
 | `DELETE /todos/1` | removes one item | 200, or 404 |
-| `DELETE /todos` | removes everything | 200 |
+| `DELETE /todos` | removes the data: the list is then an empty body, not `[]` | 200 |
+
+A new `id` is one more than the highest number there, or a UUID when no item has a number, as in an
+empty list `[]`. Start with one item if you need `1`, `2`, `3`.
 
 Send `Content-Type: application/json`. Bodies are not checked: anything is stored.
 
