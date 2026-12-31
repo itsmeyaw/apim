@@ -21,6 +21,10 @@ use crate::views::{Room, centered, muted};
 pub(crate) use response::Tab;
 
 const PADDING: f32 = 12.0;
+/// Between the rows of the Route, and of its Response.
+const WITHIN: f32 = 6.0;
+/// Between those two.
+const BETWEEN: f32 = 20.0;
 
 fn route_edit(field: RouteField) -> Action {
     Action::Edit(Edit::Route(field))
@@ -307,7 +311,7 @@ pub(super) fn view(
         .h_full()
         .min_w(0.0)
         .padding(PADDING)
-        .gap(8.0)
+        .gap(WITHIN)
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
@@ -315,7 +319,7 @@ pub(super) fn view(
         .children(warning)
         .child(about(window, route, theme, layer))
         .children(streaming)
-        .child(response::picker(window, document, route, theme, layer));
+        .child(response::picker(window, document, route, theme, layer).mt(BETWEEN - WITHIN));
     if let Some(response) = document.selected_response() {
         let shown = response::tabs_of(document, route, response);
         let tab = window.response_tab;

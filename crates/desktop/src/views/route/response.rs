@@ -134,7 +134,10 @@ pub(super) fn picker(
         menu_width: None,
     };
     let choose = |uuid: &str| Some(Action::SelectResponse(uuid.to_owned()));
-    let list = combo(window, &list, choose, &theme.kit, layer);
+    // The picked Response leads what is under it.
+    let mut kit = theme.kit.clone();
+    kit.ty.ui_compact.weight = 500.0;
+    let list = combo(window, &list, choose, &kit, layer);
     row()
         .key("responses")
         .w_full()
