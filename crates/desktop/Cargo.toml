@@ -8,6 +8,8 @@ publish.workspace = true
 default-run = "mockaw-desktop"
 
 [dependencies]
+# The time of a Transaction in the system's time zone. The server already brings the crate in.
+jiff = { version = "1", default-features = false, features = ["std", "tz-system"] }
 mockaw-core = { workspace = true }
 mockaw-server = { workspace = true }
 serde_json = { workspace = true }

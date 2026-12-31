@@ -2,32 +2,39 @@
 //! the messages for the user. No UI here: an [`Action`] goes in and the [`Effect`]s that have to be
 //! carried out come back.
 
+mod curl;
 mod disk;
 mod document;
 mod edit;
 mod environment;
 mod library;
+mod logs;
 mod parts;
 mod preferences;
+mod recorded;
 mod save;
 mod server;
+mod sockets;
 
 use std::collections::BTreeMap;
 use std::mem;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use mockaw_core::{Environment, Opened, Removed};
-use mockaw_server::Options;
+use mockaw_server::{Options, Transactions};
 
 pub use disk::{Disk, DiskAction, MISSING, OnDisk, Stamp};
 pub use document::{Document, Row, RowItem};
 pub use edit::{Edit, HeaderChange, HeaderList, ResponseField, RouteField, Setting, clean_path};
 pub use environment::{Content, OpenEnvironment, Server, View};
 pub use library::{Candidate, Job, LibraryAction, Note, Offer, Report};
+pub use logs::{Entry, LogRow, Logs, LogsAction, Notice, local_time, readable};
 pub use parts::{BucketChange, CallbackChange, RuleChange, SendChange, TlsChange};
 pub use preferences::{Settings, ThemeChoice, WatchMode};
 pub use save::{Problem, Save};
+pub use sockets::{SocketEntry, SocketEvent};
 
 /// How many server problems one Environment keeps.
 pub const MAX_PROBLEMS: usize = 20;
@@ -118,6 +125,7 @@ pub enum Action {
     Filter(String),
     /// Changes the selected Environment.
     Edit(Edit),
+    Logs(LogsAction),
     Undo,
     DismissUndo,
     /// The first press of something that asks twice, named by a key of the view's choice.
@@ -190,6 +198,8 @@ pub enum Effect {
         id: EnvironmentId,
         environment: Box<Environment>,
         options: Box<Options>,
+        /// Where its Transactions are kept, across stops and starts.
+        transactions: Arc<Transactions>,
     },
     /// Serves the edited Environment from the running Mock Server.
     Update {
@@ -198,6 +208,10 @@ pub enum Effect {
         disabled_routes: Vec<String>,
     },
     Stop(EnvironmentId),
+    /// Puts text on the clipboard.
+    Copy(String),
+    /// Writes a file that a recorded Route answers with.
+    WriteFile(PathBuf, Vec<u8>),
     /// Everything is saved: end the app.
     Quit,
     /// Tells screen readers.
@@ -312,6 +326,16 @@ impl Workspace {
     }
 
     pub fn apply(&mut self, action: Action) -> Vec<Effect> {
+        let before = (self.selected, self.view);
+        let effects = self.carry_out(action);
+        // Only the Logs in sight are listed.
+        if (self.selected, self.view) != before {
+            self.refresh_logs();
+        }
+        effects
+    }
+
+    fn carry_out(&mut self, action: Action) -> Vec<Effect> {
         self.disarm_for(&action);
         match action {
             Action::Arm(key) => self.arm(key),
@@ -326,6 +350,7 @@ impl Workspace {
             Action::Retry(id) => self.retry(id),
             Action::Loaded(id, result) => self.loaded(id, result),
             Action::Edit(edit) => self.edit(edit),
+            Action::Logs(action) => self.logs(action),
             Action::Undo => self.undo(),
             Action::ToggleFolder(uuid) => self.toggle_folder(&uuid),
             Action::Start(_)
@@ -375,7 +400,8 @@ impl Workspace {
         self.environment_mut(id)?.document_mut()
     }
 
-    /// What the app was started with.
+    /// What the app was started with. The list is read first, and the files asked for are opened
+    /// after what it names.
     fn launch(&mut self, action: Action) -> Vec<Effect> {
         match action {
             Action::Launch(paths) => {

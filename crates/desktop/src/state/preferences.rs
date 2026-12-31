@@ -92,10 +92,9 @@ impl Default for Settings {
 
 impl Settings {
     /// The parts a Mock Server reads when it starts.
-    fn served(&self) -> (Option<u64>, usize, &str, [bool; 3]) {
+    fn served(&self) -> (Option<u64>, &str, [bool; 3]) {
         (
             self.faker_seed,
-            self.max_transactions,
             &self.env_vars_prefix,
             [self.admin_api, self.proxy_verify_tls, self.random_latency],
         )
@@ -162,6 +161,14 @@ impl Workspace {
             for entry in &mut self.environments {
                 entry.needs_restart |= entry.serving();
             }
+        }
+        // At once: a running Mock Server shares the list that is cut.
+        let limit = new.max_transactions;
+        if old.max_transactions != limit {
+            for entry in &mut self.environments {
+                entry.logs.keep(limit);
+            }
+            self.refresh_logs();
         }
         effects
     }

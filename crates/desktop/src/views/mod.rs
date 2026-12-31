@@ -9,6 +9,7 @@ mod footer;
 mod header;
 mod headers;
 mod library;
+mod logs;
 mod master;
 mod notices;
 pub(crate) mod preferences;
@@ -16,9 +17,11 @@ mod proxy;
 mod route;
 mod routes;
 mod settings;
+mod socket_log;
 mod status;
-mod tabs;
 mod widgets;
+
+pub(crate) use widgets::pretty;
 
 use rune::{Cx, El, Tx, col, row, text};
 use rune_kit::shell::SplitPane;
@@ -142,7 +145,7 @@ fn content(
             View::Callbacks => callbacks::view(window, document, room.0, theme, layer),
             View::Proxy => proxy::view(window, document, theme),
             View::Settings => settings::view(window, &document.environment, theme, layer),
-            View::Logs => tabs::view(view, theme),
+            View::Logs => logs::view(window, environment, theme),
         },
     }
 }

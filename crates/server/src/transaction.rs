@@ -5,8 +5,9 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, VecDeque};
 use std::io::Read;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use hyper::StatusCode;
 use hyper::body::Bytes;
@@ -35,6 +36,8 @@ pub struct Transaction {
     pub uuid: Uuid,
     /// When the answer was ready.
     pub time: SystemTime,
+    /// From the request's head to the answer: to its last byte for a streamed one.
+    pub duration: Duration,
     /// As received.
     pub method: String,
     /// As received, without the query. For a Callback, the whole URL it was sent to.
@@ -87,24 +90,27 @@ impl Headers {
         Self(packed.into())
     }
 
+    /// Each header as it was sent, repeats apart. Names are in lower case.
+    pub fn pairs(&self) -> impl Iterator<Item = (String, String)> {
+        let latin1 = |bytes: &[u8]| bytes.iter().map(|&b| char::from(b)).collect::<String>();
+        self.0.split(|&b| b == b'\n').filter_map(move |line| {
+            let mut parts = line.splitn(2, |&b| b == 0);
+            Some((latin1(parts.next()?), latin1(parts.next()?)))
+        })
+    }
+
     /// Names in lower case and their values, sorted by name. Repeats are joined as Node does.
     pub fn list(&self) -> Vec<(String, String)> {
-        let latin1 = |bytes: &[u8]| bytes.iter().map(|&b| char::from(b)).collect::<String>();
         let mut listed = BTreeMap::<String, String>::new();
-        for line in self.0.split(|&b| b == b'\n') {
-            let mut parts = line.splitn(2, |&b| b == 0);
-            let (Some(name), Some(value)) = (parts.next(), parts.next()) else {
-                continue;
-            };
-            let name = latin1(name);
+        for (name, value) in self.pairs() {
             match listed.get_mut(&name) {
                 Some(joined) => {
                     if let Some(separator) = separator(&name) {
                         joined.push_str(separator);
-                        joined.push_str(&latin1(value));
+                        joined.push_str(&value);
                     }
                 }
-                None => _ = listed.insert(name, latin1(value)),
+                None => _ = listed.insert(name, value),
             }
         }
         listed.into_iter().collect()
@@ -165,20 +171,46 @@ impl Body {
     /// The body as Mockoon shows it, decompressed and read as UTF-8, and whether it was cut to
     /// [`MAX_STORED_BODY`] bytes.
     pub fn text(&self) -> (Cow<'_, str>, bool) {
+        let decoded = self.decode(MAX_STORED_BODY);
+        let text = match decoded.bytes {
+            Cow::Borrowed(bytes) => String::from_utf8_lossy(bytes),
+            Cow::Owned(bytes) => String::from_utf8_lossy(&bytes).into_owned().into(),
+        };
+        (text, decoded.cut)
+    }
+
+    /// The bytes of the body, decompressed up to `limit` bytes. A compressed body that was stored
+    /// whole can give more than [`MAX_STORED_BODY`] bytes.
+    pub fn decode(&self, limit: usize) -> Decoded<'_> {
         let encoding = self.encoding.as_ref().and_then(|e| e.to_str().ok());
-        match encoding.and_then(|encoding| decompress(encoding, &self.bytes)) {
-            Some((text, cut)) => {
-                let text = String::from_utf8_lossy(&text).into_owned();
-                (text.into(), cut || self.cut)
-            }
-            None => (String::from_utf8_lossy(&self.bytes), self.cut),
+        match encoding.and_then(|encoding| decompress(encoding, &self.bytes, limit)) {
+            Some((bytes, cut)) => Decoded {
+                bytes: bytes.into(),
+                cut: cut || self.cut,
+                decompressed: true,
+            },
+            None => Decoded {
+                bytes: self.bytes.as_ref().into(),
+                cut: self.cut,
+                decompressed: false,
+            },
         }
     }
 }
 
+/// A [`Body`] without its `Content-Encoding`.
+#[derive(Debug)]
+pub struct Decoded<'a> {
+    pub bytes: Cow<'a, [u8]>,
+    /// Only the start of the body.
+    pub cut: bool,
+    /// The bytes are not as they were sent.
+    pub decompressed: bool,
+}
+
 /// The start of the decompressed bytes and whether there is more. `None` if `bytes` are not in
 /// that encoding.
-fn decompress(encoding: &str, bytes: &[u8]) -> Option<(Vec<u8>, bool)> {
+fn decompress(encoding: &str, bytes: &[u8], limit: usize) -> Option<(Vec<u8>, bool)> {
     let reader: Box<dyn Read + '_> = match encoding {
         "gzip" => Box::new(flate2::read::GzDecoder::new(bytes)),
         "deflate" => Box::new(flate2::read::ZlibDecoder::new(bytes)),
@@ -187,14 +219,14 @@ fn decompress(encoding: &str, bytes: &[u8]) -> Option<(Vec<u8>, bool)> {
         _ => return None,
     };
     let mut text = Vec::new();
-    let limit = u64::try_from(MAX_STORED_BODY).unwrap_or(u64::MAX);
+    let most = u64::try_from(limit).unwrap_or(u64::MAX);
     // One byte more, to see that there is more.
-    let read = reader.take(limit.saturating_add(1)).read_to_end(&mut text);
+    let read = reader.take(most.saturating_add(1)).read_to_end(&mut text);
     if read.is_err() && text.is_empty() {
         return None;
     }
-    let cut = read.is_err() || text.len() > MAX_STORED_BODY;
-    text.truncate(MAX_STORED_BODY);
+    let cut = read.is_err() || text.len() > limit;
+    text.truncate(limit);
     Some((text, cut))
 }
 
@@ -214,6 +246,7 @@ impl Transaction {
         let transaction = Self {
             uuid: new_uuid(),
             time: SystemTime::now(),
+            duration: Duration::ZERO,
             method: head.method.as_str().to_owned(),
             path: head.uri.path().to_owned(),
             query: head.uri.query().unwrap_or("").to_owned(),
@@ -227,6 +260,21 @@ impl Transaction {
             callback: None,
         };
         (transaction, response)
+    }
+
+    /// The status in words, such as `Not Found`.
+    pub fn status_message(&self) -> &'static str {
+        if self.callback.is_some() && self.status == 0 {
+            return "Callback failed";
+        }
+        let status = StatusCode::from_u16(self.status).ok();
+        let message = status.and_then(|status| status.canonical_reason());
+        message.unwrap_or("")
+    }
+
+    /// The query as Mockoon's `queryParams` object.
+    pub fn query_params(&self) -> Value {
+        query::parse(&self.query)
     }
 
     /// The Transaction as Mockoon writes it in its Admin API and logs: secret headers redacted.
@@ -244,19 +292,14 @@ impl Transaction {
             ("route", route.map(|route| route.path.as_str()).into()),
             ("params", params.into()),
             ("query", self.query.as_str().into()),
-            ("queryParams", query::parse(&self.query)),
+            ("queryParams", self.query_params()),
         ]);
         add_body(&mut request, self.request_body.as_ref());
         request.insert("headers".to_owned(), redacted(&self.request_headers));
 
-        let status = StatusCode::from_u16(self.status).ok();
-        let message = match self.callback {
-            Some(_) if self.status == 0 => Some("Callback failed"),
-            _ => status.and_then(|status| status.canonical_reason()),
-        };
         let mut response = object([
             ("statusCode", self.status.into()),
-            ("statusMessage", message.unwrap_or("").into()),
+            ("statusMessage", self.status_message().into()),
             ("headers", redacted(&self.response_headers)),
         ]);
         add_body(&mut response, self.response_body.as_ref());
@@ -326,15 +369,16 @@ pub(crate) fn redacted(headers: &Headers) -> Value {
 #[derive(Debug)]
 pub struct Transactions {
     kept: Mutex<VecDeque<Arc<Transaction>>>,
-    limit: usize,
+    limit: AtomicUsize,
     added: broadcast::Sender<Arc<Transaction>>,
 }
 
 impl Transactions {
-    pub(crate) fn new(limit: usize) -> Self {
+    /// An empty list that keeps at most `limit`; 0 keeps none.
+    pub fn new(limit: usize) -> Self {
         Self {
             kept: Mutex::default(),
-            limit,
+            limit: AtomicUsize::new(limit),
             added: broadcast::Sender::new(BACKLOG),
         }
     }
@@ -342,6 +386,21 @@ impl Transactions {
     fn kept(&self) -> MutexGuard<'_, VecDeque<Arc<Transaction>>> {
         // No step under the lock can leave the list half changed.
         self.kept.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn limit(&self) -> usize {
+        self.limit.load(Ordering::Relaxed)
+    }
+
+    /// Keeps at most `limit` from now on, and drops the oldest over it.
+    pub fn set_limit(&self, limit: usize) {
+        let mut kept = self.kept();
+        self.limit.store(limit, Ordering::Relaxed);
+        let over = kept.len().saturating_sub(limit);
+        let evicted: Vec<_> = kept.drain(..over).collect();
+        drop(kept);
+        // Freed only now, as in `push`.
+        drop(evicted);
     }
 
     pub fn list(&self) -> Vec<Arc<Transaction>> {
@@ -358,10 +417,11 @@ impl Transactions {
 
     pub(crate) fn push(&self, transaction: Arc<Transaction>) {
         let mut kept = self.kept();
-        let evicted = (self.limit > 0 && kept.len() >= self.limit)
+        let limit = self.limit();
+        let evicted = (limit > 0 && kept.len() >= limit)
             .then(|| kept.pop_front())
             .flatten();
-        if self.limit > 0 {
+        if limit > 0 {
             kept.push_back(Arc::clone(&transaction));
         }
         // An error means that nobody is listening.

@@ -106,6 +106,8 @@ impl Log {
                     fields.into_iter().chain(full),
                 );
             }
+            // Only asked for over the Admin API, which logs nothing.
+            Event::Cleared => {}
             Event::WebSocketOpened(connection) => {
                 let message = "New WebSocket connection";
                 self.web_socket(message, &connection, Self::of_route(&connection));

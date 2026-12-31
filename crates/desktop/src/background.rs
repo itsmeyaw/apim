@@ -1,29 +1,36 @@
 //! Everything that blocks or needs tokio: files and Mock Servers. One thread owns one runtime, and
 //! results go back as [`Action`]s.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use std::{io, mem};
 
 use mockaw_core::Environment;
-use mockaw_server::{Event, MockServer, Options};
-use tokio::runtime::Builder;
+use mockaw_server::{
+    Event, MAX_TRANSACTIONS, MockServer, Options, Transactions, WebSocketConnection,
+};
+use tokio::runtime::{Builder, Handle};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::task::{spawn, spawn_blocking};
 use tokio::time::sleep;
 
 use crate::files::Files;
 use crate::state::{
-    Action, DiskAction, Effect, EnvironmentId, LibraryAction, MAX_PROBLEMS, Problem,
+    Action, DiskAction, Effect, EnvironmentId, LibraryAction, LogsAction, MAX_PROBLEMS, Problem,
+    SocketEntry, SocketEvent,
 };
 use crate::watch::{self, Watching};
 use crate::{jobs, store};
 
 /// How long requests in progress get when a Mock Server stops.
 const STOP_LIMIT: Duration = Duration::from_secs(1);
+
+/// New Transactions are told of at most this often, so that many requests do not flood the window.
+const ARRIVALS: Duration = Duration::from_millis(50);
 
 /// Where the app finds what is on this computer.
 #[derive(Clone, Debug, Default)]
@@ -38,7 +45,7 @@ pub struct Places {
 type Deliver = Arc<dyn Fn(Action) + Send + Sync>;
 
 enum Command {
-    Run(Box<Environment>, Box<Options>),
+    Run(Box<Environment>, Box<Options>, Arc<Transactions>),
     Update(Box<Environment>, Vec<String>),
     Stop,
 }
@@ -125,6 +132,7 @@ async fn run(
             | Effect::SaveSettings(_)
             | Effect::Check(..)
             | Effect::Known(..)
+            | Effect::WriteFile(..)
             | Effect::Job(_)) => send_to_writer(&writes, effect, &deliver),
             Effect::Write { id, ref path, .. } => {
                 let added = watch::Message::Add(id, path.clone());
@@ -145,7 +153,7 @@ async fn run(
                 to_server(&mut servers, effect, &deliver);
             }
             // The window's own work.
-            Effect::Announce(_) | Effect::Quit | Effect::Theme(_) => {}
+            Effect::Announce(_) | Effect::Copy(_) | Effect::Quit | Effect::Theme(_) => {}
         }
     }
     watch(watch::Message::Stop);
@@ -170,7 +178,8 @@ fn to_server(
             id,
             environment,
             options,
-        } => (id, Command::Run(environment, options)),
+            transactions,
+        } => (id, Command::Run(environment, options, transactions)),
         Effect::Update {
             id,
             environment,
@@ -218,8 +227,8 @@ fn load(id: EnvironmentId, path: PathBuf, files: &Files, deliver: &Deliver) {
     });
 }
 
-/// Reads and writes Environment Files and the app's own files, one at a time and in the order
-/// asked, so that a look at a file never sees half of the app's own write.
+/// Reads and writes Environment Files, the files they answer with and the app's own files, one at a
+/// time and in the order asked, so that a look at a file never sees half of the app's own write.
 async fn write(
     mut writes: UnboundedReceiver<Effect>,
     places: Places,
@@ -277,6 +286,11 @@ fn file_work(effect: Effect, places: &Places, files: &Files) -> Option<Action> {
             files.expect(&path, stamp);
             None
         }
+        Effect::WriteFile(path, bytes) => {
+            let written = std::fs::write(&path, bytes);
+            let failed = |error| format!("Cannot write {}: {error}", path.display());
+            written.err().map(|error| Action::Failed(failed(error)))
+        }
         Effect::Job(job) => {
             let report = jobs::run(job, &places.mockoon);
             Some(Action::Library(LibraryAction::Done(report)))
@@ -322,10 +336,11 @@ async fn serve(id: EnvironmentId, mut commands: UnboundedReceiver<Command>, deli
             running.stop(STOP_LIMIT).await;
         }
         match command {
-            Command::Run(environment, options) => {
-                let events = problems(id, Arc::clone(&deliver));
+            Command::Run(environment, options, transactions) => {
+                let events = events(id, Arc::clone(&deliver));
                 // In a task of its own, so that a panic becomes an error on this Environment.
-                let started = spawn(MockServer::start(*environment, *options, events)).await;
+                let start = MockServer::start_with(*environment, *options, events, transactions);
+                let started = spawn(start).await;
                 let result = match started {
                     Ok(Ok(started)) => {
                         let port = started.address().port();
@@ -361,12 +376,97 @@ fn update(
     }
 }
 
-/// Passes on each different error once, up to a limit: one can come with every request.
-fn problems(id: EnvironmentId, deliver: Deliver) -> impl Fn(Event) + Send + Sync + 'static {
-    let seen = Mutex::new(HashSet::new());
-    move |event| {
-        let Event::Error { message, route } = event else {
+/// What arrived at one Mock Server since the window was last told. It is told at most once in a
+/// while, however much arrives.
+struct Arrivals {
+    id: EnvironmentId,
+    deliver: Deliver,
+    waiting: Arc<AtomicBool>,
+    /// The server keeps none of what WebSocket Routes tell of, so it is gathered here.
+    sockets: Arc<Mutex<VecDeque<SocketEntry>>>,
+    runtime: Handle,
+}
+
+impl Arrivals {
+    fn new(id: EnvironmentId, deliver: Deliver) -> Self {
+        Self {
+            id,
+            deliver,
+            waiting: Arc::default(),
+            sockets: Arc::default(),
+            runtime: Handle::current(),
+        }
+    }
+
+    fn tell(&self) {
+        if self.waiting.swap(true, Ordering::AcqRel) {
             return;
+        }
+        let (id, deliver) = (self.id, Arc::clone(&self.deliver));
+        let (waiting, sockets) = (Arc::clone(&self.waiting), Arc::clone(&self.sockets));
+        self.runtime.spawn(async move {
+            sleep(ARRIVALS).await;
+            waiting.store(false, Ordering::Release);
+            let mut gathered = sockets.lock().unwrap_or_else(PoisonError::into_inner);
+            let sockets = gathered.drain(..).collect();
+            drop(gathered);
+            deliver(Action::Logs(LogsAction::Arrived(id, sockets)));
+        });
+    }
+
+    fn socket(&self, connection: Arc<WebSocketConnection>, event: SocketEvent) {
+        let entry = SocketEntry {
+            time: SystemTime::now(),
+            connection,
+            event,
+        };
+        let mut gathered = self.sockets.lock().unwrap_or_else(PoisonError::into_inner);
+        // No list keeps more than this.
+        if gathered.len() >= MAX_TRANSACTIONS {
+            gathered.pop_front();
+        }
+        gathered.push_back(entry);
+        drop(gathered);
+        self.tell();
+    }
+
+    fn purged(&self) {
+        let mut gathered = self.sockets.lock().unwrap_or_else(PoisonError::into_inner);
+        gathered.clear();
+        drop(gathered);
+        (self.deliver)(Action::Logs(LogsAction::Purged(self.id)));
+    }
+}
+
+/// What one Mock Server reports: what arrived, and each different error once, up to a limit, as one
+/// can come with every request.
+fn events(id: EnvironmentId, deliver: Deliver) -> impl Fn(Event) + Send + Sync + 'static {
+    let seen = Mutex::new(HashSet::new());
+    let arrivals = Arrivals::new(id, Arc::clone(&deliver));
+    move |event| {
+        let (message, route) = match event {
+            Event::Transaction(_) => return arrivals.tell(),
+            Event::Cleared => return arrivals.purged(),
+            Event::Error { message, route } => (message, route),
+            Event::WebSocketOpened(connection) => {
+                return arrivals.socket(connection, SocketEvent::Connected);
+            }
+            Event::WebSocketMessage {
+                connection,
+                message,
+                truncated,
+            } => {
+                let event = SocketEvent::Message {
+                    text: message,
+                    truncated,
+                };
+                return arrivals.socket(connection, event);
+            }
+            Event::WebSocketClosed {
+                connection,
+                code,
+                reason,
+            } => return arrivals.socket(connection, SocketEvent::Closed { code, reason }),
         };
         let problem = match route {
             Some(route) => format!("{}: {message}", route.path),

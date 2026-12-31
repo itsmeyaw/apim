@@ -9,6 +9,8 @@ use crate::websocket::WebSocketConnection;
 pub enum Event {
     /// A request was answered. Requests under the Admin API's path are not reported.
     Transaction(Arc<Transaction>),
+    /// The Admin API emptied the Transactions.
+    Cleared,
     /// A WebSocket Route accepted a connection.
     WebSocketOpened(Arc<WebSocketConnection>),
     /// A WebSocket client sent a message that a Route replies to. Streaming Routes do not read

@@ -22,8 +22,8 @@ pub use mockaw_core::APP_ID;
 use mockaw_server::AdminApi;
 pub use mockoon::mockoon_folders;
 use rune::{
-    App, AppSpec, CloseResponse, ColorScheme, LiveRegion, PointerPress, QuitReason, QuitResponse,
-    TextEdit, Tx,
+    App, AppHandle, AppSpec, CloseResponse, ColorScheme, LiveRegion, PointerPress, QuitReason,
+    QuitResponse, TextEdit, Tx,
 };
 use rune_kit::{ComboboxState, SelectState, SortableState};
 
@@ -90,6 +90,8 @@ pub struct Window {
     files_menu: Option<PointerPress>,
     /// The fields of the settings dialog, while it is open.
     preferences: Option<PreferenceFields>,
+    /// Width of the list of requests, as a share of the Logs view.
+    logs_width: f32,
 }
 
 impl Window {
@@ -108,6 +110,7 @@ impl Window {
             repairs_open: false,
             files_menu: None,
             preferences: None,
+            logs_width: 0.4,
         }
     }
 
@@ -118,6 +121,7 @@ impl Window {
         for effect in effects {
             match effect {
                 Effect::Announce(text) => tx.announce(text, LiveRegion::Polite),
+                Effect::Copy(text) => tx.copy(text),
                 Effect::Quit => tx.quit(),
                 Effect::Theme(theme) => tx.set_color_scheme(match theme {
                     ThemeChoice::System => ColorScheme::System,
@@ -144,6 +148,18 @@ impl Window {
         if let Some(Err(message)) = sent {
             self.workspace.apply(Action::Failed(message));
         }
+    }
+}
+
+/// Passes what the background reports to the window.
+fn deliver(handle: AppHandle<Window>) -> impl Fn(Action) + Send + Sync + 'static {
+    move |action| {
+        // Does not redraw for what is not on screen.
+        handle.update_if(move |window: &mut Window, tx| {
+            let redraw = window.workspace.changes_the_window(&action);
+            window.dispatch(action, tx);
+            redraw
+        });
     }
 }
 
@@ -203,9 +219,7 @@ pub fn app(places: Places, launch: impl FnOnce() -> Launch + 'static) -> App<Win
         });
     let handle = app.handle();
     app.init(move || {
-        let deliver = move |action| {
-            handle.update(move |window: &mut Window, tx| window.dispatch(action, tx));
-        };
+        let deliver = deliver(handle);
         let mut window = Window::new(workspace(&places));
         let watching = window.workspace.settings.watch != WatchMode::Off;
         match Background::start(places, watching, deliver) {

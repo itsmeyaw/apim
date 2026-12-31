@@ -5,7 +5,7 @@ use std::convert::Infallible;
 use std::io;
 use std::net::IpAddr;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use http_body_util::Full;
 use hyper::body::{Body, Bytes};
@@ -26,7 +26,7 @@ use crate::proxy::Proxy;
 use crate::record::{Copied, Tee, record};
 use crate::request::{dedup_slashes, read_body, streamed_body, undecodable_segment};
 use crate::request_data::RequestData;
-use crate::response::{self, BoxError, Response};
+use crate::response::{self, AS_WRITTEN, BoxError, Response};
 use crate::routing::{Compiled, Hit, Routes};
 use crate::rules::{Counters, Looked};
 use crate::server::{Live, Options};
@@ -200,6 +200,7 @@ where
     B: Body<Data = Bytes> + Send + Sync + Unpin + 'static,
     B::Error: Into<BoxError>,
 {
+    let started = Instant::now();
     let shared = live.current();
     // Without a WebSocket Route an upgrade request is answered as any other.
     if shared.routes.has_web_sockets() && websocket::requested(request.headers()) {
@@ -236,7 +237,8 @@ where
     if head.uri.path().starts_with(admin::PREFIX) {
         return Ok(response);
     }
-    let (transaction, response) = Transaction::new(&head, response, proxied);
+    let (mut transaction, response) = Transaction::new(&head, response, proxied);
+    transaction.duration = started.elapsed();
     Ok(record(live, shared, transaction, sent, response))
 }
 
@@ -364,9 +366,9 @@ async fn serve_route(
 ) -> Response {
     let route = hit.route;
     shared.wait(chosen.latency).await;
-    response::add_headers(&mut headers, &chosen.headers, |value| {
-        shared.parse_header(value, request)
-    });
+    // Only an inline body is sent as written here; a file is sent as it is anyway.
+    let written = add_response_headers(shared, chosen, request, &mut headers)
+        && chosen.body_type == BodyType::Inline;
     if shared.route_metadata_headers {
         response::add_route_metadata(&mut headers, route.uuid(), number, &chosen.uuid);
     }
@@ -403,7 +405,10 @@ async fn serve_route(
                 || inline(shared, chosen, request, status),
                 |answer| answer.map(|(own, body)| (own.unwrap_or(status), body)),
             )
-            .map(|(status, body)| response::send(status, std::mem::take(&mut headers), &body)),
+            .map(|(status, body)| {
+                let headers = std::mem::take(&mut headers);
+                send_body(written, &request.head.method, status, headers, &body)
+            }),
     };
     let (status, message) = match answered {
         Ok(mut response) => {
@@ -420,6 +425,41 @@ async fn serve_route(
     };
     shared.report_route(route, message.clone());
     matched(response::text(status, headers, &message))
+}
+
+fn send_body(
+    written: bool,
+    method: &Method,
+    status: StatusCode,
+    headers: HeaderMap,
+    body: &str,
+) -> Response {
+    if written {
+        response::written(status, headers, body, method == Method::HEAD)
+    } else {
+        response::send(status, headers, body)
+    }
+}
+
+/// Adds the headers of a Response. Returns whether it is sent exactly as written: templating has to
+/// be off too, so that switching it on gives the usual Response again.
+fn add_response_headers(
+    shared: &Shared,
+    chosen: &RouteResponse,
+    request: &RequestData,
+    headers: &mut HeaderMap,
+) -> bool {
+    let marked = chosen.extra.get(AS_WRITTEN);
+    let written =
+        chosen.disable_templating && marked.and_then(serde_json::Value::as_bool) == Some(true);
+    if written {
+        response::add_as_written(headers, &chosen.headers);
+    } else {
+        response::add_headers(headers, &chosen.headers, |value| {
+            shared.parse_header(value, request)
+        });
+    }
+    written
 }
 
 /// The status a CRUD operation sets, if any, and the body.

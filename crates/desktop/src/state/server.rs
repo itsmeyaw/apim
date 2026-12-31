@@ -1,7 +1,7 @@
 //! Starting, stopping and updating the Mock Servers.
 
 use std::mem;
-use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use super::{Action, Content, Effect, EnvironmentId, OpenEnvironment, Server, Workspace};
 
@@ -39,10 +39,8 @@ impl Workspace {
         if !allowed {
             return Vec::new();
         }
-        let folder = entry
-            .path
-            .parent()
-            .map_or_else(PathBuf::new, Path::to_path_buf);
+        let folder = entry.folder();
+        let transactions = Arc::clone(&entry.logs.store);
         let environment = Box::new(document.environment.clone());
         let disabled: Vec<String> = document.disabled.iter().cloned().collect();
         entry.started_on = (
@@ -54,10 +52,12 @@ impl Workspace {
         entry.stale = false;
         entry.problems.clear();
         let options = Box::new(self.server_options(folder, disabled));
+        transactions.set_limit(options.max_transactions);
         vec![Effect::Start {
             id,
             environment,
             options,
+            transactions,
         }]
     }
 

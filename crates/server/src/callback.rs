@@ -6,7 +6,7 @@ use std::borrow::Cow;
 use std::fmt::Display;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::{Arc, OnceLock};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use http_body_util::{BodyExt as _, Full};
 use hyper::body::{Bytes, Incoming};
@@ -217,6 +217,7 @@ impl Job {
             return report(&self.shared, not_sent(self.callback()));
         };
         sleep(self.latency).await;
+        let sent = Instant::now();
         let answered = match self.live.callbacks.client() {
             Ok(client) => {
                 let exchanged = timeout(TIME_LIMIT, exchange(client, &call)).await;
@@ -227,7 +228,7 @@ impl Job {
             }
             Err(error) => Err(error),
         };
-        self.record(call, answered);
+        self.record(call, sent.elapsed(), answered);
     }
 
     fn failure(&self, problem: &dyn Display) -> String {
@@ -371,7 +372,7 @@ impl Job {
     }
 
     /// Keeps the Transaction and tells the owner.
-    fn record(&self, call: Call, answered: Result<Answer, String>) {
+    fn record(&self, call: Call, duration: Duration, answered: Result<Answer, String>) {
         let callback = self.callback();
         let url = redacted(&call.url);
         let (status, headers, body) = match answered {
@@ -388,6 +389,7 @@ impl Job {
         let transaction = Arc::new(Transaction {
             uuid: transaction::new_uuid(),
             time: SystemTime::now(),
+            duration,
             method: call.method.as_str().to_owned(),
             path: url.into_owned(),
             query,

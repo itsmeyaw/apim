@@ -279,7 +279,7 @@ fn routes_folders_responses_and_views_can_be_browsed() {
     assert!(rt.find_by_role("treeitem", "GET /users").is_ok());
 
     click(&mut rt, "tab", "Logs");
-    assert!(shown(&rt).contains("The Logs view is not available yet."));
+    assert!(shown(&rt).contains("No requests yet"));
     assert!(rt.find_by_role("treeitem", "GET /users").is_err());
 }
 

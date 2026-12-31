@@ -12,6 +12,14 @@ use mockaw_core::Header;
 
 use crate::request::BodyError;
 
+/// A property of a Response in an Environment File. With it, and templating off, the headers are
+/// sent as written and no `Content-Type` or charset is added, so that a Route made from a
+/// Transaction gives the answer that was recorded.
+pub const AS_WRITTEN: &str = "mockawAsWritten";
+
+/// What a Transaction shows as the body of a file that was sent as it is.
+pub const BINARY_BODY: &str = "#######BINARY-CONTENT#######";
+
 pub(crate) type BoxError = Box<dyn Error + Send + Sync>;
 /// Boxed, so that a body can also be streamed.
 pub(crate) type Response = hyper::Response<BoxBody<Bytes, BoxError>>;
@@ -57,7 +65,7 @@ pub(crate) fn binary(
     body: BoxBody<Bytes, BoxError>,
 ) -> Response {
     let mut response = boxed(status, headers, body);
-    let marker = Bytes::from_static(b"#######BINARY-CONTENT#######");
+    let marker = Bytes::from_static(BINARY_BODY.as_bytes());
     response.extensions_mut().insert(Logged(marker));
     response
 }
@@ -132,6 +140,51 @@ pub(crate) fn add_headers<'a>(
             headers.insert(name, value);
         }
     }
+}
+
+/// The headers of a Response that is sent [as written](AS_WRITTEN): neither Templates nor a
+/// charset. Those HTTP cannot carry are left out.
+pub(crate) fn add_as_written(headers: &mut HeaderMap, added: &[Header]) {
+    for Header { key, value, .. } in added {
+        let name = HeaderName::from_bytes(key.as_bytes()).ok();
+        let value = latin1(value).and_then(|bytes| HeaderValue::from_bytes(&bytes).ok());
+        let Some((name, value)) = name.zip(value) else {
+            continue;
+        };
+        if name == header::SET_COOKIE {
+            headers.append(name, value);
+        } else {
+            headers.insert(name, value);
+        }
+    }
+}
+
+/// Sends the body of a Response [as written](AS_WRITTEN). Only the length is added: for `head`
+/// the one in the headers stays, as it is that of a body that is not sent.
+pub(crate) fn written(
+    status: StatusCode,
+    mut headers: HeaderMap,
+    text: &str,
+    head: bool,
+) -> Response {
+    headers.remove(header::TRANSFER_ENCODING);
+    let bodiless = matches!(
+        status,
+        StatusCode::NO_CONTENT | StatusCode::RESET_CONTENT | StatusCode::NOT_MODIFIED
+    );
+    let body = if bodiless {
+        headers.remove(header::CONTENT_LENGTH);
+        Bytes::new()
+    } else {
+        Bytes::copy_from_slice(text.as_bytes())
+    };
+    if !(bodiless || head && body.is_empty() && headers.contains_key(header::CONTENT_LENGTH)) {
+        headers.insert(header::CONTENT_LENGTH, HeaderValue::from(body.len()));
+    }
+    let logged = Logged(body.clone());
+    let mut response = full(status, headers, body);
+    response.extensions_mut().insert(logged);
+    response
 }
 
 /// A Content-Type as Express sets it: text gets a charset.
@@ -271,12 +324,7 @@ pub(crate) fn not_found(mut headers: HeaderMap, method: &str, path: &str) -> Res
     ] {
         headers.remove(name);
     }
-    let page = format!(
-        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
-         <title>Error</title>\n</head>\n<body>\n<pre>Cannot {} {}</pre>\n</body>\n</html>\n",
-        escape_html(method),
-        escape_html(&encode_url(path)),
-    );
+    let page = not_found_page(method, path);
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static("default-src 'none'"),
@@ -291,6 +339,16 @@ pub(crate) fn not_found(mut headers: HeaderMap, method: &str, path: &str) -> Res
     // Express writes this page itself, so Mockoon records no body for it.
     response.extensions_mut().remove::<Logged>();
     response
+}
+
+/// The body of Express's 404 page, which a Transaction does not keep.
+pub fn not_found_page(method: &str, path: &str) -> String {
+    format!(
+        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
+         <title>Error</title>\n</head>\n<body>\n<pre>Cannot {} {}</pre>\n</body>\n</html>\n",
+        escape_html(method),
+        escape_html(&encode_url(path)),
+    )
 }
 
 /// Percent-encodes what may not stand in a URL, keeping what is already encoded.

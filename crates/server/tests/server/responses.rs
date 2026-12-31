@@ -343,6 +343,7 @@ async fn every_request_and_failure_is_reported() {
         .iter()
         .map(|event| match event {
             Event::Transaction(t) => format!("{} {} {}", t.method, t.path, t.status),
+            Event::Cleared => "cleared".to_owned(),
             Event::Error { message, route } => {
                 format!("{message} @ {}", route.as_ref().expect("route").path)
             }

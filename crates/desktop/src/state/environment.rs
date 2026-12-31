@@ -1,10 +1,10 @@
 //! One entry of the list of open Environments.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use mockaw_core::TlsOptions;
 
-use super::{Disk, Document, EnvironmentId, Save};
+use super::{Disk, Document, EnvironmentId, Logs, Save};
 
 #[derive(Debug)]
 pub struct OpenEnvironment {
@@ -27,6 +27,7 @@ pub struct OpenEnvironment {
     pub repairs: Vec<String>,
     /// What the Mock Server reported since it was last started.
     pub problems: Vec<String>,
+    pub logs: Logs,
 }
 
 #[derive(Debug)]
@@ -100,6 +101,7 @@ impl OpenEnvironment {
             closing: false,
             repairs: Vec::new(),
             problems: Vec::new(),
+            logs: Logs::default(),
         }
     }
 
@@ -140,8 +142,26 @@ impl OpenEnvironment {
         ))
     }
 
+    /// The folder of the Environment File, where its relative paths start.
+    pub(super) fn folder(&self) -> PathBuf {
+        self.path
+            .parent()
+            .map_or_else(PathBuf::new, Path::to_path_buf)
+    }
+
     /// Where clients reach the Mock Server.
     pub fn address(&self) -> Option<String> {
+        let origin = self.origin()?;
+        let prefix = self
+            .document()?
+            .environment
+            .endpoint_prefix
+            .trim_matches('/');
+        Some(format!("{origin}/{prefix}"))
+    }
+
+    /// The scheme, host and port of the Mock Server.
+    pub(super) fn origin(&self) -> Option<String> {
         let environment = &self.document()?.environment;
         // A running Mock Server listens where it was started, whatever the settings now say.
         let (hostname, tls, port) = match self.server {
@@ -158,7 +178,6 @@ impl OpenEnvironment {
             host if host.contains(':') => format!("[{host}]"),
             host => host.to_owned(),
         };
-        let prefix = environment.endpoint_prefix.trim_matches('/');
-        Some(format!("{scheme}://{host}:{port}/{prefix}"))
+        Some(format!("{scheme}://{host}:{port}"))
     }
 }
