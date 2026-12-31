@@ -171,6 +171,9 @@ fn duplicate_to(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
                 .w_full()
                 .max_h(320.0)
                 .gap(6.0)
+                // Room for the edges and focus rings, which the scrolling would cut off.
+                .px(3.0)
+                .py(3.0)
                 .scroll(ScrollSpec {
                     stick_bottom: false,
                 })
