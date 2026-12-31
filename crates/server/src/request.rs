@@ -114,21 +114,21 @@ pub(crate) fn undecodable_segment(path: &str) -> Option<&str> {
 }
 
 fn decodes(segment: &str) -> bool {
-    if !segment.contains('%') {
-        return true;
-    }
+    !segment.contains('%') || percent_decode(segment).is_some()
+}
+
+/// JavaScript's `decodeURIComponent`: `None` where it throws.
+pub(crate) fn percent_decode(text: &str) -> Option<String> {
     let hex = |byte: Option<u8>| char::from(byte?).to_digit(16);
-    let mut bytes = segment.bytes();
-    let mut decoded = Vec::with_capacity(segment.len());
+    let mut bytes = text.bytes();
+    let mut decoded = Vec::with_capacity(text.len());
     while let Some(byte) = bytes.next() {
         if byte != b'%' {
             decoded.push(byte);
             continue;
         }
-        let (Some(high), Some(low)) = (hex(bytes.next()), hex(bytes.next())) else {
-            return false;
-        };
+        let (high, low) = (hex(bytes.next())?, hex(bytes.next())?);
         decoded.extend(u8::try_from(high * 16 + low));
     }
-    std::str::from_utf8(&decoded).is_ok()
+    String::from_utf8(decoded).ok()
 }

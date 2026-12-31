@@ -1,7 +1,7 @@
 //! Binding the port and serving connections.
 
 use std::io;
-use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
@@ -83,10 +83,11 @@ pub(crate) async fn run(
         tokio::select! {
             _ = stop.changed() => break,
             accepted = listener.accept() => match accepted {
-                Ok((stream, _)) => {
+                Ok((stream, peer)) => {
                     // Only delays small answers if it fails.
                     drop(stream.set_nodelay(true));
-                    let connection = open(stream, tls.clone(), Arc::clone(&shared), stop.clone());
+                    let shared = Arc::clone(&shared);
+                    let connection = open(stream, peer.ip(), tls.clone(), shared, stop.clone());
                     connections.spawn(connection);
                 }
                 Err(error) => {
@@ -110,12 +111,13 @@ pub(crate) async fn run(
 /// a slow or failing client holds up no other.
 async fn open(
     stream: TcpStream,
+    peer: IpAddr,
     tls: Option<TlsAcceptor>,
     shared: Arc<Shared>,
     mut stop: watch::Receiver<bool>,
 ) {
     let Some(tls) = tls else {
-        return serve(stream, shared, stop).await;
+        return serve(stream, peer, shared, stop).await;
     };
     let handshake = tokio::select! {
         handshake = timeout(HANDSHAKE_TIMEOUT, tls.accept(stream)) => handshake,
@@ -123,16 +125,16 @@ async fn open(
     };
     // A failed handshake is the client's, such as one that does not trust the certificate.
     if let Ok(Ok(stream)) = handshake {
-        serve(stream, shared, stop).await;
+        serve(stream, peer, shared, stop).await;
     }
 }
 
 /// Serves one connection, over any stream so that TLS can wrap it.
-async fn serve<S>(stream: S, shared: Arc<Shared>, mut stop: watch::Receiver<bool>)
+async fn serve<S>(stream: S, peer: IpAddr, shared: Arc<Shared>, mut stop: watch::Receiver<bool>)
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
-    let service = service_fn(move |request| handle(Arc::clone(&shared), request));
+    let service = service_fn(move |request| handle(Arc::clone(&shared), peer, request));
     let mut connection = pin!(
         http1::Builder::new()
             .timer(TokioTimer::new())

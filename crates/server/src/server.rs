@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use mockaw_core::Environment;
+use mockaw_core::{Environment, TlsOptions};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
@@ -15,6 +15,7 @@ use crate::events::{Event, Events};
 use crate::handler::Shared;
 use crate::listener;
 use crate::proxy::Proxy;
+use crate::template::{Scope, Settings, Templates};
 use crate::tls;
 
 /// Settings of a Mock Server that are not part of the Environment File.
@@ -42,6 +43,10 @@ pub struct Options {
     /// Checks the certificate of an HTTPS proxy host. Mockoon does not by default, so that
     /// targets with self-signed certificates work.
     pub proxy_verify_tls: bool,
+    /// Templates read only the environment variables whose name starts with this.
+    pub env_vars_prefix: String,
+    /// What the `baseUrl` Helper gives instead of the address of this server.
+    pub public_base_url: Option<String>,
 }
 
 impl Default for Options {
@@ -55,6 +60,8 @@ impl Default for Options {
             disable_tls: false,
             certificate_folder: std::env::home_dir().map(|home| home.join(".mockaw").join("tls")),
             proxy_verify_tls: false,
+            env_vars_prefix: "MOCKOON_".to_owned(),
+            public_base_url: None,
         }
     }
 }
@@ -75,6 +82,25 @@ pub enum StartError {
     Tls(String),
     #[error("An unknown server error occurred: {0}")]
     Other(#[source] io::Error),
+}
+
+/// The TLS settings with the Templates in their paths and passphrase rendered.
+fn parsed(templates: &Templates, options: &TlsOptions) -> Result<TlsOptions, String> {
+    let parse = |setting: &str| match templates.render(setting, Scope::default()).text {
+        Ok(text) => Ok(text.into_owned()),
+        Err(error) => Err(format!("Cannot read a TLS setting: {error}")),
+    };
+    let mut parsed = options.clone();
+    for setting in [
+        &mut parsed.pfx_path,
+        &mut parsed.cert_path,
+        &mut parsed.key_path,
+        &mut parsed.ca_path,
+        &mut parsed.passphrase,
+    ] {
+        *setting = parse(setting)?;
+    }
+    Ok(parsed)
 }
 
 /// A running Mock Server. Dropping it closes every connection at once.
@@ -104,12 +130,19 @@ impl MockServer {
     ) -> Result<Self, StartError> {
         // Everything after this asks the Environment whether it serves TLS.
         environment.tls_options.enabled &= !options.disable_tls;
+        let settings = Settings {
+            env_vars_prefix: options.env_vars_prefix.clone(),
+            public_base_url: options.public_base_url.clone(),
+            port: environment.port,
+        };
+        let mut templates = Templates::new(&environment, settings);
         let tls = environment
             .tls_options
             .enabled
             .then(|| {
                 let certificates = options.certificate_folder.as_deref();
-                tls::load(&environment.tls_options, &options.folder, certificates)
+                let tls_options = parsed(&templates, &environment.tls_options)?;
+                tls::load(&tls_options, &options.folder, certificates)
             })
             .transpose()
             .map_err(StartError::Tls)?;
@@ -117,7 +150,9 @@ impl MockServer {
             .map_err(StartError::Other)?;
         let listener = listener::bind(&environment.hostname, environment.port).await?;
         let address = listener.local_addr().map_err(StartError::Other)?;
-        let shared = Shared::new(environment, &options, proxy, Arc::clone(&events));
+        // Port 0 has become a real one.
+        templates.port = address.port();
+        let shared = Shared::new(environment, &options, templates, proxy, Arc::clone(&events));
         let shared = Arc::new(shared);
         let acceptor = tls.map(|tls| {
             if let Some(message) = tls.warning {

@@ -8,8 +8,14 @@ publish.workspace = true
 
 [dependencies]
 mockaw-core = { workspace = true }
-# Random latency.
+# Dates in Templates, in the system's time zone.
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+# Random latency and random values in Templates.
 fastrand = "2"
+# Template values keep their properties in order.
+indexmap = "2"
+# XML request bodies.
+quick-xml = "0.43"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "http1", "server"] }
 # The one HTTPS client stack: hyper with rustls, ring and the system's certificates.
@@ -38,6 +44,8 @@ x509-parser = "0.18"
 regress = "0.12"
 # One socket that accepts IPv4 and IPv6 on every platform.
 socket2 = "0.6"
+# JSON request bodies and Data Buckets.
+serde_json = { workspace = true }
 thiserror = "2"
 tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "time"] }
 

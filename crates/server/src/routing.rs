@@ -11,6 +11,7 @@ use mockaw_core::{
 use crate::events::{Event, RouteRef};
 use crate::pattern::Pattern;
 use crate::request::dedup_slashes;
+use crate::template::value::Object;
 
 /// The enabled Routes, in the order they are tried.
 pub(crate) struct Routes(Vec<Compiled>);
@@ -28,6 +29,11 @@ impl Compiled {
 
     pub(crate) fn path(&self) -> &str {
         &self.path
+    }
+
+    /// The path's parameters for a request path it matches.
+    pub(crate) fn params(&self, path: &str) -> Object {
+        self.pattern.params(path)
     }
 
     /// The Default Response and its number in the list, counted from 1.
