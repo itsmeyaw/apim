@@ -282,7 +282,9 @@ fn what_the_keyboard_does_is_done_at_once() {
         (Key::Command(','), true),
         (Key::Escape, false),
     ];
-    for (pressed, cmd) in shortcuts {
+    // On macOS the settings' shortcut is in the system's menu, which a test does not have.
+    let here = if cfg!(target_os = "macos") { 4 } else { 6 };
+    for (pressed, cmd) in shortcuts.into_iter().take(here) {
         let before = places(&rt);
         key(&mut rt, pressed.clone(), cmd);
         only(&film(&mut rt, LONG), &["scroll-bar", "actions-"]);
