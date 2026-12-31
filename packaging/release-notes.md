@@ -40,4 +40,5 @@ for one app; Mockaw cannot run there while it is on.
 your system: `libxkbcommon0`, `libxkbcommon-x11-0`, `libwayland-client0`, `libx11-6`, `libfontconfig1`.
 
 Licences of the included third party software are in `THIRD_PARTY_NOTICES.md` and
-`THIRD_PARTY_LICENSES.txt` inside every package.
+`THIRD_PARTY_LICENSES.txt` inside every package. The `.AppImage` also has
+`appimage-runtime-licenses.txt`, for the runtime it starts with.
