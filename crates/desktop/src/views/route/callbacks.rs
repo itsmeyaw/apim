@@ -7,7 +7,9 @@ use rune_kit::{Button, ButtonVariant, SelectOption, glyphs};
 use crate::Window;
 use crate::state::{Action, Document, Edit, SendChange};
 use crate::theme::{Theme, space};
-use crate::views::widgets::{Choice, Confirm, Number, act, confirm, number, number_lens, select};
+use crate::views::widgets::{
+    Choice, Confirm, Number, act, at_end, confirm, explain, number, number_lens, select,
+};
 use crate::views::{muted, send};
 
 fn change(change: SendChange) -> Action {
@@ -47,7 +49,12 @@ fn delay(window: &Window, index: usize, theme: &Theme) -> Option<El> {
     };
     let at = number_lens(move |window: &mut Window| window.form.response.delays.get_mut(index));
     let edit = move |value| Edit::Sends(SendChange::Latency(index, value));
-    Some(number(&field, at, edit, &theme.kit).key(format!("delay-{index}")))
+    let built = number(&field, at, edit, &theme.kit).key(format!("delay-{index}"));
+    Some(explain(
+        built,
+        "input",
+        "The wait between the Response and this Callback.",
+    ))
 }
 
 fn actions(window: &Window, index: usize, count: usize, theme: &Theme) -> [El; 3] {
@@ -55,15 +62,11 @@ fn actions(window: &Window, index: usize, count: usize, theme: &Theme) -> [El; 3
     let number = index + 1;
     let move_to = |down| move || change(SendChange::Step(index, down));
     let up = format!("Move Callback {number} up");
-    let up = act(&glyphs::CHEVRON_UP, &up, index > 0, move_to(false), k);
+    let off = at_end(false, index, count);
+    let up = act(&glyphs::CHEVRON_UP, &up, off, move_to(false), k);
     let down = format!("Move Callback {number} down");
-    let down = act(
-        &glyphs::CHEVRON_DOWN,
-        &down,
-        number < count,
-        move_to(true),
-        k,
-    );
+    let off = at_end(true, index, count);
+    let down = act(&glyphs::CHEVRON_DOWN, &down, off, move_to(true), k);
     let delete = Confirm {
         key: format!("delete-send-{index}"),
         label: None,

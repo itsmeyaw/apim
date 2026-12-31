@@ -14,9 +14,10 @@ use crate::Window;
 use crate::motion::{side, sliding};
 use crate::state::{Action, Document, Edit, RouteField, clean_path};
 use crate::theme::{Theme, space};
+use crate::views::commands::Command;
 use crate::views::widgets::{
-    Choice, Confirm, Number, act, confirm, input, lucide, number, number_lens, options, select,
-    toggle,
+    Choice, Confirm, Number, act, confirm, explain, input, lucide, number, number_lens, options,
+    select, toggle, with_keys,
 };
 use crate::views::{Room, centered, muted};
 
@@ -162,6 +163,7 @@ fn address(
     };
     let remove = move || Action::Edit(Edit::Delete(uuid.clone()));
     let invalid = path_problem(route).is_some();
+    let duplicate = act(&lucide::COPY_PLUS, "Duplicate Route", None, copy, k).key("duplicate");
     // They go to a line of their own together when the path would get too narrow.
     let actions = row()
         .key("route-actions")
@@ -171,8 +173,11 @@ fn address(
         .items_center()
         .child(enabled)
         .children(open_button(window, theme))
-        .child(act(&lucide::COPY_PLUS, "Duplicate Route", true, copy, k).key("duplicate"))
-        .child(confirm(window, delete, remove, k));
+        .child(with_keys(duplicate, Command::DuplicateRoute))
+        .child(with_keys(
+            confirm(window, delete, remove, k),
+            Command::DeleteRoute,
+        ));
     row()
         .key("address")
         .w_full()
@@ -193,14 +198,31 @@ fn address(
 
 fn response_mode(window: &Window, route: &Route, theme: &Theme, layer: &mut Vec<El>) -> El {
     let mut choices = vec![
-        ("", "Default mode"),
-        ("RANDOM", "Random"),
-        ("SEQUENTIAL", "Sequential"),
-        ("DISABLE_RULES", "Rules off"),
+        ("", "Default mode", "Rules pick"),
+        ("RANDOM", "Random", "no Rules"),
+        ("SEQUENTIAL", "Sequential", "in turn"),
+        ("DISABLE_RULES", "Rules off", "default only"),
     ];
     if route.kind != RouteType::Ws {
-        choices.push(("FALLBACK", "Fallback"));
+        choices.push(("FALLBACK", "Fallback", "or next Route"));
     }
+    let choices: Vec<SelectOption> = choices
+        .into_iter()
+        .map(|(id, words, detail)| SelectOption::new(id, words).detail(detail))
+        .collect();
+    let words = match route.response_mode {
+        None => "The first Response whose Rules match is sent, else the default one.",
+        Some(ResponseMode::Random) => "Responses are picked at random. Rules are ignored.",
+        Some(ResponseMode::Sequential) => "The Responses are sent in turn. Rules are ignored.",
+        Some(ResponseMode::DisableRules) => "Only the default Response is sent.",
+        Some(ResponseMode::Fallback) if route.kind == RouteType::Ws => {
+            "If no Rules match, nothing is sent."
+        }
+        Some(ResponseMode::Fallback) => {
+            "If no Rules match, this Route is passed over: a later Route, or the proxy if Proxy \
+             Mode is on, may answer."
+        }
+    };
     let change = |id: &str| {
         let mode = serde_json::from_value::<ResponseMode>(id.into()).ok();
         route_edit(RouteField::ResponseMode(mode))
@@ -208,12 +230,13 @@ fn response_mode(window: &Window, route: &Route, theme: &Theme, layer: &mut Vec<
     let choice = Choice {
         key: "response-mode",
         label: "Response mode",
-        options: &options(&choices),
+        options: &choices,
         current: route.response_mode.map_or("", ResponseMode::as_str),
     };
+    let built = select(window, &choice, change, &theme.kit, layer);
     col()
         .w(150.0)
-        .child(select(window, &choice, change, &theme.kit, layer))
+        .child(explain(built, "response-mode-trigger", words))
 }
 
 /// The documentation of the Route and how it picks a Response.
@@ -269,7 +292,12 @@ fn streaming(window: &Window, route: &Route, theme: &Theme, layer: &mut Vec<El>)
         };
         let lens = number_lens(|window: &mut Window| Some(&mut window.form.route.interval));
         let edit = |value| Edit::Route(RouteField::StreamingInterval(value));
-        number(&interval, lens, edit, k).key("interval")
+        let built = number(&interval, lens, edit, k).key("interval");
+        explain(
+            built,
+            "input",
+            "The time between two messages, at least 10 ms.",
+        )
     });
     let every = route
         .streaming_mode

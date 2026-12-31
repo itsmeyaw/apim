@@ -32,7 +32,10 @@ use std::path::Path;
 
 use rune::{Cx, El, KeyPlatform, ScrollSpec, TextStyle, Tx, col, el, row, text};
 use rune_kit::shell::SplitPane;
-use rune_kit::{Button, ButtonVariant, Kit, native_menu_bar, root as with_overlays};
+use rune_kit::{
+    Button, ButtonVariant, Kit, TooltipAppearance, TooltipStyle, native_menu_bar,
+    root as with_overlays,
+};
 
 use crate::Window;
 use crate::motion;
@@ -77,6 +80,8 @@ pub(crate) fn root(window: &Window, cx: &mut Cx<Window>) -> El {
     };
     let theme = Theme::new(dark, cx.system_increased_contrast());
     let k = &theme.kit;
+    // Rune's own tooltips rather than the system's, which the keyboard's focus does not open.
+    cx.help_look(TooltipStyle::from_kit(k, TooltipAppearance::Standard).help_look());
     // Menus, open selects, dialogs and notices above the window.
     let mut layer = Vec::new();
     // The code editors need their height in points, and both kinds of tabs their width.
@@ -158,8 +163,7 @@ fn main_area(window: &Window, room: Room, theme: &Theme, layer: &mut Vec<El>) ->
         .w_full()
         .h_full()
         .min_w(0.0)
-        .children(notices::messages(window, theme))
-        .children(update::notice(window, theme));
+        .children(notices::messages(window, theme));
     let Some(environment) = window.workspace.selected_environment() else {
         return area.child(library::welcome(theme));
     };

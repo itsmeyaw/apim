@@ -1,9 +1,9 @@
 //! The Response picker with what can be done to the selected one, its status line and its tabs.
 
-use mockaw_core::{Route, RouteResponse, RouteType};
-use rune::{El, col, row};
+use mockaw_core::{ResponseMode, Route, RouteResponse, RouteType};
+use rune::{El, Icon, col, row};
 use rune_kit::headless::filter_combobox_options;
-use rune_kit::{ComboboxOption, glyphs};
+use rune_kit::{ComboboxOption, Kit, glyphs};
 
 use super::{callbacks, rules, settings};
 use crate::Window;
@@ -13,8 +13,8 @@ use crate::theme::{Theme, space};
 use crate::views::body::{self, Body, Changes, Keys, bucket_select};
 use crate::views::status::CODES;
 use crate::views::widgets::{
-    Combo, Confirm, Number, act, combo, confirm, headers, input, labelled, lens, lucide, number,
-    number_lens, query,
+    Combo, Confirm, Number, act, at_end, combo, confirm, explain, headers, input, labelled, lens,
+    lucide, number, number_lens, query,
 };
 use crate::views::{counted, muted, scrolling};
 
@@ -58,7 +58,7 @@ fn actions(window: &Window, document: &Document, route: &Route, theme: &Theme) -
     let add = act(
         &glyphs::PLUS,
         "Add Response",
-        true,
+        None,
         edit(Edit::AddResponse),
         k,
     );
@@ -69,34 +69,36 @@ fn actions(window: &Window, document: &Document, route: &Route, theme: &Theme) -
     let index = route.responses.iter().position(|r| r.uuid == response.uuid);
     let index = index.unwrap_or(0);
     // A CRUD Route's Default Response stays first.
-    let crud = route.kind == RouteType::Crud;
     let fixed = document.is_crud_default(response);
     let movable = |to: usize| {
         let target = route.responses.get(to);
         !fixed && target.is_some_and(|r| !document.is_crud_default(r))
     };
+    let count = route.responses.len();
+    let off = |down, to: Option<usize>| {
+        let why = || at_end(down, index, count).unwrap_or("The CRUD operations cannot be moved.");
+        (!to.is_some_and(movable)).then(why)
+    };
     let copy = edit(Edit::DuplicateResponse);
-    let copy = act(&lucide::COPY_PLUS, "Duplicate Response", true, copy, k);
+    let copy = act(&lucide::COPY_PLUS, "Duplicate Response", None, copy, k);
     actions.push(copy.key("duplicate-response"));
     let star = if response.is_default {
         &glyphs::STAR_FILLED
     } else {
         &glyphs::STAR
     };
-    let can_default = !response.is_default && !crud;
-    let default = edit(Edit::SetDefaultResponse);
-    actions.push(act(star, "Set as default", can_default, default, k).key("set-default"));
+    actions.push(set_default(route, response, star, k).key("set-default"));
     let up = index.checked_sub(1);
-    let can_up = up.is_some_and(movable);
+    let off_up = off(false, up);
     let up = edit(Edit::MoveResponse(up.unwrap_or(0)));
-    let up = act(&glyphs::CHEVRON_UP, "Move Response up", can_up, up, k);
+    let up = act(&glyphs::CHEVRON_UP, "Move Response up", off_up, up, k);
     actions.push(up.key("response-up"));
+    let off_down = off(true, Some(index + 1));
     let down = edit(Edit::MoveResponse(index + 1));
-    let can_down = movable(index + 1);
     let down = act(
         &glyphs::CHEVRON_DOWN,
         "Move Response down",
-        can_down,
+        off_down,
         down,
         k,
     );
@@ -111,6 +113,33 @@ fn actions(window: &Window, document: &Document, route: &Route, theme: &Theme) -
         actions.push(confirm(window, delete, remove, k));
     }
     actions
+}
+
+/// The button that makes the Response the Default Response, saying what that one is for.
+fn set_default(route: &Route, response: &RouteResponse, star: &'static Icon, k: &Kit) -> El {
+    let off = if route.kind == RouteType::Crud {
+        Some("A CRUD Route's default is always its CRUD operations.")
+    } else if response.is_default {
+        Some(match route.response_mode {
+            None => "It is the default already, sent when no Rules match.",
+            Some(_) => "It is the default already.",
+        })
+    } else {
+        None
+    };
+    let make = || Action::Edit(Edit::SetDefaultResponse);
+    let button = act(star, "Set as default", off, make, k);
+    if off.is_some() {
+        return button;
+    }
+    let what = match route.response_mode {
+        None => "It is sent when no Rules match.",
+        Some(ResponseMode::DisableRules) => "With Rules off, it is always sent.",
+        Some(_) => "This Response mode ignores which one is default.",
+    };
+    button
+        .help(format!("Set as default. {what}"))
+        .description(what)
 }
 
 /// The Responses in a list that can be searched, with the actions beside it.
@@ -224,6 +253,13 @@ pub(super) fn summary(
     };
     let latency_lens = number_lens(|window: &mut Window| Some(&mut window.form.response.latency));
     let latency_edit = |value| Edit::Response(ResponseField::Latency(value));
+    let latency_field = number(&latency, latency_lens, latency_edit, k).key("latency");
+    // server/src/websocket/session.rs delays replies only, and a streaming Route sends none.
+    let wait = match (route.kind, route.streaming_mode) {
+        (RouteType::Ws, None) => "Delays the reply that this Response gives to a message.",
+        (RouteType::Ws, Some(_)) => "Not used while this Route streams.",
+        _ => "Delays this Response. The Environment's latency comes on top.",
+    };
     let label = input(
         &window.form.response.label,
         |window: &mut Window| Some(&mut window.form.response.label),
@@ -244,7 +280,7 @@ pub(super) fn summary(
         .items_center()
         .children(status)
         .child(muted(if has_status { "after" } else { "Latency" }, theme).key("after"))
-        .child(number(&latency, latency_lens, latency_edit, k).key("latency"))
+        .child(explain(latency_field, "input", wait))
         // Goes to a line of its own when there is no room for a few words.
         .child(col().grow(1.0).min_w(140.0).child(label))
 }
@@ -305,6 +341,11 @@ fn crud(
     .width(None)
     .build(k)
     .key("crud-key");
+    let words = "In a list, a request for one item picks the object with the path's id in this \
+                 property, such as id or data.id.";
+    let key = explain(key, "input", words);
+    let words = "The data that this CRUD Route serves and changes.";
+    let bucket = explain(bucket, "bucket-trigger", words);
     col()
         .w_full()
         .gap(space::FIELD)

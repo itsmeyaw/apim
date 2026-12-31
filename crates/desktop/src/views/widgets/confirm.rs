@@ -42,7 +42,7 @@ pub(crate) fn confirm(
             .build(k)
             .label(name.to_owned())
     } else {
-        act(&lucide::TRASH_2, name, true, arm, k)
+        act(&lucide::TRASH_2, name, None, arm, k)
     };
     button.key(key)
 }

@@ -8,7 +8,8 @@ use crate::Window;
 use crate::motion::sliding;
 use crate::state::{Action, OpenEnvironment, Problem, Server, View};
 use crate::theme::{Theme, leading, space};
-use crate::views::widgets::{beside, lucide};
+use crate::views::commands::Command;
+use crate::views::widgets::{beside, lucide, with_keys};
 use crate::views::{MAIN_MIN_WIDTH, counted, environments, send};
 
 fn server_buttons(environment: &OpenEnvironment, theme: &Theme) -> Vec<El> {
@@ -34,37 +35,49 @@ fn server_buttons(environment: &OpenEnvironment, theme: &Theme) -> Vec<El> {
     }
     match environment.server {
         Server::Stopped | Server::Failed(_) => {
-            vec![button(
+            let start = button(
                 "Start",
                 "start",
                 &lucide::PLAY,
                 ButtonVariant::Contrast,
                 Action::Start,
-            )]
+            );
+            vec![shortcut(start, "Start the Mock Server")]
         }
-        Server::Running { .. } => vec![
-            button(
+        Server::Running { .. } => {
+            let stale = environment.needs_restart;
+            let restart = button(
                 "Restart",
                 "restart",
                 &lucide::ROTATE_CW,
-                if environment.needs_restart {
+                if stale {
                     ButtonVariant::Warning
                 } else {
                     ButtonVariant::Ghost
                 },
                 Action::Restart,
-            ),
-            button(
+            );
+            let stop = button(
                 "Stop",
                 "stop",
                 &lucide::SQUARE,
                 ButtonVariant::Neutral,
                 Action::Stop,
-            ),
-        ],
+            );
+            // The one shortcut restarts a Mock Server that needs it and stops any other.
+            if stale {
+                vec![shortcut(restart, "Restart to apply the changes"), stop]
+            } else {
+                vec![restart, shortcut(stop, "Stop the Mock Server")]
+            }
+        }
         Server::Starting => vec![busy("Starting…")],
         Server::Stopping => vec![busy("Stopping…")],
     }
+}
+
+fn shortcut(button: El, words: &str) -> El {
+    with_keys(button.help(words), Command::StartStop)
 }
 
 /// What of the Environment is not in its file yet, in words and as their colour.

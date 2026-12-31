@@ -3,7 +3,7 @@
 
 use std::cmp::Reverse;
 
-use rune::{AutoComplete, El, Key, KeyEvent, Shortcut, TextEdit, Tx, col, text};
+use rune::{AutoComplete, El, Key, KeyEvent, TextEdit, Tx, col, text};
 use rune_kit::{Dialog, PopupItem, PopupList, TextInput};
 
 use super::commands::{self, COMMANDS, Command};
@@ -56,10 +56,7 @@ fn everything(window: &Window) -> Vec<Hit> {
         .filter(|e| commands::available(workspace, e.command))
         .map(|entry| Hit {
             label: entry.title.to_owned(),
-            keys: entry
-                .keys
-                .and_then(|keys| keys.parse::<Shortcut>().ok())
-                .map(|keys| keys.menu_display()),
+            keys: commands::menu_keys(entry.command),
             target: Target::Command(entry.command),
         })
         .collect();
