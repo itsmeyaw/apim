@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::{fs, io};
 
-use mockaw_core::{Environment, Opened, replace_file};
+use mockaw_core::{Environment, Opened, replace_file_if};
 
-use crate::state::{OnDisk, Problem, Stamp};
+use crate::state::{MISSING, OnDisk, Problem, Stamp};
 
 /// What a file held when it was last read or written, to notice that another program changed it.
 #[derive(Clone, Default)]
@@ -74,18 +74,27 @@ impl Files {
         force: bool,
     ) -> Result<(), Problem> {
         let failed = |error: &dyn std::fmt::Display| Problem::Failed(error.to_string());
-        if !force && let Some(known) = self.known(path) {
+        let expected = self.known(path).filter(|_| !force);
+        let unchanged = || {
+            let Some(expected) = expected else {
+                return Ok(true);
+            };
             match fs::read(path) {
-                Ok(content) if fingerprint(&content) == known => {}
-                Ok(_) => return Err(Problem::Changed),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                    return Err(Problem::Changed);
-                }
-                Err(error) => return Err(failed(&error)),
+                Ok(content) => Ok(fingerprint(&content) == expected),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(expected == MISSING),
+                Err(error) => Err(error),
             }
+        };
+        if !unchanged().map_err(|error| failed(&error))? {
+            return Err(Problem::Changed);
         }
         let text = environment.to_json().map_err(|error| failed(&error))?;
-        replace_file(path, text.as_bytes()).map_err(|error| failed(&error))?;
+        // Asked again, as writing the new content takes a while.
+        // shortcut: a write by another program between this look and the rename is still lost; file
+        // systems have no "replace only if unchanged".
+        if !replace_file_if(path, text.as_bytes(), unchanged).map_err(|error| failed(&error))? {
+            return Err(Problem::Changed);
+        }
         self.remember(path, text.as_bytes());
         Ok(())
     }

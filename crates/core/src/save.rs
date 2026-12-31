@@ -54,6 +54,16 @@ fn sync_directory(file: &Path) {
 /// Replaces `path` with `content`: writes a temporary file beside it, then renames that over it. A
 /// symbolic link stays one, permissions are kept and a read-only file is refused.
 pub fn replace_file(path: &Path, content: &[u8]) -> io::Result<()> {
+    replace_file_if(path, content, || Ok(true)).map(drop)
+}
+
+/// Like [`replace_file`], but asks `still` when only the rename is left to do, so that a file which
+/// another program changed in the meantime can be left alone. `false` if `still` said no.
+pub fn replace_file_if(
+    path: &Path,
+    content: &[u8],
+    still: impl FnOnce() -> io::Result<bool>,
+) -> io::Result<bool> {
     let target = link_target(path)?;
     let permissions = permissions_of(&target)?;
     // Renaming over a read-only file would succeed, but its owner asked for it not to change.
@@ -64,13 +74,21 @@ pub fn replace_file(path: &Path, content: &[u8]) -> io::Result<()> {
         ));
     }
     let temporary = target.with_file_name(format!(".mockaw-{}.tmp", uuid::Uuid::new_v4()));
-    let written =
-        write_new(&temporary, content, permissions).and_then(|()| fs::rename(&temporary, &target));
-    if written.is_err() {
+    let written = write_new(&temporary, content, permissions)
+        .and_then(|()| still())
+        .and_then(|wanted| {
+            if wanted {
+                fs::rename(&temporary, &target)?;
+            }
+            Ok(wanted)
+        });
+    if !matches!(written, Ok(true)) {
         // The first error is the one to report, and the temporary file may never have existed.
         drop(fs::remove_file(&temporary));
     }
-    written?;
-    sync_directory(&target);
-    Ok(())
+    if written? {
+        sync_directory(&target);
+        return Ok(true);
+    }
+    Ok(false)
 }

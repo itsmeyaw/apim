@@ -577,3 +577,44 @@ fn the_selection_the_view_and_the_column_widths_are_remembered() {
     assert_eq!(workspace.view, View::Data);
     assert_eq!(workspace.columns, columns);
 }
+
+#[test]
+fn writing_a_deleted_file_again_does_not_replace_one_made_in_the_meantime() {
+    let folder = Folder::new();
+    let (mut rt, file) = shop_window(&folder);
+    let settings = Settings {
+        watch: WatchMode::Off,
+        ..rt.state.workspace.settings.clone()
+    };
+    send(&mut rt, Action::Prefer(Box::new(settings)));
+    let theirs = with_body(&file, "made meanwhile");
+
+    fs::remove_file(&file).expect("deleted");
+    edit_name(&mut rt, "Mine");
+    wait(&mut rt, "the notice", |w| {
+        matches!(named(w, "Mine").disk, Some(Disk::Gone))
+    });
+    fs::write(&file, &theirs).expect("made again");
+    click(&mut rt, "Write the file again");
+    wait(&mut rt, "the question", |w| {
+        matches!(named(w, "Mine").disk, Some(Disk::Changed(..)))
+    });
+    assert_eq!(fs::read_to_string(&file).expect("the file"), theirs);
+}
+
+#[test]
+fn a_settings_file_broken_while_the_app_runs_is_not_written_over() {
+    let data = Folder::new();
+    let settings = data.0.join("settings.json");
+    let mut rt = window(&data, &[]);
+    pause(&mut rt);
+    fs::write(&settings, "{ half").expect("broken by another program");
+
+    let changed = Settings {
+        theme: ThemeChoice::Dark,
+        ..rt.state.workspace.settings.clone()
+    };
+    send(&mut rt, Action::Prefer(Box::new(changed)));
+    wait(&mut rt, "the message", |w| !w.workspace.messages.is_empty());
+    assert_eq!(fs::read_to_string(&settings).expect("the file"), "{ half");
+}

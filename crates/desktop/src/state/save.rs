@@ -22,7 +22,7 @@ pub struct Save {
     /// The last edit sent to be written.
     writing: Option<u64>,
     /// Writes without looking at what the file holds.
-    pub(super) force: bool,
+    force: bool,
     /// The file has never been written.
     pub(super) new: bool,
     pub problem: Option<Problem>,

@@ -10,6 +10,9 @@ use super::{Content, Document, Effect, EnvironmentId, Problem, Server, WatchMode
 /// Tells one content of a file from another: its length and a hash.
 pub type Stamp = (usize, u64);
 
+/// What is expected where no file is, so that one made in the meantime is not written over.
+pub const MISSING: Stamp = (usize::MAX, 0);
+
 /// What a look at an Environment File found.
 #[derive(Debug)]
 pub enum OnDisk {
@@ -160,7 +163,7 @@ impl Workspace {
             Disk::Changed(stamp, _) | Disk::Invalid(stamp, _) => {
                 effects.push(Effect::Known(entry.path.clone(), stamp));
             }
-            Disk::Gone => entry.save.force = true,
+            Disk::Gone => effects.push(Effect::Known(entry.path.clone(), MISSING)),
         }
         effects.extend(self.write_when_free(id));
         effects
