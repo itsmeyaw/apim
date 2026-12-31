@@ -284,7 +284,6 @@ fn import_says_on_stderr_what_it_left_out() {
 
 /// A pipe nothing reads, as after `| head` has ended.
 #[cfg(unix)]
-#[expect(clippy::expect_used, reason = "a test helper fails the test")]
 #[test]
 fn output_into_a_closed_pipe_ends_quietly() {
     let (reader, writer) = std::io::pipe().expect("pipe");
