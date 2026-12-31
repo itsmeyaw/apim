@@ -47,3 +47,7 @@ sub("crates/desktop/src/main.rs", "    mockaw_server::raise_open_file_limit();\n
     mockaw_server::raise_open_file_limit();
 """)
 sub("crates/desktop/src/update.rs", "const DAY: u64 = 24 * 60 * 60;", "const DAY: u64 = 0;")
+
+# A release build of rune-update refuses http, and the feed of the dry run is on this machine.
+with open("Cargo.toml", "a", encoding="utf-8", newline="\n") as toml:
+    toml.write("\n[profile.release.package.rune-update]\ndebug-assertions = true\n")
