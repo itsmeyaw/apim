@@ -180,12 +180,14 @@ fn keep_inline_blocks(text: &str, parts: &[Part]) -> Vec<Part> {
 fn between(before: Kind, part: &Part) -> Gap {
     let as_written = part.gap;
     match (before, part.kind) {
-        // An empty object or array stays on one line.
-        (Kind::Open, Kind::Close) => Gap::None,
         (_, Kind::Tag(TagRole::Comment)) => as_written,
-        (Kind::Tag(_), Kind::Comma | Kind::Colon) if as_written == Gap::Line => Gap::Line,
-        (_, Kind::Comma | Kind::Colon) => Gap::None,
-        (Kind::Colon, Kind::Tag(_)) if as_written == Gap::Line => Gap::Line,
+        (Kind::Tag(_), Kind::Comma | Kind::Colon) | (Kind::Colon, Kind::Tag(_))
+            if as_written == Gap::Line =>
+        {
+            Gap::Line
+        }
+        // An empty object or array stays on one line.
+        (Kind::Open, Kind::Close) | (_, Kind::Comma | Kind::Colon) => Gap::None,
         (Kind::Colon, _) => Gap::Space,
         (Kind::Open | Kind::Comma | Kind::Tag(_), _)
         | (_, Kind::Open | Kind::Close | Kind::Tag(_)) => Gap::Line,
@@ -383,7 +385,7 @@ mod tests {
             "[{{{{raw}}}} {{ x }}  y {{{{/raw}}}}]".to_owned(),
         ];
         for text in texts {
-            let once = pretty(&text).unwrap_or_default();
+            let once = pretty(&text).expect("a layout");
             assert_only_whitespace(&text, &once);
             assert_eq!(pretty(&once).as_deref(), Ok(once.as_str()), "{text}");
         }
@@ -407,7 +409,7 @@ mod tests {
             ("\\{{x}}", "is not JSON at line 1"),
         ];
         for (text, why) in cases {
-            let error = pretty(text).err().unwrap_or_default();
+            let error = pretty(text).expect_err("a reason");
             assert!(error.contains(why), "{text:?}: {error:?}");
         }
     }

@@ -614,16 +614,16 @@ fn format_json_lays_out_a_template_and_is_off_where_it_cannot() {
         .and_then(|d| d.environment.routes.first())
         .and_then(|route| route.responses.first())
         .map(|response| response.body.clone())
-        .unwrap_or_default();
+        .expect("the body");
     assert_eq!(laid_out.lines().count(), 12, "{laid_out}");
 
     click(&mut rt, "button", "Start");
     wait(&mut rt, "the start", |w| {
         matches!(named(w, "Shop").server, Server::Running { .. })
     });
-    let answer = get(port(&rt.state, "Shop"), "/hello").unwrap_or_default();
+    let answer = get(port(&rt.state, "Shop"), "/hello").expect("an answer");
     let body = answer.split_once("\r\n\r\n").map_or("", |(_, body)| body);
-    let sent: Value = serde_json::from_str(body).unwrap_or_default();
+    let sent: Value = serde_json::from_str(body).expect("JSON");
     assert_eq!(
         sent,
         json!({ "n": [{ "i": 0 }, { "i": 1 }], "tags": ["a  b", "c"] }),

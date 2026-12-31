@@ -363,7 +363,7 @@ fn the_address_stays_where_it_is_whatever_the_server_does() {
         let address = keyed(&rt, "address").rect;
         places.push([address[0], address[1]]);
     }
-    assert!(places.windows(2).all(|two| two[0] == two[1]), "{places:?}");
+    assert_eq!(places, vec![places[0]; places.len()]);
 }
 
 /// Nothing that says or does anything begins above `room`.
