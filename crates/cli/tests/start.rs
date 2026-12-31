@@ -293,6 +293,32 @@ fn a_port_in_use_is_a_clear_error() {
     assert_eq!(logged["message"], message.as_str());
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn the_limit_of_open_files_is_raised() {
+    let folder = folder("open-files");
+    write(&folder, "env.json", &environment("many", "x"));
+    let mut shell = Command::new("sh");
+    let script = r#"ulimit -S -n 64 && exec "$0" start -d env.json -p 0 -X"#;
+    shell
+        .args(["-c", script, env!("CARGO_BIN_EXE_mockaw")])
+        .current_dir(&folder)
+        .env("HOME", &folder)
+        .stdout(Stdio::piped());
+    let server = Running::spawn(shell);
+    server.started();
+
+    let limits = format!("/proc/{}/limits", server.child.id());
+    let limits = std::fs::read_to_string(limits).expect("limits");
+    let line = limits
+        .lines()
+        .find_map(|line| line.strip_prefix("Max open files"));
+    let mut numbers = line.expect("a line").split_whitespace();
+    let mut number = || numbers.next().and_then(|text| text.parse::<u64>().ok());
+    let (soft, hard) = (number().expect("soft"), number().expect("hard"));
+    assert_eq!(soft, hard.min(10_240));
+}
+
 #[test]
 fn route_flags_are_applied() {
     let folder = folder("flags");
@@ -562,6 +588,51 @@ fn a_watched_file_is_served_again_after_a_change() {
 }
 
 const BEARER: &str = "Authorization: Bearer secret\r\n";
+
+#[test]
+fn a_change_that_cannot_be_served_keeps_what_was_served() {
+    let folder = folder("watch-unservable");
+    let mut content = environment("watched", "before");
+    content["hostname"] = "127.0.0.1".into();
+    write(&folder, "env.json", &content);
+    let args = "start -d env.json -p 0 -X --watch --polling-interval 50 --admin-api-token secret";
+    let server = Running::new(&folder, &args.split(' ').collect::<Vec<_>>());
+    assert_eq!(get(server.started(), "/api/test").1, "before");
+
+    // An address no computer has.
+    let mut unservable = environment("watched", "after the change");
+    unservable["hostname"] = "192.0.2.1".into();
+    write(&folder, "env.json", &unservable);
+
+    let port = server.started();
+    assert_eq!(get(port, "/api/test").1, "before");
+    let (status, logs) = get_with(port, "/mockoon-admin/logs", BEARER);
+    assert_eq!(status, 200, "the token is kept");
+    let logs: Value = serde_json::from_str(&logs).expect("JSON");
+    assert_eq!(logs.as_array().map(Vec::len), Some(2), "{logs}");
+
+    content["routes"][0]["responses"][0]["body"] = "repaired".into();
+    write(&folder, "env.json", &content);
+    assert_eq!(get(server.started(), "/api/test").1, "repaired");
+}
+
+#[cfg(unix)]
+#[test]
+fn log_files_are_only_their_owners_to_read() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let folder = folder("log-mode");
+    write(&folder, "env.json", &environment("private", "x"));
+    let server = Running::new(&folder, &["start", "--data", "env.json", "--port", "0"]);
+    server.started();
+
+    let mode = |path: &str| {
+        let found = std::fs::metadata(folder.join(path)).expect("there");
+        found.permissions().mode() & 0o777
+    };
+    assert_eq!(mode(".mockaw/logs"), 0o700);
+    assert_eq!(mode(".mockaw/logs/private.log"), 0o600);
+}
 
 #[test]
 fn transactions_are_logged_in_full_on_request() {

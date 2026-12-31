@@ -65,7 +65,11 @@ regress = { workspace = true }
 # One socket that accepts IPv4 and IPv6 on every platform.
 socket2 = "0.6"
 thiserror = "2"
-tokio = { workspace = true, features = ["fs", "macros", "net", "rt", "sync", "time"] }
+tokio = { workspace = true, features = ["fs", "macros", "net", "rt", "rt-multi-thread", "sync", "time"] }
+
+[target.'cfg(unix)'.dependencies]
+# The limit of open files. It knows the lower one that macOS does not tell.
+rlimit = "0.12"
 
 [dev-dependencies]
 # A WebSocket client.

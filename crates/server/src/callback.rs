@@ -198,6 +198,14 @@ fn not_sent(callback: &Callback) -> String {
     )
 }
 
+fn too_large(callback: &Callback) -> String {
+    format!(
+        "Error while executing callback: `{}` was not sent: its body is larger than {} MiB",
+        callback.name,
+        MAX_PENDING_KIB / 1024
+    )
+}
+
 impl Job {
     fn callback(&self) -> &Callback {
         &self.shared.environment.callbacks[self.index]
@@ -212,8 +220,12 @@ impl Job {
             Ok(call) => call,
             Err(message) => return report(&self.shared, message),
         };
-        let size = call.url.len() + call.body.as_ref().map_or(0, Bytes::len);
-        let Some(_held) = self.live.callbacks.hold(size) else {
+        let body = call.body.as_ref().map_or(0, Bytes::len);
+        // `hold` would count it as all the room there is, and no more.
+        if body > MAX_PENDING_KIB as usize * 1024 {
+            return report(&self.shared, too_large(self.callback()));
+        }
+        let Some(_held) = self.live.callbacks.hold(call.url.len() + body) else {
             return report(&self.shared, not_sent(self.callback()));
         };
         sleep(self.latency).await;
@@ -274,12 +286,18 @@ impl Job {
         if let Some(body) = &body {
             headers.insert(header::CONTENT_LENGTH, HeaderValue::from(body.len()));
         }
-        headers
-            .entry(header::ACCEPT)
-            .or_insert(HeaderValue::from_static("*/*"));
-        headers
-            .entry(header::USER_AGENT)
-            .or_insert(HeaderValue::from_static("mockaw"));
+        // What Mockoon's `fetch` adds, and our name for its.
+        for (name, value) in [
+            (header::ACCEPT, "*/*"),
+            (header::ACCEPT_LANGUAGE, "*"),
+            (header::CONNECTION, "keep-alive"),
+            (HeaderName::from_static("sec-fetch-mode"), "cors"),
+            (header::USER_AGENT, "mockaw"),
+        ] {
+            headers
+                .entry(name)
+                .or_insert(HeaderValue::from_static(value));
+        }
         headers.insert(DEPTH_HEADER, HeaderValue::from(self.depth));
         Ok(Call {
             method,

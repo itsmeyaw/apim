@@ -15,6 +15,9 @@ use crate::log::{Console, Log};
 use crate::openapi;
 use crate::start::STOP_LIMIT;
 
+/// The largest file that `list_mocks` reads.
+const MAX_LISTED: u64 = 64 << 20;
+
 /// What `tools/list` answers.
 pub(super) fn definitions() -> Value {
     let tool = |name: &str, description: &str, properties: Value, required: &[&str]| {
@@ -165,9 +168,14 @@ impl Mocks {
         lines.join("\n")
     }
 
-    /// The UUID of a mock file and its line in the list. `None` if it is not one.
+    /// The UUID of a mock file and its line in the list. `None` if it is not one, or too large to
+    /// read for a list.
     fn describe(&self, file: &Path) -> Option<(String, String)> {
-        let text = fs::read_to_string(file_within(&self.folders, file)?).ok()?;
+        let found = file_within(&self.folders, file)?;
+        if fs::metadata(&found).ok()?.len() > MAX_LISTED {
+            return None;
+        }
+        let text = fs::read_to_string(found).ok()?;
         let mock: Value = serde_json::from_str(&text).ok()?;
         let uuid = mock["uuid"].as_str().filter(|uuid| !uuid.is_empty())?;
         let name = mock["name"].as_str().unwrap_or_default();

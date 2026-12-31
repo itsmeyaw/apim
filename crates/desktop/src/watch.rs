@@ -117,6 +117,10 @@ impl Watching {
                 Some(Message::Changed(event)) => self.changed(event),
                 Some(Message::Stop) | None => return,
             }
+            if !self.enabled {
+                // Changes seen before watching was turned off.
+                self.pending.clear();
+            }
             if due.is_none() && !self.pending.is_empty() {
                 due = Some(Instant::now() + QUIET);
             }

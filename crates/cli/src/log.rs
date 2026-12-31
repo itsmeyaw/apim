@@ -2,7 +2,7 @@
 //! on the [`Console`].
 
 use std::collections::BTreeMap;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{DirBuilder, File, OpenOptions};
 use std::io::{self, Write as _};
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -36,11 +36,20 @@ fn open_file(name: &str) -> io::Result<File> {
     let name = if name.is_empty() { "mock" } else { &name };
     let home = std::env::home_dir().unwrap_or_else(|| PathBuf::from("."));
     let folder = home.join(".mockaw").join("logs");
-    fs::create_dir_all(&folder)?;
-    OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(folder.join(format!("{name}.log")))
+    let mut folders = DirBuilder::new();
+    folders.recursive(true);
+    let mut options = OpenOptions::new();
+    options.create(true).append(true);
+    // A log can hold the Admin API token and what requests carried. Windows keeps a user's home
+    // folder to that user already.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+        folders.mode(0o700);
+        options.mode(0o600);
+    }
+    folders.create(&folder)?;
+    options.open(folder.join(format!("{name}.log")))
 }
 
 impl Log {

@@ -284,6 +284,24 @@ async fn a_callback_waits_its_latency() {
 }
 
 #[tokio::test]
+async fn a_callback_has_the_headers_that_mockoons_has() {
+    let mut target = target(OK).await;
+    let server = sending(callback("plain", "get", &target.url, json!({})), json!({})).await;
+
+    server.get("/go").await;
+
+    let received = target.next().await;
+    for (name, value) in [
+        ("accept", "*/*"),
+        ("accept-language", "*"),
+        ("connection", "keep-alive"),
+        ("sec-fetch-mode", "cors"),
+    ] {
+        assert_eq!(received.header(name), Some(value), "{name}");
+    }
+}
+
+#[tokio::test]
 async fn only_post_put_and_patch_send_a_body() {
     let mut target = target(OK).await;
     for method in ["get", "head", "delete", "options", "post", "put", "patch"] {
@@ -321,6 +339,27 @@ async fn a_data_bucket_gives_the_body_as_json() {
     server.get("/go").await;
 
     assert_eq!(target.next().await.text(), r#"[{"name":"ada"}]"#);
+}
+
+#[tokio::test]
+async fn a_body_over_64_mib_is_not_sent() {
+    // Short as a Template and long as JSON, where `1e20` is written out in full.
+    let items = vec!["1e20"; 1000].join(",");
+    let bucket = json!({
+        "uuid": uuid("bucket"), "id": "big1", "name": "big", "documentation": "",
+        "value": format!("[{{{{#repeat 3400}}}}{items}{{{{/repeat}}}}]"),
+    });
+    let changes = json!({ "bodyType": "DATABUCKET", "databucketID": "big1" });
+    let server = sending(
+        callback("big", "post", "http://127.0.0.1:1", changes),
+        json!({ "data": [bucket] }),
+    )
+    .await;
+
+    server.get("/go").await;
+
+    let message = error_with(&server, "`big` was not sent").await;
+    assert!(message.contains("larger than 64 MiB"), "{message}");
 }
 
 #[tokio::test]

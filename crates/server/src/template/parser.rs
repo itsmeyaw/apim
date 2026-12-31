@@ -14,6 +14,8 @@ pub(crate) struct Template {
     pub(super) nodes: Vec<Node>,
     /// Whether it can change a Data Bucket.
     pub(super) writes: bool,
+    /// Whether a block can run more than once.
+    pub(super) loops: bool,
 }
 
 #[derive(Debug)]
@@ -67,7 +69,12 @@ impl Template {
         match end {
             None => {
                 let writes = nodes_call(&nodes, &["setData"]);
-                Ok(Self { nodes, writes })
+                let loops = nodes_loop(&nodes);
+                Ok(Self {
+                    nodes,
+                    writes,
+                    loops,
+                })
             }
             Some(tag) => Err(at(tag.line, "nothing is open here")),
         }
@@ -77,6 +84,23 @@ impl Template {
     pub(super) fn calls(&self, names: &[&str]) -> bool {
         nodes_call(&self.nodes, names)
     }
+}
+
+/// A block may run again and again, unless its Helper only chooses.
+fn nodes_loop(nodes: &[Node]) -> bool {
+    const ONCE: [&str; 6] = ["if", "unless", "with", "switch", "case", "default"];
+    nodes.iter().any(|node| match node {
+        Node::Text(_) | Node::Mustache { .. } => false,
+        Node::Block {
+            call,
+            program,
+            inverse,
+            ..
+        } => {
+            let once = call.helper_name().is_some_and(|name| ONCE.contains(&name));
+            !once || nodes_loop(program) || nodes_loop(inverse)
+        }
+    })
 }
 
 fn nodes_call(nodes: &[Node], names: &[&str]) -> bool {

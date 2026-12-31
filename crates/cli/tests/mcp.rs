@@ -6,7 +6,7 @@ use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -206,6 +206,23 @@ impl Drop for Client {
     }
 }
 
+#[test]
+fn a_line_without_an_end_stops_the_server() {
+    let home = Home::new("long-line");
+    let mut client = Client::new(home.command(&[]));
+    let stdin = client.stdin.as_mut().expect("open");
+    // The program stops reading before all of it is written.
+    drop(stdin.write_all(&vec![b' '; 8 << 20]));
+
+    // The input is still open: it is the program that gives up.
+    let ended = client.lines.recv_timeout(PATIENCE);
+    assert_eq!(ended, Err(RecvTimeoutError::Disconnected));
+    let mut errors = String::new();
+    let stderr = client.child.stderr.as_mut().expect("piped");
+    stderr.read_to_string(&mut errors).expect("reads");
+    assert!(errors.contains("longer than 4 MiB"), "{errors}");
+}
+
 /// The answer to `GET /test` on the local port.
 fn get(port: u16) -> std::io::Result<String> {
     let mut stream = TcpStream::connect(("127.0.0.1", port))?;
@@ -380,6 +397,25 @@ fn mocks_are_listed_from_the_app_folder_and_the_named_folders() {
     );
     assert!(!listed.contains(&named.display().to_string()));
     client.close();
+}
+
+#[test]
+fn a_file_over_64_mib_is_not_listed() {
+    let home = Home::new("list-large");
+    let mut large = environment(FIRST, "large");
+    large["routes"][0]["responses"][0]["body"] = "x".repeat(64 << 20).into();
+    home.write("mocks/large.json", &large.to_string());
+    home.write(
+        "mocks/small.json",
+        &environment(SECOND, "small").to_string(),
+    );
+
+    let list = Client::new(home.command(&["--data-dir", "mocks"])).list();
+
+    assert!(
+        list.contains("] small (") && !list.contains("] large ("),
+        "{list}"
+    );
 }
 
 #[test]
