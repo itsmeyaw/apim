@@ -37,7 +37,7 @@ pub struct Transaction {
     pub time: SystemTime,
     /// As received.
     pub method: String,
-    /// As received, without the query.
+    /// As received, without the query. For a Callback, the whole URL it was sent to.
     pub path: String,
     /// Without the `?`.
     pub query: String,
@@ -52,6 +52,9 @@ pub struct Transaction {
     pub route: Option<Matched>,
     /// Answered by the server that Proxy Mode forwards to.
     pub proxied: bool,
+    /// The name of the Callback, if this is a request the Mock Server sent. `status` is 0 when
+    /// it was not answered, and `response_body` then says why.
+    pub callback: Option<String>,
 }
 
 /// The Route and Response that answered.
@@ -195,6 +198,11 @@ fn decompress(encoding: &str, bytes: &[u8]) -> Option<(Vec<u8>, bool)> {
     Some((text, cut))
 }
 
+/// Not a secret, so it need not come from the system's random numbers.
+pub(crate) fn new_uuid() -> Uuid {
+    uuid::Builder::from_random_bytes(fastrand::u128(..).to_le_bytes()).into_uuid()
+}
+
 impl Transaction {
     /// Takes what `response` carries for it. The bodies not known yet are left to the caller,
     /// and so is the response, which is handed back.
@@ -204,8 +212,7 @@ impl Transaction {
         let encoding = response.headers().get(header::CONTENT_ENCODING);
         let response_body = logged.map(|Logged(bytes)| Body::new(bytes, false, encoding.cloned()));
         let transaction = Self {
-            // Not a secret, so it need not come from the system's random numbers.
-            uuid: uuid::Builder::from_random_bytes(fastrand::u128(..).to_le_bytes()).into_uuid(),
+            uuid: new_uuid(),
             time: SystemTime::now(),
             method: head.method.as_str().to_owned(),
             path: head.uri.path().to_owned(),
@@ -217,6 +224,7 @@ impl Transaction {
             response_body,
             route,
             proxied,
+            callback: None,
         };
         (transaction, response)
     }
@@ -242,7 +250,10 @@ impl Transaction {
         request.insert("headers".to_owned(), redacted(&self.request_headers));
 
         let status = StatusCode::from_u16(self.status).ok();
-        let message = status.and_then(|status| status.canonical_reason());
+        let message = match self.callback {
+            Some(_) if self.status == 0 => Some("Callback failed"),
+            _ => status.and_then(|status| status.canonical_reason()),
+        };
         let mut response = object([
             ("statusCode", self.status.into()),
             ("statusMessage", message.unwrap_or("").into()),
@@ -251,6 +262,15 @@ impl Transaction {
         add_body(&mut response, self.response_body.as_ref());
 
         let mut entry = object([("request", request.into()), ("response", response.into())]);
+        if self.callback.is_some() {
+            for (key, value) in [
+                ("type", "callback"),
+                ("routeUUID", ""),
+                ("routeResponseUUID", ""),
+            ] {
+                entry.insert(key.to_owned(), value.into());
+            }
+        }
         if let Some(route) = route {
             let response_uuid = route.response_uuid.as_str().into();
             entry.insert("routeResponseUUID".to_owned(), response_uuid);

@@ -16,6 +16,8 @@ use hyper::http::request::Parts;
 use crate::request::percent_decode;
 use crate::template::value::{Object, Value};
 
+/// A clone shares the body and what was already parsed.
+#[derive(Clone)]
 pub(crate) struct RequestData {
     pub(crate) head: Parts,
     raw: Bytes,

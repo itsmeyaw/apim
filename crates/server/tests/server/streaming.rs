@@ -254,3 +254,21 @@ async fn a_head_request_gets_the_head_and_no_stream() {
             .all(|event| matches!(event, Event::Transaction(_)))
     );
 }
+
+#[tokio::test]
+async fn callbacks_are_sent_when_the_stream_starts() {
+    let callback = "5b0e6a1d-3c40-4f2b-9a53-1f0f6c6d2a11";
+    let mut events = stream("events", "UNICAST", &["e"]);
+    events["responses"][0]["callbacks"] = json!([{ "uuid": callback, "latency": 0 }]);
+    let callbacks = json!({ "callbacks": [{
+        "uuid": callback, "id": "abcd", "name": "hit", "method": "get", "uri": "/hit",
+        "headers": [], "bodyType": "INLINE", "body": "",
+    }] });
+    let server = start(&[events, route("get", "hit", "h")], callbacks).await;
+    let mut client = Client::get(server.address(), "/events").await;
+    client.chunks(1).await;
+    // The request the Callback makes, and the Callback itself; the stream is not over.
+    until_transactions(&server, 2).await;
+    let kept = server.server.transactions().list();
+    assert!(kept.iter().any(|t| t.callback.as_deref() == Some("hit")));
+}

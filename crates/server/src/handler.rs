@@ -16,11 +16,12 @@ use mockaw_core::{BodyType, Environment, RouteResponse};
 use tokio::time::sleep;
 
 use crate::admin;
+use crate::callback::{self, Triggered};
 use crate::cors;
 use crate::crud;
 use crate::data_bucket::{Bucket, body_text};
 use crate::events::{Event, Events, RouteRef};
-use crate::file::{self, FileAccess};
+use crate::file::{self, FileAccess, Unserved};
 use crate::proxy::Proxy;
 use crate::record::{Copied, Tee, record};
 use crate::request::{dedup_slashes, read_body, streamed_body, undecodable_segment};
@@ -111,7 +112,7 @@ impl Shared {
     }
 
     /// A header's value with its Template rendered. A failure is reported and said in its place.
-    fn parse_header<'a>(&self, value: &'a str, request: &RequestData) -> Cow<'a, str> {
+    pub(crate) fn parse_header<'a>(&self, value: &'a str, request: &RequestData) -> Cow<'a, str> {
         let scope = Scope {
             request: Some(request),
             response: false,
@@ -242,7 +243,7 @@ where
 /// Answers a request that was read in full, and says whether it was forwarded after all.
 async fn serve(
     live: &Arc<Live>,
-    shared: &Shared,
+    shared: &Arc<Shared>,
     request: &mut RequestData,
     own: bool,
 ) -> (Response, bool) {
@@ -263,7 +264,12 @@ async fn serve(
         });
     }
     match (answered, proxy) {
-        (Some(response), _) => (response, false),
+        (Some(mut response), _) => {
+            if let Some(triggered) = response.extensions_mut().remove::<Triggered>() {
+                callback::send(live, shared, &triggered, request);
+            }
+            (response, false)
+        }
         // The `FALLBACK` Routes it matched passed it on.
         (None, Some(proxy)) => {
             let parse = |value| shared.parse_header(value, request);
@@ -400,7 +406,16 @@ async fn serve_route(
             .map(|(status, body)| response::send(status, std::mem::take(&mut headers), &body)),
     };
     let (status, message) = match answered {
-        Ok(response) => return matched(response),
+        Ok(mut response) => {
+            let served = response.extensions().get::<Unserved>().is_none();
+            if served && !chosen.callbacks.is_empty() {
+                response.extensions_mut().insert(Triggered {
+                    invocations: chosen.callbacks.clone(),
+                    templating: !chosen.disable_templating,
+                });
+            }
+            return matched(response);
+        }
         Err(failed) => failed,
     };
     shared.report_route(route, message.clone());

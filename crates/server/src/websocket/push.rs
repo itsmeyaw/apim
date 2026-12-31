@@ -63,8 +63,8 @@ pub(super) async fn render(
 ) -> Option<Push> {
     let file = chosen.body_type == BodyType::File && !chosen.file_path.is_empty();
     let content = if file {
-        match file::read_text(shared, chosen, request).await {
-            Ok(content) => content,
+        match file::read(shared, &chosen.file_path, request).await {
+            Ok((content, _)) => String::from_utf8_lossy(&content).into_owned(),
             Err(problem) => {
                 let message = format!("Error while serving the file content: {problem}");
                 shared.report_route(route, message);

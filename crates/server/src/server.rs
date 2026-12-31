@@ -10,8 +10,10 @@ use mockaw_core::{Environment, TlsOptions, file_within};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
+use tokio_rustls::TlsAcceptor;
 
 use crate::admin::{self, AdminApi};
+use crate::callback::Callbacks;
 use crate::events::{Event, Events};
 use crate::handler::Shared;
 use crate::listener;
@@ -65,6 +67,9 @@ pub struct Options {
     /// How often a WebSocket is pinged. A client that sends nothing from one ping to the next is
     /// gone, and one that takes no message for twice this long is too.
     pub web_socket_ping: Duration,
+    /// How many Callbacks may lead to one another, so that a Mock Server that calls itself
+    /// stops. 0 sends none.
+    pub max_callback_depth: u32,
 }
 
 impl Default for Options {
@@ -86,6 +91,7 @@ impl Default for Options {
             faker_seed: None,
             faker_locale: "en".to_owned(),
             web_socket_ping: Duration::from_secs(30),
+            max_callback_depth: 100,
         }
     }
 }
@@ -165,6 +171,17 @@ fn report_locale(shared: &Shared, locale: &str) {
     }
 }
 
+/// What accepts TLS connections, after saying what is wrong with its setup.
+fn accepting_tls(shared: &Shared, tls: tls::Tls) -> TlsAcceptor {
+    if let Some(message) = tls.warning {
+        shared.report(Event::Error {
+            message,
+            route: None,
+        });
+    }
+    tls.acceptor
+}
+
 /// Refuses a TLS file outside the allowed folders.
 fn check_allowed(tls: &TlsOptions, options: &Options) -> Result<(), String> {
     let Some(folders) = &options.allowed_folders else {
@@ -203,6 +220,9 @@ pub(crate) struct Live {
     /// Whether the port is served over TLS.
     tls: bool,
     counters: Counters,
+    pub(crate) callbacks: Callbacks,
+    /// Where it listens.
+    pub(crate) address: SocketAddr,
     /// Told when a Data Bucket is rendered, or all of them again.
     pub(crate) processed: Arc<watch::Sender<()>>,
     pub(crate) sockets: Sockets,
@@ -332,20 +352,14 @@ impl MockServer {
         .map_err(StartError::Other)?;
         let shared = Arc::new(shared);
         report_locale(&shared, &options.faker_locale);
-        let acceptor = tls.map(|tls| {
-            if let Some(message) = tls.warning {
-                shared.report(Event::Error {
-                    message,
-                    route: None,
-                });
-            }
-            tls.acceptor
-        });
+        let acceptor = tls.map(|tls| accepting_tls(&shared, tls));
         let (stop, stopping) = watch::channel(false);
         let live = Arc::new(Live {
             tls: acceptor.is_some(),
             current: RwLock::new(shared),
             counters,
+            callbacks: Callbacks::default(),
+            address,
             processed,
             sockets: Sockets::default(),
             options,

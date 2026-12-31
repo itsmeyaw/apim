@@ -289,7 +289,7 @@ fn remove_hop_by_hop(headers: &mut HeaderMap) {
 
 /// Adds the Environment's proxy headers, their Templates rendered. Each replaces an earlier one,
 /// except `Set-Cookie`. The framing of a body is not theirs to change.
-fn set_headers<'a>(
+pub(crate) fn set_headers<'a>(
     headers: &mut HeaderMap,
     added: &'a [Header],
     parse: &impl Fn(&'a str) -> Cow<'a, str>,

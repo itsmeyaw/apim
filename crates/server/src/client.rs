@@ -46,7 +46,8 @@ where
 /// sending a request on a connection that is closing.
 const PROXY_IDLE: Duration = Duration::from_secs(4);
 
-/// The client for Proxy Mode, which checks certificates only when asked to.
+/// The client for Proxy Mode, which checks certificates only when asked to, and for Callbacks,
+/// which always check them.
 #[expect(
     deprecated,
     reason = "ring keeps the binary small; its lack of post-quantum keys is accepted"
