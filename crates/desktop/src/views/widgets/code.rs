@@ -6,7 +6,7 @@ use rune::{El, TextEdit, Tx, col};
 use rune_kit::code_editor::CodeEditor;
 use rune_kit::{Button, ButtonVariant, Kit};
 
-use super::{Lens, pretty};
+use super::{Lens, explain, pretty};
 use crate::Window;
 use crate::state::Action;
 
@@ -72,12 +72,21 @@ pub(crate) fn framed(editor: El, k: &Kit) -> El {
     k.elevate(frame, k.elevation.input()).child(inside)
 }
 
-/// Why `text` cannot be laid out. It is asked at every frame, so the last answer is kept.
+/// A longer text is not checked before the press, which would hold up typing: 64 KiB take a few
+/// milliseconds to lay out, 5 MB take half a second.
+const CHECKED: usize = 64 * 1024;
+
+/// Why `text` cannot be laid out, if it is short enough to say ahead of the press. It is asked at
+/// every frame, so the last answer is kept.
 fn why_not(text: &str) -> Option<String> {
     thread_local! {
         static LAST: RefCell<Option<(String, Option<String>)>> = const { RefCell::new(None) };
     }
+    if text.len() > CHECKED {
+        return None;
+    }
     LAST.with_borrow_mut(|last| match last {
+        // Strings of different lengths are told apart without reading them.
         Some((asked, answer)) if asked == text => answer.clone(),
         _ => {
             let answer = pretty(text).err();
@@ -87,8 +96,8 @@ fn why_not(text: &str) -> Option<String> {
     })
 }
 
-/// A button that lays out the JSON in the text `lens` gets, which `text` is now. It is off where
-/// that cannot be done, and its tooltip says why.
+/// A button that lays out the JSON in the text `lens` gets, which `text` is now. Where that is
+/// known to be impossible it is off, and its tooltip says why.
 pub(crate) fn format_json(
     key: &str,
     text: &str,
@@ -99,14 +108,21 @@ pub(crate) fn format_json(
     let button = Button::new("Format JSON")
         .variant(ButtonVariant::Neutral)
         .on_press(move |window: &mut Window, tx: &mut Tx| {
-            let formatted = lens(window).and_then(|edit| pretty(&edit.text).ok());
-            if let Some(formatted) = formatted {
-                window.dispatch(change(formatted), tx);
-            }
+            let Some(edit) = lens(window) else {
+                return;
+            };
+            let action = match pretty(&edit.text) {
+                Ok(formatted) => {
+                    // The editor's own history takes it, so that undo brings the text back.
+                    edit.replace_text_recorded(formatted);
+                    change(edit.text.clone())
+                }
+                Err(why) => Action::Failed(format!("Cannot format this: {why}")),
+            };
+            window.dispatch(action, tx);
         });
-    let button = match why_not(text) {
-        Some(why) => button.aria_disabled(true).help(why),
-        None => button,
-    };
-    button.build(k).key(key)
+    match why_not(text) {
+        Some(why) => explain(button.aria_disabled(true).build(k).key(key), key, &why),
+        None => button.build(k).key(key),
+    }
 }

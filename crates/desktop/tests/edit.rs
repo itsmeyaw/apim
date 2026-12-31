@@ -12,7 +12,9 @@ use mockaw_desktop::Window;
 use mockaw_desktop::state::{Action, Server, Settings, WatchMode};
 use rune::{Key, KeyEvent, Mods, QuitReason, QuitResponse, Runtime};
 use serde_json::{Value, json};
-use ui::{choose, click, confirm, loaded, press, retype, saved, search, step, tab, tap, view};
+use ui::{
+    choose, click, confirm, loaded, press, retype, saved, search, step, tab, tap, type_text, view,
+};
 
 const HELLO: &str = "11111111-1111-4111-8111-111111111111";
 
@@ -650,4 +652,124 @@ fn the_notice_says_the_same_thing_once() {
     rt.frame(1.0 / 60.0);
     assert_eq!(shown(&rt).matches("Twice").count(), 1);
     assert_eq!(shown(&rt).matches("Once").count(), 1);
+}
+
+/// The keys of undo, or with `shift` of redo.
+fn history(rt: &mut Runtime<Window>, shift: bool) {
+    let mods = Mods {
+        cmd: true,
+        shift,
+        ..Mods::default()
+    };
+    press(rt, Key::Command('z'), mods);
+}
+
+#[test]
+fn undo_takes_back_what_format_json_did_and_redo_does_it_again() {
+    let folder = Folder::new();
+    let (mut rt, file) = shop_window(&folder);
+    let body = |rt: &Runtime<Window>| {
+        let response = named(&rt.state, "Shop")
+            .document()
+            .and_then(|d| d.environment.routes.first())
+            .and_then(|route| route.responses.first());
+        response.map(|response| response.body.clone())
+    };
+    let bucket = |rt: &Runtime<Window>| {
+        let data = named(&rt.state, "Shop").document();
+        data.and_then(|d| d.environment.data.first())
+            .map(|bucket| bucket.value.clone())
+    };
+    type Text<'a> = &'a dyn Fn(&Runtime<Window>) -> Option<String>;
+    let check = |rt: &mut Runtime<Window>, key: &str, format: &str, text: Text<'_>| {
+        retype(rt, key, "[1]");
+        tap(rt, format);
+        assert_eq!(text(rt).as_deref(), Some("[\n  1\n]"));
+        // Back to the editor, and typing on.
+        tap(rt, key);
+        press(rt, Key::End, Mods::default());
+        type_text(rt, " ");
+        let typed = text(rt);
+        assert_ne!(typed.as_deref(), Some("[\n  1\n]"));
+        history(rt, false);
+        assert_eq!(text(rt).as_deref(), Some("[\n  1\n]"), "the typing after");
+        history(rt, false);
+        assert_eq!(text(rt).as_deref(), Some("[1]"), "the formatting");
+        history(rt, false);
+        assert_ne!(text(rt).as_deref(), Some("[1]"), "the typing before");
+        history(rt, true);
+        assert_eq!(text(rt).as_deref(), Some("[1]"));
+        history(rt, true);
+        assert_eq!(text(rt).as_deref(), Some("[\n  1\n]"));
+        history(rt, true);
+        assert_eq!(text(rt), typed);
+    };
+    check(&mut rt, "body", "format", &body);
+    // The file holds what the editor shows.
+    let last = body(&rt).expect("the body");
+    saved(&mut rt, &file, |f| {
+        f["routes"][0]["responses"][0]["body"] == last.as_str()
+    });
+
+    view(&mut rt, "Data");
+    click(&mut rt, "button", "Add a Data Bucket");
+    check(&mut rt, "bucket-value", "format-bucket", &bucket);
+}
+
+#[test]
+fn a_long_text_is_checked_only_when_format_json_is_pressed() {
+    /// As long as is checked ahead of a press.
+    const CHECKED: usize = 64 * 1024;
+    // A list of `length` bytes that `end` ends, on lines of 64.
+    let list = |length: usize, end: &str| {
+        let row = format!("{:63}\n", "1,");
+        let rows = row.repeat(length / 64 - 1);
+        let room = length - 1 - rows.len() - end.len();
+        format!("[{rows}{:room$}{end}", "")
+    };
+    let folder = Folder::new();
+    let mut shop = shop("Shop", 0);
+    let texts = [
+        ("short", list(CHECKED, "")),
+        ("wrong", list(CHECKED + 1, "")),
+        ("right", list(CHECKED + 1, "2]")),
+    ];
+    shop["data"] = texts
+        .iter()
+        .map(|(name, value)| {
+            json!({ "uuid": name, "id": name, "name": name, "documentation": "", "value": value })
+        })
+        .collect();
+    let file = folder.environment("shop.json", &shop);
+    let mut rt = window(&folder, &[&file]);
+    wait(&mut rt, "the file", loaded);
+    view(&mut rt, "Data");
+    let button = |rt: &Runtime<Window>| {
+        let elements = rt.elements();
+        let format = elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some("format-bucket"));
+        format.map(|button| (button.disabled, button.help.clone()))
+    };
+    let value = |rt: &Runtime<Window>| rt.state.form.bucket.value.text.clone();
+
+    let (off, why) = button(&rt).expect("the button");
+    assert!(off && why.is_some_and(|why| why.contains("at line")));
+
+    click(&mut rt, "listitem", "wrong");
+    assert_eq!(button(&rt), Some((false, None)));
+    tap(&mut rt, "format-bucket");
+    assert_eq!(value(&rt), texts[1].1);
+    let messages = &rt.state.workspace.messages;
+    assert!(
+        matches!(&messages[..], [said] if said.starts_with("Cannot format this: ")),
+        "{messages:?}"
+    );
+
+    click(&mut rt, "listitem", "right");
+    tap(&mut rt, "format-bucket");
+    assert!(value(&rt).starts_with("[\n  1,\n  1,\n"));
+    tap(&mut rt, "bucket-value");
+    history(&mut rt, false);
+    assert_eq!(value(&rt), texts[2].1);
 }
