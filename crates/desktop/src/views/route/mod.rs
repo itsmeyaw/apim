@@ -25,6 +25,15 @@ pub(crate) use response::Tab;
 /// The narrowest the path field is made.
 const LEAST_PATH: f32 = 150.0;
 
+/// From this height on, the gaps between the groups take a step more of the scale.
+const TALL: f32 = 600.0;
+
+/// Brings two that are one thing closer than the [`space::NEAR`] of their row.
+const JOINED: f32 = space::TIGHT - space::NEAR;
+
+/// Takes another thing further off than the [`space::NEAR`] of its row.
+const APART: f32 = space::FIELD - space::NEAR;
+
 fn route_edit(field: RouteField) -> Action {
     Action::Edit(Edit::Route(field))
 }
@@ -86,6 +95,11 @@ fn path_note(document: &Document, route: &Route, theme: &Theme) -> Option<El> {
 }
 
 fn path_field(window: &Window, invalid: bool, theme: &Theme) -> El {
+    let k = &theme.kit;
+    let slash = text("/")
+        .key("slash")
+        .font(k.ty.ui_compact)
+        .color(k.c.text_muted);
     input(
         &window.form.route.path,
         |window: &mut Window| Some(&mut window.form.route.path),
@@ -104,8 +118,9 @@ fn path_field(window: &Window, invalid: bool, theme: &Theme) -> El {
     .label("Path")
     .placeholder("Path, with :params and *")
     .invalid(invalid)
+    .leading(slash)
     .width(None)
-    .build(&theme.kit)
+    .build(k)
     .key("path")
 }
 
@@ -166,6 +181,7 @@ fn address(
     // They go to a line of their own together when the path would get too narrow.
     let actions = row()
         .key("route-actions")
+        .pl(APART)
         .grow(1.0)
         .gap(space::NEAR)
         .justify_end()
@@ -183,8 +199,7 @@ fn address(
         .gap(space::NEAR)
         .flex_wrap()
         .items_center()
-        .child(col().key("kind").child(method))
-        .child(text("/").key("slash").font(k.ty.mono).color(k.c.text_muted))
+        .child(col().key("kind").mr(JOINED).child(method))
         .child(
             col()
                 .key("path-column")
@@ -255,7 +270,7 @@ fn about(window: &Window, route: &Route, theme: &Theme, layer: &mut Vec<El>) -> 
     row()
         .key("about")
         .w_full()
-        .gap(space::NEAR)
+        .gap(space::FIELD)
         .items_center()
         .child(col().grow(1.0).min_w(0.0).child(documentation))
         .child(response_mode(window, route, theme, layer))
@@ -300,7 +315,7 @@ fn streaming(window: &Window, route: &Route, theme: &Theme, layer: &mut Vec<El>)
     });
     let every = route
         .streaming_mode
-        .map(|_| muted("every", theme).key("every"));
+        .map(|_| muted("every", theme).key("every").mr(JOINED));
     let ignored = (route.kind == RouteType::Http).then(|| {
         muted("Mockoon ignores this on HTTP Routes.", theme)
             .key("mockoon")
@@ -352,6 +367,12 @@ pub(super) fn view(
         .children(path_note(document, route, theme));
     // An HTTP Route seldom streams, so its setting is in the Settings tab.
     let streaming = (route.kind == RouteType::Ws).then(|| streaming(window, route, theme, layer));
+    let tall = size.is_some_and(|[_, height]| height >= TALL);
+    let (response_gap, content_gap) = if tall {
+        (space::PART, space::GROUP)
+    } else {
+        (space::GROUP, space::EDGE)
+    };
     let mut column = col()
         .key("route")
         .w_full()
@@ -367,7 +388,7 @@ pub(super) fn view(
         .child(about(window, route, theme, layer))
         .children(streaming)
         .child(
-            response::picker(window, document, route, theme, layer).mt(space::GROUP - space::NEAR),
+            response::picker(window, document, route, theme, layer).mt(response_gap - space::NEAR),
         );
     if let Some(response) = document.selected_response() {
         let shown = response::tabs_of(document, route, response);
@@ -378,14 +399,10 @@ pub(super) fn view(
             Tab::Body
         };
         let selected = (document, route, response);
+        let width = size.map(|[width, _]| width - 2.0 * space::EDGE);
         column = column
             .child(response::summary(window, selected, theme, layer))
-            .child(tabs(
-                &shown,
-                tab,
-                size.map(|[width, _]| width - 2.0 * space::EDGE),
-                theme,
-            ))
+            .child(tabs(&shown, tab, width, theme).mt(content_gap - space::NEAR))
             .child(response::content(
                 window,
                 selected,

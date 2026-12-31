@@ -5,7 +5,7 @@ use rune::{El, Icon, col, row};
 use rune_kit::headless::filter_combobox_options;
 use rune_kit::{ComboboxOption, Kit, glyphs};
 
-use super::{callbacks, rules, settings};
+use super::{APART, JOINED, callbacks, rules, settings};
 use crate::Window;
 use crate::state::{Action, Document, Edit, HeaderList, ResponseField};
 use crate::theme::{Theme, space};
@@ -172,7 +172,7 @@ pub(super) fn picker(
         .w_full()
         .gap(space::TIGHT)
         .items_center()
-        .child(col().grow(1.0).min_w(0.0).child(list))
+        .child(col().grow(1.0).min_w(0.0).mr(space::NEAR).child(list))
         .children(actions(window, document, route, theme))
 }
 
@@ -277,9 +277,13 @@ pub(super) fn summary(
         .gap(space::NEAR)
         .flex_wrap()
         .items_center()
-        .children(status)
-        .child(muted(if has_status { "after" } else { "Latency" }, theme).key("after"))
-        .child(explain(latency_field, "input", wait))
+        .children(status.map(|status| status.mr(APART)))
+        .child(
+            muted(if has_status { "after" } else { "Latency" }, theme)
+                .key("after")
+                .mr(JOINED),
+        )
+        .child(explain(latency_field, "input", wait).mr(APART))
         // Goes to a line of its own when there is no room for a few words.
         .child(col().grow(1.0).min_w(140.0).child(label))
 }

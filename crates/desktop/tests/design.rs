@@ -230,19 +230,108 @@ fn settings_titles_stand_out_and_groups_are_apart() {
     assert_eq!(font(&heading).0, 18.0);
 }
 
-#[test]
-fn the_route_and_its_response_are_two_groups() {
-    let folder = Folder::new();
-    let rt = open(&folder);
-    let [address, about, responses, summary] =
-        ["address", "about", "responses", "summary"].map(|key| keyed_in(&rt, "route/", key));
-    assert_eq!(gap(&address, &about), 8.0);
-    assert_eq!(gap(&about, &responses), 24.0);
-    assert_eq!(gap(&responses, &summary), 8.0);
-    let picked = found(&rt, "the picked Response", |e| {
-        e.path.contains("responses") && e.text.as_deref().is_some_and(|t| t.starts_with("1. 200"))
+/// The room between `left` and what is to the right of it.
+fn beside(left: &ElementInfo, right: &ElementInfo) -> f32 {
+    (right.rect[0] - left.rect[0] - left.rect[2]).round()
+}
+
+/// An Environment with a WebSocket Route as well.
+fn with_websocket() -> Value {
+    let mut shop = environment("Shop");
+    let chat = json!({
+        "uuid": FOLDER, "type": "ws", "endpoint": "chat", "responses": [{ "default": true }],
     });
-    assert_eq!(font(&picked).1, 500.0);
+    if let Some(routes) = shop["routes"].as_array_mut() {
+        routes.push(chat);
+    }
+    if let Some(children) = shop["rootChildren"].as_array_mut() {
+        children.push(json!({ "type": "route", "uuid": FOLDER }));
+    }
+    shop
+}
+
+#[test]
+fn the_route_its_response_and_what_that_sends_are_three_groups() {
+    let folder = Folder::new();
+    let file = folder.environment("shop.json", &with_websocket());
+    for (size, response_gap, content_gap) in [((1400.0, 900.0), 32.0, 24.0), (SMALLEST, 24.0, 16.0)]
+    {
+        let mut rt = sized(&folder, vec![file.clone()], size);
+        for route in ["GET /hello", "CRUD /things", "WS /chat"] {
+            rt.click_by_role_in("route-list", "treeitem", route);
+            settle(&mut rt);
+            let what = format!("{route} at {size:?}");
+            let in_editor = |key| keyed_in(&rt, "route/", key);
+            let mut about = in_editor("about");
+            assert_eq!(gap(&in_editor("address"), &about), 8.0, "{what}");
+            if route.starts_with("WS") {
+                let streaming = in_editor("streaming");
+                assert_eq!(gap(&about, &streaming), 8.0, "{what}");
+                about = streaming;
+            }
+            let [responses, summary, tabs, content] =
+                ["responses", "summary", "response-tabs", "tab-content"].map(in_editor);
+            assert_eq!(gap(&about, &responses), response_gap, "{what}");
+            assert_eq!(gap(&responses, &summary), 8.0, "{what}");
+            assert_eq!(gap(&summary, &tabs), content_gap, "{what}");
+            // A tab that scrolls reaches a little over its content.
+            assert!(gap(&tabs, &content) <= 8.0, "{what}");
+
+            // What is one thing is closer than what is beside it.
+            let [kind, path, latency_name, latency] =
+                ["kind", "path", "after", "latency"].map(in_editor);
+            assert_eq!(beside(&kind, &path), 4.0, "{what}");
+            assert_eq!(beside(&latency_name, &latency), 4.0, "{what}");
+            let add = in_editor("add-response");
+            assert_eq!(beside(&in_editor("response-trigger"), &add), 12.0, "{what}");
+            let label = in_editor("response-label");
+            if label.rect[1] < latency.rect[1] + latency.rect[3] {
+                assert_eq!(beside(&latency, &label), 12.0, "{what}");
+            }
+            if route.starts_with("GET") {
+                let status = in_editor("status-trigger");
+                assert_eq!(beside(&status, &latency_name), 12.0, "{what}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_slash_is_in_the_field_of_the_path_but_not_in_the_path() {
+    let folder = Folder::new();
+    let file = folder.environment("shop.json", &with_websocket());
+    let mut rt = sized(&folder, vec![file], SMALLEST);
+    for (route, path) in [
+        ("GET /hello", "hello"),
+        ("CRUD /things", "things"),
+        ("WS /chat", "chat"),
+    ] {
+        rt.click_by_role_in("route-list", "treeitem", route);
+        settle(&mut rt);
+        let [x, y, width, height] = keyed(&rt, "path").rect;
+        let slash = keyed(&rt, "slash").rect;
+        assert!(
+            slash[0] > x && slash[0] + slash[2] < x + width / 2.0,
+            "{route}"
+        );
+        assert!(
+            slash[1] >= y && slash[1] + slash[3] <= y + height,
+            "{route}"
+        );
+        assert!(control(&rt, "textbox", "Path").path.contains("/path"));
+
+        let at = (slash[0] + slash[2] / 2.0, slash[1] + slash[3] / 2.0);
+        rt.pointer_down(at.0, at.1);
+        rt.pointer_up(at.0, at.1);
+        settle(&mut rt);
+        let edit = &rt.state.form.route.path;
+        assert_eq!((edit.text.as_str(), edit.focused), (path, true));
+        assert_eq!(edit.range(), (0, 0));
+        // A slash typed or pasted in front is still left out.
+        press(&mut rt, Key::Text("/v1/".to_owned()), Mods::NONE);
+        settle(&mut rt);
+        assert_eq!(rt.state.form.route.path.text, format!("v1/{path}"));
+    }
 }
 
 #[test]

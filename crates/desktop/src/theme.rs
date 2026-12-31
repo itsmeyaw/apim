@@ -20,6 +20,8 @@ pub(crate) mod space {
     pub(crate) const EDGE: f32 = 16.0;
     /// Groups, each with a title or a meaning of its own.
     pub(crate) const GROUP: f32 = 24.0;
+    /// Groups that hold groups, where there is height for it.
+    pub(crate) const PART: f32 = 32.0;
 }
 
 struct Colors {
