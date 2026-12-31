@@ -1,19 +1,16 @@
 //! Variables, global variables, Data Buckets, environment variables and the status code.
 
-use std::sync::{Arc, PoisonError};
+use std::sync::Arc;
 
 use super::number::integer;
 use super::{Args, Helper, value_at};
+use crate::env_vars;
 use crate::template::render::Render;
 use crate::template::value::Value;
 use crate::template::{Error, MAX_OUTPUT, Scope};
 
 /// Data Buckets that read the request, parsed inside each other.
 const MAX_BUCKET_DEPTH: usize = 4;
-/// Global variables of one Mock Server, and their size altogether as JSON.
-const MAX_GLOBALS: usize = 10_000;
-const MAX_GLOBALS_SIZE: usize = 16 * 1024 * 1024;
-
 pub(super) fn find(name: &str) -> Option<Helper> {
     Some(match name {
         "setVar" => |render, args| set_var(render, &args),
@@ -49,23 +46,8 @@ fn set_global(render: &mut Render<'_>, args: &Args<'_>) -> Result<Value, Error> 
         return Ok(Value::Undefined);
     }
     let name: Arc<str> = args.text(0)?.into();
-    let value = args.plain(1);
-    let size = value
-        .to_json(0, MAX_GLOBALS_SIZE)?
-        .map_or(0, |json| json.len())
-        + name.len();
+    let size = render.templates.globals.set(name, args.plain(1))?;
     render.charge(size)?;
-    let mut globals = render
-        .templates
-        .globals
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    globals.shift_remove(&name);
-    let total: usize = globals.values().map(|(_, size)| size).sum();
-    if globals.len() >= MAX_GLOBALS || total + size > MAX_GLOBALS_SIZE {
-        return Err(Error::new("there are too many global variables"));
-    }
-    globals.insert(name, (value, size));
     Ok(Value::Undefined)
 }
 
@@ -78,13 +60,7 @@ fn get_global(render: &mut Render<'_>, args: &Args<'_>) -> Result<Value, Error> 
         Value::Undefined | Value::Null => Value::string(""),
         default => default,
     };
-    let found = render
-        .templates
-        .globals
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .get(name.as_str())
-        .map(|(value, _)| value.clone());
+    let found = render.templates.globals.get(&name);
     match found {
         Some(value) if !matches!(value, Value::Undefined) => {
             value_at(render, value, &args.plain(1), default)
@@ -98,18 +74,9 @@ fn env_var(render: &mut Render<'_>, args: &Args<'_>) -> Result<Value, Error> {
     if args.count() == 0 {
         return Ok(Value::Undefined);
     }
-    let name = args.text(0)?;
-    let prefix = &render.templates.env_vars_prefix;
-    let name = if name.starts_with(prefix.as_str()) {
-        name
-    } else {
-        format!("{prefix}{name}")
-    };
-    // `var_os` panics on no name; `=` and NUL are never part of one.
-    let valid = !name.is_empty() && !name.contains(['=', '\0']);
-    let found = valid.then(|| std::env::var_os(&name)).flatten();
-    Ok(match found {
-        Some(value) => Value::string(value.to_string_lossy().into_owned()),
+    let name = env_vars::prefixed(&render.templates.env_vars_prefix, &args.text(0)?);
+    Ok(match env_vars::get(&name) {
+        Some(value) => Value::string(value),
         None => match args.plain(1) {
             Value::Undefined | Value::Null => Value::string(""),
             default => default,

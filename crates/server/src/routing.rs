@@ -31,9 +31,12 @@ impl Compiled {
         &self.path
     }
 
-    /// The path's parameters for a request path it matches.
-    pub(crate) fn params(&self, path: &str) -> Object {
+    pub(crate) fn params(&self, path: &str) -> Vec<(String, String)> {
         self.pattern.params(path)
+    }
+
+    pub(crate) fn template_params(&self, path: &str) -> Object {
+        self.pattern.template_params(path)
     }
 
     /// The Default Response and its number in the list, counted from 1.

@@ -254,7 +254,7 @@ async fn without_a_certificate_one_is_made_for_this_machine() {
             .lock()
             .expect("lock")
             .iter()
-            .all(|event| { matches!(event, Event::Request { .. }) })
+            .all(|event| { matches!(event, Event::Transaction(_)) })
     );
     #[cfg(unix)]
     {
@@ -393,6 +393,25 @@ async fn encrypted_keys_are_opened_with_the_passphrase() {
 }
 
 #[tokio::test]
+async fn templates_in_the_paths_and_passphrase_are_rendered() {
+    let folder = folder("templated");
+    let pki = pki(&folder);
+    let command = "pkcs8 -topk8 -in key.pem -v2 aes-256-cbc -out locked.pem -passout pass:open";
+    assert!(openssl(&folder, command), "{command}");
+    let files = json!({
+        "certPath": "{{lowercase 'CERT'}}.pem",
+        "keyPath": "{{lowercase 'LOCKED.PEM'}}",
+        "caPath": "{{lowercase 'CA'}}.pem",
+        "passphrase": "{{lowercase 'OPEN'}}",
+    });
+
+    let server = start(&folder, files).await;
+
+    let chain = served(&server, std::slice::from_ref(&pki.root)).await;
+    assert_eq!(chain, [pki.leaf, pki.intermediate, pki.root]);
+}
+
+#[tokio::test]
 async fn a_hand_made_rsa_certificate_is_used_as_it_is() {
     let folder = folder("rsa");
     for command in [
@@ -438,11 +457,13 @@ async fn pfx_files_are_used() {
     ] {
         let command = format!("{EXPORT} -out {file} -passout pass:{passphrase} {extra}");
         let command = command.trim_end();
-        assert!(
-            (file == "rc2.pfx" && openssl(&folder, &format!("{command} -legacy")))
-                || openssl(&folder, command),
-            "{command}"
-        );
+        let written = (file == "rc2.pfx" && openssl(&folder, &format!("{command} -legacy")))
+            || openssl(&folder, command);
+        if cfg!(windows) && file == "rc2.pfx" && !written {
+            // The OpenSSL on GitHub's Windows machines comes without its legacy algorithms.
+            continue;
+        }
+        assert!(written, "{command}");
         let files = json!({ "type": "PFX", "pfxPath": file, "passphrase": passphrase,
                             // Ignored for PFX.
                             "certPath": "gone.pem", "keyPath": "gone.pem" });

@@ -115,6 +115,11 @@ impl RequestData {
         })
     }
 
+    /// The body as received.
+    pub(crate) fn raw(&self) -> &[u8] {
+        &self.raw
+    }
+
     /// The body as text.
     pub(crate) fn text(&self) -> Arc<str> {
         let text = self

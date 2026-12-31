@@ -359,12 +359,7 @@ async fn every_request_and_failure_is_reported() {
     let seen: Vec<String> = events
         .iter()
         .map(|event| match event {
-            Event::Request {
-                method,
-                path,
-                status,
-                ..
-            } => format!("{method} {path} {status}"),
+            Event::Transaction(t) => format!("{} {} {}", t.method, t.path, t.status),
             Event::Error { message, route } => {
                 format!("{message} @ {}", route.as_ref().expect("route").path)
             }

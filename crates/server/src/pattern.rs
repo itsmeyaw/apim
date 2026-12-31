@@ -33,8 +33,8 @@ pub(crate) enum PatternError {
 
 pub(crate) struct Pattern {
     regex: Regex,
-    /// The parameter behind each capture group, and whether it is a wildcard.
-    params: Vec<(String, bool)>,
+    /// The name of each capture group of `regex`, and whether it is a wildcard.
+    names: Vec<(String, bool)>,
 }
 
 impl Pattern {
@@ -45,46 +45,71 @@ impl Pattern {
             index: 0,
         }
         .tokens(None, 0)?;
-        let mut params = Vec::new();
-        let sources = combinations(&tokens)?
+        let sequences = combinations(&tokens)?;
+        let sources = sequences
             .iter()
-            .map(|sequence| source(sequence, &mut params))
+            .map(|sequence| source(sequence))
             .collect::<Result<Vec<_>, _>>()?;
         // Ignores case and an optional trailing slash, Express's defaults.
         let pattern = format!("^(?:{})(?:\\/$)?$", sources.join("|"));
-        let regex = Regex::with_flags(&pattern, "i")?;
-        Ok(Self { regex, params })
+        let names = sequences
+            .iter()
+            .flatten()
+            .filter_map(|token| match token {
+                Token::Param(name) => Some((name.clone(), false)),
+                Token::Wildcard(name) => Some((name.clone(), true)),
+                Token::Text(_) | Token::Group(_) => None,
+            })
+            .collect();
+        Ok(Self {
+            regex: Regex::with_flags(&pattern, "i")?,
+            names,
+        })
     }
 
     pub(crate) fn matches(&self, path: &str) -> bool {
         self.regex.find(path).is_some()
     }
 
-    /// Express's `req.params`, decoded. A wildcard's is the list of its segments.
-    pub(crate) fn params(&self, path: &str) -> Object {
-        let mut params = Object::new();
-        if self.params.is_empty() {
-            return params;
-        }
-        let Some(found) = self.regex.find(path) else {
-            return params;
-        };
-        let decode =
-            |text: &str| Value::string(percent_decode(text).unwrap_or_else(|| text.to_owned()));
-        for (index, (name, wildcard)) in self.params.iter().enumerate() {
-            let Some(range) = found.group(index + 1) else {
-                continue;
-            };
-            let text = &path[range];
-            let value = if *wildcard {
-                Value::array(text.split('/').map(decode).collect()).unwrap_or_default()
-            } else {
-                decode(text)
-            };
-            params.insert(name.as_str().into(), value);
-        }
+    /// The parameters of a path that matches, decoded as Express decodes them.
+    pub(crate) fn params(&self, path: &str) -> Vec<(String, String)> {
+        let params = self.captured(path);
         params
+            .map(|(name, value, _)| (name.to_owned(), decoded(value)))
+            .collect()
     }
+
+    /// Express's `req.params`, in which a wildcard is the list of its segments.
+    pub(crate) fn template_params(&self, path: &str) -> Object {
+        let params = self.captured(path).map(|(name, value, wildcard)| {
+            let value = if wildcard {
+                let segments = value.split('/').map(|one| Value::string(decoded(one)));
+                Value::shallow_array(segments.collect())
+            } else {
+                Value::string(decoded(value))
+            };
+            (name.into(), value)
+        });
+        params.collect()
+    }
+
+    /// Each parameter as it is in `path`: its name, value and whether it is a wildcard.
+    fn captured<'a>(&'a self, path: &'a str) -> impl Iterator<Item = (&'a str, &'a str, bool)> {
+        let found = (!self.names.is_empty())
+            .then(|| self.regex.find(path))
+            .flatten();
+        found.into_iter().flat_map(move |found| {
+            let values: Vec<_> = found.groups().skip(1).collect();
+            let params = self.names.iter().zip(values);
+            params.filter_map(move |((name, wildcard), range)| {
+                Some((name.as_str(), &path[range?], *wildcard))
+            })
+        })
+    }
+}
+
+fn decoded(value: &str) -> String {
+    percent_decode(value).unwrap_or_else(|| value.to_owned())
 }
 
 /// Mockoon's rewrite of the syntax of Express 4 (`*`, `:id?`, `(ab)?`, …).
@@ -181,7 +206,7 @@ impl Parser<'_> {
         }
     }
 
-    /// The name of a parameter: an identifier or a quoted string.
+    /// Reads the name of a parameter: an identifier or a quoted string.
     fn name(&mut self) -> Result<String, PatternError> {
         let start = self.index;
         let starts = |c: char| c.is_alphabetic() || c == '$' || c == '_';
@@ -237,7 +262,7 @@ fn combinations(tokens: &[Token]) -> Result<Vec<Vec<&Token>>, PatternError> {
 }
 
 /// The regular expression for one combination.
-fn source(tokens: &[&Token], params: &mut Vec<(String, bool)>) -> Result<String, PatternError> {
+fn source(tokens: &[&Token]) -> Result<String, PatternError> {
     let mut result = String::new();
     // The text since the last capture, and since the last wildcard.
     let mut backtrack = String::new();
@@ -257,13 +282,12 @@ fn source(tokens: &[&Token], params: &mut Vec<(String, bool)>) -> Result<String,
                     (param_in_segment, wildcard_in_segment) = (false, false);
                 }
             }
-            Token::Param(name) | Token::Wildcard(name) => {
+            Token::Param(_) | Token::Wildcard(_) => {
                 if after_capture && backtrack.is_empty() {
                     return Err(PatternError::MissingText);
                 }
                 after_capture = true;
                 after_wildcard = matches!(token, Token::Wildcard(_));
-                params.push((name.clone(), after_wildcard));
                 let capture = if after_wildcard {
                     let capture = if wildcard_in_segment {
                         format!("({}+)", negate(&backtrack, ""))

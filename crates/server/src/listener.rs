@@ -18,8 +18,8 @@ use tokio::time::timeout;
 use tokio_rustls::TlsAcceptor;
 
 use crate::events::Event;
-use crate::handler::{Shared, handle};
-use crate::server::StartError;
+use crate::handler::handle;
+use crate::server::{Live, StartError};
 
 /// Node's limits on the size of a request head and on the time to send it.
 const MAX_HEAD: usize = 16 * 1024;
@@ -75,7 +75,7 @@ fn listen(address: SocketAddr) -> io::Result<TcpListener> {
 pub(crate) async fn run(
     listener: TcpListener,
     tls: Option<TlsAcceptor>,
-    shared: Arc<Shared>,
+    live: Arc<Live>,
     mut stop: watch::Receiver<bool>,
 ) {
     let mut connections = JoinSet::new();
@@ -86,12 +86,12 @@ pub(crate) async fn run(
                 Ok((stream, peer)) => {
                     // Only delays small answers if it fails.
                     drop(stream.set_nodelay(true));
-                    let shared = Arc::clone(&shared);
-                    let connection = open(stream, peer.ip(), tls.clone(), shared, stop.clone());
+                    let live = Arc::clone(&live);
+                    let connection = open(stream, peer.ip(), tls.clone(), live, stop.clone());
                     connections.spawn(connection);
                 }
                 Err(error) => {
-                    shared.report(Event::Error {
+                    live.current().report(Event::Error {
                         message: format!("Cannot accept a connection: {error}"),
                         route: None,
                     });
@@ -113,11 +113,11 @@ async fn open(
     stream: TcpStream,
     peer: IpAddr,
     tls: Option<TlsAcceptor>,
-    shared: Arc<Shared>,
+    live: Arc<Live>,
     mut stop: watch::Receiver<bool>,
 ) {
     let Some(tls) = tls else {
-        return serve(stream, peer, shared, stop).await;
+        return serve(stream, peer, live, stop).await;
     };
     let handshake = tokio::select! {
         handshake = timeout(HANDSHAKE_TIMEOUT, tls.accept(stream)) => handshake,
@@ -125,16 +125,16 @@ async fn open(
     };
     // A failed handshake is the client's, such as one that does not trust the certificate.
     if let Ok(Ok(stream)) = handshake {
-        serve(stream, peer, shared, stop).await;
+        serve(stream, peer, live, stop).await;
     }
 }
 
 /// Serves one connection, over any stream so that TLS can wrap it.
-async fn serve<S>(stream: S, peer: IpAddr, shared: Arc<Shared>, mut stop: watch::Receiver<bool>)
+async fn serve<S>(stream: S, peer: IpAddr, live: Arc<Live>, mut stop: watch::Receiver<bool>)
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
-    let service = service_fn(move |request| handle(Arc::clone(&shared), peer, request));
+    let service = service_fn(move |request| handle(Arc::clone(&live), peer, request));
     let mut connection = pin!(
         http1::Builder::new()
             .timer(TokioTimer::new())

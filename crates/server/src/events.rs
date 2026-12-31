@@ -2,17 +2,12 @@
 
 use std::sync::Arc;
 
+use crate::transaction::Transaction;
+
 #[derive(Clone, Debug)]
 pub enum Event {
-    /// A request was answered.
-    Request {
-        method: String,
-        /// As received, without the query.
-        path: String,
-        status: u16,
-        /// Forwarded to the Environment's proxy host.
-        proxied: bool,
-    },
+    /// A request was answered. Requests under the Admin API's path are not reported.
+    Transaction(Arc<Transaction>),
     /// Something went wrong. The Mock Server keeps running.
     Error {
         message: String,

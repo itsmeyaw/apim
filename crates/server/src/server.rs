@@ -3,7 +3,7 @@
 use std::io;
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
 use mockaw_core::{Environment, TlsOptions};
@@ -11,12 +11,14 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
+use crate::admin::{self, AdminApi};
 use crate::events::{Event, Events};
 use crate::handler::Shared;
 use crate::listener;
 use crate::proxy::Proxy;
-use crate::template::{Scope, Settings, Templates};
+use crate::template::{Globals, Scope, Settings, Templates};
 use crate::tls;
+use crate::transaction::{MAX_TRANSACTIONS, Transactions};
 
 /// Settings of a Mock Server that are not part of the Environment File.
 #[derive(Clone, Debug)]
@@ -35,6 +37,10 @@ pub struct Options {
     pub route_metadata_headers: bool,
     /// Bytes. 0 means no limit.
     pub max_request_body_size: u64,
+    /// `None` disables the Admin API.
+    pub admin_api: Option<AdminApi>,
+    /// How many Transactions are kept. 0 keeps none.
+    pub max_transactions: usize,
     /// Serves plain HTTP even when the Environment enables TLS.
     pub disable_tls: bool,
     /// Where the self-signed certificate is kept: `~/.mockaw/tls`. Without a folder, each start
@@ -57,6 +63,8 @@ impl Default for Options {
             random_latency: false,
             route_metadata_headers: false,
             max_request_body_size: 100 * 1024 * 1024,
+            admin_api: Some(AdminApi::default()),
+            max_transactions: MAX_TRANSACTIONS,
             disable_tls: false,
             certificate_folder: std::env::home_dir().map(|home| home.join(".mockaw").join("tls")),
             proxy_verify_tls: false,
@@ -84,6 +92,15 @@ pub enum StartError {
     Other(#[source] io::Error),
 }
 
+fn settings(options: &Options, port: u16, globals: Arc<Globals>) -> Settings {
+    Settings {
+        env_vars_prefix: options.env_vars_prefix.clone(),
+        public_base_url: options.public_base_url.clone(),
+        port,
+        globals,
+    }
+}
+
 /// The TLS settings with the Templates in their paths and passphrase rendered.
 fn parsed(templates: &Templates, options: &TlsOptions) -> Result<TlsOptions, String> {
     let parse = |setting: &str| match templates.render(setting, Scope::default()).text {
@@ -103,11 +120,53 @@ fn parsed(templates: &Templates, options: &TlsOptions) -> Result<TlsOptions, Str
     Ok(parsed)
 }
 
+/// What the connections of one Mock Server share. The Admin API can replace the Environment.
+pub(crate) struct Live {
+    current: RwLock<Arc<Shared>>,
+    /// Whether the port is served over TLS.
+    tls: bool,
+    pub(crate) options: Options,
+    events: Events,
+    pub(crate) transactions: Arc<Transactions>,
+    pub(crate) stopping: watch::Receiver<bool>,
+}
+
+impl Live {
+    pub(crate) fn current(&self) -> Arc<Shared> {
+        // Only a whole value is ever stored, so a poisoned lock still holds a good one.
+        Arc::clone(&self.current.read().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// Serves `environment` from the next request on, on the same port.
+    pub(crate) fn update(&self, mut environment: Environment) -> io::Result<()> {
+        // The listener stays as it is.
+        environment.tls_options.enabled = self.tls;
+        let proxy = Proxy::new(&environment, self.options.proxy_verify_tls, &self.events)?;
+        let old = self.current();
+        let globals = Arc::clone(&old.templates.globals);
+        let settings = settings(&self.options, old.templates.port, globals);
+        let templates = Templates::new(&environment, settings);
+        let events = Arc::clone(&self.events);
+        let shared = Shared::new(environment, &self.options, templates, proxy, events);
+        *self.current.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(shared);
+        Ok(())
+    }
+
+    /// Mockoon's state purge: no Transactions or global variables, and new Data Buckets.
+    pub(crate) fn reset(&self) -> io::Result<()> {
+        let current = self.current();
+        self.update(current.environment.clone())?;
+        // After the Data Buckets, as they may set some.
+        current.templates.globals.clear();
+        self.transactions.clear();
+        Ok(())
+    }
+}
+
 /// A running Mock Server. Dropping it closes every connection at once.
 pub struct MockServer {
     address: SocketAddr,
-    options: Options,
-    events: Events,
+    live: Arc<Live>,
     stop: watch::Sender<bool>,
     accepting: JoinHandle<()>,
 }
@@ -120,21 +179,19 @@ impl MockServer {
         options: Options,
         events: impl Fn(Event) + Send + Sync + 'static,
     ) -> Result<Self, StartError> {
-        Self::spawn(environment, options, Arc::new(events)).await
+        let transactions = Arc::new(Transactions::new(options.max_transactions));
+        Self::spawn(environment, options, Arc::new(events), transactions).await
     }
 
     async fn spawn(
         mut environment: Environment,
-        options: Options,
+        mut options: Options,
         events: Events,
+        transactions: Arc<Transactions>,
     ) -> Result<Self, StartError> {
         // Everything after this asks the Environment whether it serves TLS.
         environment.tls_options.enabled &= !options.disable_tls;
-        let settings = Settings {
-            env_vars_prefix: options.env_vars_prefix.clone(),
-            public_base_url: options.public_base_url.clone(),
-            port: environment.port,
-        };
+        let settings = settings(&options, environment.port, Arc::default());
         let mut templates = Templates::new(&environment, settings);
         let tls = environment
             .tls_options
@@ -152,6 +209,9 @@ impl MockServer {
         let address = listener.local_addr().map_err(StartError::Other)?;
         // Port 0 has become a real one.
         templates.port = address.port();
+        if let Some(admin) = &mut options.admin_api {
+            admin.ensure_token().map_err(StartError::Other)?;
+        }
         let shared = Shared::new(environment, &options, templates, proxy, Arc::clone(&events));
         let shared = Arc::new(shared);
         let acceptor = tls.map(|tls| {
@@ -164,11 +224,19 @@ impl MockServer {
             tls.acceptor
         });
         let (stop, stopping) = watch::channel(false);
-        let accepting = tokio::spawn(listener::run(listener, acceptor, shared, stopping));
-        Ok(Self {
-            address,
+        let live = Arc::new(Live {
+            tls: acceptor.is_some(),
+            current: RwLock::new(shared),
             options,
             events,
+            transactions,
+            stopping: stopping.clone(),
+        });
+        let running = listener::run(listener, acceptor, Arc::clone(&live), stopping);
+        let accepting = tokio::spawn(running);
+        Ok(Self {
+            address,
+            live,
             stop,
             accepting,
         })
@@ -177,6 +245,16 @@ impl MockServer {
     /// Where it listens.
     pub fn address(&self) -> SocketAddr {
         self.address
+    }
+
+    /// The bearer token of the Admin API, given or generated. `None` if the API is disabled.
+    pub fn admin_token(&self) -> Option<&str> {
+        self.live.options.admin_api.as_ref().and_then(admin::token)
+    }
+
+    /// The requests received and their answers. Kept across [`MockServer::restart`].
+    pub fn transactions(&self) -> &Arc<Transactions> {
+        &self.live.transactions
     }
 
     /// Stops accepting, waits up to `limit` for requests in progress, then closes what is left.
@@ -189,16 +267,17 @@ impl MockServer {
         }
     }
 
-    /// Stops, then starts `environment` with the same options and events.
+    /// Stops, then starts `environment` with the same options, events, token and Transactions.
     pub async fn restart(
         self,
         environment: Environment,
         limit: Duration,
     ) -> Result<Self, StartError> {
-        let options = self.options.clone();
-        let events = Arc::clone(&self.events);
+        let options = self.live.options.clone();
+        let events = Arc::clone(&self.live.events);
+        let transactions = Arc::clone(&self.live.transactions);
         self.stop(limit).await;
-        Self::spawn(environment, options, events).await
+        Self::spawn(environment, options, events, transactions).await
     }
 }
 

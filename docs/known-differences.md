@@ -71,6 +71,27 @@
   list, and `NODE_EXTRA_CA_CERTS` is not read. TLS 1.0 and 1.1 are not supported.
 - The text after `An error occurred while trying to proxy to …:` is our own.
 
+## Transactions and the Admin API
+
+- 1,000 Transactions are kept for each Environment, not 100. `--max-transaction-logs 0` keeps none;
+  Mockoon then keeps them all.
+- Each body is cut to 64 KiB, in the Admin API, the event stream and `--log-transaction`. A cut body
+  has `"truncated": true` next to it. Mockoon keeps bodies whole.
+- A compressed response body that cannot be decompressed is shown as it is.
+- A Transaction is recorded when its answer is ready, not once it has been sent; for a forwarded
+  request, when the target's answer ends. `urlPath` is the path as received; Mockoon resolves `.`
+  and `..` in it.
+- A forwarded request body is `"truncated": true` if the target's answer ended before it was all
+  sent.
+- With the Admin API on, Proxy Mode forwards nothing under `/mockoon-admin`, so its token does not
+  leave the Mock Server. Mockoon forwards paths there that it does not know.
+- A reader of the event stream gets the kept Transactions on its own connection only; Mockoon sends
+  them again to every open stream. A reader that falls more than 1,024 Transactions behind misses
+  some.
+- `env-vars`, `global-vars` and `data-buckets` answer 501 for now, and resetting the state only
+  empties the Transactions.
+- `PUT /mockoon-admin/environment` also upgrades an Environment from an older format version.
+
 ## `start`
 
 - Logs name the app `mockaw-server`, and log files are in `~/.mockaw/logs/`.
@@ -112,3 +133,19 @@
 - An Environment File without `lastMigration` is refused. Mockoon asks whether to repair it.
 - The output file is replaced only once it is completely written, and a read-only file is refused.
 - Help and error texts are our own.
+
+## Docker image
+
+- The image is `ghcr.io/itsmeyaw/mockaw`, tagged with the version. It is not published yet.
+- It holds `mockaw`, CA certificates and time zone data. There is no shell, `curl` or `npm`, so a
+  health check or a script that needs one of them does not work.
+- It runs as user 65532. Mockoon's runs as a user named `mockoon`.
+
+## `dockerize`
+
+- A space or another special character in a file name becomes `-`. Mockoon writes a Dockerfile that
+  does not build, or means something else.
+- Two data files with the same name get `-1`, `-2` and so on. Mockoon writes one over the other.
+- A `--data` file is never overwritten with other content; the command fails instead.
+- A URL that answers with an error status fails the command. Mockoon saves the error page.
+- `COPY` sets the owner of the files, so they can be read whatever their permissions were.

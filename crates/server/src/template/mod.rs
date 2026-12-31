@@ -3,6 +3,7 @@
 //! A Template cannot take the process down: nesting, work and memory are all limited, and every
 //! fault is an [`Error`].
 
+mod globals;
 mod helpers;
 mod lexer;
 mod parser;
@@ -12,11 +13,11 @@ pub(crate) mod value;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 
-use indexmap::IndexMap;
 use mockaw_core::{Environment, Header};
 
+pub(crate) use self::globals::Globals;
 use self::parser::Template;
 use self::render::Render;
 use self::value::Value;
@@ -77,6 +78,7 @@ pub(crate) struct Settings {
     pub(crate) public_base_url: Option<String>,
     /// The port it listens on.
     pub(crate) port: u16,
+    pub(crate) globals: Arc<Globals>,
 }
 
 struct Bucket {
@@ -92,7 +94,7 @@ struct Bucket {
 pub(crate) struct Templates {
     parsed: HashMap<String, Result<Template, Error>>,
     buckets: Vec<Bucket>,
-    globals: Mutex<IndexMap<Arc<str>, (Value, usize)>>,
+    pub(crate) globals: Arc<Globals>,
     env_vars_prefix: String,
     public_base_url: Option<String>,
     endpoint_prefix: String,
@@ -152,7 +154,7 @@ impl Templates {
         let templates = Self {
             buckets: buckets.collect(),
             parsed,
-            globals: Mutex::default(),
+            globals: settings.globals,
             env_vars_prefix: settings.env_vars_prefix,
             public_base_url: settings.public_base_url,
             endpoint_prefix: environment.endpoint_prefix.clone(),
