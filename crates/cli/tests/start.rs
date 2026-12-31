@@ -590,6 +590,24 @@ fn a_change_that_cannot_be_served_keeps_what_was_served() {
     assert_eq!(get(server.started(), "/api/test").1, "repaired");
 }
 
+#[cfg(unix)]
+#[test]
+fn log_files_are_only_their_owners_to_read() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let folder = folder("log-mode");
+    write(&folder, "env.json", &environment("private", "x"));
+    let server = Running::new(&folder, &["start", "--data", "env.json", "--port", "0"]);
+    server.started();
+
+    let mode = |path: &str| {
+        let found = std::fs::metadata(folder.join(path)).expect("there");
+        found.permissions().mode() & 0o777
+    };
+    assert_eq!(mode(".mockaw/logs"), 0o700);
+    assert_eq!(mode(".mockaw/logs/private.log"), 0o600);
+}
+
 #[test]
 fn transactions_are_logged_in_full_on_request() {
     for flag in ["--log-transaction", "-t"] {
