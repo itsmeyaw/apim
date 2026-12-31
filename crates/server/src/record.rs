@@ -3,7 +3,7 @@
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll};
-use std::time::SystemTime;
+use std::time::{Instant, SystemTime};
 
 use http_body_util::BodyExt as _;
 use hyper::body::{Body, Bytes, Frame, SizeHint};
@@ -140,12 +140,14 @@ pub(crate) fn record(
 ) -> Response {
     let streamed = transaction.proxied && transaction.response_body.is_none();
     let encoding = response.headers().get(header::CONTENT_ENCODING).cloned();
+    let answered = Instant::now();
     let keep = move |received: Option<Copy>| {
         transaction.request_body = sent.map(|sent| Copied::body(&sent, None));
         if let Some(received) = received {
             transaction.response_body = Some(Copied::body(&received, encoding));
         }
         transaction.time = SystemTime::now();
+        transaction.duration += answered.elapsed();
         let transaction = Arc::new(transaction);
         live.transactions.push(Arc::clone(&transaction));
         shared.report(Event::Transaction(transaction));

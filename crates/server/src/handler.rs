@@ -5,7 +5,7 @@ use std::convert::Infallible;
 use std::io;
 use std::net::IpAddr;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use http_body_util::Full;
 use hyper::body::{Body, Bytes};
@@ -22,7 +22,7 @@ use crate::proxy::Proxy;
 use crate::record::{Copied, Tee, record};
 use crate::request::{dedup_slashes, read_body, streamed_body, undecodable_segment};
 use crate::request_data::RequestData;
-use crate::response::{self, BoxError, Response};
+use crate::response::{self, AS_WRITTEN, BoxError, Response};
 use crate::routing::{Compiled, Routes};
 use crate::rules::{Counters, Looked};
 use crate::server::{Live, Options};
@@ -158,6 +158,7 @@ where
     B: Body<Data = Bytes> + Send + Sync + Unpin + 'static,
     B::Error: Into<BoxError>,
 {
+    let started = Instant::now();
     let shared = live.current();
     let (head, body) = request.into_parts();
     let limit = shared.max_request_body_size;
@@ -190,7 +191,8 @@ where
     if head.uri.path().starts_with(admin::PREFIX) {
         return Ok(response);
     }
-    let (transaction, response) = Transaction::new(&head, response, proxied);
+    let (mut transaction, response) = Transaction::new(&head, response, proxied);
+    transaction.duration = started.elapsed();
     Ok(record(live, shared, transaction, sent, response))
 }
 
@@ -307,9 +309,14 @@ async fn serve_route(
     request: &RequestData,
 ) -> Response {
     shared.wait(chosen.latency).await;
-    response::add_headers(&mut headers, &chosen.headers, |value| {
-        shared.parse_header(value, request)
-    });
+    let written = as_written(chosen);
+    if written {
+        response::add_as_written(&mut headers, &chosen.headers);
+    } else {
+        response::add_headers(&mut headers, &chosen.headers, |value| {
+            shared.parse_header(value, request)
+        });
+    }
     if shared.route_metadata_headers {
         response::add_route_metadata(&mut headers, route.uuid(), number, &chosen.uuid);
     }
@@ -331,8 +338,15 @@ async fn serve_route(
         Some(status) if chosen.body_type == BodyType::File && !chosen.file_path.is_empty() => {
             file::respond(shared, chosen, request, status, &mut headers).await
         }
-        Some(status) => inline(shared, chosen, request, status)
-            .map(|(status, body)| response::send(status, std::mem::take(&mut headers), &body)),
+        Some(status) => inline(shared, chosen, request, status).map(|(status, body)| {
+            let headers = std::mem::take(&mut headers);
+            if written && chosen.body_type == BodyType::Inline {
+                let head = request.head.method == Method::HEAD;
+                response::written(status, headers, &body, head)
+            } else {
+                response::send(status, headers, &body)
+            }
+        }),
     };
     let (status, message) = match answered {
         Ok(response) => return matched(response),
@@ -340,6 +354,16 @@ async fn serve_route(
     };
     shared.report_route(route, message.clone());
     matched(response::text(status, headers, &message))
+}
+
+/// Whether a Response is sent exactly as written. Templating has to be off too, so that switching
+/// it on gives the usual Response again.
+fn as_written(response: &RouteResponse) -> bool {
+    let marked = response
+        .extra
+        .get(AS_WRITTEN)
+        .and_then(|mark| mark.as_bool());
+    response.disable_templating && marked == Some(true)
 }
 
 fn unservable(problem: &str) -> String {

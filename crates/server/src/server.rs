@@ -222,8 +222,13 @@ impl Live {
         self.update(current.environment.clone())?;
         // After the Data Buckets, as they may set some.
         current.templates.globals.clear();
-        self.transactions.clear();
+        self.clear_transactions();
         Ok(())
+    }
+
+    pub(crate) fn clear_transactions(&self) {
+        self.transactions.clear();
+        self.current().report(Event::Cleared);
     }
 }
 
@@ -244,6 +249,17 @@ impl MockServer {
         events: impl Fn(Event) + Send + Sync + 'static,
     ) -> Result<Self, StartError> {
         let transactions = Arc::new(Transactions::new(options.max_transactions));
+        Self::start_with(environment, options, events, transactions).await
+    }
+
+    /// [`MockServer::start`], keeping the Transactions in a list of the owner's, which can be read
+    /// after the Mock Server has stopped. `options.max_transactions` is not used.
+    pub async fn start_with(
+        environment: Environment,
+        options: Options,
+        events: impl Fn(Event) + Send + Sync + 'static,
+        transactions: Arc<Transactions>,
+    ) -> Result<Self, StartError> {
         Self::spawn(environment, options, Arc::new(events), transactions).await
     }
 

@@ -1,6 +1,11 @@
 //! What a Mock Server records.
 
-use mockaw_server::{Event, MAX_STORED_BODY, Options, Transaction};
+use std::sync::Arc;
+use std::time::Duration;
+
+use mockaw_server::{
+    AS_WRITTEN, AdminApi, Event, MAX_STORED_BODY, MockServer, Options, Transaction, Transactions,
+};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpListener;
@@ -347,4 +352,101 @@ async fn an_admin_request_is_not_forwarded() {
     let reply = send(server.address(), &request).await;
 
     assert_eq!(reply.status, 404);
+}
+
+#[tokio::test]
+#[expect(clippy::expect_used, reason = "the test fails without it")]
+async fn the_owners_list_outlives_the_mock_server() {
+    let transactions = Arc::new(Transactions::new(2));
+    let environment = environment(&[route("get", "x", "y")], json!({}));
+    let options = Options::default();
+    let server = MockServer::start_with(environment, options, |_| {}, Arc::clone(&transactions))
+        .await
+        .expect("starts");
+    for path in ["/a", "/b", "/x"] {
+        let request = format!("GET {path} HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n");
+        send(server.address(), &request).await;
+    }
+    server.stop(Duration::from_secs(1)).await;
+
+    let paths: Vec<String> = transactions.list().iter().map(|t| t.path.clone()).collect();
+    assert_eq!(paths, ["/b", "/x"]);
+}
+
+#[tokio::test]
+async fn a_transaction_says_how_long_the_answer_took() {
+    let mut slow = route("get", "x", "y");
+    slow["responses"][0]["latency"] = 60.into();
+    let server = start(&[slow], json!({})).await;
+
+    server.get("/x").await;
+
+    let kept = server.server.transactions().list();
+    // Timers are coarse on some systems.
+    assert!(
+        kept[0].duration >= Duration::from_millis(40),
+        "{:?}",
+        kept[0].duration
+    );
+}
+
+#[tokio::test]
+async fn a_purge_of_the_transactions_is_told() {
+    let options = Options {
+        admin_api: Some(AdminApi {
+            token: Some("t".to_owned()),
+            ..AdminApi::default()
+        }),
+        ..Options::default()
+    };
+    let server = start_with(environment(&[], json!({})), options).await;
+
+    let request = "POST /mockoon-admin/logs/purge HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\
+                   Authorization: Bearer t\r\nContent-Length: 0\r\n\r\n";
+    assert_eq!(send(server.address(), request).await.status, 200);
+
+    let events = server.events.lock().expect("lock");
+    assert!(matches!(events[..], [Event::Cleared]), "{events:?}");
+}
+
+#[tokio::test]
+async fn a_response_as_written_gets_neither_templates_nor_a_charset() {
+    let mut written = route("get", "x", "{{now}}");
+    written["responses"][0]["disableTemplating"] = true.into();
+    written["responses"][0][AS_WRITTEN] = true.into();
+    written["responses"][0]["headers"] = json!([
+        { "key": "Content-Type", "value": "application/json" },
+        { "key": "X-Braces", "value": "{{now}} \\{{x}}" },
+        { "key": "X-Empty", "value": "" },
+        { "key": "Set-Cookie", "value": "a=1" },
+        { "key": "Set-Cookie", "value": "b=2" },
+    ]);
+    let mut bare = route("get", "bare", "plain");
+    bare["responses"][0]["disableTemplating"] = true.into();
+    bare["responses"][0][AS_WRITTEN] = true.into();
+    // Without templating off the mark does nothing.
+    let mut templated = route("get", "templated", "{{add 1 1}}");
+    templated["responses"][0][AS_WRITTEN] = true.into();
+    let server = start(&[written, bare, templated], json!({})).await;
+
+    let reply = server.get("/x").await;
+    assert_eq!(reply.text(), "{{now}}");
+    assert_eq!(reply.header("content-type"), Some("application/json"));
+    assert_eq!(reply.header("x-braces"), Some("{{now}} \\{{x}}"));
+    assert_eq!(reply.header("x-empty"), Some(""));
+    assert_eq!(reply.all("set-cookie"), ["a=1", "b=2"]);
+    assert_eq!(reply.header("content-length"), Some("7"));
+
+    let reply = server.get("/bare").await;
+    assert_eq!(
+        (reply.text(), reply.header("content-type")),
+        ("plain", None)
+    );
+
+    let reply = server.get("/templated").await;
+    assert_eq!(reply.text(), "2");
+    assert_eq!(
+        reply.header("content-type"),
+        Some("text/html; charset=utf-8")
+    );
 }

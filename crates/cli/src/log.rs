@@ -103,6 +103,8 @@ impl Log {
                     fields.into_iter().chain(full),
                 );
             }
+            // Only asked for over the Admin API, which logs nothing.
+            Event::Cleared => {}
             Event::Error { message, route } => {
                 let route = route.map(|route| {
                     [

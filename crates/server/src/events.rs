@@ -8,6 +8,8 @@ use crate::transaction::Transaction;
 pub enum Event {
     /// A request was answered. Requests under the Admin API's path are not reported.
     Transaction(Arc<Transaction>),
+    /// The Admin API emptied the Transactions.
+    Cleared,
     /// Something went wrong. The Mock Server keeps running.
     Error {
         message: String,

@@ -131,7 +131,7 @@ pub(crate) fn answer(live: &Arc<Live>, request: &RequestData) -> Option<Response
         ("PURGE", "/state") | ("POST", "/state/purge") => reset(live, headers),
         ("GET", "/logs") => ok(headers, logs(live, &parameters)),
         ("PURGE", "/logs") | ("POST", "/logs/purge") => {
-            live.transactions.clear();
+            live.clear_transactions();
             ok(headers, json!({ "message": "Logs have been purged" }))
         }
         ("PUT", "/environment") => update(live, headers, &head.headers, request.raw()),
