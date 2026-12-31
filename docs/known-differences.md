@@ -79,3 +79,19 @@
 - An Environment File without `lastMigration` is refused. Mockoon asks whether to repair it.
 - The output file is replaced only once it is completely written, and a read-only file is refused.
 - Help and error texts are our own.
+
+## Docker image
+
+- The image is `ghcr.io/itsmeyaw/mockaw`, tagged with the version. It is not published yet.
+- It holds `mockaw`, CA certificates and time zone data. There is no shell, `curl` or `npm`, so a
+  health check or a script that needs one of them does not work.
+- It runs as user 65532. Mockoon's runs as a user named `mockoon`.
+
+## `dockerize`
+
+- A space or another special character in a file name becomes `-`. Mockoon writes a Dockerfile that
+  does not build, or means something else.
+- Two data files with the same name get `-1`, `-2` and so on. Mockoon writes one over the other.
+- A `--data` file is never overwritten with other content; the command fails instead.
+- A URL that answers with an error status fails the command. Mockoon saves the error page.
+- `COPY` sets the owner of the files, so they can be read whatever their permissions were.
