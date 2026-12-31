@@ -197,15 +197,16 @@ fn available(release: &Release, install: Install, k: &Kit) -> Content {
 fn downloading(release: &Release, percent: Option<u8>, k: &Kit) -> Content {
     let label = format!("Downloading Mockaw {}", release.version);
     let share = percent.map(|percent| f32::from(percent) / 100.0);
+    // The bar shows its name, so no line says it again.
     let bar = Progress::new(share)
-        .label(label.clone())
+        .label(label)
         .show_value()
         .build(k)
         .key("update-progress");
     let variant = ButtonVariant::Neutral;
     let cancel = || UpdateAction::Cancel;
     let cancel = button("Cancel Download", "update-cancel", variant, cancel, k);
-    (vec![words(label, k), bar], vec![cancel, close("Hide", k)])
+    (vec![bar], vec![cancel, close("Hide", k)])
 }
 
 fn content(window: &Window, k: &Kit) -> Content {
