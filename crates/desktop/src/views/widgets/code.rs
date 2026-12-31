@@ -1,15 +1,19 @@
 //! The code editor for bodies. Tab moves focus, so that the keyboard is never trapped in it.
 
 use rune::{El, TextEdit, Tx, col};
-use rune_kit::Kit;
 use rune_kit::code_editor::CodeEditor;
+use rune_kit::{Button, ButtonVariant, Kit};
 
 use super::Lens;
 use crate::Window;
 use crate::state::Action;
 
-/// Points of height; longer texts scroll inside.
-const HEIGHT: f32 = 320.0;
+/// The key of the box an editor fills; its size last frame gives the editor's height.
+pub(crate) const BOX: &str = "editor-box";
+/// An editor is not made lower than this; the view scrolls instead.
+const LEAST: f32 = 140.0;
+/// The frame around the editor: its padding and border.
+const FRAME: f32 = 10.0;
 
 pub(crate) struct Code<'a> {
     pub(crate) key: &'a str,
@@ -17,8 +21,11 @@ pub(crate) struct Code<'a> {
     pub(crate) edit: &'a TextEdit,
     pub(crate) language: &'a str,
     pub(crate) change: fn(String) -> Action,
+    /// The size of [`BOX`].
+    pub(crate) room: Option<[f32; 2]>,
 }
 
+/// An editor that fills the height that is left in its column.
 pub(crate) fn editor(code: &Code<'_>, lens: impl Lens, k: &Kit) -> El {
     let &Code {
         key,
@@ -26,7 +33,9 @@ pub(crate) fn editor(code: &Code<'_>, lens: impl Lens, k: &Kit) -> El {
         edit,
         language,
         change,
+        room,
     } = code;
+    let height = room.map_or(LEAST, |[_, height]| height.max(LEAST)) - FRAME;
     let read = lens.clone();
     let editor = CodeEditor::new(edit)
         .language(language)
@@ -35,7 +44,7 @@ pub(crate) fn editor(code: &Code<'_>, lens: impl Lens, k: &Kit) -> El {
         .wrap(true)
         .tab_width(2)
         .indent_with_tab(false)
-        .height(HEIGHT)
+        .height(height)
         .on_edit_opt(lens)
         .on_change(move |window: &mut Window, tx: &mut Tx| {
             if let Some(text) = read(window).map(|edit| edit.text.clone()) {
@@ -44,11 +53,41 @@ pub(crate) fn editor(code: &Code<'_>, lens: impl Lens, k: &Kit) -> El {
         })
         .build(k)
         .key(key);
-    col()
+    let frame = col()
         .w_full()
         .padding(4.0)
         .radius(k.radius.md)
         .border(1.0, k.c.border_base)
         .fill(k.c.layer_01)
-        .child(editor)
+        .child(editor);
+    col()
+        .key(BOX)
+        .w_full()
+        .h(0.0)
+        .grow(1.0)
+        .min_h(LEAST)
+        .child(frame)
+}
+
+fn pretty(text: &str) -> Result<String, serde_json::Error> {
+    let value: serde_json::Value = serde_json::from_str(text)?;
+    serde_json::to_string_pretty(&value)
+}
+
+/// A button that lays out the JSON in the text `lens` gets.
+pub(crate) fn format_json(key: &str, lens: impl Lens, change: fn(String) -> Action, k: &Kit) -> El {
+    Button::new("Format JSON")
+        .variant(ButtonVariant::Neutral)
+        .on_press(move |window: &mut Window, tx: &mut Tx| {
+            let Some(formatted) = lens(window).map(|edit| pretty(&edit.text)) else {
+                return;
+            };
+            let action = formatted.map_or_else(
+                |error| Action::Failed(format!("Not formatted, the text is not JSON: {error}")),
+                change,
+            );
+            window.dispatch(action, tx);
+        })
+        .build(k)
+        .key(key)
 }

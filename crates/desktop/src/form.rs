@@ -17,6 +17,14 @@ pub struct EnvironmentFields {
     pub name: TextEdit,
     pub hostname: TextEdit,
     pub port: NumberFieldState,
+    pub prefix: TextEdit,
+    pub latency: NumberFieldState,
+    pub proxy_host: TextEdit,
+    pub pfx_path: TextEdit,
+    pub cert_path: TextEdit,
+    pub key_path: TextEdit,
+    pub ca_path: TextEdit,
+    pub passphrase: TextEdit,
     /// The filter of the Route list.
     pub filter: TextEdit,
     pub headers: HeaderFields,
@@ -42,6 +50,29 @@ pub struct ResponseFields {
     pub file_path: TextEdit,
     pub crud_key: TextEdit,
     pub headers: HeaderFields,
+    /// The modifier and value of each Rule.
+    pub rules: Vec<(TextEdit, TextEdit)>,
+    /// The latency of each Callback sent.
+    pub delays: Vec<NumberFieldState>,
+}
+
+#[derive(Default)]
+pub struct BucketFields {
+    shows: Option<String>,
+    pub name: TextEdit,
+    pub documentation: TextEdit,
+    pub value: TextEdit,
+}
+
+#[derive(Default)]
+pub struct CallbackFields {
+    shows: Option<String>,
+    pub name: TextEdit,
+    pub documentation: TextEdit,
+    pub uri: TextEdit,
+    pub body: TextEdit,
+    pub file_path: TextEdit,
+    pub headers: HeaderFields,
 }
 
 #[derive(Default)]
@@ -49,6 +80,8 @@ pub struct Form {
     pub environment: EnvironmentFields,
     pub route: RouteFields,
     pub response: ResponseFields,
+    pub bucket: BucketFields,
+    pub callback: CallbackFields,
 }
 
 fn text(field: &mut TextEdit, value: &str) {
@@ -79,6 +112,7 @@ impl Form {
             HeaderList::Environment => &mut self.environment.headers,
             HeaderList::ProxyRequest => &mut self.environment.proxy_request,
             HeaderList::ProxyResponse => &mut self.environment.proxy_response,
+            HeaderList::Callback => &mut self.callback.headers,
         }
     }
 
@@ -88,6 +122,7 @@ impl Form {
             HeaderList::Environment => &self.environment.headers,
             HeaderList::ProxyRequest => &self.environment.proxy_request,
             HeaderList::ProxyResponse => &self.environment.proxy_response,
+            HeaderList::Callback => &self.callback.headers,
         }
     }
 
@@ -106,12 +141,56 @@ impl Form {
         text(&mut fields.name, &environment.name);
         text(&mut fields.hostname, &environment.hostname);
         number(&mut fields.port, environment.port.into());
+        text(&mut fields.prefix, &environment.endpoint_prefix);
+        number(&mut fields.latency, environment.latency);
+        text(&mut fields.proxy_host, &environment.proxy_host);
+        let tls = &environment.tls_options;
+        text(&mut fields.pfx_path, &tls.pfx_path);
+        text(&mut fields.cert_path, &tls.cert_path);
+        text(&mut fields.key_path, &tls.key_path);
+        text(&mut fields.ca_path, &tls.ca_path);
+        text(&mut fields.passphrase, &tls.passphrase);
         text(&mut fields.filter, &document.filter);
         headers(&mut fields.headers, &environment.headers);
         headers(&mut fields.proxy_request, &environment.proxy_req_headers);
         headers(&mut fields.proxy_response, &environment.proxy_res_headers);
         self.sync_route(document);
         self.sync_response(document);
+        self.sync_bucket(document);
+        self.sync_callback(document);
+    }
+
+    fn sync_bucket(&mut self, document: &Document) {
+        if self.bucket.shows != document.bucket {
+            self.bucket = BucketFields {
+                shows: document.bucket.clone(),
+                ..BucketFields::default()
+            };
+        }
+        if let Some(bucket) = document.selected_bucket() {
+            text(&mut self.bucket.name, &bucket.name);
+            text(&mut self.bucket.documentation, &bucket.documentation);
+            text(&mut self.bucket.value, &bucket.value);
+        }
+    }
+
+    fn sync_callback(&mut self, document: &Document) {
+        if self.callback.shows != document.callback {
+            self.callback = CallbackFields {
+                shows: document.callback.clone(),
+                ..CallbackFields::default()
+            };
+        }
+        let Some(callback) = document.selected_callback() else {
+            return;
+        };
+        let fields = &mut self.callback;
+        text(&mut fields.name, &callback.name);
+        text(&mut fields.documentation, &callback.documentation);
+        text(&mut fields.uri, &callback.uri);
+        text(&mut fields.body, &callback.body);
+        text(&mut fields.file_path, &callback.file_path);
+        headers(&mut fields.headers, &callback.headers);
     }
 
     fn sync_route(&mut self, document: &Document) {
@@ -147,5 +226,17 @@ impl Form {
         text(&mut fields.file_path, &response.file_path);
         text(&mut fields.crud_key, &response.crud_key);
         headers(&mut fields.headers, &response.headers);
+        fields
+            .rules
+            .resize_with(response.rules.len(), Default::default);
+        for ((modifier, value), rule) in fields.rules.iter_mut().zip(&response.rules) {
+            text(modifier, &rule.modifier);
+            text(value, &rule.value);
+        }
+        let sent = response.callbacks.len();
+        fields.delays.resize_with(sent, Default::default);
+        for (delay, send) in fields.delays.iter_mut().zip(&response.callbacks) {
+            number(delay, send.latency);
+        }
     }
 }

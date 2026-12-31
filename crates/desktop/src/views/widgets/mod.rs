@@ -2,18 +2,24 @@
 //! change sends.
 
 mod code;
+mod combo;
 mod confirm;
+mod file;
 mod headers;
+mod icon;
 mod number;
 mod select;
 mod text;
 mod toggle;
 
-pub(super) use code::{Code, editor};
+pub(super) use code::{BOX, Code, editor, format_json};
+pub(super) use combo::{Combo, combo, query};
 pub(super) use confirm::{Confirm, confirm};
+pub(super) use file::{PathField, path_field};
 pub(super) use headers::headers;
-pub(super) use number::{Number, number};
-pub(super) use select::{Choice, select};
+pub(super) use icon::{TRASH, act};
+pub(super) use number::{Number, number, number_lens};
+pub(super) use select::{Choice, options, select};
 pub(super) use text::{input, labelled};
 pub(super) use toggle::toggle;
 
