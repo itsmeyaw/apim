@@ -98,6 +98,16 @@ pub struct Undo {
     removed: Removed,
 }
 
+/// What an [`Edit`] changes: what is selected.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Selection {
+    environment: Option<EnvironmentId>,
+    view: View,
+    route: Option<String>,
+    response: Option<String>,
+    callback: Option<String>,
+}
+
 /// Something the user did, or that the background reports.
 #[derive(Debug)]
 pub enum Action {
@@ -124,6 +134,8 @@ pub enum Action {
     Filter(String),
     /// Changes the selected Environment.
     Edit(Edit),
+    /// The answer to a question asked while this was selected, such as which file.
+    Chosen(Box<Selection>, Box<Action>),
     /// Copies the selected Route into this other Environment and goes there.
     CopyRoute(EnvironmentId),
     Logs(LogsAction),
@@ -341,6 +353,27 @@ impl Workspace {
         effects
     }
 
+    pub fn selection(&self) -> Selection {
+        let document = self.document();
+        Selection {
+            environment: self.selected,
+            view: self.view,
+            route: document.and_then(|d| d.route.clone()),
+            response: document.and_then(|d| d.response.clone()),
+            callback: document.and_then(|d| d.callback.clone()),
+        }
+    }
+
+    /// Carries out `action` if what it was meant for is still selected.
+    fn chosen(&mut self, asked_for: &Selection, action: Action) -> Vec<Effect> {
+        if *asked_for == self.selection() {
+            return self.carry_out(action);
+        }
+        let message = "The file you chose was not used: something else is selected now.";
+        self.messages.push(message.to_owned());
+        Vec::new()
+    }
+
     fn carry_out(&mut self, action: Action) -> Vec<Effect> {
         self.disarm_for(&action);
         match action {
@@ -356,6 +389,7 @@ impl Workspace {
             Action::Retry(id) => self.retry(id),
             Action::Loaded(id, result) => self.loaded(id, result),
             Action::Edit(edit) => self.edit(edit),
+            Action::Chosen(asked_for, action) => self.chosen(&asked_for, *action),
             Action::CopyRoute(to) => self.copy_route(to),
             Action::Logs(action) => self.logs(action),
             Action::Undo => self.undo(),
