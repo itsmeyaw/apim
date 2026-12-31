@@ -6,8 +6,8 @@ use rune_kit::Kit;
 use crate::Window;
 use crate::state::{Action, Edit};
 
-/// How long what comes or changes its place takes.
-const COME: Spring = Spring::new(0.2, 0.0);
+/// How long what comes or changes its place takes, such as a row that steps aside for a dragged one.
+pub(crate) const COME: Spring = Spring::new(0.2, 0.0);
 /// How long what a tab shows takes to fade in.
 const SOON: Spring = Spring::new(0.1, 0.0);
 /// How long what goes takes. It is soon out of the way of what comes.
@@ -38,16 +38,6 @@ pub(crate) fn sliding(kit: &Kit) -> Kit {
     let mut kit = kit.clone();
     kit.motion.control = COME;
     kit
-}
-
-/// Lets the rows of `list` step aside for a dragged one, and that one go to its place.
-pub(crate) fn rows(list: El) -> El {
-    list.motion(COME)
-}
-
-/// Keeps still what is in such a row.
-pub(crate) fn in_row(content: El) -> El {
-    content.motion(Spring::NONE)
 }
 
 /// Sets apart the actions that move nothing, or that move something nobody pressed for.
