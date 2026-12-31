@@ -16,6 +16,8 @@ pub struct OpenEnvironment {
     pub save: Save,
     /// What the file holds instead of what is shown, until the user decides.
     pub disk: Option<Disk>,
+    /// The file changed while it was being read.
+    pub(super) recheck: bool,
     /// The running Mock Server listens differently from what the Environment now says.
     pub needs_restart: bool,
     /// What the Mock Server was last started with.
@@ -106,6 +108,7 @@ impl OpenEnvironment {
             server: Server::Stopped,
             save: Save::default(),
             disk: None,
+            recheck: false,
             needs_restart: false,
             started: None,
             stale: false,

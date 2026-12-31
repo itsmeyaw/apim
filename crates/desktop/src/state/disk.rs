@@ -59,6 +59,11 @@ impl Workspace {
         };
         let document = match &entry.content {
             Content::Loaded(document) => document,
+            // What is being read may be older than what was found: looked at again after it.
+            Content::Loading => {
+                entry.recheck |= !matches!(found, OnDisk::Same);
+                return Vec::new();
+            }
             // A file that could not be opened is read again when it changes.
             Content::Failed(_) => {
                 return match found {
@@ -66,7 +71,6 @@ impl Workspace {
                     _ => Vec::new(),
                 };
             }
-            Content::Loading => return Vec::new(),
         };
         match found {
             OnDisk::Same => self.settled(id),

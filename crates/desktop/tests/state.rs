@@ -290,3 +290,21 @@ fn environments_with_the_same_uuid_are_remembered_apart() {
     let off = list.disabled_routes.values().flatten();
     assert_eq!(off.collect::<Vec<_>>(), [&route]);
 }
+
+#[test]
+fn a_change_on_disk_during_the_load_is_looked_at_again() {
+    let mut workspace = workspace(&[]);
+    let effects = workspace.apply(Action::Open(paths(&["/a"])));
+    let id = workspace.environments[0].id;
+    assert!(matches!(effects[..], [Effect::Load(..), ..]));
+
+    let changed = OnDisk::Changed((1, 1), Ok(shop_on(3001)));
+    workspace.apply(Action::Disk(id, DiskAction::Found(changed)));
+    let effects = workspace.apply(Action::Loaded(id, Ok(shop_on(3000))));
+    assert!(
+        effects
+            .iter()
+            .any(|e| matches!(e, Effect::Check(checked, _) if *checked == id)),
+        "{effects:?}"
+    );
+}

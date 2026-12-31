@@ -736,6 +736,8 @@ impl Workspace {
             }
             Err(reason) => entry.content = Content::Failed(reason),
         }
-        Vec::new()
+        let recheck = mem::take(&mut entry.recheck);
+        let check = recheck.then(|| Effect::Check(id, entry.path.clone()));
+        check.into_iter().collect()
     }
 }
