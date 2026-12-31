@@ -79,3 +79,11 @@
 - An Environment File without `lastMigration` is refused. Mockoon asks whether to repair it.
 - The output file is replaced only once it is completely written, and a read-only file is refused.
 - Help and error texts are our own.
+
+## Desktop app
+
+- A file that is missing or cannot be read stays in the list of open Environments with its error.
+  Mockoon drops it from the list.
+- A running Mock Server has a Restart button and a Stop button. Mockoon has one button that becomes
+  "restart" only after a change that needs it.
+- A disabled Route says "Disabled" instead of being dimmed.
