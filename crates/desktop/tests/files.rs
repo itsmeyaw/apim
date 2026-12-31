@@ -480,6 +480,8 @@ fn without_mockoon_the_first_screen_offers_a_way_to_begin() {
     assert!(answer.contains("\"hello\": \"you\""), "{answer}");
     let books = get(port, "/books").expect("an answer");
     assert!(books.contains("\"title\""), "{books}");
+    let book = get(port, "/books/1").expect("an answer");
+    assert!(book.starts_with("HTTP/1.1 200"), "{book}");
 }
 
 #[test]

@@ -75,15 +75,16 @@
     },
     {
       "uuid": "a1a2a3a4-0003-4b5c-8d9e-0f1a2b3c4d5e",
-      "type": "http",
-      "method": "get",
+      "type": "crud",
+      "method": "",
       "endpoint": "books",
-      "documentation": "Fake data from a Template, made up anew for each request",
+      "documentation": "Create, read, update and delete over a Data Bucket",
       "responses": [
         {
           "uuid": "c1c2c3c4-0004-4d5e-8f9a-0b1c2d3e4f5a",
           "default": true,
-          "body": "[\n  {{#repeat 3}}\n  { \"id\": {{@index}}, \"title\": \"{{faker 'word.words' 3}}\" }\n  {{/repeat}}\n]"
+          "bodyType": "DATABUCKET",
+          "databucketID": "bks1"
         }
       ]
     }
@@ -104,6 +105,14 @@
     {
       "key": "Access-Control-Allow-Headers",
       "value": "Content-Type, Origin, Accept, Authorization, Content-Length, X-Requested-With"
+    }
+  ],
+  "data": [
+    {
+      "uuid": "d1d2d3d4-0001-4e5f-8a9b-0c1d2e3f4a5b",
+      "id": "bks1",
+      "name": "books",
+      "value": "[\n  {{#repeat 3}}\n  { \"id\": {{@index}}, \"title\": \"{{faker 'word.words' 3}}\" }\n  {{/repeat}}\n]"
     }
   ]
 }
