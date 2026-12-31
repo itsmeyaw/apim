@@ -3,5 +3,13 @@
 version = 4
 
 [[package]]
-name = "apim"
+name = "apim-cli"
+version = "0.1.0"
+
+[[package]]
+name = "apim-core"
+version = "0.1.0"
+
+[[package]]
+name = "apim-server"
 version = "0.1.0"
