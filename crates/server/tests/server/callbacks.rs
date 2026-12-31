@@ -324,6 +324,27 @@ async fn a_data_bucket_gives_the_body_as_json() {
 }
 
 #[tokio::test]
+async fn a_body_over_64_mib_is_not_sent() {
+    // Short as a Template and long as JSON, where `1e20` is written out in full.
+    let items = vec!["1e20"; 1000].join(",");
+    let bucket = json!({
+        "uuid": uuid("bucket"), "id": "big1", "name": "big", "documentation": "",
+        "value": format!("[{{{{#repeat 3400}}}}{items}{{{{/repeat}}}}]"),
+    });
+    let changes = json!({ "bodyType": "DATABUCKET", "databucketID": "big1" });
+    let server = sending(
+        callback("big", "post", "http://127.0.0.1:1", changes),
+        json!({ "data": [bucket] }),
+    )
+    .await;
+
+    server.get("/go").await;
+
+    let message = error_with(&server, "`big` was not sent").await;
+    assert!(message.contains("larger than 64 MiB"), "{message}");
+}
+
+#[tokio::test]
 async fn a_response_without_templating_sends_the_body_as_written() {
     let mut target = target(OK).await;
     let uri = format!("{}/{{{{method}}}}", target.url);
