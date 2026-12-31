@@ -21,7 +21,8 @@ what it covers. `mockaw <command> --help` lists every flag.
 3. Start, in the background, and wait until it is ready:
 
 ```sh
-mockaw start --data mock.json --port 3000 --log-transaction --admin-api-token secret > mock.log 2>&1 &
+mockaw start --data mock.json --port 3000 --hostname 127.0.0.1 --log-transaction \
+  --admin-api-token secret > mock.log 2>&1 &
 pid=$!
 until grep -q 'Server started on port' mock.log; do kill -0 $pid || { cat mock.log; break; }; sleep 0.2; done
 ```

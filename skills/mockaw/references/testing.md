@@ -25,7 +25,8 @@ port=$(grep -o 'Server started on port [0-9]*' mock.log | tail -n 1 | grep -o '[
 ## Read the requests
 
 The Admin API is at `/mockoon-admin` on the same port. It needs the token: the one given with
-`--admin-api-token` or `MOCKAW_ADMIN_API_TOKEN`, or else the one `start` logs.
+`--admin-api-token` or `MOCKAW_ADMIN_API_TOKEN`, or else the one `start` logs. Whoever has it can
+replace the whole mock and so read files, so a token such as `secret` is only for `127.0.0.1`.
 
 ```sh
 auth='Authorization: Bearer secret'
