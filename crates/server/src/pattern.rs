@@ -186,16 +186,13 @@ fn combinations(tokens: &[Token]) -> Result<Vec<Vec<&Token>>, PatternError> {
         if let Token::Group(inner) = token {
             let mut inner = combinations(inner)?;
             inner.push(Vec::new());
-            if sequences.len() * inner.len() > MAX_COMBINATIONS * 2 {
+            if sequences.len() * inner.len() > MAX_COMBINATIONS {
                 return Err(PatternError::TooComplex);
             }
             sequences = sequences
                 .iter()
                 .flat_map(|start| inner.iter().map(|end| [&start[..], end].concat()))
                 .collect();
-            if sequences.len() > MAX_COMBINATIONS {
-                return Err(PatternError::TooComplex);
-            }
         } else {
             for sequence in &mut sequences {
                 sequence.push(token);

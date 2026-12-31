@@ -21,10 +21,6 @@ pub(crate) struct Compiled {
     path: String,
 }
 
-pub(crate) struct Found<'a> {
-    pub(crate) route: &'a Compiled,
-}
-
 impl Compiled {
     pub(crate) fn uuid(&self) -> &str {
         &self.route.uuid
@@ -79,13 +75,12 @@ impl Routes {
         Self(compiled.collect())
     }
 
-    pub(crate) fn find(&self, method: &str, path: &str) -> Option<Found<'_>> {
+    pub(crate) fn find(&self, method: &str, path: &str) -> Option<&Compiled> {
         let answers =
             |wanted: Method| wanted == Method::All || wanted.as_str().eq_ignore_ascii_case(method);
         self.0
             .iter()
             .find(|compiled| answers(compiled.route.method) && compiled.pattern.matches(path))
-            .map(|route| Found { route })
     }
 }
 

@@ -13,7 +13,7 @@ use crate::cors;
 use crate::events::{Event, Events, RouteRef};
 use crate::request::{BodyError, dedup_slashes, read_body, undecodable_segment};
 use crate::response::{self, BoxError, Response};
-use crate::routing::{Found, Routes};
+use crate::routing::{Compiled, Routes};
 use crate::server::Options;
 
 /// What every request of one Mock Server reads.
@@ -102,8 +102,8 @@ async fn answer(shared: &Shared, method: &Method, original_path: &str) -> Respon
         let message = format!("Failed to decode param '{segment}'");
         return response::text(StatusCode::INTERNAL_SERVER_ERROR, headers, &message);
     }
-    if let Some(found) = shared.routes.find(method.as_str(), &path) {
-        return serve_route(shared, &found, headers).await;
+    if let Some(route) = shared.routes.find(method.as_str(), &path) {
+        return serve_route(shared, route, headers).await;
     }
     if environment.cors && method == Method::OPTIONS {
         return cors::preflight(headers, &environment.headers);
@@ -111,12 +111,12 @@ async fn answer(shared: &Shared, method: &Method, original_path: &str) -> Respon
     response::not_found(headers, method.as_str(), original_path)
 }
 
-async fn serve_route(shared: &Shared, found: &Found<'_>, mut headers: HeaderMap) -> Response {
-    let (number, chosen) = found.route.default_response();
+async fn serve_route(shared: &Shared, route: &Compiled, mut headers: HeaderMap) -> Response {
+    let (number, chosen) = route.default_response();
     shared.wait(chosen.latency).await;
     response::add_headers(&mut headers, &chosen.headers);
     if shared.route_metadata_headers {
-        response::add_route_metadata(&mut headers, found.route.uuid(), number, &chosen.uuid);
+        response::add_route_metadata(&mut headers, route.uuid(), number, &chosen.uuid);
     }
     let problem = match response::status(chosen.status_code) {
         Some(status) if chosen.body_type == BodyType::Inline => {
@@ -129,8 +129,8 @@ async fn serve_route(shared: &Shared, found: &Found<'_>, mut headers: HeaderMap)
     shared.report(Event::Error {
         message: message.clone(),
         route: Some(RouteRef {
-            uuid: found.route.uuid().to_owned(),
-            path: found.route.path().to_owned(),
+            uuid: route.uuid().to_owned(),
+            path: route.path().to_owned(),
         }),
     });
     response::text(StatusCode::INTERNAL_SERVER_ERROR, headers, &message)

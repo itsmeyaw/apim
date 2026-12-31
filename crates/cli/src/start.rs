@@ -246,11 +246,15 @@ fn stop_requested() -> io::Result<impl Future<Output = ()>> {
 }
 
 pub(crate) async fn run(args: &Args) -> Result<(), String> {
+    let mut environments = Vec::with_capacity(args.data.len());
+    for index in 0..args.data.len() {
+        environments.push(args.load(index, true).await?);
+    }
+    // Only now, so that Ctrl+C still ends a question or a download above.
     let stopped = stop_requested().map_err(|error| format!("cannot handle signals: {error}"))?;
     let mut stopped = std::pin::pin!(stopped);
-    let mut servers = Vec::new();
-    for index in 0..args.data.len() {
-        let environment = args.load(index, true).await?;
+    let mut servers = Vec::with_capacity(environments.len());
+    for (index, environment) in environments.into_iter().enumerate() {
         servers.push(args.serve(index, environment).await?);
     }
     let mut poll = interval(Duration::from_millis(args.polling_interval));
