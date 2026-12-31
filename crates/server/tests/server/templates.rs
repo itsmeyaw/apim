@@ -335,3 +335,55 @@ async fn the_last_day_of_year_9999_is_a_date() {
     let template = "{{dateFormat '9999-12-31T23:59:59' 'yyyy-MM-dd HH:mm:ss'}}";
     assert_eq!(render(template).await, "9999-12-31 23:59:59");
 }
+
+#[tokio::test]
+async fn helpers_of_the_clock_keep_to_their_bounds() {
+    let same = "'2024-01-01T10:00:00' '2024-01-01T10:00:00'";
+    let template = format!(
+        "{{{{date {same} 'yyyy-MM-dd HH:mm'}}}}|{{{{time '10:00' '10:00' 'HH:mm'}}}}|\
+         {{{{float 2 2}}}}|{{{{now 'yyyy'}}}}"
+    );
+    let text = render(&template).await;
+
+    let (fixed, year) = text.rsplit_once('|').unwrap_or_default();
+    assert_eq!(fixed, "2024-01-01 10:00|10:00|2");
+    assert!(
+        year.len() == 4 && year.bytes().all(|b| b.is_ascii_digit()),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn random_helpers_keep_their_shape() {
+    let text = render("{{boolean}} {{lat}} {{long}} {{ipv4}} {{ipv6}} {{guid}}").await;
+    let parts: Vec<&str> = text.split(' ').collect();
+    let [boolean, lat, long, ipv4, ipv6, guid] = parts[..] else {
+        panic!("{text}");
+    };
+
+    assert!(["true", "false"].contains(&boolean), "{text}");
+    for (number, bound) in [(lat, 90.0), (long, 180.0)] {
+        let number: f64 = number.parse().expect("a number");
+        assert!((-bound..=bound).contains(&number), "{text}");
+    }
+    assert!(ipv4.parse::<std::net::Ipv4Addr>().is_ok(), "{text}");
+    assert!(ipv6.parse::<std::net::Ipv6Addr>().is_ok(), "{text}");
+    assert_eq!(
+        guid.split('-').map(str::len).collect::<Vec<_>>(),
+        [8, 4, 4, 4, 12]
+    );
+}
+
+#[tokio::test]
+async fn set_data_says_that_it_is_not_supported() {
+    let text = render("{{setData 'set' 'id' 'path' 1}}").await;
+
+    assert!(
+        text.starts_with("Error while serving the content: "),
+        "{text}"
+    );
+    assert!(
+        text.contains("`setData` helper is not supported yet"),
+        "{text}"
+    );
+}
