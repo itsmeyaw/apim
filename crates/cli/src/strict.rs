@@ -1,6 +1,5 @@
 //! What `validate --strict` adds: what the format allows but a Mock Server would stumble over.
 
-use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
 use mockaw_core::{Problem, did_you_mean};
@@ -226,31 +225,25 @@ impl Check<'_> {
         }
     }
 
-    /// A UUID tells one thing from another, so no two may share one.
+    /// Routes, Folders and Callbacks are referred to by UUID, so two of a kind may not share one.
+    /// Any other UUID that is used twice is replaced when the file is opened, and nothing notices.
     fn used_twice(&mut self) {
         let file = self.file;
-        let mut all = vec![("uuid".to_owned(), &file["uuid"])];
-        for list in ["data", "routes", "folders", "callbacks"] {
+        for list in ["routes", "folders", "callbacks"] {
+            let mut holders = HashMap::new();
             for (index, item) in items(&file[list]) {
-                all.push((format!("{list}[{index}].uuid"), &item["uuid"]));
-                for (at, response) in items(&item["responses"]) {
-                    let path = format!("{list}[{index}].responses[{at}].uuid");
-                    all.push((path, &response["uuid"]));
-                }
-            }
-        }
-        let mut holders = HashMap::new();
-        for (path, uuid) in all {
-            match holders.entry(text(uuid)) {
                 // One that is missing is told by the schema.
-                Entry::Occupied(first) if !first.key().is_empty() => {
-                    let (uuid, first) = (first.key(), first.get());
-                    let message = format!("is \"{uuid}\", which is used already, by \"{first}\"");
-                    self.report("duplicate-uuid", path, message);
+                let uuid = text(&item["uuid"]);
+                if uuid.is_empty() {
+                    continue;
                 }
-                Entry::Occupied(_) => {}
-                Entry::Vacant(free) => {
-                    free.insert(path);
+                if let Some(first) = holders.get(uuid) {
+                    let message = format!(
+                        "is \"{uuid}\", which is used already, by \"{list}[{first}].uuid\""
+                    );
+                    self.report("duplicate-uuid", format!("{list}[{index}].uuid"), message);
+                } else {
+                    holders.insert(uuid, index);
                 }
             }
         }

@@ -451,19 +451,32 @@ fn strict_reports_a_uuid_used_twice() {
     let lines = strict_lines("twice.json", |file| {
         file["routes"][1]["uuid"] = json!(first);
         file["rootChildren"][1]["uuid"] = json!(first);
-        file["data"][0]["uuid"] = file["uuid"].clone();
+        let folder = json!({ "uuid": first, "name": "a", "children": [] });
+        file["folders"] = json!([folder, folder]);
     });
 
     let once = "which is used already, by";
     assert_eq!(
         lines,
         [
-            format!(
-                "\"data[0].uuid\" is \"b7dffe30-2939-4414-9f77-6ca015687501\", {once} \"uuid\""
-            ),
             format!("\"routes[1].uuid\" is \"{first}\", {once} \"routes[0].uuid\""),
+            format!("\"folders[1].uuid\" is \"{first}\", {once} \"folders[0].uuid\""),
         ]
     );
+}
+
+/// Nothing refers to these by UUID, and opening the file gives the second a new one.
+#[test]
+fn strict_accepts_a_uuid_that_nothing_can_mistake() {
+    let lines = strict_lines("shared.json", |file| {
+        file["data"][1]["uuid"] = file["data"][0]["uuid"].clone();
+        file["routes"][0]["uuid"] = file["uuid"].clone();
+        file["rootChildren"][0]["uuid"] = file["uuid"].clone();
+        file["routes"][1]["responses"][0]["uuid"] =
+            file["routes"][0]["responses"][0]["uuid"].clone();
+    });
+
+    assert_eq!(lines, [""; 0]);
 }
 
 /// The start of a specification is enough to know it by.
