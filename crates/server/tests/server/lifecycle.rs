@@ -133,8 +133,12 @@ async fn a_dropped_mock_server_stops_listening() {
 
 #[tokio::test]
 async fn restarting_serves_the_new_environment_with_the_same_events() {
-    let server = start(&[route("get", "x", "old")], json!({})).await;
-    let port = server.address().port();
+    // Below the ports the system hands out, so that no other test takes it during the restart.
+    let first = 20_000 + u16::try_from(std::process::id() % 10_000).expect("below 10,000");
+    let port = (first..)
+        .find(|&port| TcpListener::bind(("127.0.0.1", port)).is_ok())
+        .expect("a free port");
+    let server = start(&[route("get", "x", "old")], json!({ "port": port })).await;
     let changed = environment(&[route("get", "x", "new")], json!({ "port": port }));
 
     let restarted = server
