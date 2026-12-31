@@ -471,6 +471,43 @@ fn a_watched_file_is_served_again_after_a_change() {
     assert_eq!(get(port, "/api/test").1, "after the change");
 }
 
+#[test]
+fn tls_is_served_unless_disabled() {
+    let folder = folder("tls");
+    let mut secured = environment("secured", "served");
+    secured["tlsOptions"] = json!({ "enabled": true, "type": "CERT", "pfxPath": "",
+        "certPath": "", "keyPath": "", "caPath": "", "passphrase": "" });
+    write(&folder, "env.json", &secured);
+    let base = ["start", "-d", "env.json", "-p", "0", "-X"];
+
+    let server = Running::new(&folder, &[&base[..], &["--disable-tls"]].concat());
+    assert_eq!(get(server.started(), "/api/test").1, "served");
+
+    let server = Running::new(&folder, &base);
+    let mut stream = TcpStream::connect(("127.0.0.1", server.started())).expect("connects");
+    stream
+        .write_all(b"GET /api/test HTTP/1.1\r\nHost: t\r\n\r\n")
+        .expect("sends");
+    let mut reply = Vec::new();
+    // Closed or reset, without an HTTP answer.
+    drop(stream.read_to_end(&mut reply));
+    assert!(!reply.starts_with(b"HTTP"), "{reply:?}");
+    assert!(folder.join(".mockaw/tls/certificate.pem").is_file());
+
+    secured["tlsOptions"]["certPath"] = json!("gone.pem");
+    secured["tlsOptions"]["keyPath"] = json!("gone.pem");
+    std::fs::create_dir(folder.join("sub")).expect("folder");
+    write(&folder.join("sub"), "env.json", &secured);
+
+    let (code, _, stderr) = run(&folder, &["start", "-d", "sub/env.json", "-p", "0"], "");
+
+    assert_eq!(code, Some(2));
+    // Looked for beside the Environment File.
+    let file = Path::new("sub").join("gone.pem");
+    let message = format!("Error: Cannot serve over TLS with {}: ", file.display());
+    assert_eq!(stderr, format!("{message}file not found\n"));
+}
+
 #[cfg(unix)]
 #[test]
 fn a_signal_stops_the_servers_and_succeeds() {

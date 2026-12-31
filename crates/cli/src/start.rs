@@ -42,6 +42,9 @@ pub(crate) struct Args {
     /// Only log to stdout
     #[arg(short = 'X', long)]
     disable_log_to_file: bool,
+    /// Serve plain HTTP even when an Environment enables TLS
+    #[arg(long)]
+    disable_tls: bool,
     /// Disable Routes by UUID, or a part of the Route path or Folder name; `*` disables all
     #[arg(short = 'e', long, value_name = "ROUTE", num_args = 1..)]
     disable_routes: Vec<String>,
@@ -180,6 +183,8 @@ impl Args {
             random_latency: self.enable_random_latency,
             route_metadata_headers: self.enable_route_metadata_headers,
             max_request_body_size: self.max_request_body_size,
+            disable_tls: self.disable_tls,
+            ..Options::default()
         };
         let events = Arc::clone(&log);
         let server = MockServer::start(environment, options, move |event| events.event(event));
