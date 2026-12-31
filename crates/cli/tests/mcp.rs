@@ -867,6 +867,149 @@ fn a_mock_and_an_openapi_file_can_be_inspected() {
     client.close();
 }
 
+/// A Route of `environment` for `method` and `endpoint`, listed after its first.
+fn add_route(environment: &mut Value, uuid: &str, method: &str, endpoint: &str) {
+    let route = json!({
+        "uuid": uuid, "type": "http", "method": method, "endpoint": endpoint,
+        "responses": [{ "uuid": uuid, "body": endpoint }],
+    });
+    environment["routes"]
+        .as_array_mut()
+        .into_iter()
+        .for_each(|all| all.push(route.clone()));
+    let child = json!({ "type": "route", "uuid": uuid });
+    let root = environment["rootChildren"].as_array_mut().into_iter();
+    root.for_each(|all| all.push(child.clone()));
+}
+
+const FOURTH: &str = "2c3d1f43-3b7d-4a27-9d0c-6a7b0c6a1f43";
+const FIFTH: &str = "3d4e1f43-3b7d-4a27-9d0c-6a7b0c6a1f43";
+
+#[test]
+fn a_mock_is_shown_without_its_passwords() {
+    let home = Home::new("redacted");
+    let mut mock = environment(FIRST, "First");
+    mock["tlsOptions"] = json!({ "enabled": false, "passphrase": "hush-1" });
+    mock["proxyHost"] = "http://someone:hush-2@hush-3@proxy.test:8080/base".into();
+    let file = home.write("named/first.json", &mock.to_string());
+    let mut client = Client::new(home.command(&["--data-dir", "named"]));
+
+    for arguments in [
+        json!({ "data": file }),
+        json!({ "data": file, "summary": true }),
+    ] {
+        let result = client.result("get_mock", &arguments);
+        let shown = result.to_string();
+        assert!(
+            !shown.contains("hush") && !shown.contains("someone"),
+            "{shown}"
+        );
+    }
+    let found = client.structured("get_mock", &json!({ "data": file }));
+    let environment = &found["environment"];
+    assert_eq!(environment["tlsOptions"]["passphrase"], "[REDACTED]");
+    assert_eq!(
+        environment["proxyHost"],
+        "http://[REDACTED]@proxy.test:8080/base"
+    );
+    client.close();
+}
+
+#[test]
+fn one_route_or_a_summary_can_be_asked_for() {
+    let home = Home::new("route");
+    let mut mock = environment(FIRST, "First");
+    mock["endpointPrefix"] = "api".into();
+    add_route(&mut mock, SECOND, "post", "users/:id");
+    add_route(&mut mock, THIRD, "get", "twice");
+    add_route(&mut mock, FOURTH, "get", "twice");
+    let file = home.write("named/first.json", &mock.to_string());
+    let mut client = Client::new(home.command(&["--data-dir", "named"]));
+
+    for path in ["/api/users/:id", "users/:id", "/users/:id"] {
+        let arguments = json!({ "data": file, "method": "POST", "path": path });
+        let found = client.structured("get_mock", &arguments);
+        assert_eq!(found["route"]["uuid"], SECOND, "{path}");
+        assert_eq!(found["environment"], Value::Null);
+    }
+    let twice = json!({ "data": file, "method": "get", "path": "/api/twice" });
+    let (text, failed) = client.call("get_mock", &twice);
+    assert!(
+        failed && text.starts_with("2 Routes are GET /api/twice"),
+        "{text}"
+    );
+    assert!(text.contains(THIRD) && text.contains(FOURTH), "{text}");
+    let chosen = json!({ "data": file, "method": "get", "path": "/api/twice", "route": FOURTH });
+    let found = client.structured("get_mock", &chosen);
+    assert_eq!(found["route"]["uuid"], FOURTH);
+    let absent = json!({ "data": file, "method": "put", "path": "/api/test" });
+    let (text, failed) = client.call("get_mock", &absent);
+    assert!(
+        failed && text.starts_with("No Route is PUT /api/test"),
+        "{text}"
+    );
+    assert!(text.contains("GET /api/test"), "{text}");
+    let (text, failed) = client.call("get_mock", &json!({ "data": file, "path": "/api/test" }));
+    assert!(failed && text.contains("both"), "{text}");
+
+    let found = client.structured("get_mock", &json!({ "data": file, "summary": true }));
+    let summary = &found["summary"];
+    assert_eq!(
+        (&summary["name"], &summary["port"]),
+        (&json!("First"), &json!(3000))
+    );
+    assert_eq!(
+        summary["routes"][1],
+        json!({
+            "uuid": SECOND, "method": "post", "path": "/api/users/:id",
+            "responses": [{ "number": 1, "status": 200, "label": "", "default": false }],
+        })
+    );
+    client.close();
+}
+
+#[test]
+fn a_mock_too_large_for_one_result_is_cut_and_says_so() {
+    let home = Home::new("large");
+    let mut mock = environment(FIRST, "First");
+    mock["routes"][0]["responses"][0]["body"] = "x".repeat(200_000).into();
+    let file = home.write("named/first.json", &mock.to_string());
+    for number in 0..2000 {
+        add_route(&mut mock, FIFTH, "get", &format!("generated/{number}"));
+    }
+    let wide = home.write("named/wide.json", &mock.to_string());
+    let mut client = Client::new(home.command(&["--data-dir", "named"]));
+
+    let result = client.result("get_mock", &json!({ "data": file }));
+    let size = result.to_string().len();
+    assert!(size < 200_000, "{size}");
+    let text = result["content"][0]["text"].as_str().unwrap_or_default();
+    let shown: Value = serde_json::from_str(text).expect("JSON");
+    assert_eq!(shown["routes"][0]["endpoint"], "test");
+    let body = shown["routes"][0]["responses"][0]["body"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        body.len() < 5_000 && body.ends_with("[cut]"),
+        "{}",
+        body.len()
+    );
+    let note = result["content"][1]["text"].as_str().unwrap_or_default();
+    assert!(note.contains("Long texts are cut"), "{note}");
+    assert_eq!(result["structuredContent"]["cut"], note);
+    let one = json!({ "data": file, "method": "get", "path": "/test" });
+    assert!(client.structured("get_mock", &one)["cut"].is_string());
+
+    let found = client.structured("get_mock", &json!({ "data": wide }));
+    assert_eq!(found["environment"], Value::Null);
+    let listed = found["summary"]["routes"].as_array().map_or(0, Vec::len);
+    assert!(listed > 0 && listed < 2001, "{listed}");
+    let note = found["cut"].as_str().unwrap_or_default();
+    assert!(note.contains("of the 2001 Routes"), "{note}");
+    assert!(found.to_string().len() < 100_000);
+    client.close();
+}
+
 /// Every way to name `secret` must be refused, with the words used for a file that is not there.
 #[expect(clippy::expect_used, reason = "a test helper fails the test")]
 fn assert_refused(client: &mut Client, data: &Path) {

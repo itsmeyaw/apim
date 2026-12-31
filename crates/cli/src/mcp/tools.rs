@@ -1,8 +1,10 @@
 //! The tools of `mockaw mcp`: those of Mockoon's MCP server, with its names and messages (MIT
 //! license, see `THIRD_PARTY_NOTICES.md`), and `get_mock`.
 
+mod inspect;
 mod limit;
 mod requests;
+mod routes;
 
 use std::collections::HashSet;
 use std::fs;
@@ -30,11 +32,6 @@ struct Start {
 #[derive(Deserialize)]
 struct Named {
     uuid: String,
-}
-
-#[derive(Deserialize)]
-struct Get {
-    data: String,
 }
 
 /// What a tool that worked gives: text for every client, and the same as data for newer ones.
@@ -103,8 +100,8 @@ impl Mocks {
                 Ok(named) => self.stop(&named.uuid).await,
                 Err(message) => Err(message),
             },
-            "get_mock" => match arguments::<Get>(given) {
-                Ok(get) => self.get(&get.data).await,
+            "get_mock" => match arguments::<inspect::Get>(given) {
+                Ok(get) => self.get(&get).await,
                 Err(message) => Err(message),
             },
             "get_requests" => arguments(given).and_then(|asked| self.requests(&asked)),
@@ -290,11 +287,9 @@ impl Mocks {
         }
     }
 
-    async fn get(&self, data: &str) -> Result<Done, String> {
-        let (environment, _) = self.load(data).await?;
-        let text = environment.to_json().map_err(|error| error.to_string())?;
-        let data = serde_json::to_value(&environment).map_err(|error| error.to_string())?;
-        Ok(Done::new(text, json!({ "environment": data })))
+    async fn get(&self, asked: &inspect::Get) -> Result<Done, String> {
+        let (environment, _) = self.load(&asked.data).await?;
+        inspect::get(environment, asked)
     }
 }
 

@@ -5,6 +5,24 @@ use serde_json::Value;
 /// Bytes of JSON in one result.
 pub(super) const RESULT: usize = 64 * 1024;
 
+/// The bytes of a value as a result writes it.
+pub(super) fn size(value: &Value) -> usize {
+    serde_json::to_string_pretty(value).map_or(usize::MAX, |text| text.len())
+}
+
+/// The value with its long texts cut as far as it takes to fit in one result, and whether any
+/// were. `None` if that is not enough.
+pub(super) fn fit(mut value: Value) -> Option<(Value, bool)> {
+    let mut cut = false;
+    for most in [4096, 256] {
+        if size(&value) <= RESULT {
+            break;
+        }
+        cut |= cut_strings(&mut value, most);
+    }
+    (size(&value) <= RESULT).then_some((value, cut))
+}
+
 /// Cuts every string longer than `most` bytes, and says whether there was one.
 pub(super) fn cut_strings(value: &mut Value, most: usize) -> bool {
     match value {

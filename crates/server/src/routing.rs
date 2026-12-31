@@ -180,9 +180,7 @@ impl Routes {
             .into_iter()
             .filter(|route| route.kind == RouteType::Ws || !route.responses.is_empty())
             .filter_map(|route| {
-                let endpoint = route.endpoint.replace(' ', "%20");
-                let path = dedup_slashes(&format!("/{}/{endpoint}", environment.endpoint_prefix))
-                    .into_owned();
+                let path = route_path(&environment.endpoint_prefix, &route.endpoint);
                 match Compiled::new(route, environment, counters, &path) {
                     Ok(compiled) => Some(compiled),
                     Err(error) => {
@@ -234,9 +232,15 @@ impl Routes {
     }
 }
 
+/// The path that a Route with this endpoint is served at, under the Environment's prefix.
+pub fn route_path(prefix: &str, endpoint: &str) -> String {
+    let endpoint = endpoint.replace(' ', "%20");
+    dedup_slashes(&format!("/{prefix}/{endpoint}")).into_owned()
+}
+
 /// Why a Route with this path is never served, if so.
 pub fn path_problem(endpoint: &str) -> Option<String> {
-    let path = format!("/{}", endpoint.replace(' ', "%20"));
+    let path = route_path("", endpoint);
     let error = Pattern::new(&path).err()?;
     Some(format!("Invalid route path: {error}"))
 }

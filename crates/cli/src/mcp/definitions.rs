@@ -56,6 +56,18 @@ pub(super) fn definitions() -> Value {
         "string",
         "UUID as start_mock or list_running_mocks gives it",
     );
+    let method = told(
+        "string",
+        "Method of the Route, such as get; crud or ws for those types",
+    );
+    let path = told(
+        "string",
+        "Path of the Route as the file has it, such as /users/:id, with or without the prefix",
+    );
+    let route = told(
+        "string",
+        "UUID of the Route, when several have the method and path",
+    );
     let running = object(
         json!({
             "uuid": kind("string"),
@@ -119,11 +131,30 @@ pub(super) fn definitions() -> Value {
         },
         Tool {
             name: "get_mock",
-            description: "Gives the whole content of a local mock file as Environment JSON: \
-                          routes, responses, rules and data. An OpenAPI file is given as the \
-                          Environment it becomes.",
-            input: object(json!({ "data": data }), &["data"]),
-            output: object(json!({ "environment": kind("object") }), &[]),
+            description: "Gives the content of a local mock file as Environment JSON: routes, \
+                          responses, rules and data. With method and path, only that Route; with \
+                          summary, only the Routes and their Responses in short. An OpenAPI file \
+                          is given as the Environment it becomes. TLS passphrase and proxy \
+                          credentials are hidden, and a large result is cut.",
+            input: object(
+                json!({
+                    "data": data,
+                    "method": method,
+                    "path": path,
+                    "route": route,
+                    "summary": told("boolean", "Give a summary instead of the whole file"),
+                }),
+                &["data"],
+            ),
+            output: object(
+                json!({
+                    "environment": kind("object"),
+                    "route": kind("object"),
+                    "summary": kind("object"),
+                    "cut": told("string", "What was left out and why"),
+                }),
+                &[],
+            ),
             annotations: reads(true),
         },
         Tool {

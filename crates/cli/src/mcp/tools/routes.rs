@@ -1,0 +1,95 @@
+//! How a Route is named to a tool: by its method and path.
+
+use mockaw_core::{Environment, Route, RouteType};
+use mockaw_server::route_path;
+
+/// The method of a Route, or its type if it has none.
+pub(super) fn method(route: &Route) -> &'static str {
+    match route.kind {
+        RouteType::Http => route.method.as_str(),
+        RouteType::Crud => "crud",
+        RouteType::Ws => "ws",
+    }
+}
+
+/// The path a Route is served at.
+pub(super) fn path(environment: &Environment, route: &Route) -> String {
+    route_path(&environment.endpoint_prefix, &route.endpoint)
+}
+
+/// Such as `GET /users/:id`.
+pub(super) fn title(environment: &Environment, route: &Route) -> String {
+    let method = method(route).to_ascii_uppercase();
+    format!("{method} {}", path(environment, route))
+}
+
+/// The Routes with this method and path, with or without the Environment's prefix.
+fn named<'a>(environment: &'a Environment, method: &str, path: &str) -> Vec<&'a Route> {
+    let wanted = route_path("", path);
+    let under = |prefix: &str| -> Vec<&Route> {
+        let routes = environment.routes.iter().filter(|route| {
+            self::method(route).eq_ignore_ascii_case(method)
+                && route_path(prefix, &route.endpoint) == wanted
+        });
+        routes.collect()
+    };
+    let found = under(&environment.endpoint_prefix);
+    if found.is_empty() { under("") } else { found }
+}
+
+/// The one Route named, with `uuid` to choose among several. `None` if none is.
+pub(super) fn one<'a>(
+    environment: &'a Environment,
+    method: &str,
+    path: &str,
+    uuid: Option<&str>,
+) -> Result<Option<&'a Route>, String> {
+    let found = named(environment, method, path);
+    let asked = format!("{} {path}", method.to_ascii_uppercase());
+    if let Some(uuid) = uuid {
+        let chosen = found.iter().find(|route| route.uuid == uuid);
+        let chosen = chosen.ok_or_else(|| format!("No Route {asked} has the UUID {uuid}."))?;
+        return Ok(Some(chosen));
+    }
+    match found.as_slice() {
+        [] => Ok(None),
+        [one] => Ok(Some(one)),
+        several => {
+            let choices: Vec<_> = several
+                .iter()
+                .map(|route| {
+                    let responses = route.responses.len();
+                    format!(
+                        "- {}: {}, {responses} Responses",
+                        route.uuid,
+                        title(environment, route)
+                    )
+                })
+                .collect();
+            Err(format!(
+                "{} Routes are {asked}. Name one with `route`:\n{}",
+                several.len(),
+                choices.join("\n")
+            ))
+        }
+    }
+}
+
+/// What to say when no Route has this method and path.
+pub(super) fn absent(environment: &Environment, method: &str, path: &str) -> String {
+    let routes = environment.routes.iter();
+    let listed: Vec<_> = routes
+        .take(50)
+        .map(|route| title(environment, route))
+        .collect();
+    let method = method.to_ascii_uppercase();
+    let more = if environment.routes.len() > listed.len() {
+        ", and more"
+    } else {
+        ""
+    };
+    format!(
+        "No Route is {method} {path}. The Routes are: {}{more}.",
+        listed.join(", ")
+    )
+}
