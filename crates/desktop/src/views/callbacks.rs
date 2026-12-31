@@ -39,6 +39,44 @@ fn method_select(window: &Window, callback: &Callback, theme: &Theme, layer: &mu
     col().w(110.0).child(built)
 }
 
+/// The Helpers that give what the caller sent.
+const FROM_REQUEST: [&str; 14] = [
+    "bodyRaw",
+    "body",
+    "method",
+    "ip",
+    "urlParam",
+    "urlParams",
+    "queryParam",
+    "queryParamRaw",
+    "queryParams",
+    "header",
+    "headers",
+    "cookie",
+    "baseUrl",
+    "hostname",
+];
+
+/// Whether what a caller sends can name the server that is called, as Mockoon warns of.
+fn request_picks_host(uri: &str) -> bool {
+    let Some((before, template)) = uri.split_once("{{") else {
+        return false;
+    };
+    let lower = before.to_ascii_lowercase();
+    let absolute = lower
+        .strip_prefix("https://")
+        .or_else(|| lower.strip_prefix("http://"));
+    // A relative URL goes to the Mock Server itself, and a written host is followed by its path.
+    let fixed =
+        before.starts_with('/') || absolute.is_some_and(|rest| rest.contains(['/', '?', '#']));
+    let asks_request = template
+        .split("{{")
+        .filter_map(|part| part.split("}}").next())
+        .flat_map(|inside| inside.split(|c: char| !c.is_alphanumeric()))
+        .any(|word| FROM_REQUEST.contains(&word));
+    !fixed && asks_request
+}
+
 /// The name, documentation and address fields.
 fn fields(window: &Window, theme: &Theme) -> (El, El, El) {
     let k = &theme.kit;
@@ -171,6 +209,13 @@ fn detail(
     );
     let actions = master::actions(window, "Callback", place, edits, theme);
     let (name, documentation, uri) = fields(window, theme);
+    let warning = request_picks_host(&callback.uri).then(|| {
+        let words = "A Template here lets the request choose where this Callback goes. Use it only \
+                     with clients you trust.";
+        muted(words, theme)
+            .key("open-destination")
+            .color(theme.kit.c.warning.fg)
+    });
     let top = row()
         .w_full()
         .gap(space::TIGHT)
@@ -198,6 +243,7 @@ fn detail(
         .child(top)
         .child(documentation)
         .child(request)
+        .children(warning)
         .child(row().child(tabs(callback, shown, theme)))
         .child(content)
 }
@@ -233,4 +279,30 @@ pub(super) fn view(
     let empty = "A Callback is a request sent after a Response. Add one, then choose it in the \
                  Callbacks tab of a Response.";
     master::view(&master, detail, empty, theme)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_templated_host_from_the_request_is_warned_of() {
+        for uri in [
+            "{{header 'x-url'}}",
+            "http://{{queryParam 'host'}}/hook",
+            "https://api.{{body 'domain'}}",
+            "http://a.test{{urlParam 'rest'}}",
+        ] {
+            assert!(request_picks_host(uri), "{uri}");
+        }
+        for uri in [
+            "http://a.test/{{body 'id'}}",
+            "/{{body 'id'}}",
+            "{{getEnvVar 'TARGET'}}/hook",
+            "http://a.test",
+            "",
+        ] {
+            assert!(!request_picks_host(uri), "{uri}");
+        }
+    }
 }
