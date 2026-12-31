@@ -13,6 +13,29 @@ fn setting(setting: Setting) -> Action {
     Action::Edit(Edit::Setting(setting))
 }
 
+fn unchecked_certificate(window: &Window, document: &Document, theme: &Theme) -> Option<El> {
+    let environment = &document.environment;
+    let settings = &window.workspace.settings;
+    let verified = window
+        .workspace
+        .selected_environment()
+        .is_some_and(|selected| selected.verifies_proxy_tls(settings));
+    if verified || !may_be_https(environment.proxy_mode, &environment.proxy_host) {
+        return None;
+    }
+    let turn_on = if settings.proxy_verify_tls {
+        "Restart the Mock Server to turn the check on."
+    } else {
+        "Settings can turn the check on."
+    };
+    let words = format!(
+        "The TLS certificate of the target is not checked, so do not send secrets over a network \
+         you do not trust. {turn_on}"
+    );
+    let warning = muted(words, theme).key("unchecked-certificate");
+    Some(warning.color(theme.kit.c.warning.fg))
+}
+
 /// Whether to proxy, where to and with which path.
 fn target(window: &Window, document: &Document, theme: &Theme) -> El {
     let k = &theme.kit;
@@ -34,20 +57,13 @@ fn target(window: &Window, document: &Document, theme: &Theme) -> El {
     .width(None)
     .build(k)
     .key("proxy-host");
-    let words = "An http or https address. The request keeps its own path and query after it.";
+    let words = "An http or https address. Each request's path and query are added to it, less a \
+                 removed path prefix.";
     // Above the field, so that it does not cover the warning under it.
     let host = at(explain(host, "input", words), "input", |input| {
         input.help_side(Side::Top)
     });
-    let checked = window.workspace.settings.proxy_verify_tls
-        || environment.proxy_host.trim_start().starts_with("http://");
-    let unchecked = (!checked).then(|| {
-        let words = "The TLS certificate of the target is not checked, so do not send secrets over \
-                     a network you do not trust. Settings can turn the check on.";
-        muted(words, theme)
-            .key("unchecked-certificate")
-            .color(k.c.warning.fg)
-    });
+    let unchecked = unchecked_certificate(window, document, theme);
     let missing = (environment.proxy_mode && environment.proxy_host.trim().is_empty()).then(|| {
         muted("Nothing is proxied without a target URL.", theme)
             .key("no-target")
@@ -92,4 +108,35 @@ pub(super) fn view(window: &Window, document: &Document, theme: &Theme) -> El {
         .child(target(window, document, theme))
         .child(listed(window, HeaderList::ProxyRequest, request, theme))
         .child(listed(window, HeaderList::ProxyResponse, response, theme))
+}
+
+/// Whether Proxy Mode sends to a target that may be HTTPS. A Template can give any address.
+fn may_be_https(proxy_mode: bool, target: &str) -> bool {
+    let target = target.trim();
+    let http = target
+        .get(..7)
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("http://"));
+    proxy_mode && !target.is_empty() && (!http || target.contains("{{"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_certificate_matters_only_for_a_target_that_may_be_https() {
+        for target in [
+            "https://a.test",
+            "HTTPS://a.test",
+            "a.test",
+            "{{getEnvVar 'TARGET'}}",
+            "http://{{getEnvVar 'TARGET'}}",
+        ] {
+            assert!(may_be_https(true, target), "{target}");
+            assert!(!may_be_https(false, target), "Proxy Mode off: {target}");
+        }
+        for target in ["", "  ", "http://a.test", "HTTP://a.test", " Http://a.test"] {
+            assert!(!may_be_https(true, target), "{target}");
+        }
+    }
 }

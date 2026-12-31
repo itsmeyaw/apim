@@ -417,8 +417,8 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
   Settings. The file dialog still lets the user pick any place.
 - The Admin API is off by default. Mockoon has it on. When switched on, it needs the token shown in
   Settings, which is new at each start of the app.
-- Certificates of HTTPS proxy targets are not checked by default, as in Mockoon. The Proxy view says
-  so in text while that is so; Mockoon says it in a tooltip.
+- Certificates of HTTPS proxy targets are not checked by default, as in Mockoon. While Proxy Mode is
+  on and the target may be HTTPS, the Proxy view says so in text; Mockoon says it in a tooltip.
 - Fields are explained by tooltips on the field itself, which also show on keyboard focus, or by text.
   Mockoon puts them behind info icons that only the pointer reaches. A switched-off button says why.
 - Quitting or closing with changes that cannot be saved asks first.
