@@ -255,6 +255,17 @@ async fn a_new_environment_keeps_the_data_it_does_not_change() {
     assert_eq!(server.get("/items").await.text(), "[3]");
 }
 
+#[tokio::test]
+async fn a_reset_leaves_disabled_routes_disabled() {
+    let server = start_with(items("[1]"), with_token()).await;
+    let off = vec![uuid("items")];
+    server.server.update(items("[1]"), off).expect("updated");
+
+    admin(&server, "POST", "/state/purge", "").await;
+
+    assert_eq!(server.get("/items").await.status, 404);
+}
+
 /// Reads the stream until it has said `wanted`.
 #[expect(clippy::expect_used, reason = "a test helper fails the test")]
 async fn until(stream: &mut TcpStream, received: &mut String, wanted: &str) {

@@ -4,8 +4,8 @@
 
 use crate::migrations::NEWEST;
 use crate::model::{
-    BodyType, ChildType, Environment, Extra, FolderChild, Header, KeyOrder, LogicalOperator,
-    Method, Route, RouteResponse, RouteType, TlsOptions, TlsType,
+    BodyType, ChildType, Environment, Extra, Folder, FolderChild, Header, KeyOrder,
+    LogicalOperator, Method, Route, RouteResponse, RouteType, TlsOptions, TlsType,
 };
 use crate::schema::new_uuid;
 
@@ -54,6 +54,29 @@ impl Default for RouteResponse {
 }
 
 impl Route {
+    /// A Route of this kind with its Default Response, as the Mockoon app adds one.
+    pub fn new(kind: RouteType) -> Self {
+        let mut response = RouteResponse {
+            is_default: true,
+            ..RouteResponse::new()
+        };
+        let mut route = Self::http(Method::Get, String::new(), Vec::new());
+        route.kind = kind;
+        match kind {
+            RouteType::Http => {}
+            RouteType::Crud => {
+                route.method = Method::Unset;
+                response.body_type = BodyType::DataBucket;
+            }
+            RouteType::Ws => {
+                route.streaming_interval = 100;
+                response.send_file_as_body = true;
+            }
+        }
+        route.responses.push(response);
+        route
+    }
+
     /// An HTTP Route with a new UUID.
     pub fn http(method: Method, endpoint: String, responses: Vec<RouteResponse>) -> Self {
         Self {
@@ -69,6 +92,25 @@ impl Route {
             extra: Extra::default(),
             key_order: KeyOrder::default(),
         }
+    }
+}
+
+impl Folder {
+    /// An empty Folder with a new UUID.
+    pub fn new() -> Self {
+        Self {
+            uuid: new_uuid(),
+            name: "New folder".to_owned(),
+            children: Vec::new(),
+            extra: Extra::default(),
+            key_order: KeyOrder::default(),
+        }
+    }
+}
+
+impl Default for Folder {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -97,6 +139,15 @@ const CORS_HEADERS: [(&str, &str); 3] = [
 ];
 
 impl Environment {
+    /// What the Mockoon app makes for a new Environment File: one HTTP Route and the headers.
+    pub fn starter(name: String) -> Self {
+        let mut environment = Self::new(name);
+        let content_type = Header::new("Content-Type", "application/json");
+        environment.headers.insert(0, content_type);
+        environment.add_route(RouteType::Http, None);
+        environment
+    }
+
     /// An Environment without Routes on port 3000, with the CORS headers.
     pub fn new(name: String) -> Self {
         Self {

@@ -187,3 +187,17 @@ async fn text_is_fetched_over_http() {
         "A token requires an HTTPS data URL or a loopback HTTP URL."
     );
 }
+
+#[tokio::test]
+async fn an_edited_environment_is_served_without_a_restart() {
+    let server = start(&[route("get", "x", "old")], json!({})).await;
+    let routes = [route("get", "x", "new"), route("get", "off", "never")];
+    let off = routes[1]["uuid"].as_str().expect("a UUID").to_owned();
+
+    // Another port in the file does not move the running server.
+    let edited = environment(&routes, json!({ "port": 1 }));
+    server.server.update(edited, vec![off]).expect("updated");
+
+    assert_eq!(server.get("/x").await.text(), "new");
+    assert_eq!(server.get("/off").await.status, 404);
+}

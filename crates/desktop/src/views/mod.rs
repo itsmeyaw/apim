@@ -1,16 +1,19 @@
 //! The window, one module for each region.
 
+mod dialogs;
 mod environments;
 mod footer;
 mod header;
 mod notices;
 mod route;
 mod routes;
+mod settings;
 mod tabs;
+mod widgets;
 
 use rune::{Cx, El, Tx, col, row, text};
 use rune_kit::shell::SplitPane;
-use rune_kit::{Button, ButtonVariant};
+use rune_kit::{Button, ButtonVariant, root as with_overlays};
 
 use crate::Window;
 use crate::state::{Action, Content, OpenEnvironment, View};
@@ -26,10 +29,12 @@ pub(crate) fn root(window: &Window, cx: &mut Cx<Window>) -> El {
     cx.press_on_return();
     let theme = Theme::new(cx.system_dark(), cx.system_increased_contrast());
     let k = &theme.kit;
+    // Menus, open selects, dialogs and notices above the window.
+    let mut layer = Vec::new();
     let columns = SplitPane::horizontal(
         window.environments_width,
         environments::view(&window.workspace, &theme),
-        main_area(window, &theme),
+        main_area(window, &theme, &mut layer),
     )
     .key("columns")
     .min_sizes(200.0, 660.0)
@@ -38,36 +43,42 @@ pub(crate) fn root(window: &Window, cx: &mut Cx<Window>) -> El {
     .divider_color(k.c.border_base)
     .on_change(|window: &mut Window, ratio| window.environments_width = ratio)
     .build(k);
-    col()
+    let page = col()
         .w_full()
         .h_full()
         .fill(k.c.bg_base)
         .child(col().w_full().grow(1.0).min_h(0.0).child(columns))
-        .child(footer::view(&window.workspace, &theme))
+        .child(footer::view(&window.workspace, &theme));
+    dialogs::views(window, &theme, &mut layer);
+    with_overlays(page, layer)
 }
 
-fn main_area(window: &Window, theme: &Theme) -> El {
+fn main_area(window: &Window, theme: &Theme, layer: &mut Vec<El>) -> El {
     let area = col()
         .key("main")
         .w_full()
         .h_full()
         .min_w(0.0)
-        .children(notices::messages(&window.workspace, theme));
+        .children(notices::messages(window, theme));
     let Some(environment) = window.workspace.selected_environment() else {
         return area.child(nothing_open(theme));
     };
     area.child(header::view(environment, window.workspace.view, theme))
-        .children(notices::environment(environment, theme))
-        .child(
-            col()
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .child(content(window, environment, theme)),
-        )
+        .children(notices::environment(window, environment, theme))
+        .child(col().w_full().grow(1.0).min_h(0.0).child(content(
+            window,
+            environment,
+            theme,
+            layer,
+        )))
 }
 
-fn content(window: &Window, environment: &OpenEnvironment, theme: &Theme) -> El {
+fn content(
+    window: &Window,
+    environment: &OpenEnvironment,
+    theme: &Theme,
+    layer: &mut Vec<El>,
+) -> El {
     let k = &theme.kit;
     let view = window.workspace.view;
     match &environment.content {
@@ -75,8 +86,8 @@ fn content(window: &Window, environment: &OpenEnvironment, theme: &Theme) -> El 
         Content::Failed(reason) => failed(environment, reason, theme),
         Content::Loaded(document) if view == View::Routes => SplitPane::horizontal(
             window.routes_width,
-            routes::view(document, theme),
-            route::view(document, theme),
+            routes::view(window, document, theme, layer),
+            route::view(window, document, theme, layer),
         )
         .key("route-columns")
         .min_sizes(220.0, 360.0)
@@ -85,6 +96,7 @@ fn content(window: &Window, environment: &OpenEnvironment, theme: &Theme) -> El 
         .divider_color(k.c.border_muted)
         .on_change(|window: &mut Window, ratio| window.routes_width = ratio)
         .build(k),
+        Content::Loaded(_) if view == View::Settings => settings::view(window, theme),
         Content::Loaded(_) => tabs::view(view, theme),
     }
 }
@@ -114,6 +126,13 @@ fn nothing_open(theme: &Theme) -> El {
             "Open an Environment File, or name files on the command line.",
             theme,
         ))
+        .child(
+            Button::new("New Environment…")
+                .variant(ButtonVariant::Ghost)
+                .on_press(environments::choose_new_file)
+                .build(k)
+                .key("new-first"),
+        )
         .child(
             Button::new("Open a file…")
                 .variant(ButtonVariant::Neutral)

@@ -246,19 +246,18 @@ fn routes_folders_responses_and_views_can_be_browsed() {
 
     assert!(shown(&rt).contains("Lists users"));
     assert!(shown(&rt).contains("everyone"));
-    click(&mut rt, "radio", "2. 404 None");
-    assert!(shown(&rt).contains("Status 404"));
+    click(&mut rt, "listitem", "2. 404 None");
     assert!(shown(&rt).contains("nobody"));
     assert!(shown(&rt).contains("X-Why"));
 
-    click(&mut rt, "button", "People");
-    assert!(rt.find_by_role("button", "GET /users").is_err());
-    click(&mut rt, "button", "People");
-    assert!(rt.find_by_role("button", "GET /users").is_ok());
+    click(&mut rt, "treeitem", "People");
+    assert!(rt.find_by_role("treeitem", "GET /users").is_err());
+    click(&mut rt, "treeitem", "People");
+    assert!(rt.find_by_role("treeitem", "GET /users").is_ok());
 
     click(&mut rt, "tab", "Headers");
     assert!(shown(&rt).contains("The Headers view is not available yet."));
-    assert!(rt.find_by_role("button", "GET /users").is_err());
+    assert!(rt.find_by_role("treeitem", "GET /users").is_err());
 }
 
 #[test]

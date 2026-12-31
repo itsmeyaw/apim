@@ -203,30 +203,44 @@ impl Live {
         Arc::clone(&self.current.read().unwrap_or_else(PoisonError::into_inner))
     }
 
+    /// What it was started with, except for the Routes that are disabled now.
+    fn options(&self) -> Options {
+        Options {
+            disabled_routes: self.current().disabled_routes.clone(),
+            ..self.options.clone()
+        }
+    }
+
     /// Serves `environment` from the next request on, on the same port. Data Buckets that it
     /// does not change keep what they hold.
     pub(crate) fn update(&self, environment: Environment) -> io::Result<()> {
-        self.replace(environment, true)
+        self.replace(environment, &self.options(), true)
     }
 
     /// Renders every Data Bucket again.
     pub(crate) fn reset_data_buckets(&self) -> io::Result<()> {
-        self.replace(self.current().environment.clone(), false)
+        let environment = self.current().environment.clone();
+        self.replace(environment, &self.options(), false)
     }
 
-    fn replace(&self, mut environment: Environment, keep_buckets: bool) -> io::Result<()> {
+    fn replace(
+        &self,
+        mut environment: Environment,
+        options: &Options,
+        keep_buckets: bool,
+    ) -> io::Result<()> {
         // The listener stays as it is.
         environment.tls_options.enabled = self.tls;
         let old = self.current();
         let globals = Arc::clone(&old.templates.globals);
         let seeds = Arc::clone(&old.templates.seeds);
         let processed = Arc::clone(&self.processed);
-        let settings = settings(&self.options, old.templates.port, globals, seeds, processed);
+        let settings = settings(options, old.templates.port, globals, seeds, processed);
         let previous = keep_buckets.then_some(&old.templates);
         let templates = Templates::new(&environment, settings, previous);
         let events = Arc::clone(&self.events);
         let counters = &self.counters;
-        let shared = Shared::new(environment, &self.options, counters, templates, events)?;
+        let shared = Shared::new(environment, options, counters, templates, events)?;
         *self.current.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(shared);
         self.processed.send_replace(());
         Ok(())
@@ -335,6 +349,16 @@ impl MockServer {
     /// Where it listens.
     pub fn address(&self) -> SocketAddr {
         self.address
+    }
+
+    /// Serves an edited Environment from the next request on, without restarting. The address and
+    /// TLS stay as they were at the start, whatever the Environment now says.
+    pub fn update(&self, environment: Environment, disabled_routes: Vec<String>) -> io::Result<()> {
+        let options = Options {
+            disabled_routes,
+            ..self.live.options.clone()
+        };
+        self.live.replace(environment, &options, true)
     }
 
     /// The bearer token of the Admin API, given or generated. `None` if the API is disabled.

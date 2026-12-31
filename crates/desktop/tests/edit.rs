@@ -1,0 +1,663 @@
+//! Editing Routes and Responses in the window, with real files and Mock Servers.
+
+mod common;
+
+use std::fs;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use common::{Folder, get, named, port, shop, shown, wait, window};
+use mockaw_desktop::Window;
+use mockaw_desktop::state::{Action, Content, Server};
+use rune::{Key, KeyEvent, Mods, QuitReason, QuitResponse, Runtime};
+use serde_json::{Value, json};
+
+const HELLO: &str = "11111111-1111-4111-8111-111111111111";
+
+fn step(rt: &mut Runtime<Window>) {
+    for _ in 0..3 {
+        rt.frame(1.0 / 60.0);
+    }
+}
+
+fn click(rt: &mut Runtime<Window>, role: &str, name: &str) {
+    rt.click_by_role(role, name);
+    step(rt);
+}
+
+fn tap(rt: &mut Runtime<Window>, key: &str) {
+    let target = key.to_owned();
+    rt.update(move |_, tx| tx.scroll_into_view(target));
+    step(rt);
+    rt.click(key);
+    step(rt);
+}
+
+fn press(rt: &mut Runtime<Window>, key: Key, mods: Mods) {
+    rt.key(KeyEvent { key, mods });
+    step(rt);
+}
+
+/// Replaces what is in the field keyed `key` by typing `text`.
+fn retype(rt: &mut Runtime<Window>, key: &str, text: &str) {
+    tap(rt, key);
+    let cmd = Mods {
+        cmd: true,
+        ..Mods::default()
+    };
+    press(rt, Key::Command('a'), cmd);
+    press(rt, Key::Backspace, Mods::default());
+    for c in text.chars() {
+        press(rt, Key::Text(c.to_string()), Mods::default());
+    }
+}
+
+/// Opens the list keyed `key` and picks the choice named `choice`.
+fn choose(rt: &mut Runtime<Window>, key: &str, choice: &str) {
+    tap(rt, &format!("{key}-trigger"));
+    click(rt, "option", choice);
+}
+
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+fn on_disk(file: &Path) -> Value {
+    let text = fs::read_to_string(file).expect("the file");
+    serde_json::from_str(&text).expect("JSON")
+}
+
+/// Waits for the autosave to bring `file` to what `done` wants.
+fn saved(rt: &mut Runtime<Window>, file: &Path, done: impl Fn(&Value) -> bool) -> Value {
+    let read = || {
+        let text = fs::read_to_string(file).ok()?;
+        serde_json::from_str::<Value>(&text).ok()
+    };
+    wait(rt, "the save", |_| read().is_some_and(|file| done(&file)));
+    on_disk(file)
+}
+
+fn loaded(window: &Window) -> bool {
+    let entries = &window.workspace.environments;
+    !entries.is_empty()
+        && entries
+            .iter()
+            .all(|e| !matches!(e.content, Content::Loading))
+}
+
+/// A window on one Environment File with the Route `GET /hello`.
+fn shop_window(folder: &Folder) -> (Runtime<Window>, std::path::PathBuf) {
+    let file = folder.environment("shop.json", &shop("Shop", 0));
+    let mut rt = window(folder, &[&file]);
+    wait(&mut rt, "the file", loaded);
+    (rt, file)
+}
+
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+/// The method and path of each Route, in the order of the `routes` array.
+fn routes(file: &Value) -> Vec<String> {
+    let routes = file["routes"].as_array().expect("routes");
+    routes
+        .iter()
+        .map(|r| format!("{} {}", r["method"], r["endpoint"]).replace('"', ""))
+        .collect()
+}
+
+#[test]
+fn edits_are_saved_by_themselves_and_nothing_is_written_before_one() {
+    let folder = Folder::new();
+    let (mut rt, file) = shop_window(&folder);
+    let before = fs::read_to_string(&file).expect("the file");
+    let modified = fs::metadata(&file).expect("it").modified().expect("a time");
+    tap(&mut rt, "path");
+    assert_eq!(fs::read_to_string(&file).expect("the file"), before);
+    assert_eq!(
+        fs::metadata(&file).expect("it").modified().expect("a time"),
+        modified
+    );
+
+    retype(&mut rt, "path", "/greet//all");
+    assert!(shown(&rt).contains("Saving…"));
+    let written = saved(&mut rt, &file, |f| {
+        f["routes"][0]["endpoint"] == "greet/all"
+    });
+    assert_eq!(written["routes"][0]["uuid"], HELLO);
+    wait(&mut rt, "the indicator", |w| !named(w, "Shop").save.dirty());
+    assert!(!shown(&rt).contains("Saving…"));
+
+    choose(&mut rt, "method", "POST");
+    retype(&mut rt, "documentation", "Greets");
+    saved(&mut rt, &file, |f| {
+        f["routes"][0]["method"] == "post" && f["routes"][0]["documentation"] == "Greets"
+    });
+}
+
+#[test]
+fn closing_the_app_writes_what_is_not_yet_written() {
+    let folder = Folder::new();
+    let (mut rt, file) = shop_window(&folder);
+    retype(&mut rt, "path", "bye");
+    // Sooner than the autosave.
+    assert_eq!(rt.request_quit(QuitReason::User), QuitResponse::Defer);
+    saved(&mut rt, &file, |f| f["routes"][0]["endpoint"] == "bye");
+}
+
+#[test]
+fn a_failed_save_is_shown_keeps_the_edits_and_can_be_tried_again() {
+    let folder = Folder::new();
+    let (mut rt, file) = shop_window(&folder);
+    let original = fs::read(&file).expect("the file");
+    // A folder in the file's place cannot be written over.
+    fs::remove_file(&file).expect("removed");
+    fs::create_dir(&file).expect("a folder");
+
+    retype(&mut rt, "path", "kept");
+    wait(&mut rt, "the failure", |w| {
+        named(w, "Shop").save.problem.is_some()
+    });
+    assert!(shown(&rt).contains("The changes are not saved"));
+    assert!(shown(&rt).contains("Not saved"));
+    assert!(named(&rt.state, "Shop").save.dirty());
+
+    // Quitting asks first, and can be called off.
+    assert_eq!(rt.request_quit(QuitReason::User), QuitResponse::Defer);
+    wait(&mut rt, "the question", |w| w.workspace.quitting);
+    step(&mut rt);
+    assert!(shown(&rt).contains("Quit without saving?"));
+    click(&mut rt, "button", "Cancel");
+    assert!(!shown(&rt).contains("Quit without saving?"));
+
+    // So does closing the Environment.
+    click(&mut rt, "button", "Close Shop");
+    assert!(shown(&rt).contains("Close without saving?"));
+    click(&mut rt, "button", "Keep open");
+    assert_eq!(rt.state.workspace.environments.len(), 1);
+
+    fs::remove_dir(&file).expect("removed");
+    fs::write(&file, original).expect("the old file");
+    click(&mut rt, "button", "Try saving again");
+    saved(&mut rt, &file, |f| f["routes"][0]["endpoint"] == "kept");
+    // The file is there before the window has heard of it.
+    wait(&mut rt, "the indicator", |w| !named(w, "Shop").save.dirty());
+    step(&mut rt);
+    assert!(!shown(&rt).contains("Not saved"));
+}
+
+#[test]
+fn a_file_changed_by_another_program_is_not_written_over() {
+    let folder = Folder::new();
+    let (mut rt, file) = shop_window(&folder);
+    let mut theirs = fs::read_to_string(&file).expect("the file");
+    theirs.push('\n');
+    fs::write(&file, &theirs).expect("their change");
+
+    retype(&mut rt, "path", "mine");
+    wait(&mut rt, "the notice", |w| {
+        named(w, "Shop").save.problem.is_some()
+    });
+    assert!(shown(&rt).contains("The file was changed by another program"));
+    retype(&mut rt, "path", "mine-too");
+    assert_eq!(fs::read_to_string(&file).expect("the file"), theirs);
+
+    click(&mut rt, "button", "Overwrite the file");
+    assert_eq!(fs::read_to_string(&file).expect("the file"), theirs);
+    click(&mut rt, "button", "Confirm: Overwrite the file");
+    saved(&mut rt, &file, |f| f["routes"][0]["endpoint"] == "mine-too");
+}
+
+#[test]
+fn a_running_environment_serves_edits_and_shows_when_it_needs_a_restart() {
+    let folder = Folder::new();
+    let (mut rt, _) = shop_window(&folder);
+    click(&mut rt, "button", "Start");
+    wait(&mut rt, "the start", |w| {
+        matches!(named(w, "Shop").server, Server::Running { .. })
+    });
+    let first = port(&rt.state, "Shop");
+
+    retype(&mut rt, "body", "fresh");
+    wait(&mut rt, "the update", |_| {
+        get(first, "/hello").is_ok_and(|answer| answer.ends_with("fresh"))
+    });
+    // A disabled Route stops being served, without a restart.
+    tap(&mut rt, "enabled");
+    wait(&mut rt, "the Route to go", |_| {
+        get(first, "/hello").is_ok_and(|answer| answer.starts_with("HTTP/1.1 404"))
+    });
+    tap(&mut rt, "enabled");
+    assert!(!shown(&rt).contains("Needs restart"));
+
+    click(&mut rt, "tab", "Settings");
+    retype(&mut rt, "hostname", "localhost");
+    assert!(shown(&rt).contains("Needs restart"));
+    let listening = format!("http://127.0.0.1:{first}/");
+    assert!(shown(&rt).contains(&listening), "the address it still has");
+    assert!(get(first, "/hello").is_ok(), "it listens where it did");
+
+    click(&mut rt, "button", "Restart");
+    wait(&mut rt, "the restart", |w| {
+        matches!(named(w, "Shop").server, Server::Running { .. })
+    });
+    assert!(!shown(&rt).contains("Needs restart"));
+    retype(&mut rt, "port", "45123");
+    assert!(shown(&rt).contains("Needs restart"));
+}
+
+#[test]
+fn routes_are_added_duplicated_and_deleted_on_the_second_press() {
+    let folder = Folder::new();
+    let (mut rt, file) = shop_window(&folder);
+
+    click(&mut rt, "button", "Add a Route or Folder");
+    click(&mut rt, "menuitem", "CRUD Route");
+    retype(&mut rt, "path", "things");
+    click(&mut rt, "button", "Add a Route or Folder");
+    click(&mut rt, "menuitem", "WebSocket Route");
+    retype(&mut rt, "path", "live");
+    click(&mut rt, "treeitem", "GET /hello");
+    tap(&mut rt, "duplicate");
+    let written = saved(&mut rt, &file, |f| routes(f).len() == 4);
+    assert_eq!(
+        routes(&written),
+        ["get hello", " things", "get live", "get hello"]
+    );
+
+    tap(&mut rt, "path");
+    click(&mut rt, "button", "Delete Route");
+    assert_eq!(rt.state.workspace.undo.as_ref().map(|u| u.number), None);
+    click(&mut rt, "button", "Confirm: Delete Route");
+    saved(&mut rt, &file, |f| routes(f).len() == 3);
+    assert!(shown(&rt).contains("Route /hello deleted"));
+    click(&mut rt, "button", "Undo");
+    let written = saved(&mut rt, &file, |f| routes(f).len() == 4);
+    assert_eq!(written["rootChildren"].as_array().expect("a list").len(), 4);
+}
+
+#[test]
+fn folders_group_routes_which_move_by_menu_and_keyboard() {
+    let folder = Folder::new();
+    let (mut rt, file) = shop_window(&folder);
+    click(&mut rt, "button", "Add a Route or Folder");
+    click(&mut rt, "menuitem", "Folder");
+    click(&mut rt, "button", "Actions for New folder");
+    click(&mut rt, "menuitem", "Rename");
+    retype(&mut rt, "folder-name", "People");
+    press(&mut rt, Key::Enter, Mods::default());
+    saved(&mut rt, &file, |f| f["folders"][0]["name"] == "People");
+
+    // At the root there is nothing to move out of.
+    click(&mut rt, "button", "Actions for GET /hello");
+    assert!(!shown(&rt).contains("Move out of its Folder"));
+    press(&mut rt, Key::Escape, Mods::default());
+
+    // Up past the Route, then the Route goes into the Folder above it.
+    click(&mut rt, "button", "Actions for People");
+    click(&mut rt, "menuitem", "Move up");
+    click(&mut rt, "button", "Actions for GET /hello");
+    click(&mut rt, "menuitem", "Move into the Folder above");
+    let written = saved(&mut rt, &file, |f| {
+        f["folders"][0]["children"][0]["uuid"] == HELLO
+    });
+    assert_eq!(written["rootChildren"].as_array().expect("a list").len(), 1);
+
+    // A Folder that holds something cannot be deleted.
+    click(&mut rt, "button", "Actions for People");
+    assert!(shown(&rt).contains("Only an empty Folder can be deleted"));
+    click(&mut rt, "menuitem", "Add HTTP Route");
+    retype(&mut rt, "path", "second");
+    let written = saved(&mut rt, &file, |f| {
+        f["folders"][0]["children"]
+            .as_array()
+            .is_some_and(|c| c.len() == 2)
+    });
+    let second = written["folders"][0]["children"][1]["uuid"].clone();
+
+    // Alt and an arrow move the focused row.
+    let alt = Mods {
+        alt: true,
+        ..Mods::default()
+    };
+    focus(&mut rt, "GET /second");
+    press(&mut rt, Key::Up, alt);
+    saved(&mut rt, &file, |f| {
+        f["folders"][0]["children"][0]["uuid"] == second
+    });
+    focus(&mut rt, "GET /second");
+    press(&mut rt, Key::Left, alt);
+    saved(&mut rt, &file, |f| f["rootChildren"][1]["uuid"] == second);
+}
+
+#[expect(clippy::panic, reason = "a test helper fails the test")]
+/// Moves the focus with Tab to the control named `name`.
+fn focus(rt: &mut Runtime<Window>, name: &str) {
+    for _ in 0..200 {
+        let focused = rt.elements().into_iter().find(|e| e.focused);
+        if focused.and_then(|e| e.accessible_name).as_deref() == Some(name) {
+            return;
+        }
+        press(rt, Key::Tab, Mods::default());
+    }
+    panic!("Tab does not reach {name}");
+}
+
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+/// Three Routes `/hello`, `/b`, `/c` and a Folder `F` at the end.
+fn four_rows(folder: &Folder) -> (Runtime<Window>, std::path::PathBuf) {
+    let mut environment = shop("Shop", 0);
+    let route = |uuid: &str, path: &str| json!({ "uuid": uuid, "method": "get", "endpoint": path, "responses": [{}] });
+    let routes = environment["routes"].as_array_mut().expect("routes");
+    routes.push(route("22222222-2222-4222-8222-222222222222", "b"));
+    routes.push(route("33333333-3333-4333-8333-333333333333", "c"));
+    environment["folders"] = json!([{
+        "uuid": "44444444-4444-4444-8444-444444444444", "name": "F", "children": [],
+    }]);
+    environment["rootChildren"] = json!([
+        { "type": "route", "uuid": HELLO },
+        { "type": "route", "uuid": "22222222-2222-4222-8222-222222222222" },
+        { "type": "route", "uuid": "33333333-3333-4333-8333-333333333333" },
+        { "type": "folder", "uuid": "44444444-4444-4444-8444-444444444444" },
+    ]);
+    let file = folder.environment("shop.json", &environment);
+    let mut rt = window(folder, &[&file]);
+    wait(&mut rt, "the file", loaded);
+    (rt, file)
+}
+
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+/// Drags the row named `from` to the point `at` (0 top, 1 bottom) of the row named `to`.
+fn drag(rt: &mut Runtime<Window>, from: &str, to: &str, at: f32) {
+    let row = |rt: &Runtime<Window>, name: &str| {
+        let found = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.role == "treeitem" && e.accessible_name.as_deref() == Some(name));
+        found.expect("the row").rect
+    };
+    let [x, y, _, height] = row(rt, from);
+    let [_, to_y, _, to_height] = row(rt, to);
+    let (x, start) = (x + 30.0, y + height / 2.0);
+    let end = to_y + to_height * at;
+    rt.pointer_down(x, start);
+    step(rt);
+    for part in 1..=8u8 {
+        rt.pointer_move(x, start + (end - start) * f32::from(part) / 8.0);
+        step(rt);
+    }
+    rt.pointer_up(x, end);
+    for _ in 0..60 {
+        rt.frame(1.0 / 60.0);
+    }
+}
+
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+fn order(file: &Value) -> Vec<String> {
+    let children = file["rootChildren"].as_array().expect("a list");
+    children
+        .iter()
+        .map(|child| {
+            let uuid = child["uuid"].as_str().expect("a UUID");
+            uuid[..1].to_owned()
+        })
+        .collect()
+}
+
+#[test]
+fn rows_are_reordered_and_put_into_folders_by_dragging() {
+    let folder = Folder::new();
+    let (mut rt, file) = four_rows(&folder);
+
+    drag(&mut rt, "GET /hello", "GET /c", 0.7);
+    saved(&mut rt, &file, |f| order(f) == ["2", "3", "1", "4"]);
+    drag(&mut rt, "GET /c", "GET /b", 0.3);
+    saved(&mut rt, &file, |f| order(f) == ["3", "2", "1", "4"]);
+    drag(&mut rt, "GET /b", "F", 0.5);
+    let written = saved(&mut rt, &file, |f| order(f) == ["3", "1", "4"]);
+    assert_eq!(
+        written["folders"][0]["children"][0]["uuid"],
+        "22222222-2222-4222-8222-222222222222"
+    );
+}
+
+#[test]
+fn a_response_is_edited_in_every_field() {
+    let folder = Folder::new();
+    let (mut rt, file) = shop_window(&folder);
+
+    retype(&mut rt, "status", "418");
+    retype(&mut rt, "latency", "25");
+    retype(&mut rt, "response-label", "Teapot");
+    choose(&mut rt, "response-mode", "Sequential");
+    tap(&mut rt, "add-header");
+    retype(&mut rt, "header-Response-0-Name", "Content-Type");
+    retype(&mut rt, "header-Response-0-Value", "application/json");
+    retype(&mut rt, "body", "{\"tea\":1}");
+    let written = saved(&mut rt, &file, |f| {
+        f["routes"][0]["responses"][0]["body"] == "{\"tea\":1}"
+    });
+    let response = &written["routes"][0]["responses"][0];
+    assert_eq!(response["statusCode"], 418);
+    assert_eq!(response["latency"], 25);
+    assert_eq!(response["label"], "Teapot");
+    assert_eq!(
+        response["headers"],
+        json!([{ "key": "Content-Type", "value": "application/json" }])
+    );
+    assert_eq!(written["routes"][0]["responseMode"], "SEQUENTIAL");
+
+    click(&mut rt, "button", "Delete header 1");
+    click(&mut rt, "button", "Confirm: Delete header 1");
+    choose(&mut rt, "body-type", "File");
+    retype(&mut rt, "file-path", "data.json");
+    tap(&mut rt, "send-as-body");
+    let written = saved(&mut rt, &file, |f| {
+        f["routes"][0]["responses"][0]["sendFileAsBody"] == true
+    });
+    let response = &written["routes"][0]["responses"][0];
+    assert_eq!(response["bodyType"], "FILE");
+    assert_eq!(response["filePath"], "data.json");
+    assert_eq!(response["headers"], json!([]));
+}
+
+#[test]
+fn responses_are_added_duplicated_reordered_and_marked_default() {
+    let folder = Folder::new();
+    let (mut rt, file) = shop_window(&folder);
+    let statuses = |f: &Value| -> Vec<(u64, bool)> {
+        let responses = f["routes"][0]["responses"].as_array().expect("responses");
+        responses
+            .iter()
+            .map(|r| {
+                (
+                    r["statusCode"].as_u64().expect("a status"),
+                    r["default"].as_bool().expect("a flag"),
+                )
+            })
+            .collect()
+    };
+
+    tap(&mut rt, "add-response");
+    retype(&mut rt, "status", "404");
+    tap(&mut rt, "set-default");
+    saved(&mut rt, &file, |f| {
+        statuses(f) == [(200, false), (404, true)]
+    });
+    tap(&mut rt, "duplicate-response");
+    saved(&mut rt, &file, |f| {
+        statuses(f) == [(200, false), (404, true), (404, false)]
+    });
+
+    // Alt and an arrow move the focused Response.
+    let alt = Mods {
+        alt: true,
+        ..Mods::default()
+    };
+    focus(&mut rt, "2. 404 (default)");
+    press(&mut rt, Key::Left, alt);
+    saved(&mut rt, &file, |f| {
+        statuses(f) == [(404, true), (200, false), (404, false)]
+    });
+
+    click(&mut rt, "button", "Delete Response");
+    click(&mut rt, "button", "Confirm: Delete Response");
+    saved(&mut rt, &file, |f| {
+        statuses(f) == [(200, true), (404, false)]
+    });
+}
+
+#[test]
+fn a_crud_route_chooses_its_data_bucket() {
+    let folder = Folder::new();
+    let mut environment = shop("Shop", 0);
+    environment["data"] = json!([{ "id": "abcd", "name": "Things", "value": "[]" }]);
+    let file = folder.environment("shop.json", &environment);
+    let mut rt = window(&folder, &[&file]);
+    wait(&mut rt, "the file", loaded);
+
+    click(&mut rt, "button", "Add a Route or Folder");
+    click(&mut rt, "menuitem", "CRUD Route");
+    assert!(
+        !rt.elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("status"))
+    );
+    choose(&mut rt, "bucket", "Things");
+    retype(&mut rt, "crud-key", "key");
+    saved(&mut rt, &file, |f| {
+        let response = &f["routes"][1]["responses"][0];
+        response["databucketID"] == "abcd" && response["crudKey"] == "key"
+    });
+}
+
+#[test]
+fn a_new_environment_file_is_created_with_a_route() {
+    let folder = Folder::new();
+    let mut rt = window(&folder, &[]);
+    let file = folder.0.join("my_shop-api.json");
+    let path = file.clone();
+    rt.update(move |window, tx| window.dispatch(Action::Create(path), tx));
+    let written = saved(&mut rt, &file, |f| f["name"] == "My shop api");
+    assert_eq!(written["port"], 3000);
+    assert_eq!(routes(&written), ["get "]);
+    step(&mut rt);
+    assert!(rt.find_by_role("treeitem", "GET /").is_ok());
+}
+
+#[test]
+fn all_repairs_can_be_read() {
+    let folder = Folder::new();
+    let file = folder.0.join("shop.json");
+    let broken = r#"{"lastMigration":33,"name":1,"port":"x","latency":"x","hostname":1,
+        "endpointPrefix":1,"proxyMode":"x","cors":"x"}"#;
+    fs::write(&file, broken).expect("a file");
+    let mut rt = window(&folder, &[&file]);
+    wait(&mut rt, "the file", loaded);
+    let repairs = rt.state.workspace.environments[0].repairs.clone();
+    assert!(repairs.len() > 4, "{repairs:?}");
+    let last = repairs.last().expect("one").clone();
+
+    // As it stands in the JSON of the accessibility tree.
+    let last = json!(last).to_string();
+    let last = last.trim_matches('"');
+    assert!(!shown(&rt).contains(last));
+    tap(&mut rt, "show-repairs");
+    assert!(shown(&rt).contains(last));
+}
+
+#[test]
+fn the_editor_has_no_unnamed_control_and_tab_leaves_the_body() {
+    let folder = Folder::new();
+    let (mut rt, file) = four_rows(&folder);
+    tap(&mut rt, "add-header");
+    for dark in [true, false] {
+        rt.set_system_dark(dark);
+        step(&mut rt);
+        let issues: Vec<_> = rt
+            .a11y_audit()
+            .into_iter()
+            .filter(|issue| issue.role != "splitter")
+            .collect();
+        assert!(issues.is_empty(), "{issues:#?}");
+        assert_eq!(rt.duplicate_keys(), [] as [rune::DuplicateKey; 0]);
+    }
+    saved(&mut rt, &file, |f| {
+        f["routes"][0]["responses"][0]["headers"] == json!([{ "key": "", "value": "" }])
+    });
+
+    tap(&mut rt, "body");
+    let focused = |rt: &Runtime<Window>| {
+        let focused = rt.elements().into_iter().find(|e| e.focused);
+        focused.and_then(|e| e.accessible_name)
+    };
+    assert_eq!(focused(&rt).as_deref(), Some("Body"));
+    press(&mut rt, Key::Tab, Mods::default());
+    assert_ne!(focused(&rt).as_deref(), Some("Body"));
+}
+
+/// A frame at 60 a second is 16 ms; this is the slowest a key may be in a debug build.
+const KEY_LIMIT: Duration = Duration::from_millis(400);
+
+#[test]
+fn typing_in_a_body_of_one_megabyte_stays_quick() {
+    let folder = Folder::new();
+    let line = "  {\"id\": 1, \"name\": \"Ada Lovelace\", \"active\": true, \"score\": 12.5},\n";
+    let body = format!("[\n{}{{}}\n]", line.repeat(1_048_576 / line.len()));
+    let mut environment = shop("Shop", 0);
+    environment["routes"][0]["responses"][0]["body"] = json!(body);
+    environment["headers"] = json!([{ "key": "Content-Type", "value": "application/json" }]);
+    let file = folder.environment("shop.json", &environment);
+    let mut rt = window(&folder, &[&file]);
+    wait(&mut rt, "the file", loaded);
+    tap(&mut rt, "body");
+
+    let mut times: Vec<Duration> = (0..20)
+        .map(|_| {
+            let start = Instant::now();
+            rt.key(KeyEvent::from(Key::Text("x".into())));
+            rt.frame(1.0 / 60.0);
+            start.elapsed()
+        })
+        .collect();
+    times.sort_unstable();
+    println!(
+        "a key in 1 MB: median {:?}, worst {:?}",
+        times[10], times[19]
+    );
+    assert!(times[10] < KEY_LIMIT, "{times:?}");
+    let written = saved(&mut rt, &file, |f| {
+        let body = f["routes"][0]["responses"][0]["body"].as_str();
+        body.is_some_and(|b| b.contains("xxxxxxxxxxxxxxxxxxxx"))
+    });
+    let typed = written["routes"][0]["responses"][0]["body"].as_str();
+    assert_eq!(typed.expect("a body").len(), body.len() + 20);
+}
+
+#[test]
+fn only_the_rows_in_sight_of_2000_routes_are_built() {
+    let folder = Folder::new();
+    let routes: Vec<Value> = (0..2000)
+        .map(|n| {
+            let uuid = format!("00000000-0000-4000-8000-{n:012}");
+            json!({ "uuid": uuid, "method": "get", "endpoint": format!("r{n}"), "responses": [{}] })
+        })
+        .collect();
+    let mut environment = shop("Shop", 0);
+    environment["routes"] = json!(routes);
+    let file = folder.environment("shop.json", &environment);
+    let mut rt = window(&folder, &[&file]);
+    wait(&mut rt, "the file", loaded);
+
+    let built = |rt: &Runtime<Window>| {
+        let rows = rt.elements().into_iter().filter(|e| e.role == "treeitem");
+        rows.count()
+    };
+    assert!(built(&rt) > 5 && built(&rt) < 80, "{} rows", built(&rt));
+
+    // A filter finds one among them.
+    retype(&mut rt, "filter", "/r1999");
+    assert_eq!(built(&rt), 1);
+    click(&mut rt, "treeitem", "GET /r1999");
+    tap(&mut rt, "filter");
+    retype(&mut rt, "filter", "");
+    // The selected Route is scrolled into sight.
+    for _ in 0..60 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(rt.find_by_role("treeitem", "GET /r1999").is_ok());
+}

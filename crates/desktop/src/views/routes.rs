@@ -1,15 +1,34 @@
-//! The Route list, with its Folders.
+//! The Route list: Folders and Routes in the order of the file, with what can be done to each row.
+//! Only the rows in sight are built.
 
-use mockaw_core::{Folder, Route, RouteType};
-use rune::{El, ScrollSpec, col, el, icon, row, text};
-use rune_kit::{ControlSize, ListRow};
+use std::borrow::Cow;
 
-use crate::state::{Action, Document, TreeItem, TreeRow};
+use mockaw_core::{Environment, Place, Route, RouteType};
+use rune::{El, Key, KeyEvent, PointerPress, TextEdit, Tx, col, el, icon, row, text};
+use rune_kit::{
+    Button, ButtonVariant, Menu, MenuItem, SortableDropOnto, SortableItem, SortableKeyboardMode,
+    SortableList, SortableMove, context_menu,
+};
+
+use crate::state::{Action, Document, Edit, Row, RowItem};
 use crate::theme::Theme;
+use crate::views::widgets::{input, lens};
 use crate::views::{muted, send};
+use crate::{MenuTarget, Renaming, RowMenu, Window};
 
 /// Points a Route moves to the right for each Folder around it.
 const INDENT: f32 = 14.0;
+const ROUTE_HEIGHT: f32 = 40.0;
+const FOLDER_HEIGHT: f32 = 28.0;
+/// The key of the list; the runtime keys each row `{LIST}-item-{uuid}`.
+const LIST: &str = "route-list";
+
+/// The new Routes a menu offers, in Mockoon's order.
+const KINDS: [(&str, RouteType); 3] = [
+    ("CRUD Route", RouteType::Crud),
+    ("HTTP Route", RouteType::Http),
+    ("WebSocket Route", RouteType::Ws),
+];
 
 /// What a Route is called where its method is shown.
 pub(super) fn method_label(route: &Route) -> String {
@@ -20,110 +39,432 @@ pub(super) fn method_label(route: &Route) -> String {
     }
 }
 
-fn folder_row(folder: &Folder, open: bool, theme: &Theme) -> El {
+fn open_menu(window: &mut Window, target: MenuTarget, at: PointerPress) {
+    window.menu = Some(RowMenu { target, at });
+}
+
+/// Where a pointer press was, or the corner of the window for a press from the keyboard.
+fn pressed_at(tx: &Tx) -> PointerPress {
+    let point = tx.press_point();
+    PointerPress {
+        x: point.map_or(0.0, |p| p.window_x),
+        y: point.map_or(0.0, |p| p.window_y),
+    }
+}
+
+fn actions_button(uuid: &str, name: &str, theme: &Theme) -> El {
     let k = &theme.kit;
-    let uuid = folder.uuid.clone();
+    let target = uuid.to_owned();
+    Button::new("⋯")
+        .variant(ButtonVariant::GhostMuted)
+        .on_press(move |window: &mut Window, tx: &mut Tx| {
+            open_menu(window, MenuTarget::Row(target.clone()), pressed_at(tx));
+        })
+        .build(k)
+        .label(format!("Actions for {name}"))
+        .key(format!("actions-{uuid}"))
+}
+
+/// The name field of the Folder being renamed. Every keystroke renames; Escape takes it back.
+fn name_field(renaming: &Renaming, theme: &Theme) -> El {
+    let uuid = renaming.uuid.clone();
+    let original = renaming.original.clone();
+    let name = lens(|window: &mut Window| window.renaming.as_mut().map(|r| &mut r.edit));
+    input(
+        &renaming.edit,
+        name,
+        move |window: &mut Window, name, tx| {
+            let edit = Edit::RenameFolder(uuid.clone(), name);
+            window.dispatch(Action::Edit(edit), tx);
+        },
+    )
+    .label("Folder name")
+    .width(None)
+    .on_submit(|window: &mut Window, _| window.renaming = None)
+    .on_key(move |window: &mut Window, event: &KeyEvent, tx: &mut Tx| {
+        if event.key != Key::Escape {
+            return false;
+        }
+        if let Some(renaming) = window.renaming.take() {
+            let edit = Edit::RenameFolder(renaming.uuid, original.clone());
+            window.dispatch(Action::Edit(edit), tx);
+        }
+        true
+    })
+    .build(&theme.kit)
+    .key("folder-name")
+}
+
+fn folder_item(window: &Window, row_: &Row, name: &str, open: bool, theme: &Theme) -> El {
+    let k = &theme.kit;
     let caret = if open {
         k.glyph.chevron_down
     } else {
         k.glyph.triangle_right
     };
-    ListRow::new(folder.name.clone())
-        .control_size(ControlSize::Small)
-        .leading(icon(caret, 12.0).color(k.c.icon_muted))
-        .on_press(send(move || Action::ToggleFolder(uuid.clone())))
-        .build(k)
-        // A row that can be pressed is a button to a screen reader, not only a list item.
-        .role("button")
-        .expanded(open)
-        .key(folder.uuid.clone())
+    let title = match window.renaming.as_ref().filter(|r| r.uuid == row_.uuid) {
+        Some(renaming) => name_field(renaming, theme),
+        None => text(name.to_owned())
+            .font(k.ty.small_medium)
+            .color(k.c.text_base)
+            .truncate(),
+    };
+    row()
+        .w_full()
+        .h(FOLDER_HEIGHT)
+        .gap(8.0)
+        .items_center()
+        .child(icon(caret, 12.0).color(k.c.icon_muted))
+        .child(col().grow(1.0).min_w(0.0).child(title))
+        .child(actions_button(&row_.uuid, name, theme))
 }
 
-fn route_row(route: &Route, document: &Document, theme: &Theme) -> El {
+fn route_item(document: &Document, route: &Route, theme: &Theme) -> El {
     let k = &theme.kit;
-    let uuid = route.uuid.clone();
-    let method = method_label(route);
+    let disabled = document.disabled.contains(&route.uuid);
     let path = format!("/{}", route.endpoint);
-    let color = theme.method(route.method);
-    let selected = document.route.as_deref() == Some(route.uuid.as_str());
-    let disabled = document.disabled_routes.contains(&route.uuid);
     let note = if disabled {
         "Disabled"
     } else {
         route.documentation.as_str()
-    }
-    .to_owned();
-    ListRow::new(format!("{method} {path}"))
-        .control_size(ControlSize::Small)
+    };
+    let title = row()
+        .w_full()
+        .gap(8.0)
+        .items_center()
+        .child(
+            text(method_label(route))
+                .font(k.ty.small_medium)
+                .color(theme.method(route.method))
+                .w(52.0),
+        )
+        .child(
+            text(path.clone())
+                .font(k.ty.mono)
+                .color(if disabled {
+                    k.c.text_faint
+                } else {
+                    k.c.text_base
+                })
+                .truncate()
+                .grow(1.0),
+        );
+    let note = (!note.is_empty()).then(|| {
+        text(note.to_owned())
+            .font(k.ty.small)
+            .color(k.c.text_muted)
+            .truncate()
+            .w_full()
+    });
+    row()
+        .w_full()
+        .h(ROUTE_HEIGHT)
+        .gap(4.0)
+        .items_center()
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(2.0)
+                .child(title)
+                .children(note),
+        )
+        .child(actions_button(
+            &route.uuid,
+            &format!("{} {path}", method_label(route)),
+            theme,
+        ))
+}
+
+/// The row at `index` of the list.
+fn item(window: &Window, index: usize, theme: &Theme) -> SortableItem {
+    let found = window.workspace.document();
+    let Some((document, row_)) = found.and_then(|d| Some((d, d.rows.get(index)?))) else {
+        return SortableItem::new(format!("gone-{index}"), "", el());
+    };
+    let uuid = row_.uuid.clone();
+    let selected = document.route.as_deref() == Some(row_.uuid.as_str());
+    let filtered = !document.filter.trim().is_empty();
+    let renaming = window.renaming.as_ref().is_some_and(|r| r.uuid == uuid);
+    let (label, content, folder) = match row_.item {
+        RowItem::Folder { index, open } => {
+            let name = &document.environment.folders[index].name;
+            let content = folder_item(window, row_, name, open, theme);
+            (name.clone(), content, Some(open))
+        }
+        RowItem::Route { index } => {
+            let route = &document.environment.routes[index];
+            let label = format!("{} /{}", method_label(route), route.endpoint);
+            (label, route_item(document, route, theme), None)
+        }
+    };
+    let menu_target = uuid.clone();
+    let content = row()
+        .w_full()
+        .child(el().w(f32::from(row_.depth) * INDENT))
+        .child(col().grow(1.0).min_w(0.0).child(content))
+        .on_secondary_press(move |window: &mut Window, at, _| {
+            open_menu(window, MenuTarget::Row(menu_target.clone()), at);
+        });
+    let pressed = uuid.clone();
+    let action = move || match folder {
+        Some(_) => Action::ToggleFolder(pressed.clone()),
+        None => Action::SelectRoute(pressed.clone()),
+    };
+    let item = SortableItem::new(uuid, label, content)
+        .level(u32::from(row_.depth) + 1)
         .selected(selected)
-        .title_with({
-            let (mono, strong, small) = (k.ty.mono, k.ty.small_medium, k.ty.small);
-            let muted = k.c.text_muted;
-            move |_, ink| {
-                let title = row()
-                    .w_full()
-                    .gap(8.0)
-                    .items_center()
-                    .child(text(method).font(strong).color(color).w(52.0))
-                    .child(text(path).font(mono).color(ink).truncate().grow(1.0));
-                let note = (!note.is_empty())
-                    .then(|| text(note).font(small).color(muted).truncate().w_full());
-                col().w_full().py(3.0).gap(2.0).child(title).children(note)
+        // Neither a filtered list nor a name being typed can be dragged.
+        .draggable(!filtered && !renaming)
+        .allow_drop_onto(folder.is_some())
+        .on_press(send(action));
+    match folder {
+        Some(open) => item.expanded(open),
+        None => item,
+    }
+}
+
+/// Alt and an arrow move the focused row: up and down among its siblings, right into the Folder
+/// above and left out of its Folder.
+fn move_keys(window: &mut Window, event: &KeyEvent, tx: &mut Tx) -> bool {
+    let prefix = format!("{LIST}-item-");
+    let focused = tx.focused().and_then(|key| key.strip_prefix(&prefix));
+    let Some(uuid) = focused.map(str::to_owned).filter(|_| event.mods.alt) else {
+        return false;
+    };
+    let edit = match event.key {
+        Key::Up => Edit::Step { uuid, down: false },
+        Key::Down => Edit::Step { uuid, down: true },
+        Key::Right => Edit::MoveIn(uuid),
+        Key::Left => Edit::MoveOut(uuid),
+        _ => return false,
+    };
+    window.dispatch(Action::Edit(edit), tx);
+    true
+}
+
+fn list(window: &Window, document: &Document, theme: &Theme) -> El {
+    let k = &theme.kit;
+    let version = (window.workspace.selected, document.version);
+    let selected = document.route.as_deref();
+    let theme = theme.clone();
+    let list = SortableList::new(LIST)
+        .tree(true)
+        .label("Routes")
+        .virtual_rows(
+            document.rows.len(),
+            ROUTE_HEIGHT,
+            |window: &Window, index| {
+                let row_ = window.workspace.document().and_then(|d| d.rows.get(index));
+                Cow::Borrowed(row_.map_or("", |r| r.uuid.as_str()))
+            },
+            move |window: &Window, index| item(window, index, &theme),
+        )
+        .virtual_row_heights(|window: &Window, index| {
+            let row_ = window
+                .workspace
+                .document()
+                .and_then(|d| d.rows.get(index))?;
+            Some(match row_.item {
+                RowItem::Folder { .. } => FOLDER_HEIGHT,
+                RowItem::Route { .. } => ROUTE_HEIGHT,
+            })
+        })
+        .virtual_rows_version(version)
+        .virtual_selected_row(selected)
+        .reveal_selected(true)
+        .gap(1.0)
+        .keyboard_mode(SortableKeyboardMode::Disabled)
+        .state(&window.sortable, |window: &mut Window| &mut window.sortable)
+        .on_move_tx(|window: &mut Window, moved: SortableMove, tx: &mut Tx| {
+            let edit = Edit::Drop {
+                uuid: moved.item_id,
+                from: moved.from_index,
+                to: moved.to_index,
+            };
+            window.dispatch(Action::Edit(edit), tx);
+        })
+        .on_drop_onto_tx(|window: &mut Window, onto: SortableDropOnto, tx: &mut Tx| {
+            let folder = Some(onto.target_id);
+            for uuid in onto.item_ids {
+                let edit = Edit::Move(uuid, Place::End(folder.clone()));
+                window.dispatch(Action::Edit(edit), tx);
             }
         })
-        .on_press(send(move || Action::SelectRoute(uuid.clone())))
-        .build(k)
-        .role("button")
-        .key(route.uuid.clone())
-}
-
-fn line(tree_row: &TreeRow<'_>, document: &Document, theme: &Theme) -> El {
-    let content = match tree_row.item {
-        TreeItem::Folder { folder, open } => folder_row(folder, open, theme),
-        TreeItem::Route(route) => route_row(route, document, theme),
-    };
-    let depth = u16::try_from(tree_row.depth).unwrap_or(u16::MAX);
-    let key = match tree_row.item {
-        TreeItem::Folder { folder, .. } => &folder.uuid,
-        TreeItem::Route(route) => &route.uuid,
-    };
-    row()
-        .key(format!("line-{key}"))
-        .w_full()
-        .child(el().w(f32::from(depth) * INDENT))
-        .child(col().grow(1.0).min_w(0.0).child(content))
-}
-
-pub(super) fn view(document: &Document, theme: &Theme) -> El {
-    let k = &theme.kit;
-    // shortcut: every row is built on each redraw, use virtual rows if thousands of Routes lag.
-    let rows = document.rows();
-    let empty = rows.is_empty().then(|| muted("No Routes", theme).px(8.0));
+        .build(k);
     col()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .px(6.0)
+        .on_key(move_keys)
+        .child(list.h_full())
+}
+
+/// A menu item that sends an [`Action`] and closes the menu.
+fn choice(label: &str, action: impl Fn() -> Action + 'static) -> MenuItem {
+    MenuItem::new(label).on_select_tx(move |window: &mut Window, tx: &mut Tx| {
+        window.menu = None;
+        window.dispatch(action(), tx);
+    })
+}
+
+fn edit_choice(label: &str, edit: Edit) -> MenuItem {
+    choice(label, move || Action::Edit(edit.clone()))
+}
+
+fn add_choices(folder: Option<&str>, prefix: &str) -> Vec<MenuItem> {
+    let mut choices: Vec<MenuItem> = KINDS
+        .iter()
+        .map(|&(name, kind)| {
+            let edit = Edit::AddRoute(kind, folder.map(str::to_owned));
+            edit_choice(&format!("{prefix}{name}"), edit)
+        })
+        .collect();
+    let edit = Edit::AddFolder(folder.map(str::to_owned));
+    choices.push(edit_choice(&format!("{prefix}Folder"), edit));
+    choices
+}
+
+/// The deletion at the end of a row's menu: the first choice arms it, the second carries it out.
+fn delete_choice(window: &Window, uuid: &str) -> MenuItem {
+    let key = format!("delete-{uuid}");
+    if window.workspace.armed(&key) {
+        let edit = Edit::Delete(uuid.to_owned());
+        return edit_choice("Confirm delete", edit).danger(true);
+    }
+    MenuItem::new("Delete")
+        .danger(true)
+        .close_on_select(false)
+        .on_select_tx(move |window: &mut Window, tx: &mut Tx| {
+            window.dispatch(Action::Arm(key.clone()), tx);
+        })
+}
+
+fn move_choices(environment: &Environment, uuid: &str) -> Vec<MenuItem> {
+    let step = |down| Edit::Step {
+        uuid: uuid.to_owned(),
+        down,
+    };
+    let mut choices = vec![
+        edit_choice("Move up", step(false)),
+        edit_choice("Move down", step(true)),
+    ];
+    let before = environment.sibling_before(uuid);
+    if before.is_some_and(|before| environment.folders.iter().any(|f| f.uuid == before)) {
+        let edit = Edit::MoveIn(uuid.to_owned());
+        choices.push(edit_choice("Move into the Folder above", edit));
+    }
+    if environment.folder_of(uuid).is_some() {
+        let edit = Edit::MoveOut(uuid.to_owned());
+        choices.push(edit_choice("Move out of its Folder", edit));
+    }
+    choices
+}
+
+/// The entries of the open menu, in groups.
+fn entries(window: &Window, document: &Document, target: &MenuTarget) -> Vec<Vec<MenuItem>> {
+    let uuid = match target {
+        MenuTarget::Add => return vec![add_choices(None, "")],
+        MenuTarget::Row(uuid) => uuid,
+    };
+    let environment = &document.environment;
+    if let Some(folder) = environment.folders.iter().find(|f| &f.uuid == uuid) {
+        let original = folder.name.clone();
+        let target = uuid.clone();
+        let rename = MenuItem::new("Rename").on_select_tx(move |window: &mut Window, tx| {
+            window.menu = None;
+            window.renaming = Some(Renaming {
+                uuid: target.clone(),
+                edit: TextEdit::new(&original),
+                original: original.clone(),
+            });
+            tx.focus_when_shown("folder-name", true);
+        });
+        let toggle = edit_choice("Toggle its Routes", Edit::ToggleRoutesIn(uuid.clone()));
+        let delete = if folder.children.is_empty() {
+            delete_choice(window, uuid)
+        } else {
+            MenuItem::new("Delete")
+                .description("Only an empty Folder can be deleted")
+                .aria_disabled(true)
+        };
+        return vec![
+            add_choices(Some(uuid), "Add "),
+            vec![rename, toggle],
+            move_choices(environment, uuid),
+            vec![delete],
+        ];
+    }
+    let toggle = if document.disabled.contains(uuid) {
+        "Enable"
+    } else {
+        "Disable"
+    };
+    vec![
+        vec![
+            edit_choice("Duplicate", Edit::Duplicate(uuid.clone())),
+            edit_choice(toggle, Edit::ToggleRoute(uuid.clone())),
+        ],
+        move_choices(environment, uuid),
+        vec![delete_choice(window, uuid)],
+    ]
+}
+
+pub(super) fn view(window: &Window, document: &Document, theme: &Theme, layer: &mut Vec<El>) -> El {
+    let k = &theme.kit;
+    let title = row()
+        .w_full()
+        .px(14.0)
+        .py(6.0)
+        .items_center()
+        .justify_between()
+        .child(text("Routes").font(k.ty.small_medium).color(k.c.text_muted))
+        .child(
+            Button::new("Add")
+                .variant(ButtonVariant::Neutral)
+                .on_press(|window: &mut Window, tx: &mut Tx| {
+                    open_menu(window, MenuTarget::Add, pressed_at(tx));
+                })
+                .build(k)
+                .label("Add a Route or Folder")
+                .key("add-route"),
+        );
+    let filter = input(
+        &window.form.environment.filter,
+        |window: &mut Window| Some(&mut window.form.environment.filter),
+        |window: &mut Window, filter, tx| window.dispatch(Action::Filter(filter), tx),
+    )
+    .label("Filter the Routes")
+    .placeholder("Filter")
+    .clear_button()
+    .on_action(|window: &mut Window, tx| window.dispatch(Action::Filter(String::new()), tx))
+    .width(None)
+    .build(k)
+    .key("filter");
+    let empty = document
+        .rows
+        .is_empty()
+        .then(|| muted("No Routes", theme).px(14.0).py(4.0));
+    let column = col()
         .key("routes")
         .w_full()
         .h_full()
-        .child(
-            text("Routes")
-                .font(k.ty.small_medium)
-                .color(k.c.text_muted)
-                .px(14.0)
-                .py(8.0),
-        )
-        .child(
-            col()
-                .key("route-list")
-                .role("list")
-                .label("Routes")
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .px(6.0)
-                .gap(1.0)
-                .scroll(ScrollSpec {
-                    stick_bottom: false,
-                })
-                .children(rows.iter().map(|r| line(r, document, theme)))
-                .children(empty),
-        )
+        .gap(4.0)
+        .child(title)
+        .child(col().w_full().px(8.0).child(filter))
+        .children(empty)
+        .child(list(window, document, theme));
+    let menu = window.menu.as_ref();
+    let mut built = context_menu("route-menu", column, menu.map(|m| m.at))
+        .label("Route actions")
+        .on_close(|window: &mut Window| window.menu = None);
+    let groups = menu.map(|m| entries(window, document, &m.target));
+    for (number, group) in groups.into_iter().flatten().enumerate() {
+        if number > 0 {
+            built = built.separator();
+        }
+        built = group.into_iter().fold(built, Menu::item);
+    }
+    built.build(k, layer)
 }

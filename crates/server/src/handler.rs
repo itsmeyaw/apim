@@ -39,6 +39,7 @@ const HEADER_ERROR: &str = "-- Header parsing error, see logs for more details -
 pub(crate) struct Shared {
     pub(crate) environment: Environment,
     routes: Routes,
+    pub(crate) disabled_routes: Vec<String>,
     pub(crate) templates: Templates,
     pub(crate) files: FileAccess,
     random_latency: bool,
@@ -64,6 +65,7 @@ impl Shared {
         Ok(Self {
             environment,
             routes,
+            disabled_routes: options.disabled_routes.clone(),
             templates,
             files: FileAccess {
                 folder: options.folder.clone(),

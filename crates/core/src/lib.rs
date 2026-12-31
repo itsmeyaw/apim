@@ -1,6 +1,7 @@
 //! Data model, environment files and migrations. Must not depend on Rune.
 
 mod build;
+mod edit;
 mod faker_v8;
 mod file;
 mod folders;
@@ -12,6 +13,7 @@ mod reimport;
 mod save;
 mod schema;
 
+pub use edit::{Place, Removed};
 pub use file::{OpenError, Opened, check};
 pub use folders::{APP_ID, app_data_folder, file_within};
 pub use model::{

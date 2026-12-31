@@ -1,0 +1,558 @@
+//! What the app knows: the open Environments, the selection, the state of their Mock Servers and
+//! the messages for the user. No UI here: an [`Action`] goes in and the [`Effect`]s that have to be
+//! carried out come back.
+
+mod document;
+mod edit;
+mod environment;
+mod save;
+mod server;
+
+use std::collections::BTreeMap;
+use std::mem;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use mockaw_core::{Environment, Opened, Removed};
+
+pub use document::{Document, Row, RowItem};
+pub use edit::{Edit, HeaderChange, HeaderList, ResponseField, RouteField, Setting, clean_path};
+pub use environment::{Content, OpenEnvironment, Server, View};
+pub use save::{Problem, Save};
+
+/// How many server problems one Environment keeps.
+pub const MAX_PROBLEMS: usize = 20;
+
+/// How long after the last edit a file is written, as Mockoon waits.
+const SAVE_DELAY: Duration = Duration::from_secs(1);
+/// How long a deletion waits for its second press, as in Mockoon.
+const CONFIRM_TIME: Duration = Duration::from_secs(4);
+/// How long a deletion can be undone from its notice, as in Mockoon.
+const UNDO_TIME: Duration = Duration::from_secs(8);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct EnvironmentId(u64);
+
+/// What the app's own file remembers between runs.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Remembered {
+    /// The open Environment Files, in order.
+    pub paths: Vec<PathBuf>,
+    /// UUIDs of switched off Routes, by Environment UUID.
+    pub disabled_routes: BTreeMap<String, Vec<String>>,
+    /// UUIDs of closed Folders, by Environment UUID.
+    pub collapsed_folders: BTreeMap<String, Vec<String>>,
+}
+
+/// Something deleted that can still be put back.
+#[derive(Debug)]
+pub struct Undo {
+    pub id: EnvironmentId,
+    /// What was deleted, for the user.
+    pub words: String,
+    /// Counts the deletions, to tell one from the next.
+    pub number: u64,
+    removed: Removed,
+}
+
+/// Something the user did, or that the background reports.
+#[derive(Debug)]
+pub enum Action {
+    /// The app started, asked to open these files.
+    Launch(Vec<PathBuf>),
+    Open(Vec<PathBuf>),
+    /// Makes a new Environment in this file.
+    Create(PathBuf),
+    /// Reads a file again that could not be opened.
+    Retry(EnvironmentId),
+    /// Closes, after writing what is unsaved.
+    Close(EnvironmentId),
+    /// Closes and drops what is unsaved.
+    Discard(EnvironmentId),
+    KeepOpen(EnvironmentId),
+    Select(EnvironmentId),
+    Show(View),
+    SelectRoute(String),
+    SelectResponse(String),
+    ToggleFolder(String),
+    /// Shows only the Routes that match.
+    Filter(String),
+    /// Changes the selected Environment.
+    Edit(Edit),
+    Undo,
+    DismissUndo,
+    /// The first press of something that asks twice, named by a key of the view's choice.
+    Arm(String),
+    /// The second press did not come in time.
+    Disarm(u64),
+    /// The time to undo this deletion is over.
+    HideUndo(u64),
+    /// Nothing was edited for a moment after the edit with this number.
+    SaveDue(EnvironmentId, u64),
+    /// The file of an Environment holds the edits up to this number, or could not be written.
+    Saved(EnvironmentId, u64, Result<(), Problem>),
+    RetrySave(EnvironmentId),
+    /// Writes over a file that was changed by another program.
+    Overwrite(EnvironmentId),
+    /// Writes everything unsaved now.
+    Flush,
+    /// The user asked to quit and there are unsaved edits.
+    Quit,
+    CancelQuit,
+    QuitWithoutSaving,
+    Start(EnvironmentId),
+    Stop(EnvironmentId),
+    Restart(EnvironmentId),
+    DismissRepairs(EnvironmentId),
+    DismissProblems(EnvironmentId),
+    DismissMessages,
+    /// What was remembered from the last run. Without `writable` it must not be saved over.
+    ListRead {
+        remembered: Remembered,
+        problem: Option<String>,
+        writable: bool,
+    },
+    Loaded(EnvironmentId, Result<Box<Opened>, String>),
+    /// The port the Mock Server listens on, or why it did not start.
+    Started(EnvironmentId, Result<u16, String>),
+    Stopped(EnvironmentId),
+    ServerProblem(EnvironmentId, String),
+    /// Something that concerns no Environment went wrong.
+    Failed(String),
+}
+
+/// Work to do outside the state.
+#[derive(Debug)]
+pub enum Effect {
+    ReadList,
+    SaveList(Remembered),
+    Load(EnvironmentId, PathBuf),
+    /// Sends the action after the delay.
+    Later(Duration, Box<Action>),
+    /// Writes the Environment File. Without `force`, a file changed by another program is not
+    /// written over.
+    Write {
+        id: EnvironmentId,
+        path: PathBuf,
+        environment: Box<Environment>,
+        revision: u64,
+        force: bool,
+    },
+    /// Starts the Mock Server, stopping the one already running for this id.
+    Start {
+        id: EnvironmentId,
+        environment: Box<Environment>,
+        folder: PathBuf,
+        disabled_routes: Vec<String>,
+    },
+    /// Serves the edited Environment from the running Mock Server.
+    Update {
+        id: EnvironmentId,
+        environment: Box<Environment>,
+        disabled_routes: Vec<String>,
+    },
+    Stop(EnvironmentId),
+    /// Everything is saved: end the app.
+    Quit,
+    /// Tells screen readers.
+    Announce(String),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum List {
+    /// Not read yet, so saving now would lose it.
+    #[default]
+    Unread,
+    Writable,
+    ReadOnly,
+}
+
+#[derive(Debug, Default)]
+pub struct Workspace {
+    pub environments: Vec<OpenEnvironment>,
+    pub selected: Option<EnvironmentId>,
+    pub view: View,
+    /// Problems that belong to no Environment.
+    pub messages: Vec<String>,
+    pub undo: Option<Undo>,
+    /// The key of what was pressed once and asks for a second press, and which press that was.
+    armed: Option<(String, u64)>,
+    arms: u64,
+    /// The user asked to quit, and the app waits for the files to be written.
+    pub quitting: bool,
+    list: List,
+    remembered: Remembered,
+    /// Files asked for at launch, opened after the ones in the list.
+    requested: Vec<PathBuf>,
+    next_id: u64,
+    deletions: u64,
+}
+
+/// A name for a new Environment from the name of its file, as Mockoon makes one.
+fn name_of(path: &std::path::Path) -> String {
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    let words = stem.replace(['_', '-'], " ");
+    let mut letters = words.chars();
+    letters.next().map_or_else(
+        || "New environment".to_owned(),
+        |first| first.to_uppercase().chain(letters).collect(),
+    )
+}
+
+impl Workspace {
+    pub fn environment(&self, id: EnvironmentId) -> Option<&OpenEnvironment> {
+        self.environments.iter().find(|e| e.id == id)
+    }
+
+    pub fn selected_environment(&self) -> Option<&OpenEnvironment> {
+        self.environment(self.selected?)
+    }
+
+    /// The selected Environment, if its file has been read.
+    pub fn document(&self) -> Option<&Document> {
+        self.selected_environment()?.document()
+    }
+
+    fn environment_mut(&mut self, id: EnvironmentId) -> Option<&mut OpenEnvironment> {
+        self.environments.iter_mut().find(|e| e.id == id)
+    }
+
+    /// Whether `key` was pressed once and waits for the second press.
+    pub fn armed(&self, key: &str) -> bool {
+        self.armed.as_ref().is_some_and(|(armed, _)| armed == key)
+    }
+
+    fn arm(&mut self, key: String) -> Vec<Effect> {
+        self.arms += 1;
+        self.armed = Some((key, self.arms));
+        let disarm = Box::new(Action::Disarm(self.arms));
+        vec![Effect::Later(CONFIRM_TIME, disarm)]
+    }
+
+    /// What the user does next takes back a first press.
+    fn disarm_for(&mut self, action: &Action) {
+        if matches!(
+            action,
+            Action::Edit(_) | Action::Select(_) | Action::Overwrite(_) | Action::Discard(_)
+        ) {
+            self.armed = None;
+        }
+    }
+
+    pub fn apply(&mut self, action: Action) -> Vec<Effect> {
+        self.disarm_for(&action);
+        match action {
+            Action::Arm(key) => self.arm(key),
+            Action::Launch(paths) => {
+                self.requested = paths;
+                vec![Effect::ReadList]
+            }
+            Action::ListRead {
+                remembered,
+                problem,
+                writable,
+            } => self.list_read(remembered, problem, writable),
+            Action::Open(paths) => self.open(paths),
+            Action::Create(path) => self.create(path),
+            Action::Retry(id) => self.retry(id),
+            Action::Loaded(id, result) => {
+                self.loaded(id, result);
+                Vec::new()
+            }
+            Action::Edit(edit) => self.edit(edit),
+            Action::Undo => self.undo(),
+            Action::ToggleFolder(uuid) => self.toggle_folder(&uuid),
+            Action::Start(_)
+            | Action::Restart(_)
+            | Action::Stop(_)
+            | Action::Started(..)
+            | Action::Stopped(_) => self.server(&action),
+            Action::Close(_)
+            | Action::Discard(_)
+            | Action::KeepOpen(_)
+            | Action::SaveDue(..)
+            | Action::Saved(..)
+            | Action::RetrySave(_)
+            | Action::Overwrite(_)
+            | Action::Flush
+            | Action::Quit
+            | Action::CancelQuit
+            | Action::QuitWithoutSaving => self.save(action),
+            Action::Select(_)
+            | Action::Show(_)
+            | Action::SelectRoute(_)
+            | Action::SelectResponse(_)
+            | Action::Filter(_) => {
+                self.navigate(action);
+                Vec::new()
+            }
+            Action::DismissUndo
+            | Action::Disarm(_)
+            | Action::HideUndo(_)
+            | Action::DismissRepairs(_)
+            | Action::DismissProblems(_)
+            | Action::DismissMessages
+            | Action::ServerProblem(..)
+            | Action::Failed(_) => {
+                self.report(action);
+                Vec::new()
+            }
+        }
+    }
+
+    fn selected_mut(&mut self) -> Option<&mut Document> {
+        let id = self.selected?;
+        self.environment_mut(id)?.document_mut()
+    }
+
+    fn navigate(&mut self, action: Action) {
+        match action {
+            Action::Select(id) if self.environment(id).is_some() => self.selected = Some(id),
+            Action::Show(view) => self.view = view,
+            Action::SelectRoute(uuid) => {
+                if let Some(document) = self.selected_mut() {
+                    document.select_route(&uuid);
+                }
+            }
+            Action::SelectResponse(uuid) => {
+                if let Some(document) = self.selected_mut() {
+                    document.response = Some(uuid);
+                }
+            }
+            Action::Filter(filter) => {
+                if let Some(document) = self.selected_mut() {
+                    document.set_filter(filter);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn report(&mut self, action: Action) {
+        match action {
+            Action::DismissUndo => self.undo = None,
+            Action::Disarm(press) => {
+                self.armed = self.armed.take().filter(|(_, armed)| *armed != press);
+            }
+            Action::HideUndo(number) => {
+                self.undo = self.undo.take().filter(|undo| undo.number != number);
+            }
+            Action::DismissRepairs(id) => {
+                if let Some(entry) = self.environment_mut(id) {
+                    entry.repairs.clear();
+                }
+            }
+            Action::DismissProblems(id) => {
+                if let Some(entry) = self.environment_mut(id) {
+                    entry.problems.clear();
+                }
+            }
+            Action::DismissMessages => self.messages.clear(),
+            Action::ServerProblem(id, problem) => {
+                if let Some(entry) = self.environment_mut(id)
+                    && entry.problems.len() < MAX_PROBLEMS
+                {
+                    entry.problems.push(problem);
+                }
+            }
+            Action::Failed(message) => self.messages.push(message),
+            _ => {}
+        }
+    }
+
+    fn toggle_folder(&mut self, uuid: &str) -> Vec<Effect> {
+        let Some(document) = self.selected_mut() else {
+            return Vec::new();
+        };
+        document.toggle_folder(uuid);
+        self.remember()
+    }
+
+    /// Adds `path` at `position` unless it is open already. Returns its id and whether it is new.
+    fn add(&mut self, position: usize, path: PathBuf) -> (EnvironmentId, bool) {
+        if let Some(open) = self.environments.iter().find(|e| e.path == path) {
+            return (open.id, false);
+        }
+        self.next_id += 1;
+        let id = EnvironmentId(self.next_id);
+        let entry = OpenEnvironment::new(id, path);
+        self.environments.insert(position, entry);
+        (id, true)
+    }
+
+    /// Writes the remembered list, after taking in what the open Environments changed.
+    fn remember(&mut self) -> Vec<Effect> {
+        for entry in &self.environments {
+            let Some(document) = entry.document() else {
+                continue;
+            };
+            let uuid = &document.environment.uuid;
+            let lists = [
+                (&mut self.remembered.disabled_routes, &document.disabled),
+                (&mut self.remembered.collapsed_folders, &document.collapsed),
+            ];
+            for (remembered, current) in lists {
+                if current.is_empty() {
+                    remembered.remove(uuid);
+                } else {
+                    remembered.insert(uuid.clone(), current.iter().cloned().collect());
+                }
+            }
+        }
+        self.remembered.paths = self.environments.iter().map(|e| e.path.clone()).collect();
+        let save = Effect::SaveList(self.remembered.clone());
+        (self.list == List::Writable)
+            .then_some(save)
+            .into_iter()
+            .collect()
+    }
+
+    fn open(&mut self, paths: Vec<PathBuf>) -> Vec<Effect> {
+        let mut effects = Vec::new();
+        let mut first = None;
+        let before = self.environments.len();
+        for path in paths {
+            let (id, new) = self.add(self.environments.len(), path.clone());
+            first.get_or_insert(id);
+            // Asking for a file that could not be opened reads it again.
+            if new {
+                effects.push(Effect::Load(id, path));
+            } else {
+                effects.extend(self.retry(id));
+            }
+        }
+        self.selected = first.or(self.selected);
+        if self.environments.len() > before {
+            effects.extend(self.remember());
+        }
+        effects
+    }
+
+    fn create(&mut self, path: PathBuf) -> Vec<Effect> {
+        if self.environments.iter().any(|e| e.path == path) {
+            let message = format!("{} is already open.", path.display());
+            self.messages.push(message);
+            return Vec::new();
+        }
+        let mut environment = Environment::starter(name_of(&path));
+        environment.port = self.free_port();
+        let (id, _) = self.add(self.environments.len(), path);
+        self.selected = Some(id);
+        self.view = View::Routes;
+        let Some(entry) = self.environment_mut(id) else {
+            return Vec::new();
+        };
+        let opened = Opened {
+            environment,
+            repairs: Vec::new(),
+            disabled_routes: Vec::new(),
+            collapsed_folders: Vec::new(),
+        };
+        entry.content = Content::Loaded(Box::new(Document::new(opened)));
+        let mut effects = self.remember();
+        effects.extend(self.write_new(id));
+        effects
+    }
+
+    /// The port after the selected Environment's that no open one uses, or 3000.
+    fn free_port(&self) -> u16 {
+        let used: Vec<u16> = self
+            .environments
+            .iter()
+            .filter_map(|e| Some(e.document()?.environment.port))
+            .collect();
+        let after = self.document().map(|d| d.environment.port.wrapping_add(1));
+        let first = after.unwrap_or(3000).max(1);
+        (first..=u16::MAX)
+            .find(|port| !used.contains(port))
+            .unwrap_or(first)
+    }
+
+    fn list_read(
+        &mut self,
+        remembered: Remembered,
+        problem: Option<String>,
+        writable: bool,
+    ) -> Vec<Effect> {
+        self.messages.extend(problem);
+        let mut effects = Vec::new();
+        // In front of anything opened while the list was still being read.
+        let mut position = 0;
+        for path in &remembered.paths {
+            let (id, new) = self.add(position, path.clone());
+            if new {
+                position += 1;
+                effects.push(Effect::Load(id, path.clone()));
+            }
+        }
+        let listed = remembered.paths.clone();
+        self.remembered = remembered;
+        self.list = if writable {
+            List::Writable
+        } else {
+            List::ReadOnly
+        };
+        let requested = mem::take(&mut self.requested);
+        effects.extend(self.open(requested));
+        self.selected = self.selected.or(self.environments.first().map(|e| e.id));
+        // `open` saves if it added a file; this covers files opened before the list arrived.
+        let saved = effects.iter().any(|e| matches!(e, Effect::SaveList(_)));
+        if !saved && self.environments.iter().map(|e| &e.path).ne(&listed) {
+            effects.extend(self.remember());
+        }
+        effects
+    }
+
+    fn retry(&mut self, id: EnvironmentId) -> Vec<Effect> {
+        let Some(entry) = self.environment_mut(id) else {
+            return Vec::new();
+        };
+        if !matches!(entry.content, Content::Failed(_)) {
+            return Vec::new();
+        }
+        entry.content = Content::Loading;
+        vec![Effect::Load(id, entry.path.clone())]
+    }
+
+    /// Takes an Environment off the list and stops its Mock Server.
+    fn remove(&mut self, id: EnvironmentId) -> Vec<Effect> {
+        let Some(position) = self.environments.iter().position(|e| e.id == id) else {
+            return Vec::new();
+        };
+        let closed = self.environments.remove(position);
+        let mut effects = Vec::new();
+        if !matches!(closed.server, Server::Stopped | Server::Failed(_)) {
+            effects.push(Effect::Stop(id));
+        }
+        if self.selected == Some(id) {
+            let neighbour = self.environments.get(position);
+            self.selected = neighbour.or(self.environments.last()).map(|e| e.id);
+        }
+        self.undo = self.undo.take().filter(|u| u.id != id);
+        effects.extend(self.remember());
+        effects
+    }
+
+    fn loaded(&mut self, id: EnvironmentId, result: Result<Box<Opened>, String>) {
+        let Some(position) = self.environments.iter().position(|e| e.id == id) else {
+            return;
+        };
+        let entry = &mut self.environments[position];
+        match result {
+            Ok(mut opened) => {
+                entry.repairs = mem::take(&mut opened.repairs);
+                let mut document = Document::new(*opened);
+                let uuid = &document.environment.uuid;
+                if let Some(disabled) = self.remembered.disabled_routes.get(uuid) {
+                    document.disabled = disabled.iter().cloned().collect();
+                }
+                if let Some(collapsed) = self.remembered.collapsed_folders.get(uuid) {
+                    document.collapsed = collapsed.iter().cloned().collect();
+                    document.refresh();
+                }
+                entry.content = Content::Loaded(Box::new(document));
+            }
+            Err(reason) => entry.content = Content::Failed(reason),
+        }
+    }
+}
