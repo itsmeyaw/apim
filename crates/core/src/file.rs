@@ -1,12 +1,14 @@
 //! Reading and writing Environment Files.
 
 use std::collections::HashSet;
+use std::path::Path;
+use std::{fs, io};
 
 use serde_json::{Map, Value};
 
 use crate::migrations::{self, NEWEST};
 use crate::model::Environment;
-use crate::schema;
+use crate::{save, schema};
 
 /// An Environment read from a file.
 #[derive(Debug)]
@@ -23,6 +25,8 @@ pub struct Opened {
 /// Why a file cannot be opened.
 #[derive(Debug, thiserror::Error)]
 pub enum OpenError {
+    #[error("cannot read the file: {0}")]
+    Read(#[from] io::Error),
     #[error("not valid JSON: {0}")]
     Json(#[from] serde_json::Error),
     #[error("not an Environment File: the JSON is not an object")]
@@ -46,6 +50,17 @@ fn read(json: &str) -> Result<(Map<String, Value>, Option<f64>), OpenError> {
 }
 
 impl Environment {
+    /// Reads the Environment File at `path`, see [`Environment::parse`].
+    pub fn open(path: &Path) -> Result<Opened, OpenError> {
+        Self::parse(&fs::read_to_string(path)?)
+    }
+
+    /// Writes the Environment File. A crash or a full disk leaves the old file as it was. A
+    /// symbolic link stays one, permissions are kept and a read-only file is refused.
+    pub fn save(&self, path: &Path) -> io::Result<()> {
+        save::replace(path, self.to_json()?.as_bytes())
+    }
+
     /// Reads an Environment File: upgrades an old one, repairs a damaged one and refuses a newer
     /// one. A file without `lastMigration` is refused, see [`Environment::parse_or_repair`].
     pub fn parse(json: &str) -> Result<Opened, OpenError> {

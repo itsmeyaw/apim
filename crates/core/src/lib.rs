@@ -5,6 +5,7 @@ mod file;
 mod migrations;
 mod model;
 mod refs;
+mod save;
 mod schema;
 
 pub use file::{OpenError, Opened};
