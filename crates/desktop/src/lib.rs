@@ -1,6 +1,8 @@
 //! The desktop app.
 
 pub mod form;
+#[cfg(windows)]
+pub mod install;
 pub mod state;
 
 mod background;
@@ -155,8 +157,17 @@ fn workspace(places: &Places) -> Workspace {
     Workspace::configured(settings, places.data.clone(), token, problem)
 }
 
-/// The app. `files` gives the Environment Files to open besides the remembered ones.
-pub fn app(places: Places, files: impl FnOnce() -> Vec<PathBuf> + 'static) -> App<Window> {
+/// What was asked for when the app was started.
+#[derive(Clone, Debug, Default)]
+pub struct Launch {
+    /// Environment Files to open besides the remembered ones.
+    pub files: Vec<PathBuf>,
+    /// Whether their Mock Servers start as soon as they are read.
+    pub start: bool,
+}
+
+/// The app.
+pub fn app(places: Places, launch: impl FnOnce() -> Launch + 'static) -> App<Window> {
     let spec = AppSpec {
         min_size: Some(MIN_SIZE),
         families: (SANS, "ui-monospace"),
@@ -204,7 +215,13 @@ pub fn app(places: Places, files: impl FnOnce() -> Vec<PathBuf> + 'static) -> Ap
                 window.workspace.apply(Action::Failed(message));
             }
         }
-        for effect in window.workspace.apply(Action::Launch(files())) {
+        let Launch { files, start } = launch();
+        if start {
+            window
+                .workspace
+                .apply(Action::StartWhenLoaded(files.clone()));
+        }
+        for effect in window.workspace.apply(Action::Launch(files)) {
             window.send(effect);
         }
         window

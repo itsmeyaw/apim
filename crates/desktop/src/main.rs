@@ -1,23 +1,36 @@
 //! The desktop app.
 
+// No console window beside the app on Windows. Debug builds keep it for the messages.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 use std::path::PathBuf;
 
-use mockaw_desktop::{Places, mockoon_folders};
+use mockaw_desktop::{Launch, Places, mockoon_folders};
 use rune::dirs::AppDirs;
 
-/// The files named on the command line, without the options the system or Rune adds.
-fn files() -> Vec<PathBuf> {
-    rune::extra_args()
-        .iter()
-        .filter(|argument| !argument.starts_with('-'))
-        .map(|file| std::path::absolute(file).unwrap_or_else(|_| PathBuf::from(file)))
-        .collect()
+/// The files named on the command line, and `--start`. Other options the system or Rune adds are
+/// left alone.
+fn launch() -> Launch {
+    let mut launch = Launch::default();
+    for argument in rune::extra_args() {
+        if argument == "--start" {
+            launch.start = true;
+        } else if !argument.starts_with('-') {
+            let file = std::path::absolute(argument).unwrap_or_else(|_| PathBuf::from(argument));
+            launch.files.push(file);
+        }
+    }
+    launch
 }
 
 fn main() {
+    #[cfg(windows)]
+    mockaw_desktop::install::run_if_asked();
     let places = Places {
         data: AppDirs::new(mockaw_desktop::APP_ID).map(|dirs| dirs.data().to_path_buf()),
         mockoon: mockoon_folders(std::env::consts::OS, |name| std::env::var_os(name)),
     };
-    mockaw_desktop::app(places, files).run();
+    // Linux matches the window to the installed desktop entry, and so to its icon, by this.
+    rune::set_app_id(mockaw_desktop::APP_ID);
+    mockaw_desktop::app(places, launch).run();
 }

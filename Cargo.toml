@@ -21,6 +21,7 @@ regress = { git = "https://github.com/ridiculousfish/regress", rev = "f1f9f5e6a1
 rune = { git = "https://github.com/anomalyco/rune", rev = "ac9d103e3622c4b952013478ea397279378899c9", default-features = false }
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "ac9d103e3622c4b952013478ea397279378899c9", default-features = false }
 rune-fs-watch = { git = "https://github.com/anomalyco/rune", rev = "ac9d103e3622c4b952013478ea397279378899c9" }
+rune-update = { git = "https://github.com/anomalyco/rune", rev = "ac9d103e3622c4b952013478ea397279378899c9", default-features = false }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

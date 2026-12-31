@@ -5,6 +5,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
+default-run = "mockaw-desktop"
 
 [dependencies]
 mockaw-core = { workspace = true }
@@ -34,6 +35,14 @@ rune = { workspace = true, features = [
 ] }
 rune-fs-watch = { workspace = true }
 rune-kit = { workspace = true, features = ["code-editor", "menu", "shell-layout", "sortable", "syntax"] }
+
+# The per-user installer behind `Mockaw-*-setup.exe`, and uninstalling.
+[target.'cfg(windows)'.dependencies]
+rune-update = { workspace = true, features = ["win-install"] }
+
+# The icon, version and manifest of the Windows executables.
+[build-dependencies]
+rune-update = { workspace = true, features = ["win-resources"] }
 
 [dev-dependencies]
 rune = { workspace = true, features = ["headless", "json"] }

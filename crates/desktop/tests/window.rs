@@ -5,9 +5,9 @@ mod common;
 use std::fs;
 use std::net::TcpListener;
 
-use common::{Folder, get, named, port, shop, shown, wait, window};
-use mockaw_desktop::Window;
+use common::{Folder, get, launch, named, port, shop, shown, wait, window};
 use mockaw_desktop::state::{Content, Server};
+use mockaw_desktop::{Launch, Places, Window};
 use rune::{Key, KeyEvent, Runtime};
 use serde_json::json;
 
@@ -60,6 +60,26 @@ fn an_environment_starts_answers_restarts_and_stops_from_the_header() {
     assert!(get(second, "/hello").is_err());
     assert!(shown(&rt).contains("0 Mock Servers running"));
     assert_eq!(fs::read_to_string(&file).expect("the file"), before);
+}
+
+#[test]
+fn a_file_named_at_a_start_with_start_serves_at_once() {
+    let folder = Folder::new();
+    let file = folder.environment("shop.json", &shop("Shop", 0));
+    let places = Places {
+        data: Some(folder.0.clone()),
+        mockoon: Vec::new(),
+    };
+    let mut rt = launch(
+        places,
+        Launch {
+            files: vec![file],
+            start: true,
+        },
+    );
+    wait(&mut rt, "the start", running("Shop"));
+    let answer = get(port(&rt.state, "Shop"), "/hello").expect("an answer");
+    assert!(answer.ends_with("Shop"), "{answer}");
 }
 
 #[test]
