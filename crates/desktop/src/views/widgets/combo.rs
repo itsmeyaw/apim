@@ -4,6 +4,7 @@ use rune::{El, Tx};
 use rune_kit::{Combobox, ComboboxOption, ComboboxState, Kit};
 
 use crate::Window;
+use crate::motion;
 use crate::state::Action;
 
 pub(crate) struct Combo<'a> {
@@ -63,5 +64,8 @@ pub(crate) fn combo(
         Some(width) => built.menu_width(width),
         None => built,
     };
-    built.build(k, layer)
+    let below = layer.len();
+    let built = built.build(k, layer);
+    motion::drop_down(layer, below);
+    built
 }

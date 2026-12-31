@@ -4,6 +4,7 @@ use rune::{El, PointerPress, el, memo};
 use rune_kit::{Kit, Menu, MenuItem};
 
 use crate::Window;
+use crate::motion;
 
 /// Where a menu opens.
 #[derive(Clone, Debug)]
@@ -58,5 +59,7 @@ pub(crate) fn menu(
         }
         menu = group.into_iter().fold(menu, Menu::item);
     }
+    let below = layer.len();
     menu.build_overlay(k, layer);
+    motion::drop_down(layer, below);
 }

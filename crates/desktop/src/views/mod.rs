@@ -121,12 +121,14 @@ pub(crate) fn root(window: &Window, cx: &mut Cx<Window>) -> El {
                 .child(columns),
         )
         .child(footer::view(&window.workspace, &theme).key("foot"));
+    let below = layer.len();
     library::offer(window, &theme, &mut layer);
     openapi::view(window, &theme, &mut layer);
     preferences::view(window, &theme, &mut layer);
     dialogs::views(window, &theme, &mut layer);
     update::dialog(window, &theme, &mut layer);
     palette::view(window, &theme, &mut layer);
+    motion::dialogs(&mut layer, below);
     motion::root(with_overlays(page, layer))
 }
 

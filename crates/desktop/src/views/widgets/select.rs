@@ -4,6 +4,7 @@ use rune::{El, Tx};
 use rune_kit::{Kit, Select, SelectAppearance, SelectOption, SelectState};
 
 use crate::Window;
+use crate::motion;
 use crate::state::Action;
 
 pub(crate) struct Choice<'a> {
@@ -34,7 +35,8 @@ pub(crate) fn select(
 ) -> El {
     let key = choice.key.to_owned();
     let open = window.selects.get(&key).copied().unwrap_or_default();
-    Select::options(choice.key, choice.options)
+    let below = layer.len();
+    let built = Select::options(choice.key, choice.options)
         .current(Some(choice.current))
         .label(choice.label)
         .appearance(SelectAppearance::Field)
@@ -45,5 +47,7 @@ pub(crate) fn select(
         .on_choose(move |window: &mut Window, id: &str, tx: &mut Tx| {
             window.dispatch(change(id), tx);
         })
-        .build(k, layer)
+        .build(k, layer);
+    motion::drop_down(layer, below);
+    built
 }

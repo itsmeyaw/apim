@@ -12,6 +12,8 @@ const COME: Spring = Spring::new(0.2, 0.0);
 const GO: Spring = Spring::new(0.1, 0.0);
 /// The points between where something comes from and where it stays.
 const STEP: f32 = 12.0;
+/// The same for a menu, which is nearer to its button than that.
+const DROP: f32 = 6.0;
 
 /// Lets nothing in the window come or go by itself.
 pub(crate) fn still<S>(cx: &mut Cx<S>) {
@@ -91,4 +93,19 @@ pub(crate) fn tab(frame: El, side: Side, key: impl Into<String>, content: El) ->
     frame
         .child_exit(faded(-from, 0.0))
         .child(content.key(key.into()).transition(faded(from, 0.0)))
+}
+
+fn over(layer: &mut Vec<El>, below: usize, transition: &Transition) {
+    let above = layer.split_off(below);
+    layer.extend(above.into_iter().map(|el| el.transition(*transition)));
+}
+
+/// Lets the menu or list in `layer` over the first `below` come down from its button.
+pub(crate) fn drop_down(layer: &mut Vec<El>, below: usize) {
+    over(layer, below, &faded(0.0, -DROP));
+}
+
+/// Lets the dialogs in `layer` over the first `below` fade in where they are.
+pub(crate) fn dialogs(layer: &mut Vec<El>, below: usize) {
+    over(layer, below, &faded(0.0, 0.0));
 }
