@@ -234,6 +234,13 @@ impl Routes {
     }
 }
 
+/// Why a Route with this path is never served, if so.
+pub fn path_problem(endpoint: &str) -> Option<String> {
+    let path = format!("/{}", endpoint.replace(' ', "%20"));
+    let error = Pattern::new(&path).err()?;
+    Some(format!("Invalid route path: {error}"))
+}
+
 /// Walks the Folders in the order they are listed.
 struct Listing<'a> {
     routes: HashMap<&'a str, &'a Route>,

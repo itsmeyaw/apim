@@ -292,4 +292,11 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
 - A new Environment takes the port after the selected one, or 3000. It does not try random ports.
 - The body editor always wraps long lines (Mockoon has a setting), and Tab moves to the next control
   instead of indenting.
-- Alt with an arrow key moves the focused Route, Folder or Response.
+- Alt with an arrow key moves the focused Route or Folder. Responses, Rules, Data Buckets,
+  Callbacks and the Callbacks a Response sends are moved with up and down buttons, not by dragging.
+- The Response is picked from a list that can be searched.
+- Data Buckets and Callbacks have no filter. Their ids are shown and cannot be copied with a button.
+- Deleting a Data Bucket or Callback can be undone, which also gives it back to the Responses that
+  used it. The notice says how many did. As in Mockoon, a Callback that used a deleted Data Bucket
+  and Rules that name it are left as they are.
+- A Route is flagged as a duplicate only when an earlier Route takes its requests.

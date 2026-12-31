@@ -52,11 +52,13 @@ impl Theme {
             fg: Color::srgb(colors.text),
             accent: Color::srgb(colors.accent),
         });
-        let kit = if more_contrast {
+        let mut kit = if more_contrast {
             kit.increased_contrast()
         } else {
             kit
         };
+        // Tabs that share a width stay readable when one name is longer than its share.
+        kit.segments_fit_labels = true;
         Self {
             kit: kit.legible_text(),
             colors,

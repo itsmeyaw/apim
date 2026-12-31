@@ -64,7 +64,7 @@ fn line(
     let remove = move || Action::Edit(Edit::Headers(list, HeaderChange::Remove(index)));
     let delete = Confirm {
         key: format!("delete-header-{list:?}-{index}"),
-        label: "Delete",
+        label: None,
         name: &format!("Delete header {number}"),
     };
     let name = cell(&name, key, key_lens, k);
@@ -93,6 +93,6 @@ pub(crate) fn headers(window: &Window, list: HeaderList, k: &Kit) -> El {
                 .variant(ButtonVariant::Neutral)
                 .on_press(send(add))
                 .build(k)
-                .key("add-header"),
+                .key(format!("add-header-{list:?}")),
         )
 }

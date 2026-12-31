@@ -3,6 +3,7 @@
 use rune::El;
 use rune_kit::{Button, ButtonVariant, Kit};
 
+use super::{TRASH, act};
 use crate::Window;
 use crate::state::Action;
 use crate::views::send;
@@ -10,7 +11,8 @@ use crate::views::send;
 pub(crate) struct Confirm<'a> {
     /// Tells this button from the others.
     pub(crate) key: String,
-    pub(crate) label: &'a str,
+    /// The words on the button, or none for a bin.
+    pub(crate) label: Option<&'a str>,
     /// What a screen reader calls it.
     pub(crate) name: &'a str,
 }
@@ -21,19 +23,23 @@ pub(crate) fn confirm(
     action: impl Fn() -> Action + 'static,
     k: &Kit,
 ) -> El {
+    let arm = key.clone();
+    let arm = move || Action::Arm(arm.clone());
     let button = if window.workspace.armed(&key) {
-        Button::new(format!("Confirm: {label}"))
+        let words = label.map_or_else(|| "Confirm".to_owned(), |l| format!("Confirm: {l}"));
+        Button::new(words)
             .variant(ButtonVariant::Danger)
             .on_press(send(action))
             .build(k)
             .label(format!("Confirm: {name}"))
-    } else {
-        let arm = key.clone();
+    } else if let Some(label) = label {
         Button::new(label)
             .variant(ButtonVariant::Ghost)
-            .on_press(send(move || Action::Arm(arm.clone())))
+            .on_press(send(arm))
             .build(k)
             .label(name.to_owned())
+    } else {
+        act(&TRASH, name, true, arm, k)
     };
     button.key(key)
 }
