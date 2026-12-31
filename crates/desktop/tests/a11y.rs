@@ -226,7 +226,7 @@ fn the_questions_menus_and_notices_have_names() {
     // A folder in the file's place cannot be written over.
     std::fs::remove_file(&file).expect("removed");
     std::fs::create_dir(&file).expect("a folder");
-    tap(&mut rt, "start");
+    tap(&mut rt, "start-stop");
     press(&mut rt, Key::Command('r'), Mods { shift: true, ..CMD });
     wait(&mut rt, "the failure", |w| {
         common::named(w, "Shop").save.problem.is_some()
@@ -269,7 +269,7 @@ fn focus_returns_after_a_dialog_and_a_start_is_said_aloud() {
         let at = rt.elements().into_iter().find(|e| e.focused);
         at.and_then(|e| e.accessible_name)
     };
-    tap(&mut rt, "start");
+    tap(&mut rt, "start-stop");
     wait(&mut rt, "the start", |w| {
         w.workspace
             .selected_environment()
@@ -301,7 +301,7 @@ fn the_systems_wish_for_less_motion_is_followed() {
 fn the_open_button_and_the_reimport_preview_have_names() {
     let folder = Folder::new();
     let mut rt = open(&folder);
-    tap(&mut rt, "start");
+    tap(&mut rt, "start-stop");
     wait(&mut rt, "the start", |w| w.workspace.route_url().is_some());
     step(&mut rt);
     audit(&mut rt, "running Route");

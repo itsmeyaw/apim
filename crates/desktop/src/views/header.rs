@@ -36,15 +36,23 @@ fn restart_icon(restarting: bool, color: Color, k: &Kit) -> El {
         .child(shown.transition(motion::fades()))
 }
 
-/// The button that was pressed, while the Mock Server starts or stops. It stays as wide, so that a
-/// quick start does not flicker. The line under the name says what goes on.
-fn busy(label: &str, icon: &'static Icon, variant: ButtonVariant, k: &Kit) -> El {
-    Button::new(label)
+/// The key of the button that starts and stops. It is one button all the time, so that it keeps the
+/// focus.
+const START_STOP: &str = "start-stop";
+
+/// That button while the Mock Server is `doing` what it was pressed for. It stays as wide, so that
+/// a quick start does not flicker.
+fn busy(label: &str, icon: &'static Icon, variant: ButtonVariant, doing: &str, k: &Kit) -> El {
+    let button = Button::new(label)
         .icon(icon)
         .variant(variant)
-        .disabled(true)
+        .aria_disabled(true)
         .build(k)
-        .key("busy")
+        .key(START_STOP)
+        .label(format!("{doing} the Mock Server"))
+        .busy(true);
+    let why = format!("The Mock Server is {}.", doing.to_lowercase());
+    explain(button, START_STOP, &why)
 }
 
 fn server_buttons(environment: &OpenEnvironment, theme: &Theme) -> Vec<El> {
@@ -61,7 +69,7 @@ fn server_buttons(environment: &OpenEnvironment, theme: &Theme) -> Vec<El> {
     match environment.server {
         Server::Stopped | Server::Failed(_) => {
             let start = button("Start", ButtonVariant::Contrast, Action::Start);
-            let start = start.icon(&lucide::PLAY).build(k).key("start");
+            let start = start.icon(&lucide::PLAY).build(k).key(START_STOP);
             vec![shortcut(start, "Start the Mock Server")]
         }
         // A restart only switches both off, so that nothing moves and the focus stays.
@@ -83,19 +91,28 @@ fn server_buttons(environment: &OpenEnvironment, theme: &Theme) -> Vec<El> {
                 .icon(&lucide::SQUARE)
                 .aria_disabled(restarting)
                 .build(k)
-                .key("stop");
+                .key(START_STOP);
             // The one shortcut restarts a Mock Server that needs it and stops any other.
             if restarting {
                 let why = "The Mock Server is restarting.";
-                vec![explain(restart, "restart", why), explain(stop, "stop", why)]
+                vec![
+                    explain(restart, "restart", why),
+                    explain(stop, START_STOP, why),
+                ]
             } else if stale {
                 vec![shortcut(restart, "Restart to apply the changes"), stop]
             } else {
                 vec![restart, shortcut(stop, "Stop the Mock Server")]
             }
         }
-        Server::Starting => vec![busy("Start", &lucide::PLAY, ButtonVariant::Contrast, k)],
-        Server::Stopping => vec![busy("Stop", &lucide::SQUARE, ButtonVariant::Neutral, k)],
+        Server::Starting => {
+            let variant = ButtonVariant::Contrast;
+            vec![busy("Start", &lucide::PLAY, variant, "Starting", k)]
+        }
+        Server::Stopping => {
+            let variant = ButtonVariant::Neutral;
+            vec![busy("Stop", &lucide::SQUARE, variant, "Stopping", k)]
+        }
     }
 }
 

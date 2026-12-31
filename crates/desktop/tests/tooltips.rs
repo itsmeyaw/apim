@@ -228,7 +228,7 @@ fn the_tooltips_of_buttons_with_shortcuts_show_the_keys() {
     let cases = [
         ("", "new", keys("⌘ N", "Ctrl N")),
         ("", "open", keys("⌘ O", "Ctrl O")),
-        ("", "start", keys("⇧ ⌘ S", "Ctrl Shift S")),
+        ("", "start-stop", keys("⇧ ⌘ S", "Ctrl Shift S")),
         ("route-actions", "duplicate", keys("⇧ ⌘ D", "Ctrl Shift D")),
     ];
     for (within, key, keys) in cases {
@@ -309,7 +309,7 @@ fn a_running_mock_server_checks_as_it_was_started() {
     let folder = Folder::new();
     let mut rt = open_as(&folder, &proxying());
     view(&mut rt, "Proxy");
-    tap(&mut rt, "start");
+    tap(&mut rt, "start-stop");
     wait(&mut rt, "the Mock Server", running);
     check_certificates(&mut rt);
     press(&mut rt, Key::Escape, Mods::NONE);

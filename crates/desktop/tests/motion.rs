@@ -7,10 +7,11 @@ mod common;
 mod ui;
 
 use std::collections::BTreeMap;
+use std::net::TcpListener;
 
 use common::{Folder, wait, window};
 use mockaw_desktop::Window;
-use mockaw_desktop::state::{Action, Columns, View};
+use mockaw_desktop::state::{Action, Columns, Server, View};
 use rune::{ElementInfo, Key, KeyEvent, Mods, Runtime};
 use serde_json::{Value, json};
 use ui::loaded;
@@ -423,23 +424,70 @@ fn nothing_moves_for_who_wants_less_motion() {
     still(&mut rt);
 }
 
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+fn server_button(rt: &Runtime<Window>) -> ElementInfo {
+    let mut elements = rt.elements().into_iter();
+    let button = elements.find(|e| e.path.ends_with("/start-stop") && !e.exiting);
+    button.expect("the button")
+}
+
 #[test]
-fn the_server_button_keeps_its_place_while_the_server_starts_and_stops() {
+fn the_server_button_keeps_its_place_and_says_what_goes_on() {
     let folder = Folder::new();
     let mut rt = open(&folder);
-    for (pressed, then) in [("start", "stop"), ("stop", "start")] {
-        let rect = |rt: &Runtime<Window>, key: &str| {
-            let button = rt.elements().into_iter().find(|e| e.path.ends_with(key));
-            button.map(|e| e.rect)
+    let cases = [
+        (Server::Stopped, Server::Starting, "Start", "Starting"),
+        (
+            Server::Running { port: 1 },
+            Server::Stopping,
+            "Stop",
+            "Stopping",
+        ),
+    ];
+    for (rest, working, name, doing) in cases {
+        let mut set = |server| {
+            rt.update(move |window, _| window.workspace.environments[0].server = server);
+            rt.frame(FRAME);
+            server_button(&rt)
         };
-        let before = rect(&rt, &format!("/{pressed}"));
-        assert!(before.is_some(), "{pressed}");
-        rt.click(pressed);
-        assert_eq!(rect(&rt, "/busy"), before, "{pressed}");
-        wait(&mut rt, then, |window| {
-            window.workspace.route_url().is_some() == (then == "stop")
-        });
-        rest(&mut rt);
-        assert!(rect(&rt, &format!("/{then}")).is_some(), "{then}");
+        let (before, during) = (set(rest), set(working));
+        assert_eq!(during.rect, before.rect, "{name}");
+        assert_eq!(before.accessible_name.as_deref(), Some(name));
+        let said = format!("{doing} the Mock Server");
+        assert_eq!(during.accessible_name, Some(said));
+        assert!(during.busy && during.disabled && !before.busy, "{name}");
+        let why = format!("The Mock Server is {}.", doing.to_lowercase());
+        assert_eq!(during.help, Some(why));
     }
+}
+
+#[test]
+fn the_server_button_keeps_the_focus() {
+    let taken = TcpListener::bind("127.0.0.1:0").expect("a port");
+    let mut shop = shop();
+    shop["port"] = taken.local_addr().expect("the address").port().into();
+    let folder = Folder::new();
+    let mut rt = window(&folder, &[&folder.environment("shop.json", &shop)]);
+    wait(&mut rt, "the file", loaded);
+    rest(&mut rt);
+    for _ in 0..40 {
+        if server_button(&rt).focused {
+            break;
+        }
+        key(&mut rt, Key::Tab, false);
+    }
+    let mut enter = |name: &str, done: fn(&Server) -> bool| {
+        assert!(server_button(&rt).focused, "before {name}");
+        key(&mut rt, Key::Enter, false);
+        assert!(server_button(&rt).focused, "until {name}");
+        wait(&mut rt, name, |w| done(&w.workspace.environments[0].server));
+        rest(&mut rt);
+        let button = server_button(&rt);
+        assert_eq!(button.accessible_name.as_deref(), Some(name));
+        assert!(button.focused, "{name}");
+    };
+    enter("Start", |server| matches!(server, Server::Failed(_)));
+    drop(taken);
+    enter("Stop", |server| matches!(server, Server::Running { .. }));
+    enter("Start", |server| *server == Server::Stopped);
 }

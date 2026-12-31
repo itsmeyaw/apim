@@ -1429,7 +1429,7 @@ fn the_icons_of_buttons_and_tabs_are_centred_on_their_words() {
         let mut rt = sized(&folder, vec![file.clone()], size);
         view(&mut rt, "Routes");
         settle(&mut rt);
-        for button in ["new", "open", "start", "add-route"] {
+        for button in ["new", "open", "start-stop", "add-route"] {
             let elements = rt.elements();
             let inside = |e: &&ElementInfo| e.path.contains(&format!("/{button}/"));
             let icon = elements.iter().filter(inside).find(|e| is_icon(e));
