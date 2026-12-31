@@ -21,6 +21,26 @@
 ## `validate`
 
 - A file from a newer format version is invalid. Mockoon calls it valid.
-- URLs are not accepted yet, only file paths.
 - Colours are only used on a terminal.
 - Help and usage error texts are our own.
+
+## Serving
+
+- An invalid Route path is reported once, when the server starts. Mockoon reports it at each request
+  that reaches the Route.
+- A request for `//` is answered. Mockoon's server crashes on it.
+- A request target with a raw `<`, `>` or `\` is refused with 400. Mockoon accepts it.
+- A request head may hold at most 100 headers (and, as in Node, 16 KiB).
+- Response header names are sent in title case, such as `X-Api-Key`, not as they are written.
+- A response status from 100 to 199 cannot be sent; the request gets a 500.
+- A conditional request is not answered with 304 because of an `ETag` or `Last-Modified` header of
+  the Response.
+- A `Content-Type` without a slash, such as `json`, is sent as written. Mockoon expands it.
+- A stopped server gives requests in progress up to a second to finish. Mockoon cuts them off.
+
+## `start`
+
+- Logs name the app `mockaw-server`, and log files are in `~/.mockaw/logs/`.
+- With `--watch`, a file that cannot be loaded is reported and the server keeps running.
+- The token for data URLs is read from `MOCKAW_TOKEN`, or else from `MOCKOON_PRO_TOKEN`.
+- Cloud features and their flags are left out.

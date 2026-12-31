@@ -1,13 +1,14 @@
 //! `mockaw validate`: the output of Mockoon's `validate` command.
 
-use std::fs;
 use std::io::{self, IsTerminal as _, Write};
+
+use crate::data;
 
 /// Validate Environment Files.
 #[derive(clap::Args)]
 #[command(after_help = "Examples:\n  mockaw validate --data ~/data1.json ~/data2.json")]
 pub(crate) struct Args {
-    /// Path(s) to your Environment File(s)
+    /// Path(s) or URL(s) to your Environment File(s)
     #[arg(short, long, value_name = "FILE", required = true, num_args = 1..)]
     data: Vec<String>,
 }
@@ -15,18 +16,10 @@ pub(crate) struct Args {
 /// A file and what is wrong with it.
 type Checked<'a> = (&'a str, Vec<String>);
 
-fn check(file: &str) -> Result<Checked<'_>, String> {
-    let failed = |reason: String| format!("could not load file {file}: {reason}");
-    let lower = file.to_ascii_lowercase();
-    if ["http://", "https://", "cloud://"]
-        .iter()
-        .any(|scheme| lower.starts_with(scheme))
-    {
-        return Err(failed("URLs are not supported yet".to_owned()));
-    }
-    let json = fs::read_to_string(file).map_err(|error| failed(error.to_string()))?;
-    let problems =
-        mockaw_core::check(&json).map_err(|error| failed(format!("not valid JSON: {error}")))?;
+async fn check(file: &str) -> Result<Checked<'_>, String> {
+    let json = data::load(file, None).await?;
+    let problems = mockaw_core::check(&json)
+        .map_err(|error| format!("could not load file {file}: not valid JSON: {error}"))?;
     Ok((file, problems))
 }
 
@@ -55,13 +48,12 @@ fn report(out: &mut impl Write, checked: &[Checked<'_>], colour: bool) -> io::Re
     Ok(())
 }
 
-pub(crate) fn run(args: &Args) -> Result<(), String> {
+pub(crate) async fn run(args: &Args) -> Result<(), String> {
     // As in Mockoon, one file that cannot be loaded stops the command before anything is reported.
-    let checked = args
-        .data
-        .iter()
-        .map(|file| check(file))
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut checked = Vec::with_capacity(args.data.len());
+    for file in &args.data {
+        checked.push(check(file).await?);
+    }
     let mut out = io::stdout().lock();
     let colour = out.is_terminal();
     report(&mut out, &checked, colour).map_err(|error| format!("cannot write: {error}"))?;

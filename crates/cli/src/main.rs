@@ -1,5 +1,8 @@
 //! The `mockaw` command.
 
+mod data;
+mod log;
+mod start;
 mod validate;
 
 use std::io::{self, Write as _};
@@ -17,6 +20,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    Start(Box<start::Args>),
     Validate(validate::Args),
 }
 
@@ -24,9 +28,17 @@ enum Command {
 const FAILURE: u8 = 2;
 
 fn main() -> ExitCode {
-    let result = match Cli::parse().command {
-        Command::Validate(args) => validate::run(&args),
-    };
+    let command = Cli::parse().command;
+    let result = tokio::runtime::Runtime::new()
+        .map_err(|error| format!("cannot start: {error}"))
+        .and_then(|runtime| {
+            runtime.block_on(async {
+                match command {
+                    Command::Start(args) => start::run(&args).await,
+                    Command::Validate(args) => validate::run(&args).await,
+                }
+            })
+        });
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {

@@ -10,6 +10,7 @@ publish = false
 
 [workspace.dependencies]
 mockaw-core = { path = "crates/core" }
+mockaw-server = { path = "crates/server" }
 # Objects keep the key order of the file they came from, so saving does not reshuffle it.
 serde_json = { version = "1.0.158", features = ["preserve_order"] }
 tokio = "1.55"

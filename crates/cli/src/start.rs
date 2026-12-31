@@ -1,0 +1,283 @@
+//! `mockaw start`: the flags of Mockoon's `start` command.
+
+use std::fs;
+use std::io::{self, Write as _};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
+
+use mockaw_core::{Environment, OpenError};
+use mockaw_server::{MockServer, Options};
+use tokio::time::{MissedTickBehavior, interval};
+
+use crate::data;
+use crate::log::Log;
+
+/// Start one or more mock APIs.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is a command line switch of its own"
+)]
+#[derive(clap::Args)]
+#[command(after_help = "Examples:\n  mockaw start --data ~/data.json\n  \
+    mockaw start --data ~/data1.json ~/data2.json --port 3000 3001 --hostname 127.0.0.1 \
+    192.168.1.1\n  mockaw start --data https://file-server/data.json\n  \
+    mockaw start --data ~/data.json --watch")]
+pub(crate) struct Args {
+    /// Path(s) or URL(s) to your Environment File(s)
+    #[arg(short, long, value_name = "FILE", required = true, num_args = 1..)]
+    data: Vec<String>,
+    /// Override the port(s), in the order of the files
+    #[arg(short, long, num_args = 1..)]
+    port: Vec<u16>,
+    /// Override the listening hostname(s), in the order of the files
+    #[arg(short = 'l', long, num_args = 1..)]
+    hostname: Vec<String>,
+    /// Repair a file that seems too old or invalid without asking
+    #[arg(short, long)]
+    repair: bool,
+    /// Only log to stdout
+    #[arg(short = 'X', long)]
+    disable_log_to_file: bool,
+    /// Disable Routes by UUID, or a part of the Route path or Folder name; `*` disables all
+    #[arg(short = 'e', long, value_name = "ROUTE", num_args = 1..)]
+    disable_routes: Vec<String>,
+    /// Wait a random time up to each latency
+    #[arg(long)]
+    enable_random_latency: bool,
+    /// Add Route metadata headers to responses
+    #[arg(long)]
+    enable_route_metadata_headers: bool,
+    /// Largest request body, in bytes or as `10MB`; 0 for no limit
+    #[arg(long, value_name = "SIZE", default_value = "100MB", value_parser = byte_size)]
+    max_request_body_size: u64,
+    /// Restart a server when its local file changes
+    #[arg(short, long)]
+    watch: bool,
+    /// How often to look for changes, in milliseconds
+    #[arg(long, value_name = "MS", default_value_t = 2000,
+          value_parser = clap::value_parser!(u64).range(1..))]
+    polling_interval: u64,
+    /// Bearer token for data URLs; also read from `MOCKAW_TOKEN`
+    #[arg(short = 'k', long)]
+    token: Option<String>,
+}
+
+/// Mockoon's byte sizes: `1024`, `100MB`, `1.5 kb`.
+fn byte_size(text: &str) -> Result<u64, String> {
+    let invalid = || format!("`{text}` is not a size such as 1024, 100MB or 1.5kb");
+    let lower = text.trim().to_ascii_lowercase();
+    if lower.is_empty() {
+        return Ok(0);
+    }
+    if let Ok(bytes) = lower.parse() {
+        return Ok(bytes);
+    }
+    let digits = lower.find(|c: char| !c.is_ascii_digit() && c != '.');
+    let (number, unit) = lower.split_at(digits.ok_or_else(invalid)?);
+    let power = ["b", "kb", "mb", "gb", "tb"]
+        .iter()
+        .position(|&known| known == unit.trim_start())
+        .and_then(|power| i32::try_from(power).ok())
+        .ok_or_else(invalid)?;
+    if !number.starts_with(|c: char| c.is_ascii_digit()) || number.ends_with('.') {
+        return Err(invalid());
+    }
+    let number: f64 = number
+        .parse()
+        .map_err(|error| format!("{}: {error}", invalid()))?;
+    // Saturates, and a fraction of a byte is cut off.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "`as` saturates and the number is not negative"
+    )]
+    let bytes = (number * 1024_f64.powi(power)) as u64;
+    Ok(bytes)
+}
+
+/// Mockoon gives a server no time; requests in progress get a moment here.
+const STOP_LIMIT: Duration = Duration::from_secs(1);
+
+/// The time and size of a file, to see that it changed.
+type Stamp = Option<(SystemTime, u64)>;
+
+fn stamp(file: &str) -> Stamp {
+    let metadata = fs::metadata(file).ok()?;
+    Some((metadata.modified().ok()?, metadata.len()))
+}
+
+/// Mockoon asks before repairing a file that has no version.
+fn confirm(json: &str) -> bool {
+    let name = serde_json::from_str::<serde_json::Value>(json)
+        .ok()
+        .and_then(|file| Some(format!("\"{}\"", file.get("name")?.as_str()?)));
+    let name = name.unwrap_or_else(|| "This environment".to_owned());
+    let mut out = io::stdout().lock();
+    let asked = write!(
+        out,
+        "? {name} does not seem to be a valid Mockoon environment or is too old. \
+         Let mockaw attempt to repair it? (y/n) "
+    )
+    .and_then(|()| out.flush());
+    let mut answer = String::new();
+    asked.is_ok()
+        && io::stdin().read_line(&mut answer).is_ok()
+        && matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")
+}
+
+/// One of the files being served.
+struct Served {
+    index: usize,
+    stamp: Stamp,
+    log: Arc<Log>,
+    server: MockServer,
+}
+
+impl Args {
+    fn token(&self) -> Option<String> {
+        let from_environment = || {
+            ["MOCKAW_TOKEN", "MOCKOON_PRO_TOKEN"]
+                .into_iter()
+                .find_map(|name| std::env::var(name).ok())
+        };
+        let token = self.token.clone().or_else(from_environment)?;
+        let token = token.trim();
+        (!token.is_empty()).then(|| token.to_owned())
+    }
+
+    async fn load(&self, index: usize, may_ask: bool) -> Result<Environment, String> {
+        let file = &self.data[index];
+        let json = data::load(file, self.token().as_deref()).await?;
+        let opened = match Environment::parse(&json) {
+            Err(OpenError::NoVersion) if self.repair || (may_ask && confirm(&json)) => {
+                Environment::parse_or_repair(&json)
+            }
+            Err(OpenError::NoVersion) => {
+                return Err(format!(
+                    "could not load file {file}: These environment's data are too old or not a \
+                     valid Mockoon environment.\nPlease verify or migrate them using a more \
+                     recent version of the application"
+                ));
+            }
+            opened => opened,
+        };
+        let mut environment = opened
+            .map_err(|error| format!("could not load file {file}: {error}"))?
+            .environment;
+        if let Some(&port) = self.port.get(index) {
+            environment.port = port;
+        }
+        if let Some(hostname) = self.hostname.get(index) {
+            environment.hostname.clone_from(hostname);
+        }
+        Ok(environment)
+    }
+
+    async fn serve(&self, index: usize, environment: Environment) -> Result<Served, String> {
+        let file = &self.data[index];
+        let log = Arc::new(Log::new(&environment, !self.disable_log_to_file));
+        let folder = (!data::is_url(file))
+            .then(|| Path::new(file).parent())
+            .flatten()
+            .filter(|folder| !folder.as_os_str().is_empty());
+        let options = Options {
+            folder: folder.map_or_else(|| PathBuf::from("."), Path::to_path_buf),
+            disabled_routes: self.disable_routes.clone(),
+            random_latency: self.enable_random_latency,
+            route_metadata_headers: self.enable_route_metadata_headers,
+            max_request_body_size: self.max_request_body_size,
+        };
+        let events = Arc::clone(&log);
+        let server = MockServer::start(environment, options, move |event| events.event(event));
+        let server = server.await.map_err(|error| {
+            log.error(&error.to_string());
+            error.to_string()
+        })?;
+        log.info(&format!(
+            "Server started on port {}",
+            server.address().port()
+        ));
+        Ok(Served {
+            index,
+            stamp: stamp(file),
+            log,
+            server,
+        })
+    }
+
+    /// Serves the file again if it changed. A file that cannot be read leaves the server as it is.
+    async fn reload(&self, served: Served) -> Result<Served, String> {
+        let changed = stamp(&self.data[served.index]);
+        if changed.is_none() || changed == served.stamp {
+            return Ok(served);
+        }
+        match self.load(served.index, false).await {
+            Ok(environment) => {
+                served.server.stop(STOP_LIMIT).await;
+                served.log.info("Server stopped");
+                self.serve(served.index, environment).await
+            }
+            Err(message) => {
+                served.log.error(&message);
+                Ok(Served {
+                    stamp: changed,
+                    ..served
+                })
+            }
+        }
+    }
+}
+
+/// Resolves when the user or the system asks the process to end. Listening starts now.
+#[cfg(unix)]
+fn stop_requested() -> io::Result<impl Future<Output = ()>> {
+    use tokio::signal::unix::{SignalKind, signal};
+
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    let mut terminate = signal(SignalKind::terminate())?;
+    Ok(async move {
+        tokio::select! {
+            _ = interrupt.recv() => {}
+            _ = terminate.recv() => {}
+        }
+    })
+}
+
+#[cfg(not(unix))]
+fn stop_requested() -> io::Result<impl Future<Output = ()>> {
+    let mut interrupt = tokio::signal::windows::ctrl_c()?;
+    Ok(async move {
+        interrupt.recv().await;
+    })
+}
+
+pub(crate) async fn run(args: &Args) -> Result<(), String> {
+    let stopped = stop_requested().map_err(|error| format!("cannot handle signals: {error}"))?;
+    let mut stopped = std::pin::pin!(stopped);
+    let mut servers = Vec::new();
+    for index in 0..args.data.len() {
+        let environment = args.load(index, true).await?;
+        servers.push(args.serve(index, environment).await?);
+    }
+    let mut poll = interval(Duration::from_millis(args.polling_interval));
+    poll.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    loop {
+        tokio::select! {
+            () = &mut stopped => break,
+            _ = poll.tick(), if args.watch => {
+                let mut reloaded = Vec::with_capacity(servers.len());
+                for served in servers {
+                    let watched = !data::is_url(&args.data[served.index]);
+                    reloaded.push(if watched { args.reload(served).await? } else { served });
+                }
+                servers = reloaded;
+            }
+        }
+    }
+    for served in servers {
+        served.server.stop(STOP_LIMIT).await;
+        served.log.info("Server stopped");
+    }
+    Ok(())
+}

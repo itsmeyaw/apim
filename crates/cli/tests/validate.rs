@@ -104,8 +104,8 @@ fn a_file_that_cannot_be_loaded_stops_the_command() {
             "could not load file ../validate.rs: not valid JSON: ",
         ),
         (
-            "https://example.com/env.json",
-            "could not load file https://example.com/env.json: URLs are not supported yet",
+            "http://127.0.0.1:1/env.json",
+            "could not load file http://127.0.0.1:1/env.json: Cannot fetch the URL: ",
         ),
     ];
     for (file, message) in cases {
