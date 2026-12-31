@@ -31,6 +31,7 @@ use crate::rules::{Counters, Looked};
 use crate::server::{Live, Options};
 use crate::template::{Rendered, Scope, Templates};
 use crate::transaction::{Matched, Transaction};
+use crate::websocket;
 
 /// What a header whose Template fails is given instead, as in Mockoon.
 const HEADER_ERROR: &str = "-- Header parsing error, see logs for more details --";
@@ -38,7 +39,7 @@ const HEADER_ERROR: &str = "-- Header parsing error, see logs for more details -
 /// What every request of one Mock Server reads.
 pub(crate) struct Shared {
     pub(crate) environment: Environment,
-    routes: Routes,
+    pub(crate) routes: Routes,
     pub(crate) disabled_routes: Vec<String>,
     pub(crate) templates: Templates,
     pub(crate) files: FileAccess,
@@ -83,7 +84,7 @@ impl Shared {
         (self.events)(event);
     }
 
-    fn report_route(&self, route: &Compiled, message: String) {
+    pub(crate) fn report_route(&self, route: &Compiled, message: String) {
         self.report(Event::Error {
             message,
             route: Some(RouteRef {
@@ -187,9 +188,11 @@ impl Shared {
     }
 }
 
+/// `socket` is given the WebSocket connection that the answer opens, if it does.
 pub(crate) async fn handle<B>(
     live: Arc<Live>,
     peer: IpAddr,
+    socket: websocket::Slot,
     request: Request<B>,
 ) -> Result<Response, Infallible>
 where
@@ -197,6 +200,10 @@ where
     B::Error: Into<BoxError>,
 {
     let shared = live.current();
+    // Without a WebSocket Route an upgrade request is answered as any other.
+    if shared.routes.has_web_sockets() && websocket::requested(request.headers()) {
+        return Ok(websocket::accept(&live, &shared, peer, request, &socket));
+    }
     let (head, body) = request.into_parts();
     let limit = shared.max_request_body_size;
     let path = head.uri.path();

@@ -122,6 +122,35 @@ pub(crate) async fn respond(
     }
 }
 
+/// The content of a file Response sent as one text, as on a WebSocket. It is read whole, so it
+/// is under the limit of a Template file.
+pub(crate) async fn read_text(
+    shared: &Shared,
+    chosen: &RouteResponse,
+    request: &RequestData,
+) -> Result<String, String> {
+    let target = locate(shared, &chosen.file_path, request)?;
+    let path = target.path.display().to_string();
+    let allowed = shared.files.allowed.clone();
+    let loading = spawn_blocking(move || {
+        target.check_links()?;
+        Ok(load(&target.path, allowed.as_deref(), true))
+    });
+    let loaded = match loading.await {
+        Ok(Ok(loaded)) => loaded,
+        Ok(Err(Refusal::Outside(problem))) => return Err(problem),
+        Ok(Err(Refusal::Unreadable(error))) => Err(error),
+        Err(error) => Err(io::Error::other(error)),
+    };
+    match loaded {
+        Ok(Loaded::Template(content)) => Ok(String::from_utf8_lossy(&content).into_owned()),
+        Ok(Loaded::TooLarge) => Err(format!("{path} is larger than 32 MiB")),
+        // Asked for as a Template, so never a plain file.
+        Ok(Loaded::Plain(..)) => Err(format!("{path} cannot be read")),
+        Err(error) => Err(format!("{error}: {path}")),
+    }
+}
+
 /// Where `file_path` leads. A path with a Template may not leave the folder written before the
 /// first placeholder, or else the Environment's folder: a request can put anything into it.
 fn locate(shared: &Shared, file_path: &str, request: &RequestData) -> Result<Target, String> {

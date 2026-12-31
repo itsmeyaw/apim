@@ -3,6 +3,7 @@
 //! Order and disabling follow Mockoon, MIT licence, see `THIRD_PARTY_NOTICES.md`.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use mockaw_core::{
     ChildType, Environment, Folder, FolderChild, Method, Route, RouteResponse, RouteType,
@@ -16,7 +17,10 @@ use crate::rules::{Counters, Looked, Selector};
 use crate::template::value::{Object, Value};
 
 /// The enabled Routes, in the order they are tried.
-pub(crate) struct Routes(Vec<Compiled>);
+pub(crate) struct Routes {
+    http: Vec<Compiled>,
+    web_sockets: Vec<Compiled>,
+}
 
 pub(crate) struct Compiled {
     /// Of an HTTP Route, or of the list of a CRUD Route.
@@ -25,12 +29,16 @@ pub(crate) struct Compiled {
     item: Option<Pattern>,
     /// For each Response of a CRUD Route, how its Data Bucket makes ids.
     id_templates: Vec<Option<String>>,
-    route: Route,
+    route: Arc<Route>,
     path: String,
     selector: Selector,
 }
 
 impl Compiled {
+    pub(crate) fn route(&self) -> &Arc<Route> {
+        &self.route
+    }
+
     pub(crate) fn uuid(&self) -> &str {
         &self.route.uuid
     }
@@ -56,6 +64,30 @@ impl Compiled {
         Ok(found)
     }
 
+    /// The match of a path, for a Route that does not look at the method.
+    fn hit(&self) -> Hit<'_> {
+        Hit {
+            route: self,
+            pattern: &self.pattern,
+            operation: None,
+        }
+    }
+
+    /// The parameters of a path this Route matches, as Templates and Rules read them.
+    pub(crate) fn template_params(&self, path: &str) -> Object {
+        self.hit().template_params(path)
+    }
+
+    /// The Response of a WebSocket Route for this request, which is its `number`th, and the
+    /// Response's place in the list.
+    pub(crate) fn pick(&self, looked: &Looked<'_>, number: u64) -> Result<Option<usize>, String> {
+        self.selector.select(&self.route, looked, number)
+    }
+
+    pub(crate) fn response(&self, index: usize) -> Option<&RouteResponse> {
+        self.route.responses.get(index)
+    }
+
     fn new(
         route: &Route,
         environment: &Environment,
@@ -69,7 +101,7 @@ impl Compiled {
             item: item.transpose()?,
             id_templates: Vec::new(),
             selector: Selector::new(route, counters.of(&route.uuid)),
-            route: route.clone(),
+            route: Arc::new(route.clone()),
             path: path.to_owned(),
         };
         if crud {
@@ -135,17 +167,18 @@ impl<'a> Hit<'a> {
 }
 
 impl Routes {
-    /// Routes with a path that cannot be understood are reported and left out.
+    /// Routes with a path that cannot be understood are reported and left out, as are HTTP
+    /// Routes without Responses.
     pub(crate) fn new(
         environment: &Environment,
         disabled: &[String],
         counters: &Counters,
         report: impl Fn(Event),
     ) -> Self {
-        let compiled = Listing::new(environment, disabled)
-            .routes(&environment.root_children)
+        let listed = Listing::new(environment, disabled).routes(&environment.root_children);
+        let compiled = listed
             .into_iter()
-            .filter(|route| route.kind != RouteType::Ws && !route.responses.is_empty())
+            .filter(|route| route.kind == RouteType::Ws || !route.responses.is_empty())
             .filter_map(|route| {
                 let endpoint = route.endpoint.replace(' ', "%20");
                 let path = dedup_slashes(&format!("/{}/{endpoint}", environment.endpoint_prefix))
@@ -164,7 +197,9 @@ impl Routes {
                     }
                 }
             });
-        Self(compiled.collect())
+        let (web_sockets, http) =
+            compiled.partition(|compiled| compiled.route.kind == RouteType::Ws);
+        Self { http, web_sockets }
     }
 
     /// The Routes this request matches, in the order they are tried.
@@ -174,7 +209,22 @@ impl Routes {
         path: &'a str,
     ) -> impl Iterator<Item = Hit<'a>> {
         let hits = move |compiled: &'a Compiled| compiled.hits(method, path);
-        self.0.iter().flat_map(hits).flatten()
+        self.http.iter().flat_map(hits).flatten()
+    }
+
+    pub(crate) fn has_web_sockets(&self) -> bool {
+        !self.web_sockets.is_empty()
+    }
+
+    /// The first WebSocket Route whose path this is.
+    pub(crate) fn web_socket_at(&self, path: &str) -> Option<&Compiled> {
+        let mut routes = self.web_sockets.iter();
+        routes.find(|compiled| compiled.pattern.matches(path))
+    }
+
+    pub(crate) fn web_socket(&self, uuid: &str) -> Option<&Compiled> {
+        let mut routes = self.web_sockets.iter();
+        routes.find(|compiled| compiled.route.uuid == uuid)
     }
 }
 

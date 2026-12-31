@@ -19,6 +19,7 @@ use crate::rules::Counters;
 use crate::template::{Globals, Scope, Seeds, Settings, Templates};
 use crate::tls;
 use crate::transaction::{MAX_TRANSACTIONS, Transactions};
+use crate::websocket::Broadcasts;
 
 /// Settings of a Mock Server that are not part of the Environment File.
 #[derive(Clone, Debug)]
@@ -61,6 +62,9 @@ pub struct Options {
     pub faker_seed: Option<u64>,
     /// Fake data is English; another locale is reported once when the server starts.
     pub faker_locale: String,
+    /// How often a WebSocket is pinged. A client that sends nothing from one ping to the next is
+    /// gone, and one that takes no message for twice this long is too.
+    pub web_socket_ping: Duration,
 }
 
 impl Default for Options {
@@ -81,6 +85,7 @@ impl Default for Options {
             public_base_url: None,
             faker_seed: None,
             faker_locale: "en".to_owned(),
+            web_socket_ping: Duration::from_secs(30),
         }
     }
 }
@@ -191,6 +196,9 @@ pub(crate) struct Live {
     counters: Counters,
     /// Told when a Data Bucket is rendered, or all of them again.
     pub(crate) processed: Arc<watch::Sender<()>>,
+    /// Told when the Environment is replaced.
+    pub(crate) changed: watch::Sender<()>,
+    pub(crate) broadcasts: Broadcasts,
     pub(crate) options: Options,
     events: Events,
     pub(crate) transactions: Arc<Transactions>,
@@ -243,6 +251,7 @@ impl Live {
         let shared = Shared::new(environment, options, counters, templates, events)?;
         *self.current.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(shared);
         self.processed.send_replace(());
+        self.changed.send_replace(());
         Ok(())
     }
 
@@ -331,6 +340,8 @@ impl MockServer {
             current: RwLock::new(shared),
             counters,
             processed,
+            changed: watch::Sender::default(),
+            broadcasts: Broadcasts::default(),
             options,
             events,
             transactions,

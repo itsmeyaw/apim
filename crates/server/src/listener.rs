@@ -20,6 +20,7 @@ use tokio_rustls::TlsAcceptor;
 use crate::events::Event;
 use crate::handler::handle;
 use crate::server::{Live, StartError};
+use crate::websocket;
 
 /// Node's limits on the size of a request head and on the time to send it.
 const MAX_HEAD: usize = 16 * 1024;
@@ -134,7 +135,25 @@ async fn serve<S>(stream: S, peer: IpAddr, live: Arc<Live>, mut stop: watch::Rec
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
-    let service = service_fn(move |request| handle(Arc::clone(&live), peer, request));
+    let socket = websocket::Slot::default();
+    http(stream, peer, live, &mut stop, Arc::clone(&socket)).await;
+    // The connection goes on as a WebSocket, on the same task.
+    if let Some(socket) = websocket::take(&socket) {
+        socket.run().await;
+    }
+}
+
+async fn http<S>(
+    stream: S,
+    peer: IpAddr,
+    live: Arc<Live>,
+    stop: &mut watch::Receiver<bool>,
+    socket: websocket::Slot,
+) where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let service =
+        service_fn(move |request| handle(Arc::clone(&live), peer, Arc::clone(&socket), request));
     let mut connection = pin!(
         http1::Builder::new()
             .timer(TokioTimer::new())
@@ -142,6 +161,7 @@ where
             .max_buf_size(MAX_HEAD)
             .title_case_headers(true)
             .serve_connection(TokioIo::new(stream), service)
+            .with_upgrades()
     );
     // An error here is the client's: it closed early or sent something that is not HTTP.
     tokio::select! {

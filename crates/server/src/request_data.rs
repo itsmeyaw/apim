@@ -22,6 +22,8 @@ pub(crate) struct RequestData {
     peer: IpAddr,
     /// Set once the Route that answers is known.
     params: Value,
+    /// The path of the WebSocket Route, for its upgrade request or a message on it.
+    socket: Option<Arc<str>>,
     text: OnceLock<Arc<str>>,
     body: OnceLock<(Value, Option<String>)>,
     query: OnceLock<Value>,
@@ -41,12 +43,30 @@ impl RequestData {
             raw,
             peer,
             params: Value::shallow_object(Object::new()),
+            socket: None,
             text: OnceLock::new(),
             body: OnceLock::new(),
             query: OnceLock::new(),
             headers: OnceLock::new(),
             cookies: OnceLock::new(),
         }
+    }
+
+    /// The upgrade request of a WebSocket Route with a message as its body, or with none.
+    pub(crate) fn socket(head: Parts, message: Bytes, peer: IpAddr, route_path: &str) -> Self {
+        let slash = if route_path.starts_with('/') { "" } else { "/" };
+        Self {
+            socket: Some(format!("{slash}{route_path}").into()),
+            ..Self::new(head, message, peer)
+        }
+    }
+
+    pub(crate) fn socket_path(&self) -> Option<&str> {
+        self.socket.as_deref()
+    }
+
+    pub(crate) fn is_message(&self) -> bool {
+        self.socket.is_some() && !self.raw.is_empty()
     }
 
     /// The parameters of the Route's path.
@@ -62,14 +82,29 @@ impl RequestData {
         self.head.method.as_str()
     }
 
+    /// Mockoon believes `X-Forwarded-For` on a WebSocket, but not on an HTTP request.
     pub(crate) fn ip(&self) -> String {
-        self.peer.to_string()
+        let forwarded = self.socket.as_ref();
+        let forwarded = forwarded.and_then(|_| self.header("x-forwarded-for"));
+        forwarded.map_or_else(|| self.peer.to_string(), |ip| ip.to_string())
+    }
+
+    /// The `hostname` Helper: the `Host` header, without its port on an HTTP request.
+    pub(crate) fn hostname(&self) -> String {
+        if self.socket.is_some() {
+            return self.host();
+        }
+        self.host_name()
+    }
+
+    fn host(&self) -> String {
+        let host = self.head.headers.get(header::HOST);
+        host.map_or_else(String::new, |host| latin1(host.as_bytes()))
     }
 
     /// The `Host` header without its port.
-    pub(crate) fn hostname(&self) -> String {
-        let host = self.head.headers.get(header::HOST);
-        let host = host.map_or_else(String::new, |host| latin1(host.as_bytes()));
+    pub(crate) fn host_name(&self) -> String {
+        let host = self.host();
         let after_address = host.find(']').filter(|_| host.starts_with('['));
         let from = after_address.map_or(0, |end| end + 1);
         match host[from..].find(':') {
@@ -152,11 +187,27 @@ impl RequestData {
         self.body.get_or_init(|| {
             let content_type = self.head.headers.get(header::CONTENT_TYPE);
             let content_type = content_type.map_or_else(String::new, |v| latin1(v.as_bytes()));
+            if self.socket.is_some() {
+                return (self.parse_message(&content_type), None);
+            }
             match self.parse_body(&content_type) {
                 Ok(body) => (body, None),
                 Err((partly, error)) => (partly, Some(error)),
             }
         })
+    }
+
+    /// A WebSocket message as Mockoon reads it: JSON or XML if the upgrade request says so and
+    /// it is, else its text.
+    fn parse_message(&self, content_type: &str) -> Value {
+        if self.raw.is_empty() {
+            return Value::Undefined;
+        }
+        let structured = is_json(content_type) || is_xml(content_type);
+        let parsed = structured.then(|| self.parse_body(content_type).ok());
+        parsed
+            .flatten()
+            .unwrap_or_else(|| Value::String(self.text()))
     }
 
     fn parse_body(&self, content_type: &str) -> Result<Value, (Value, String)> {
@@ -169,15 +220,18 @@ impl RequestData {
             Ok(form::parse(&self.text(), 10))
         } else if content_type.contains("multipart/form-data") {
             form::multipart(content_type, &self.raw)
-        } else if ["application/xml", "application/soap+xml", "text/xml"]
-            .iter()
-            .any(|xml| content_type.contains(xml))
-        {
+        } else if is_xml(content_type) {
             xml::parse(&self.text()).map_err(none)
         } else {
             Ok(Value::Undefined)
         }
     }
+}
+
+fn is_xml(content_type: &str) -> bool {
+    ["application/xml", "application/soap+xml", "text/xml"]
+        .iter()
+        .any(|xml| content_type.contains(xml))
 }
 
 fn is_json(content_type: &str) -> bool {

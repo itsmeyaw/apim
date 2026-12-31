@@ -51,7 +51,7 @@ fn errors(server: &Server) -> Vec<String> {
         .into_iter()
         .filter_map(|event| match event {
             Event::Error { message, .. } => Some(message),
-            Event::Transaction(_) => None,
+            _ => None,
         })
         .collect()
 }

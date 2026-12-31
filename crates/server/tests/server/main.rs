@@ -13,3 +13,4 @@ mod support;
 mod templates;
 mod tls;
 mod transactions;
+mod websocket;

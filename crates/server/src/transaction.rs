@@ -70,7 +70,7 @@ pub struct Matched {
 pub struct Headers(Box<[u8]>);
 
 impl Headers {
-    fn new(headers: &HeaderMap) -> Self {
+    pub(crate) fn new(headers: &HeaderMap) -> Self {
         let size = headers
             .iter()
             .map(|(name, value)| name.as_str().len() + value.len() + 2);
@@ -285,7 +285,7 @@ fn add_body(target: &mut Map<String, Value>, body: Option<&Body>) {
 }
 
 /// Mockoon's list of headers that hold secrets.
-fn redacted(headers: &Headers) -> Value {
+pub(crate) fn redacted(headers: &Headers) -> Value {
     let headers = headers.list().into_iter().map(|(key, value)| {
         let value = match key.as_str() {
             "authorization" | "proxy-authorization" => match value.split_once(' ') {
