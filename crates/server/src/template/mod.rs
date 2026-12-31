@@ -132,7 +132,13 @@ fn sources(environment: &Environment) -> impl Iterator<Item = &String> {
             .chain([&response.file_path])
             .chain(values(&response.headers))
     });
+    let callbacks = environment.callbacks.iter().flat_map(|callback| {
+        [&callback.uri, &callback.body, &callback.file_path]
+            .into_iter()
+            .chain(values(&callback.headers))
+    });
     values(&environment.headers)
+        .chain(callbacks)
         .chain(values(&environment.proxy_req_headers))
         .chain(values(&environment.proxy_res_headers))
         .chain(responses)

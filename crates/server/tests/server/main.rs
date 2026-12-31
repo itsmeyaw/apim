@@ -1,6 +1,7 @@
 //! Real HTTP requests against Mock Servers started from Environments.
 
 mod admin;
+mod callbacks;
 mod crud;
 mod faker;
 mod files;

@@ -108,6 +108,28 @@
   list, and `NODE_EXTRA_CA_CERTS` is not read. TLS 1.0 and 1.1 are not supported.
 - The text after `An error occurred while trying to proxy to …:` is our own.
 
+## Callbacks
+
+- At most 1,024 Callbacks of one Mock Server wait or are being sent, and their bodies together
+  hold at most 64 MiB. One that does not fit is not sent and is reported. Mockoon has no limit.
+- A Callback that is not answered within 60 seconds fails. Node's `fetch` waits 300 seconds.
+- Stopping or restarting a Mock Server drops the Callbacks that have not finished.
+- A file is read up to 32 MiB. A file sent as the body that is no Template is sent byte for byte;
+  Mockoon reads it as UTF-8, which damages a binary file.
+- Callback files obey the allowed folders, as file bodies do.
+- A relative URL to a server that listens on every interface goes to the loopback address.
+- `status` in a Callback's Template does nothing. In Mockoon it can change the status of the
+  Response that is being sent.
+- A request that has reached the depth limit is only reported when its Response has Callbacks.
+  Mockoon reports it for every Response.
+- Callbacks without a `User-Agent` are sent as `mockaw`, and no `Accept-Encoding` is sent, so
+  targets answer uncompressed unless they compress anyway.
+- A header that HTTP cannot carry is left out; in Mockoon the whole Callback fails.
+- A host name with characters that are not ASCII is not converted, so the Callback fails.
+- A user name or password in a URL is replaced by `[REDACTED]` in the record.
+- The recorded request headers are those sent. Mockoon leaves out the ones `fetch` adds.
+- Only the first 64 KiB of the answer are kept, as for other Transactions.
+
 ## Transactions and the Admin API
 
 - 1,000 Transactions are kept for each Environment, not 100. `--max-transaction-logs 0` keeps none;
@@ -214,6 +236,8 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
   Mockoon repairs it.
 - A mock without a hostname listens on `127.0.0.1` only. Mockoon listens on every interface.
 - Mocks started this way have no Admin API.
+- Mocks started this way send their Callbacks, as Mockoon's do, to any URL the file names. Only
+  the files they read are limited to the allowed folders.
 - The requests of a mock are logged to `~/.mockaw/logs/` only; errors also go to stderr.
 - There is one more tool, `get_mock`, which gives the content of a mock file.
 - Ports in messages are the ones really listened on.
