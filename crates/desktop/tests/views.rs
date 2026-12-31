@@ -390,8 +390,13 @@ fn the_data_view_adds_formats_copies_moves_and_deletes_buckets() {
         f["data"][2]["value"] == "{\n  \"b\": 1,\n  \"a\": 2\n}"
     });
     retype(&mut rt, "bucket-value", "{");
-    tap(&mut rt, "format-bucket");
-    assert!(shown(&rt).contains("not valid JSON"));
+    let elements = rt.elements();
+    let format = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some("format-bucket"));
+    assert!(format.is_some_and(|button| button.disabled));
+    let why = format.and_then(|button| button.help.as_deref());
+    assert_eq!(why, Some("EOF while parsing an object at line 1 column 1"));
 
     tap(&mut rt, "duplicate");
     tap(&mut rt, "up");

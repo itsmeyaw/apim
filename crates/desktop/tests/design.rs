@@ -5,11 +5,12 @@ mod common;
 #[expect(dead_code, reason = "shared with the other tests")]
 mod ui;
 
+use std::collections::BTreeMap;
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 
 use common::{Folder, get, named, port, shown, wait, window};
-use mockaw_desktop::state::{Install, Release, Server, Step, View};
+use mockaw_desktop::state::{Action, Install, Release, Server, Step, View};
 use mockaw_desktop::{Launch, Places, Window};
 use rune::{ElementInfo, Env, Key, Mods, Runtime};
 use serde_json::{Value, json};
@@ -230,19 +231,108 @@ fn settings_titles_stand_out_and_groups_are_apart() {
     assert_eq!(font(&heading).0, 18.0);
 }
 
-#[test]
-fn the_route_and_its_response_are_two_groups() {
-    let folder = Folder::new();
-    let rt = open(&folder);
-    let [address, about, responses, summary] =
-        ["address", "about", "responses", "summary"].map(|key| keyed_in(&rt, "route/", key));
-    assert_eq!(gap(&address, &about), 8.0);
-    assert_eq!(gap(&about, &responses), 24.0);
-    assert_eq!(gap(&responses, &summary), 8.0);
-    let picked = found(&rt, "the picked Response", |e| {
-        e.path.contains("responses") && e.text.as_deref().is_some_and(|t| t.starts_with("1. 200"))
+/// The room between `left` and what is to the right of it.
+fn beside(left: &ElementInfo, right: &ElementInfo) -> f32 {
+    (right.rect[0] - left.rect[0] - left.rect[2]).round()
+}
+
+/// An Environment with a WebSocket Route as well.
+fn with_websocket() -> Value {
+    let mut shop = environment("Shop");
+    let chat = json!({
+        "uuid": FOLDER, "type": "ws", "endpoint": "chat", "responses": [{ "default": true }],
     });
-    assert_eq!(font(&picked).1, 500.0);
+    if let Some(routes) = shop["routes"].as_array_mut() {
+        routes.push(chat);
+    }
+    if let Some(children) = shop["rootChildren"].as_array_mut() {
+        children.push(json!({ "type": "route", "uuid": FOLDER }));
+    }
+    shop
+}
+
+#[test]
+fn the_route_its_response_and_what_that_sends_are_three_groups() {
+    let folder = Folder::new();
+    let file = folder.environment("shop.json", &with_websocket());
+    for (size, response_gap, content_gap) in [((1400.0, 900.0), 32.0, 24.0), (SMALLEST, 24.0, 16.0)]
+    {
+        let mut rt = sized(&folder, vec![file.clone()], size);
+        for route in ["GET /hello", "CRUD /things", "WS /chat"] {
+            rt.click_by_role_in("route-list", "treeitem", route);
+            settle(&mut rt);
+            let what = format!("{route} at {size:?}");
+            let in_editor = |key| keyed_in(&rt, "route/", key);
+            let mut about = in_editor("about");
+            assert_eq!(gap(&in_editor("address"), &about), 8.0, "{what}");
+            if route.starts_with("WS") {
+                let streaming = in_editor("streaming");
+                assert_eq!(gap(&about, &streaming), 8.0, "{what}");
+                about = streaming;
+            }
+            let [responses, summary, tabs, content] =
+                ["responses", "summary", "response-tabs", "tab-content"].map(in_editor);
+            assert_eq!(gap(&about, &responses), response_gap, "{what}");
+            assert_eq!(gap(&responses, &summary), 8.0, "{what}");
+            assert_eq!(gap(&summary, &tabs), content_gap, "{what}");
+            // A tab that scrolls reaches a little over its content.
+            assert!(gap(&tabs, &content) <= 8.0, "{what}");
+
+            // What is one thing is closer than what is beside it.
+            let [kind, path, latency_name, latency] =
+                ["kind", "path", "after", "latency"].map(in_editor);
+            assert_eq!(beside(&kind, &path), 4.0, "{what}");
+            assert_eq!(beside(&latency_name, &latency), 4.0, "{what}");
+            let add = in_editor("add-response");
+            assert_eq!(beside(&in_editor("response-trigger"), &add), 12.0, "{what}");
+            let label = in_editor("response-label");
+            if label.rect[1] < latency.rect[1] + latency.rect[3] {
+                assert_eq!(beside(&latency, &label), 12.0, "{what}");
+            }
+            if route.starts_with("GET") {
+                let status = in_editor("status-trigger");
+                assert_eq!(beside(&status, &latency_name), 12.0, "{what}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_slash_is_in_the_field_of_the_path_but_not_in_the_path() {
+    let folder = Folder::new();
+    let file = folder.environment("shop.json", &with_websocket());
+    let mut rt = sized(&folder, vec![file], SMALLEST);
+    for (route, path) in [
+        ("GET /hello", "hello"),
+        ("CRUD /things", "things"),
+        ("WS /chat", "chat"),
+    ] {
+        rt.click_by_role_in("route-list", "treeitem", route);
+        settle(&mut rt);
+        let [x, y, width, height] = keyed(&rt, "path").rect;
+        let slash = keyed(&rt, "slash").rect;
+        assert!(
+            slash[0] > x && slash[0] + slash[2] < x + width / 2.0,
+            "{route}"
+        );
+        assert!(
+            slash[1] >= y && slash[1] + slash[3] <= y + height,
+            "{route}"
+        );
+        assert!(control(&rt, "textbox", "Path").path.contains("/path"));
+
+        let at = (slash[0] + slash[2] / 2.0, slash[1] + slash[3] / 2.0);
+        rt.pointer_down(at.0, at.1);
+        rt.pointer_up(at.0, at.1);
+        settle(&mut rt);
+        let edit = &rt.state.form.route.path;
+        assert_eq!((edit.text.as_str(), edit.focused), (path, true));
+        assert_eq!(edit.range(), (0, 0));
+        // A slash typed or pasted in front is still left out.
+        press(&mut rt, Key::Text("/v1/".to_owned()), Mods::NONE);
+        settle(&mut rt);
+        assert_eq!(rt.state.form.route.path.text, format!("v1/{path}"));
+    }
 }
 
 #[test]
@@ -277,6 +367,163 @@ fn started(rt: &mut Runtime<Window>) -> u16 {
         panic!("not running");
     };
     port
+}
+
+/// Where each element is, by its path. The icon of Restart gives way to a spinner.
+fn places(rt: &Runtime<Window>) -> BTreeMap<String, [f32; 4]> {
+    let elements = rt.elements().into_iter();
+    elements
+        .filter(|e| !e.exiting && !e.path.contains("restart-icon"))
+        // The row's status mark is named for what it says.
+        .map(|e| (e.path.replace("/Restarting", "/Running"), e.rect))
+        .collect()
+}
+
+/// Everything that was there `before` is there still, where it was.
+fn assert_unmoved(before: &BTreeMap<String, [f32; 4]>, rt: &Runtime<Window>, when: &str) {
+    let now = places(rt);
+    for (path, rect) in before {
+        assert_eq!(now.get(path), Some(rect), "{path} {when}");
+    }
+}
+
+#[test]
+fn a_restart_moves_nothing_and_shows_that_it_works_after_a_while() {
+    let folder = Folder::new();
+    // A port of its own, so that the address reads the same before and after.
+    let free = TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr());
+    let mut shop = environment("Shop");
+    shop["port"] = free.expect("a port").port().into();
+    let file = folder.environment("shop.json", &shop);
+    let mut rt = open_files(&folder, &[&file]);
+    let listening = started(&mut rt);
+    settle(&mut rt);
+    let before = places(&rt);
+    assert!(before.keys().any(|path| path.ends_with("/open-in-browser")));
+
+    rt.click("restart");
+    for frame in 0..1000 {
+        rt.frame(1.0 / 60.0);
+        assert_unmoved(&before, &rt, &format!("in frame {frame}"));
+        if frame > 30 && matches!(named(&rt.state, "Shop").server, Server::Running { .. }) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert_eq!(port(&rt.state, "Shop"), listening);
+
+    // A restart that takes long, which a test cannot make the Mock Server do.
+    settle(&mut rt);
+    rt.update(move |window: &mut Window, tx| {
+        tx.animated();
+        window.workspace.environments[0].server = Server::Restarting {
+            port: listening,
+            slow: false,
+        };
+    });
+    let spinner = |rt: &Runtime<Window>| keyed(rt, "restarting").opacity;
+    for frame in 0..60 {
+        rt.frame(1.0 / 60.0);
+        assert_unmoved(&before, &rt, &format!("in frame {frame} of a long restart"));
+        if frame == 6 {
+            assert!(spinner(&rt) < 0.05, "{}", spinner(&rt));
+        }
+    }
+    assert!(spinner(&rt) > 0.9, "{}", spinner(&rt));
+
+    // Longer still, and the header says so beside the address.
+    let id = rt.state.workspace.environments[0].id;
+    rt.update(move |window, tx| window.dispatch(Action::RestartSlow(id), tx));
+    settle(&mut rt);
+    assert_eq!(
+        keyed(&rt, "server-state").text.as_deref(),
+        Some("Restarting")
+    );
+    assert_unmoved(&before, &rt, "once a restart is called one");
+    for name in ["Restart", "Stop"] {
+        let button = control(&rt, "button", name);
+        assert!(button.disabled, "{name}");
+        assert_eq!(
+            button.help.as_deref(),
+            Some("The Mock Server is restarting.")
+        );
+    }
+}
+
+#[test]
+fn the_address_stays_where_it_is_whatever_the_server_does() {
+    let folder = Folder::new();
+    let mut rt = open(&folder);
+    let states = [
+        Server::Stopped,
+        Server::Starting,
+        Server::Running { port: 3000 },
+        Server::Restarting {
+            port: 3000,
+            slow: false,
+        },
+        Server::Restarting {
+            port: 3000,
+            slow: true,
+        },
+        Server::Stopping,
+        Server::Failed("Busy".to_owned()),
+    ];
+    let mut places = Vec::new();
+    for state in states {
+        rt.state.workspace.environments[0].server = state;
+        rt.update(|_, _| {});
+        settle(&mut rt);
+        let address = keyed(&rt, "address").rect;
+        places.push([address[0], address[1]]);
+    }
+    assert_eq!(places, vec![places[0]; places.len()]);
+}
+
+/// Nothing that says or does anything begins above `room`.
+fn assert_below(rt: &Runtime<Window>, room: f32) {
+    let shown = rt.elements().into_iter();
+    let shown = shown.filter(|e| !e.exiting && (e.text.is_some() || e.focusable));
+    for element in shown {
+        assert!(
+            element.rect[1] >= room,
+            "{} {:?}",
+            element.path,
+            element.rect
+        );
+    }
+}
+
+#[test]
+fn nothing_lies_under_the_macos_window_buttons_and_full_screen_has_no_strip() {
+    let folder = Folder::new();
+    let file = folder.environment("shop.json", &environment("Shop"));
+    for size in [SMALLEST, (1400.0, 900.0)] {
+        let mut rt = sized(&folder, vec![file.clone()], size);
+        let title = |rt: &Runtime<Window>| worded(rt, "Environments").rect[1];
+        // A headless window has the buttons of a macOS one.
+        assert!((keyed(&rt, "title-strip").rect[3] - 28.0).abs() < 0.5);
+        let windowed = title(&rt);
+        let failed = mockaw_desktop::state::Action::Failed("Gone wrong".to_owned());
+        rt.update(move |window, tx| window.dispatch(failed, tx));
+        settle(&mut rt);
+        assert!(shown(&rt).contains("Gone wrong"));
+        assert_below(&rt, 28.0);
+        open_settings(&mut rt);
+        assert_below(&rt, 28.0);
+        press(&mut rt, Key::Escape, Mods::NONE);
+        settle(&mut rt);
+
+        // In full screen the buttons are gone, and so is the strip.
+        rt.set_titlebar_inset(0.0);
+        settle(&mut rt);
+        assert!((windowed - title(&rt) - 28.0).abs() < 0.5);
+        assert!(
+            rt.elements()
+                .iter()
+                .all(|e| !e.path.contains("title-strip"))
+        );
+    }
 }
 
 #[test]
@@ -1329,7 +1576,7 @@ fn the_mark_of_a_part_of_a_request_is_that_of_a_folder() {
 fn the_toolbar_of_the_logs_fits_and_drops_icons_before_words() {
     let folder = Folder::new();
     let file = folder.environment("shop.json", &environment("Shop"));
-    for (size, icons) in [((1400.0, 900.0), 3), (SMALLEST, 0)] {
+    for (size, icons) in [((1400.0, 900.0), 2), (SMALLEST, 0)] {
         let mut rt = logs(&folder, &file, size);
         let parts = [
             "log-filter",

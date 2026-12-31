@@ -17,6 +17,9 @@ const STEP: f32 = 12.0;
 /// The same for a notice, which is as wide as the window and so moves less.
 const LESS: f32 = 6.0;
 
+/// The seconds a restart takes before its button shows that it works.
+pub(crate) const BUSY_AFTER: f32 = 0.4;
+
 /// Lets nothing in the window come or go by itself.
 pub(crate) fn still<S>(cx: &mut Cx<S>) {
     cx.default_transition(Transition::none());
@@ -117,9 +120,13 @@ pub(crate) fn toast(toast: El) -> El {
         .enter_in_instant()
 }
 
-/// Fades what is in `layer` over the first `below`.
-fn over(layer: &mut Vec<El>, below: usize, springs: SpringPair) {
-    let fade = Transition::opacity().springs(springs);
+/// Fades in and out in its place.
+pub(crate) fn fades() -> Transition {
+    Transition::opacity().springs(SpringPair::new(COME, GO))
+}
+
+/// Lets what is in `layer` over the first `below` `fade`.
+fn over(layer: &mut Vec<El>, below: usize, fade: Transition) {
     let above = layer.split_off(below);
     layer.extend(above.into_iter().map(|el| el.transition(fade)));
 }
@@ -127,10 +134,11 @@ fn over(layer: &mut Vec<El>, below: usize, springs: SpringPair) {
 /// Lets the menu or list in `layer` over the first `below` fade out. It opens at once, as those of
 /// the system do.
 pub(crate) fn menus(layer: &mut Vec<El>, below: usize) {
-    over(layer, below, SpringPair::new(Spring::NONE, GO));
+    let springs = SpringPair::new(Spring::NONE, GO);
+    over(layer, below, fades().springs(springs));
 }
 
 /// Lets the dialogs in `layer` over the first `below` fade in where they are.
 pub(crate) fn dialogs(layer: &mut Vec<El>, below: usize) {
-    over(layer, below, SpringPair::new(COME, GO));
+    over(layer, below, fades());
 }

@@ -1,5 +1,7 @@
 //! Messages that stay until dismissed.
 
+use std::collections::HashSet;
+
 use rune::{El, Tx};
 use rune_kit::{Button, ButtonVariant, Callout};
 
@@ -15,9 +17,14 @@ use crate::views::{library, send};
 const SHOWN: usize = 4;
 
 fn lines(all: &[String]) -> String {
-    let mut shown: Vec<&str> = all.iter().take(SHOWN).map(String::as_str).collect();
-    let more = format!("and {} more", all.len().saturating_sub(SHOWN));
-    if all.len() > SHOWN {
+    let mut told = HashSet::new();
+    // The same words say nothing a second time.
+    let mut shown: Vec<&str> = all.iter().map(String::as_str).collect();
+    shown.retain(|line| told.insert(*line));
+    let cut = shown.len().saturating_sub(SHOWN);
+    let more = format!("and {cut} more");
+    shown.truncate(SHOWN);
+    if cut > 0 {
         shown.push(&more);
     }
     shown.join("\n")

@@ -8,6 +8,7 @@ mod file;
 mod headers;
 mod help;
 mod icon;
+mod json;
 pub(super) mod lucide;
 mod menu;
 mod number;
@@ -15,7 +16,6 @@ mod select;
 mod text;
 mod toggle;
 
-pub(crate) use code::pretty;
 pub(super) use code::{BOX, Code, editor, format_json, framed};
 pub(super) use combo::{Combo, combo, query};
 pub(super) use confirm::{Confirm, confirm};
@@ -23,12 +23,13 @@ pub(super) use file::{PathField, path_field};
 pub(super) use headers::headers;
 pub(super) use help::{at, explain, with_keys};
 pub(super) use icon::{CARET, act, at_end, beside, caret, mark, more, with_icon};
+pub(crate) use json::pretty;
 pub(crate) use menu::MenuAt;
 pub(super) use menu::{OpenMenu, menu};
 pub(super) use number::{Number, number, number_lens};
 pub(super) use select::{Choice, options, select};
 pub(super) use text::{halves, input, labelled};
-pub(super) use toggle::{explained, marked_toggle, toggle};
+pub(super) use toggle::{explained, toggle};
 
 use rune::TextEdit;
 

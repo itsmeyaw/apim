@@ -1,5 +1,7 @@
 //! Splitting a Template into text and tags, with Handlebars' whitespace rules.
 
+use std::ops::Range;
+
 use super::Error;
 use super::value::parse_number;
 
@@ -46,6 +48,8 @@ pub(super) struct Tag {
     pub(super) kind: Kind,
     pub(super) tokens: Vec<Token>,
     pub(super) line: usize,
+    /// The bytes of the source it takes.
+    pub(super) span: Range<usize>,
     /// The content of a raw block.
     pub(super) raw: Box<str>,
     strip_left: bool,
@@ -92,7 +96,10 @@ pub(super) fn pieces(source: &str) -> Result<Vec<Piece>, Error> {
         if !text.is_empty() {
             pieces.push(Piece::Text(std::mem::take(&mut text)));
         }
-        pieces.push(Piece::Tag(lexer.tag()?));
+        let from = source.len() - lexer.rest.len();
+        let mut tag = lexer.tag()?;
+        tag.span = from..source.len() - lexer.rest.len();
+        pieces.push(Piece::Tag(tag));
     }
     text.push_str(lexer.rest);
     if !text.is_empty() {
@@ -144,6 +151,7 @@ impl<'a> Lexer<'a> {
             kind: Kind::Mustache { escaped: true },
             tokens: Vec::new(),
             line,
+            span: 0..0,
             raw: "".into(),
             strip_left: false,
             strip_right: false,

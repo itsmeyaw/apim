@@ -144,7 +144,7 @@ impl Workspace {
         entry.content = Content::Loaded(Box::new(document));
         let name = entry.name();
         let serving = matches!(entry.server, Server::Running { .. });
-        entry.stale |= entry.server == Server::Starting;
+        entry.stale |= entry.server.is_starting();
         let mut effects = vec![Effect::Known(entry.path.clone(), stamp)];
         // Mockoon restarts a running server with the new content.
         if serving {
