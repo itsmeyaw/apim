@@ -2,6 +2,7 @@
 //!
 //! Ported from Mockoon's `admin-api.ts`, MIT licence, see `THIRD_PARTY_NOTICES.md`.
 
+mod data_buckets;
 mod variables;
 
 use std::fmt;
@@ -18,7 +19,7 @@ use hyper::{Method, StatusCode};
 use mockaw_core::Environment;
 use serde_json::{Value, json};
 use subtle::ConstantTimeEq as _;
-use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::broadcast::{self, error::RecvError};
 use tokio::sync::mpsc;
 use tokio::time::{Instant, interval_at};
 
@@ -135,12 +136,9 @@ pub(crate) fn answer(live: &Arc<Live>, request: &RequestData) -> Option<Response
             ok(headers, json!({ "message": "Logs have been purged" }))
         }
         ("PUT", "/environment") => update(live, headers, &head.headers, request.raw()),
-        _ if rest.starts_with("/data-buckets") => {
-            let message = json!({ "message": "Not supported yet" });
-            send_json(StatusCode::NOT_IMPLEMENTED, headers, &message)
-        }
         _ => {
-            let (status, json) = variables::answer(live, request, method, sent)?;
+            let (status, json) = data_buckets::answer(live, method, sent)
+                .or_else(|| variables::answer(live, request, method, sent))?;
             send_text(status, headers, &json)
         }
     };
@@ -206,24 +204,10 @@ fn bearer(headers: &HeaderMap) -> Option<&str> {
     (scheme.eq_ignore_ascii_case("bearer") && !token.is_empty()).then_some(token)
 }
 
-/// JavaScript's `parseInt`, `None` for `NaN`.
-fn parse_int(text: &str) -> Option<i64> {
-    let text = text.trim_start();
-    let (sign, digits) = match text.strip_prefix('-') {
-        Some(digits) => (-1, digits),
-        None => (1, text.strip_prefix('+').unwrap_or(text)),
-    };
-    let end = digits.find(|c: char| !c.is_ascii_digit());
-    let digits = &digits[..end.unwrap_or(digits.len())];
-    // Only too many digits can fail once there is one.
-    (!digits.is_empty()).then(|| sign * digits.parse().unwrap_or(i64::MAX))
-}
-
-/// A page of the Transactions, cut as Mockoon's `slice` cuts them: `NaN` counts as 0 and a
-/// negative position from the end.
+/// A page of the Transactions, cut as Mockoon's `slice` cuts them: `NaN` counts as 0.
 fn logs(live: &Live, parameters: &Value) -> Value {
     let number = |name: &str, default| match parameters[name].as_str() {
-        Some(text) => parse_int(text),
+        Some(text) => query::parse_int(text),
         None => Some(default),
     };
     let (page, limit) = (number("page", 1), number("limit", 10));
@@ -234,17 +218,7 @@ fn logs(live: &Live, parameters: &Value) -> Value {
         .zip(limit)
         .map(|(start, limit)| start.saturating_add(limit));
     let kept = live.transactions.list();
-    let position = |at: Option<i64>| {
-        let at = at.unwrap_or(0);
-        let from_end = usize::try_from(at.unsigned_abs()).unwrap_or(usize::MAX);
-        if at < 0 {
-            kept.len().saturating_sub(from_end)
-        } else {
-            from_end.min(kept.len())
-        }
-    };
-    let (start, end) = (position(start), position(end));
-    let page = kept.get(start..end).unwrap_or_default();
+    let page = query::slice(&kept, start.unwrap_or(0), end.unwrap_or(0));
     page.iter().map(|one| one.log_entry()).collect()
 }
 
@@ -277,40 +251,57 @@ fn message(transaction: &Transaction) -> Bytes {
     format!("data: {event}\n\n").into()
 }
 
-/// Server-sent events: the kept Transactions, the newest `maxlogs` of them, then each new one.
-fn events(live: &Live, mut headers: HeaderMap, parameters: &Value) -> Response {
-    let (kept, mut added) = live.transactions.follow();
-    let max = parameters["maxlogs"].as_str().and_then(parse_int);
+/// What the event stream sends, until the reader leaves or the Mock Server stops: the state of
+/// the Data Buckets and the kept Transactions, then each change and each new Transaction.
+async fn follow(
+    live: Arc<Live>,
+    kept: Vec<Arc<Transaction>>,
+    mut added: broadcast::Receiver<Arc<Transaction>>,
+    sender: mpsc::Sender<Bytes>,
+) {
+    // Before the state is read, so that no change is missed.
+    let mut processed = live.processed.subscribe();
+    let history = data_buckets::message(&live).into_iter();
+    for one in history.chain(kept.iter().map(|one| message(one))) {
+        if sender.send(one).await.is_err() {
+            return;
+        }
+    }
+    let mut stopping = live.stopping.clone();
+    let mut keep_alive = interval_at(Instant::now() + KEEP_ALIVE, KEEP_ALIVE);
+    loop {
+        let next = tokio::select! {
+            added = added.recv() => match added {
+                Ok(transaction) => message(&transaction),
+                // A reader this slow misses some.
+                Err(RecvError::Lagged(_)) => continue,
+                Err(RecvError::Closed) => return,
+            },
+            Ok(()) = processed.changed() => match data_buckets::message(&live) {
+                Some(state) => state,
+                None => continue,
+            },
+            _ = keep_alive.tick() => Bytes::from_static(b":\n\n"),
+            () = sender.closed() => return,
+            () = async { drop(stopping.wait_for(|&stop| stop).await) } => return,
+        };
+        if sender.send(next).await.is_err() {
+            return;
+        }
+    }
+}
+
+/// Server-sent events, of the newest `maxlogs` kept Transactions.
+fn events(live: &Arc<Live>, mut headers: HeaderMap, parameters: &Value) -> Response {
+    let max = parameters["maxlogs"].as_str().and_then(query::parse_int);
     let max = max.and_then(|max| usize::try_from(max).ok());
+    let (mut kept, added) = live.transactions.follow();
     let skipped = max
         .filter(|&max| max > 0)
         .map_or(0, |max| kept.len().saturating_sub(max));
+    kept.drain(..skipped);
     let (sender, receiver) = mpsc::channel(16);
-    let mut stopping = live.stopping.clone();
-    tokio::spawn(async move {
-        for transaction in kept.into_iter().skip(skipped) {
-            if sender.send(message(&transaction)).await.is_err() {
-                return;
-            }
-        }
-        let mut keep_alive = interval_at(Instant::now() + KEEP_ALIVE, KEEP_ALIVE);
-        loop {
-            let next = tokio::select! {
-                added = added.recv() => match added {
-                    Ok(transaction) => message(&transaction),
-                    // A reader this slow misses some.
-                    Err(RecvError::Lagged(_)) => continue,
-                    Err(RecvError::Closed) => return,
-                },
-                _ = keep_alive.tick() => Bytes::from_static(b":\n\n"),
-                () = sender.closed() => return,
-                () = async { drop(stopping.wait_for(|&stop| stop).await) } => return,
-            };
-            if sender.send(next).await.is_err() {
-                return;
-            }
-        }
-    });
+    tokio::spawn(follow(Arc::clone(live), kept, added, sender));
     for (name, value) in [
         (header::CONTENT_TYPE, "text/event-stream"),
         (header::CACHE_CONTROL, "no-cache"),

@@ -331,20 +331,6 @@ async fn a_request_head_over_16_kib_is_refused() {
 }
 
 #[tokio::test]
-async fn data_bucket_bodies_are_refused_for_now() {
-    let routes = [answering("bucket", json!({ "bodyType": "DATABUCKET" }))];
-    let server = start(&routes, json!({})).await;
-
-    let reply = server.get("/bucket").await;
-
-    assert_eq!(reply.status, 500);
-    assert_eq!(
-        reply.text(),
-        "Error while serving the content: Data Bucket bodies are not supported yet"
-    );
-}
-
-#[tokio::test]
 async fn every_request_and_failure_is_reported() {
     let routes = [answering("bad", json!({ "statusCode": 100 }))];
     let server = start(&routes, json!({})).await;
