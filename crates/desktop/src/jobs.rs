@@ -141,13 +141,11 @@ pub(crate) fn run(job: Job, mockoon: &[PathBuf]) -> Report {
         Job::Import {
             specification,
             into,
-        } => match import(&specification, &into) {
-            Ok(()) => added(vec![into], Vec::new(), Vec::new()),
-            Err(error) => {
-                let problem = format!("Cannot import {specification}: {error}");
-                added(Vec::new(), Vec::new(), vec![problem])
-            }
-        },
+        } => {
+            let result = import(&specification, &into)
+                .map_err(|error| format!("Cannot import {specification}: {error}"));
+            Report::Imported { into, result }
+        }
         Job::Reimport {
             specification,
             number,

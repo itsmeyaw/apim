@@ -7,9 +7,14 @@
 )]
 
 mod common;
+#[expect(dead_code, reason = "shared with the other tests")]
+mod ui;
 
 use std::fs;
+use std::io::{Read as _, Write as _};
+use std::net::TcpListener;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Sender, channel};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
@@ -23,6 +28,7 @@ use mockaw_desktop::state::{
 };
 use rune::Runtime;
 use serde_json::{Value, json};
+use ui::type_text;
 
 const HELLO: &str = "11111111-1111-4111-8111-111111111111";
 
@@ -770,6 +776,114 @@ fn a_drag_over_a_dialog_of_the_app_is_told_that_it_has_to_wait() {
     rt.drag_files(vec![pets], Some((600.0, 300.0)));
     step(&mut rt);
     assert!(shown(&rt).contains("Close the dialog before you drop files"));
+}
+
+/// Answers one request with `status` and `body` once the sender is told to.
+fn held(status: &'static str, body: &'static str) -> (String, Sender<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+    let address = listener.local_addr().expect("an address");
+    let (release, released) = channel();
+    thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("a connection");
+        let mut request = [0; 1024];
+        drop(stream.read(&mut request));
+        released.recv().expect("the release");
+        let head = format!(
+            "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        drop(stream.write_all(format!("{head}{body}").as_bytes()));
+    });
+    (format!("http://{address}/pets.yaml"), release)
+}
+
+/// A specification whose import takes until the sender is told to answer what it refers to.
+fn slow_specification(folder: &Folder, status: &'static str) -> (PathBuf, Sender<()>) {
+    let (url, release) = held(status, "type: string");
+    let content =
+        format!("content: {{ application/json: {{ schema: {{ $ref: '{url}' }} }} }}, description");
+    let path = folder.0.join("openapi.yaml");
+    let text = PETS
+        .replace("Pets", "Slow")
+        .replace("description", &content);
+    fs::write(&path, text).expect("a specification");
+    (path, release)
+}
+
+fn noted(words: &'static str) -> impl Fn(&Window) -> bool {
+    move |window| {
+        let note = window.workspace.note.as_ref();
+        note.is_some_and(|note| note.words == words)
+    }
+}
+
+#[test]
+fn the_next_question_waits_until_the_running_import_is_done() {
+    let folder = Folder::new();
+    let (slow, release) = slow_specification(&folder, "200 OK");
+    // Both suggest `openapi.json`.
+    let other = Folder::new();
+    let fast = specification(&other, "openapi.yaml", "Fast");
+    let data = Folder::new();
+    let mut rt = window(&data, &[]);
+    pause(&mut rt);
+    drop_on(&mut rt, vec![slow]);
+    asked(&mut rt);
+    drop_on(&mut rt, vec![fast]);
+    pause(&mut rt);
+
+    let into = folder.0.join("openapi.json");
+    answer(&mut rt, Some(into.clone()));
+    pause(&mut rt);
+    assert!(rt.file_dialog().is_none(), "asked while the import runs");
+    wait(
+        &mut rt,
+        "the word",
+        noted("openapi.yaml waits until the running import is done"),
+    );
+
+    release.send(()).expect("a waiting server");
+    asked_to_save(&mut rt, "openapi.json");
+    // The first file is there now, so the system asks before replacing it, and Mockaw refuses a
+    // file that is open.
+    answer(&mut rt, Some(into.clone()));
+    wait(&mut rt, "the refusal", |w| !w.workspace.messages.is_empty());
+    assert!(shown(&rt).contains("is already open"));
+    wait(&mut rt, "the first", loaded);
+    assert_eq!(names(&rt.state), ["Slow"]);
+    let saved = Environment::open(&into).expect("the file").environment;
+    assert_eq!(saved.name, "Slow");
+}
+
+#[test]
+fn an_import_from_the_menu_waits_for_a_running_one_that_may_fail() {
+    let folder = Folder::new();
+    let (slow, release) = slow_specification(&folder, "500 Internal Server Error");
+    let data = Folder::new();
+    let mut rt = window(&data, &[]);
+    pause(&mut rt);
+    drop_on(&mut rt, vec![slow]);
+    asked(&mut rt);
+    answer(&mut rt, Some(folder.0.join("openapi.json")));
+
+    let (url, serve) = held("200 OK", PETS);
+    serve.send(()).expect("a waiting server");
+    click(&mut rt, "Import, export and settings");
+    rt.click_by_role("menuitem", "Import OpenAPI from a URL…");
+    step(&mut rt);
+    type_text(&mut rt, &url);
+    click(&mut rt, "Import…");
+    pause(&mut rt);
+    assert!(rt.file_dialog().is_none(), "asked while the import runs");
+
+    release.send(()).expect("a waiting server");
+    asked_to_save(&mut rt, "pets.json");
+    assert!(shown(&rt).contains("Cannot import"));
+    answer(&mut rt, Some(folder.0.join("pets.json")));
+    wait(&mut rt, "the import", |w| {
+        !w.workspace.environments.is_empty() && loaded(w)
+    });
+    assert_eq!(names(&rt.state), ["Pets"]);
 }
 
 #[test]

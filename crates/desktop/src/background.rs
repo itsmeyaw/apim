@@ -21,7 +21,7 @@ use tokio::time::sleep;
 use crate::files::Files;
 use crate::state::{
     Action, DiskAction, Effect, EnvironmentId, Job, LibraryAction, LogsAction, MAX_PROBLEMS,
-    Problem, SocketEntry, SocketEvent,
+    Problem, Report, SocketEntry, SocketEvent,
 };
 use crate::update::{Source, Updates};
 use crate::watch::{self, Watching};
@@ -232,11 +232,20 @@ fn send_to_writer(writes: &UnboundedSender<Effect>, effect: Effect, deliver: &De
 /// Runs a job that reads a specification.
 fn import(job: Job, deliver: &Deliver) {
     let deliver = Arc::clone(deliver);
+    let into = match &job {
+        Job::Import { into, .. } => Some(into.clone()),
+        _ => None,
+    };
     spawn(async move {
         let done = spawn_blocking(move || jobs::run(job, &[])).await;
-        deliver(match done {
-            Ok(report) => Action::Library(LibraryAction::Done(report)),
-            Err(error) => Action::Failed(error.to_string()),
+        deliver(match (done, into) {
+            (Ok(report), _) => Action::Library(LibraryAction::Done(report)),
+            // Reported all the same, or the next import would wait for this one.
+            (Err(error), Some(into)) => Action::Library(LibraryAction::Done(Report::Imported {
+                into,
+                result: Err(error.to_string()),
+            })),
+            (Err(error), None) => Action::Failed(error.to_string()),
         });
     });
 }

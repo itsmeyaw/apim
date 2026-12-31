@@ -3,16 +3,11 @@
 
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::time::Duration;
 
 use mockaw_core::openapi::Format;
 use mockaw_core::{Environment, Opened, Route, RouteType};
-use mockaw_server::is_url;
 
-use super::{Content, Document, Effect, EnvironmentId, View, Workspace};
-
-/// How often a question that waits for another file dialog is tried again.
-const RETRY_DIALOG: Duration = Duration::from_millis(500);
+use super::{Content, Document, Effect, EnvironmentId, ImportStep, View, Workspace};
 
 /// An Environment of Mockoon's that can be copied.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -81,6 +76,11 @@ pub enum Report {
         asked: bool,
         search: u64,
     },
+    /// An import is over. `into` is now to be opened, or there is a problem.
+    Imported {
+        into: PathBuf,
+        result: Result<(), String>,
+    },
     /// Files that are now to be opened.
     Added {
         paths: Vec<PathBuf>,
@@ -118,11 +118,10 @@ pub enum LibraryAction {
     Export(EnvironmentId, PathBuf, Format),
     /// The file of this entry is an `OpenAPI` specification, which is imported and not opened.
     Specification(EnvironmentId),
+    /// Asking where to save what specifications describe.
+    Queue(ImportStep),
     /// Says something for a moment about files that wait.
     Tell(String),
-    /// Another file dialog is open: asks again in a moment where to save.
-    AskLater,
-    AskDestination,
     Done(Report),
 }
 
@@ -218,48 +217,10 @@ impl Workspace {
             }
             LibraryAction::Export(id, to, format) => self.export(id, to, format),
             LibraryAction::Specification(id) => self.specification(id),
+            LibraryAction::Queue(step) => self.queue(step),
             LibraryAction::Tell(words) => self.tell(words),
-            LibraryAction::AskLater => {
-                let again = super::Action::Library(LibraryAction::AskDestination);
-                vec![Effect::Later(RETRY_DIALOG, Box::new(again))]
-            }
-            LibraryAction::AskDestination => vec![Effect::AskDestination(None)],
             LibraryAction::Done(report) => self.done(report),
         }
-    }
-
-    fn import(&mut self, specification: String, into: PathBuf) -> Vec<Effect> {
-        if self.refuse_open(&into) {
-            return Vec::new();
-        }
-        // A URL can take a while, during which nothing else would say that something happens.
-        let reading = is_url(&specification).then(|| format!("Reading {specification}…"));
-        let mut effects = reading.map_or_else(Vec::new, |words| self.tell(words));
-        effects.push(Effect::Job(Job::Import {
-            specification,
-            into,
-        }));
-        effects
-    }
-
-    /// Takes the entry of a specification off the list again and has it imported.
-    fn specification(&mut self, id: EnvironmentId) -> Vec<Effect> {
-        let Some(position) = self.environments.iter().position(|e| e.id == id) else {
-            return Vec::new();
-        };
-        let entry = &self.environments[position];
-        let (path, before) = (entry.path.clone(), entry.before);
-        // Without one opened after it, the selection goes back to where it was.
-        let last = position + 1 == self.environments.len();
-        if self.selected == Some(id)
-            && last
-            && let Some(before) = before.filter(|&before| self.environment(before).is_some())
-        {
-            self.selected = Some(before);
-        }
-        let mut effects = self.remove(id);
-        effects.push(Effect::AskDestination(Some(path)));
-        effects
     }
 
     fn reimport(&mut self, id: EnvironmentId, specification: String) -> Vec<Effect> {
@@ -463,6 +424,7 @@ impl Workspace {
                 }
                 Vec::new()
             }
+            Report::Imported { into, result } => self.imported(into, result),
             Report::Added {
                 paths,
                 copied,

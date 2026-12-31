@@ -38,7 +38,7 @@ use crate::Window;
 use crate::state::{Action, Columns, Content, OpenEnvironment, ThemeChoice, View};
 use crate::theme::{Theme, space};
 
-pub(crate) use library::{ask_destination, import};
+pub(crate) use library::ask_destination;
 pub(crate) use route::Tab;
 
 /// The sizes of the last frame's editor box and Route editor.

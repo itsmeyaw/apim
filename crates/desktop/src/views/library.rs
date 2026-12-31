@@ -4,11 +4,14 @@
 use std::path::{Path, PathBuf};
 
 use mockaw_core::openapi::Format;
+use mockaw_server::is_url;
 use rune::{El, FileDialogOptions, ScrollSpec, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Checkbox, CheckboxColors, Dialog, MenuItem, context_menu};
 
 use crate::Window;
-use crate::state::{Action, Candidate, DiskAction, EnvironmentId, LibraryAction, Offer};
+use crate::state::{
+    Action, Candidate, DiskAction, EnvironmentId, ImportStep, LibraryAction, Offer,
+};
 use crate::theme::{Theme, space};
 use crate::views::{centered, environments, hint, muted, openapi, preferences, send, title};
 
@@ -94,64 +97,42 @@ pub(super) fn choose_specification(_: &mut Window, tx: &mut Tx) {
     }
     .filter("OpenAPI", &["json", "yaml", "yml"]);
     tx.open_file(options, |window: &mut Window, answer, tx| match answer {
-        Ok(Some(specification)) => import(window, specification, tx),
+        Ok(Some(specification)) => import(window, specification.display().to_string(), tx),
         Ok(None) => {}
         Err(error) => dialog_failed(window, &error, tx),
     });
 }
 
-/// Imports a specification, after those that are waiting.
-pub(crate) fn import(window: &mut Window, specification: PathBuf, tx: &mut Tx) {
-    if window.specifications.contains(&specification) {
-        return;
-    }
-    window.specifications.push_back(specification);
-    if window.specifications.len() == 1 {
-        ask_destination(window, tx);
-    }
+/// Asks where to save the Environment made from a specification, after those that wait.
+pub(super) fn import(window: &mut Window, specification: String, tx: &mut Tx) {
+    let step = ImportStep::Ask(specification);
+    window.dispatch(Action::Library(LibraryAction::Queue(step)), tx);
 }
 
-/// Asks where to save the Environment made from the first specification that waits.
-pub(crate) fn ask_destination(window: &mut Window, tx: &mut Tx) {
-    let Some(specification) = window.specifications.front() else {
-        return;
+/// Asks where to save the Environment that `specification`, a path or a URL, describes.
+pub(crate) fn ask_destination(window: &mut Window, specification: &str, tx: &mut Tx) {
+    let name = if is_url(specification) {
+        openapi::file_name(specification)
+    } else {
+        let stem = Path::new(specification).file_stem().unwrap_or_default();
+        format!("{}.json", stem.to_string_lossy())
     };
-    let stem = specification.file_stem().unwrap_or_default();
     let options = FileDialogOptions {
         title: "Save the New Environment".into(),
         directory: window.workspace.storage_folder(),
-        file_name: Some(format!("{}.json", stem.to_string_lossy())),
+        file_name: Some(name),
         ..FileDialogOptions::default()
     };
     tx.save_file(options, |window: &mut Window, answer, tx| {
-        if matches!(&answer, Err(error) if error.0 == DIALOG_IS_OPEN) {
-            let waiting = window.specifications.front().cloned();
-            if waiting != window.told_waiting {
-                let name = waiting.as_deref().and_then(Path::file_name);
-                let name = name.unwrap_or_default().to_string_lossy();
-                let words = format!("{name} waits until the open file dialog is closed");
-                window.told_waiting = waiting;
-                window.dispatch(Action::Library(LibraryAction::Tell(words)), tx);
+        let step = match answer {
+            Err(error) if error.0 == DIALOG_IS_OPEN => ImportStep::Busy,
+            Ok(into) => ImportStep::Answered(into),
+            Err(error) => {
+                dialog_failed(window, &error, tx);
+                ImportStep::Answered(None)
             }
-            window.dispatch(Action::Library(LibraryAction::AskLater), tx);
-            return;
-        }
-        window.told_waiting = None;
-        let specification = window.specifications.pop_front();
-        match answer {
-            Ok(into) => {
-                if let Some((specification, into)) = specification.zip(into) {
-                    let specification = specification.display().to_string();
-                    let action = LibraryAction::Import {
-                        specification,
-                        into,
-                    };
-                    window.dispatch(Action::Library(action), tx);
-                }
-            }
-            Err(error) => dialog_failed(window, &error, tx),
-        }
-        ask_destination(window, tx);
+        };
+        window.dispatch(Action::Library(LibraryAction::Queue(step)), tx);
     });
 }
 

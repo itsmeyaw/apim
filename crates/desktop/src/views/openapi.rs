@@ -26,7 +26,7 @@ pub(crate) fn ask(window: &mut Window, reimport: Option<EnvironmentId>, tx: &mut
 }
 
 /// A name for the new Environment File from the end of a URL.
-fn file_name(url: &str) -> String {
+pub(super) fn file_name(url: &str) -> String {
     let path = url.split(['?', '#']).next().unwrap_or_default();
     let path = path.split_once("://").map_or(path, |(_, rest)| rest);
     let last = path.trim_end_matches('/').split_once('/');
@@ -60,14 +60,7 @@ fn submit(window: &mut Window, tx: &mut Tx) {
         window.dispatch(Action::Library(action), tx);
         return;
     }
-    let folder = window.workspace.storage_folder();
-    let name = file_name(&from);
-    library::save_to(tx, "Save the New Environment", folder, name, move |into| {
-        Action::Library(LibraryAction::Import {
-            specification: from,
-            into,
-        })
-    });
+    library::import(window, from, tx);
 }
 
 fn choose_file(_: &mut Window, tx: &mut Tx) {

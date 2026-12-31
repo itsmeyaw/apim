@@ -17,7 +17,7 @@ mod theme;
 mod views;
 mod watch;
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 pub use background::Places;
@@ -101,10 +101,6 @@ pub struct Window {
     environment_menu: Option<(EnvironmentId, PointerPress)>,
     /// Where an `OpenAPI` specification is to be read from, while that is asked.
     specification: Option<Source>,
-    /// Specifications to import. The first is being asked about.
-    specifications: VecDeque<PathBuf>,
-    /// The specification the user was told waits for another file dialog.
-    told_waiting: Option<PathBuf>,
     /// The fields of the settings dialog, while it is open.
     preferences: Option<PreferenceFields>,
     /// Width of the list of requests, as a share of the Logs view.
@@ -138,8 +134,6 @@ impl Window {
             files_menu: None,
             environment_menu: None,
             specification: None,
-            specifications: VecDeque::new(),
-            told_waiting: None,
             preferences: None,
             logs_width: 0.4,
             menubar: MenubarState::default(),
@@ -165,8 +159,9 @@ impl Window {
                     ThemeChoice::Dark => ColorScheme::Dark,
                     ThemeChoice::Light => ColorScheme::Light,
                 }),
-                Effect::AskDestination(Some(path)) => views::import(self, path, tx),
-                Effect::AskDestination(None) => views::ask_destination(self, tx),
+                Effect::AskDestination(specification) => {
+                    views::ask_destination(self, &specification, tx);
+                }
                 effect => self.send(effect),
             }
         }

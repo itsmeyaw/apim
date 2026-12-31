@@ -7,6 +7,7 @@ mod disk;
 mod document;
 mod edit;
 mod environment;
+mod imports;
 mod library;
 mod logs;
 mod parts;
@@ -30,6 +31,7 @@ pub use disk::{Disk, DiskAction, MISSING, OnDisk, Stamp};
 pub use document::{Document, Row, RowItem};
 pub use edit::{Edit, HeaderChange, HeaderList, ResponseField, RouteField, Setting, clean_path};
 pub use environment::{Content, OpenEnvironment, Server, View};
+pub use imports::ImportStep;
 pub use library::{Candidate, Found, Job, LibraryAction, Note, Offer, Reimporting, Report};
 pub use logs::{Entry, LogRow, Logs, LogsAction, Notice, local_time, readable};
 pub use parts::{BucketChange, CallbackChange, RuleChange, SendChange, TlsChange};
@@ -260,9 +262,8 @@ pub enum Effect {
     /// The Environment was closed: its file is no longer of interest.
     Forget(EnvironmentId, PathBuf),
     Job(Job),
-    /// Asks where to save the Environment made from a specification: this one, after those that
-    /// wait, or else the first of those.
-    AskDestination(Option<PathBuf>),
+    /// Asks where to save the Environment that this specification, a path or a URL, describes.
+    AskDestination(String),
     AppUpdate(UpdateEffect),
     /// The installer waits: end the app and start it again.
     Relaunch,
@@ -295,6 +296,7 @@ pub struct Workspace {
     pub offer: Option<Offer>,
     pub reimport: Option<Reimporting>,
     reimports: u64,
+    imports: imports::Imports,
     pub columns: Columns,
     pub update: Update,
     resizes: u64,

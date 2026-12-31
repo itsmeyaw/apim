@@ -399,7 +399,7 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
   switch to turn that off, as `--disable-external-refs` does in the CLI.
 - An OpenAPI specification that is dropped on the window, chosen in Open…, given by the system or
   named on the command line is imported: Mockaw asks where to save the new Environment, one
-  specification at a time. It gets no entry in the list, and `--start` does not start it. Mockoon
+  specification at a time, and the next only when the import before it is done. It gets no entry in the list, and `--start` does not start it. Mockoon
   imports a specification only from its menu.
 - While one of Mockaw's dialogs is open, the window takes no dropped files and says so.
 - Open files are watched by default. A change by another program is loaded when there are no

@@ -4,9 +4,9 @@ use std::path::PathBuf;
 
 use mockaw_core::{Environment, Opened};
 use mockaw_desktop::state::{
-    Action, DiskAction, Edit, Effect, EnvironmentId, Install, Job, LibraryAction, MAX_PROBLEMS,
-    OnDisk, Release, Remembered, Report, Server, Setting, Step, UpdateAction, UpdateEffect,
-    Workspace,
+    Action, DiskAction, Edit, Effect, EnvironmentId, ImportStep, Install, Job, LibraryAction,
+    MAX_PROBLEMS, OnDisk, Release, Remembered, Report, Server, Setting, Step, UpdateAction,
+    UpdateEffect, Workspace,
 };
 
 fn paths(names: &[&str]) -> Vec<PathBuf> {
@@ -388,4 +388,45 @@ fn a_value_asked_for_is_not_put_on_what_was_selected_since() {
     let asked_for = workspace.selection();
     workspace.apply(Action::Chosen(Box::new(asked_for), Box::new(path())));
     assert_eq!(workspace.environments[1].name(), "Chosen");
+}
+
+#[expect(clippy::panic, reason = "a test helper fails the test")]
+fn give_up(effects: Vec<Effect>) -> Action {
+    let found = effects.into_iter().find_map(|effect| match effect {
+        Effect::Later(_, action) => match *action {
+            Action::Library(LibraryAction::Queue(ImportStep::GiveUp(_))) => Some(*action),
+            _ => None,
+        },
+        _ => None,
+    });
+    found.unwrap_or_else(|| panic!("no time limit"))
+}
+
+#[test]
+fn an_import_that_never_reports_holds_up_the_queue_only_for_a_while() {
+    let mut workspace = Workspace::default();
+    let step = |step| Action::Library(LibraryAction::Queue(step));
+    let asks = |effects: &[Effect], about: &str| {
+        effects
+            .iter()
+            .any(|e| matches!(e, Effect::AskDestination(s) if s == about))
+    };
+    let effects = workspace.apply(step(ImportStep::Ask("/a.yaml".to_owned())));
+    assert!(asks(&effects, "/a.yaml"), "{effects:?}");
+    workspace.apply(step(ImportStep::Ask("/b.yaml".to_owned())));
+
+    let into = Some(PathBuf::from("/x.json"));
+    let effects = workspace.apply(step(ImportStep::Answered(into.clone())));
+    assert!(!asks(&effects, "/b.yaml"), "{effects:?}");
+
+    let effects = workspace.apply(give_up(effects));
+    assert!(asks(&effects, "/b.yaml"), "{effects:?}");
+    // The first may still write its file, which is therefore not given to the second.
+    let effects = workspace.apply(step(ImportStep::Answered(into)));
+    assert!(
+        !effects.iter().any(|e| matches!(e, Effect::Job(_))),
+        "{effects:?}"
+    );
+    let message = workspace.messages.last().map(String::as_str);
+    assert!(message.is_some_and(|m| m.contains("another import is still writing /x.json")));
 }
