@@ -16,6 +16,7 @@ mod pattern;
 mod proxy;
 mod query;
 mod record;
+mod regexp;
 mod request;
 mod request_data;
 mod response;

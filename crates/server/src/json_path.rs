@@ -3,8 +3,7 @@
 //!
 //! Templates use it, and so can Rules.
 
-use regress::Regex;
-
+use crate::regexp::{Expression, GAVE_UP, Searches, compile};
 use crate::template::Error;
 use crate::template::value::Value;
 
@@ -36,7 +35,7 @@ enum Filter {
     Root(Vec<String>),
     /// `@property`: the name or index of the value.
     Property,
-    Match(Box<Filter>, Regex),
+    Match(Box<Filter>, Expression),
 }
 
 /// A value found, and whether the path may have found several.
@@ -52,6 +51,7 @@ pub(crate) fn query(data: &Value, path: &str, visits: &mut usize) -> Result<Opti
     let mut run = Run {
         root: data,
         visits: 0,
+        searches: Searches::default(),
     };
     let mut found = vec![(data.clone(), false)];
     for step in &steps {
@@ -60,6 +60,9 @@ pub(crate) fn query(data: &Value, path: &str, visits: &mut usize) -> Result<Opti
             run.step(step, item, &mut next)?;
         }
         found = next;
+    }
+    if run.searches.gave_up() {
+        return Err(Error::new(GAVE_UP));
     }
     *visits += run.visits;
     Ok(match found.as_slice() {
@@ -74,6 +77,7 @@ pub(crate) fn query(data: &Value, path: &str, visits: &mut usize) -> Result<Opti
 struct Run<'a> {
     root: &'a Value,
     visits: usize,
+    searches: Searches,
 }
 
 impl Run<'_> {
@@ -182,7 +186,7 @@ impl Run<'_> {
         Ok(())
     }
 
-    fn evaluate(&self, filter: &Filter, current: &Value, property: &Value) -> Value {
+    fn evaluate(&mut self, filter: &Filter, current: &Value, property: &Value) -> Value {
         let follow = |from: &Value, names: &[String]| {
             names
                 .iter()
@@ -211,7 +215,7 @@ impl Run<'_> {
             Filter::Match(text, pattern) => {
                 let text = self.evaluate(text, current, property);
                 let text = text.to_text(64 * 1024);
-                Value::Bool(text.is_ok_and(|text| pattern.find(&text).is_some()))
+                Value::Bool(text.is_ok_and(|text| self.searches.test(pattern, &text)))
             }
         }
     }
@@ -453,7 +457,7 @@ impl<'a> Parser<'a> {
         let pattern = &self.rest[..end];
         self.rest = &self.rest[end + 1..];
         let flags = self.take_while(|c| c.is_ascii_alphabetic());
-        let pattern = Regex::with_flags(pattern, flags).ok()?;
+        let pattern = compile(pattern, flags).ok()?;
         self.space();
         self.eat(")")
             .then(|| Filter::Match(Box::new(operand), pattern))
