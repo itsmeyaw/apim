@@ -228,6 +228,7 @@ struct Importer<'a> {
 }
 
 /// What the Responses for one status code of an operation share.
+#[derive(Clone)]
 struct Status {
     code: u16,
     headers: Vec<Header>,
@@ -453,8 +454,9 @@ impl<'a> Importer<'a> {
         for (name, entry) in examples {
             match self.version {
                 Version::Swagger => {
-                    status.send_as(&name);
-                    responses.push(self.example_response(&status, name, entry, &described)?);
+                    let mut own = status.clone();
+                    own.send_as(&name);
+                    responses.push(self.example_response(&own, name, entry, &described)?);
                 }
                 Version::OpenApi => match entry.get("value") {
                     Some(value) => {

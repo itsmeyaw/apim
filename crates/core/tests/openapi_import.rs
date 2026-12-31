@@ -273,6 +273,7 @@ paths:
           examples:
             application/xml: "<a/>"
             application/json: { b: 1 }
+            Named: <b/>
 "#;
     let environment = import(specification);
     let responses = &environment.routes[0].responses;
@@ -281,11 +282,16 @@ paths:
         summary(responses),
         [
             ("application/xml", "<a/>", true),
-            ("application/json", "{\n  \"b\": 1\n}", false)
+            ("application/json", "{\n  \"b\": 1\n}", false),
+            ("Named", "<b/>", false)
         ]
     );
     let types: Vec<_> = responses.iter().map(|r| &r.headers[0].value).collect();
-    assert_eq!(types, ["application/xml", "application/json"]);
+    // A name that is no media type leaves what `produces` says.
+    assert_eq!(
+        types,
+        ["application/xml", "application/json", "application/xml"]
+    );
 }
 
 #[test]
