@@ -236,3 +236,23 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
 - The body editor always wraps long lines (Mockoon has a setting), and Tab moves to the next control
   instead of indenting.
 - Alt with an arrow key moves the focused Route, Folder or Response.
+
+## Logs and recorded Routes
+
+A Route made from a Transaction gives the same status, headers and body again.
+
+- Its Response has templating off and `"mockawAsWritten": true`: headers are sent as written, and no
+  `Content-Type` or charset is added. Mockoon leaves templating on, so a recorded `{{` runs there,
+  and it would add a charset to this Response.
+- A compressed body is stored decompressed, without `Content-Encoding`, so that it can be edited, as
+  in Mockoon. JSON is stored as received, not reformatted.
+- A binary body goes into a `recorded-<uuid>` file next to the Environment File. Mockoon stores a
+  placeholder.
+- A body of which only the first 64 KiB were kept, or one sent from a file, is refused with the
+  reason. Mockoon records the cut or missing text.
+- A request that a Route answered gets the new Route in front of it, so that the new one answers.
+- Headers of the connection (such as `Connection` and `Transfer-Encoding`) are left out.
+- Recording makes no Route for a request that a Route answered. Mockoon makes one unless a Route with
+  the same method and path exists.
+- "Copy as cURL" quotes for a POSIX shell, and refuses a binary or cut request body.
+- The list shows each request's time and duration. There is no HAR export.
