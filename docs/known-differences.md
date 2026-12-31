@@ -208,7 +208,8 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
   same content, also with the same seed. Each word list holds at most 100 of faker.js's entries.
 - Fake data is English only. `--faker-locale` takes Mockoon's locales; any other than `en` gives
   English and one warning.
-- A seed (`--faker-seed`) covers `faker`, its shortcuts and the other random helpers. The same
+- A seed (`--faker-seed`) covers `faker`, its shortcuts, the other random helpers and the `RANDOM`
+  response mode, which Mockoon's seed does not. Random latency is not covered. The same
   requests, one after another, get the same values after every start of a Mock Server. Requests that
   arrive at the same time may get each other's values. Dates relative to now move with the clock;
   give `refDate` to fix them.
