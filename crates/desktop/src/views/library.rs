@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use mockaw_core::openapi::Format;
 use mockaw_server::is_url;
 use rune::{El, FileDialogOptions, Icon, ScrollSpec, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, Checkbox, CheckboxColors, Dialog, MenuItem, glyphs};
+use rune_kit::{Button, ButtonVariant, Checkbox, CheckboxColors, Dialog, Kit, MenuItem, glyphs};
 
 use crate::Window;
 use crate::state::{
@@ -181,12 +181,16 @@ const MENU: [&[(&str, &Icon, Command)]; 3] = {
 /// The menu at `window.files_menu`.
 pub(super) fn menu(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
     let item = |&(label, icon, command): &(&str, &'static Icon, Command)| {
-        MenuItem::new(label)
-            .icon(icon)
-            .disabled(!commands::available(&window.workspace, command))
-            .on_select_tx(move |window: &mut Window, tx: &mut Tx| {
+        let item = MenuItem::new(label).icon(icon).on_select_tx(
+            move |window: &mut Window, tx: &mut Tx| {
                 commands::run(window, command, tx);
-            })
+            },
+        );
+        if commands::available(&window.workspace, command) {
+            item
+        } else {
+            item.help("Open an Environment first.").aria_disabled(true)
+        }
     };
     let Some(at) = &window.files_menu else {
         return;
@@ -319,14 +323,21 @@ fn offer_footer(chosen: usize, theme: &Theme) -> El {
                 .autofocus()
                 .key("offer-dismiss"),
         )
-        .child(
-            Button::new(copy)
-                .variant(ButtonVariant::Contrast)
-                .disabled(chosen == 0)
-                .on_press(library(|| LibraryAction::CopyChosen))
-                .build(k)
-                .key("offer-copy"),
-        )
+        .child(copy_button(copy, chosen, k))
+}
+
+fn copy_button(words: String, chosen: usize, k: &Kit) -> El {
+    let button = Button::new(words)
+        .variant(ButtonVariant::Contrast)
+        .aria_disabled(chosen == 0)
+        .on_press(library(|| LibraryAction::CopyChosen))
+        .build(k)
+        .key("offer-copy");
+    if chosen == 0 {
+        button.help("Choose at least one Environment.")
+    } else {
+        button
+    }
 }
 
 /// The first screen, and the screen after the last Environment was closed.

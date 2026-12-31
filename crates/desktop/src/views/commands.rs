@@ -5,7 +5,7 @@
 
 use mockaw_core::RouteType;
 use mockaw_core::openapi::Format;
-use rune::{KeyPlatform, MenuItem, Shortcut, Tx};
+use rune::{Chord, KeyPlatform, MenuItem, Shortcut, Tx};
 
 use crate::Window;
 use crate::state::{
@@ -197,6 +197,13 @@ pub(crate) const COMMANDS: &[Entry] = {
         ),
     ]
 };
+
+/// The keys of `command` on `platform`, one for each keycap of a tooltip.
+pub(crate) fn keycaps(platform: KeyPlatform, command: Command) -> Vec<String> {
+    let entry = COMMANDS.iter().find(|entry| entry.command == command);
+    let chord = entry.and_then(|entry| entry.keys?.parse::<Chord>().ok());
+    chord.map_or_else(Vec::new, |chord| chord.keycaps_on(platform))
+}
 
 /// Whether a dialog waits for an answer, so that nothing else is to be done.
 pub(crate) fn modal_open(window: &Window) -> bool {
@@ -538,6 +545,22 @@ mod tests {
             assert_eq!(
                 menus[0].1,
                 file(&["-", "Settings…", "Check for Updates…", "Quit"])
+            );
+        }
+    }
+
+    #[test]
+    fn a_tooltip_shows_the_keys_of_the_platform() {
+        let keys = |platform| keycaps(platform, Command::StartStop).join(" ");
+        assert_eq!(keys(KeyPlatform::Mac), "⇧ ⌘ S");
+        assert_eq!(keys(KeyPlatform::Windows), "Ctrl Shift S");
+        assert_eq!(keys(KeyPlatform::Linux), "Ctrl Shift S");
+        // Every shortcut can be shown.
+        for entry in COMMANDS.iter().filter(|entry| entry.keys.is_some()) {
+            assert!(
+                !keycaps(KeyPlatform::Mac, entry.command).is_empty(),
+                "{}",
+                entry.title
             );
         }
     }

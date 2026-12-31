@@ -89,6 +89,19 @@ fn source_footer(source: &Source, go: &str, theme: &Theme) -> El {
             .build(k)
             .key("specification-file")
     });
+    let off = answer(source).is_none();
+    let go = Button::new(go)
+        .variant(ButtonVariant::Contrast)
+        .aria_disabled(off)
+        .on_press(submit)
+        .build(k)
+        .key("specification-go");
+    let why = if source.reimport.is_some() {
+        "Type a URL or choose a file first."
+    } else {
+        "Type a full http or https URL first."
+    };
+    let go = if off { go.help(why) } else { go };
     row()
         .w_full()
         .gap(space::NEAR)
@@ -102,14 +115,7 @@ fn source_footer(source: &Source, go: &str, theme: &Theme) -> El {
                 .build(k)
                 .key("specification-cancel"),
         )
-        .child(
-            Button::new(go)
-                .variant(ButtonVariant::Contrast)
-                .disabled(answer(source).is_none())
-                .on_press(submit)
-                .build(k)
-                .key("specification-go"),
-        )
+        .child(go)
 }
 
 fn source_dialog(window: &Window, source: &Source, theme: &Theme, layer: &mut Vec<El>) {
@@ -164,6 +170,20 @@ fn dismiss(window: &mut Window, tx: &mut Tx) {
 
 fn preview_footer(found: bool, theme: &Theme) -> El {
     let k = &theme.kit;
+    let add = Button::new("Add")
+        .variant(ButtonVariant::Contrast)
+        .aria_disabled(!found)
+        .on_press(|window: &mut Window, tx: &mut Tx| {
+            let action = Action::Library(LibraryAction::ApplyReimport);
+            window.dispatch(action, tx);
+        })
+        .build(k)
+        .key("reimport-add");
+    let add = if found {
+        add
+    } else {
+        add.help("There is nothing new to add.")
+    };
     row()
         .w_full()
         .gap(space::NEAR)
@@ -176,17 +196,7 @@ fn preview_footer(found: bool, theme: &Theme) -> El {
                 .autofocus()
                 .key("reimport-cancel"),
         )
-        .child(
-            Button::new("Add")
-                .variant(ButtonVariant::Contrast)
-                .disabled(!found)
-                .on_press(|window: &mut Window, tx: &mut Tx| {
-                    let action = Action::Library(LibraryAction::ApplyReimport);
-                    window.dispatch(action, tx);
-                })
-                .build(k)
-                .key("reimport-add"),
-        )
+        .child(add)
 }
 
 fn preview(window: &Window, reimporting: &Reimporting, theme: &Theme, layer: &mut Vec<El>) {

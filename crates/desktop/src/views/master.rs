@@ -6,7 +6,7 @@ use rune_kit::{Button, ButtonVariant, glyphs};
 use crate::Window;
 use crate::state::{Action, Edit};
 use crate::theme::{Theme, space};
-use crate::views::widgets::{Confirm, act, confirm, lucide};
+use crate::views::widgets::{Confirm, act, at_end, confirm, lucide};
 use crate::views::{ROW_PADDING, centered, column_title, detail, entry, marked, muted, send};
 
 pub(super) struct Item<'a> {
@@ -108,15 +108,16 @@ pub(super) fn actions(
     let k = &theme.kit;
     let move_to = |down| move || Action::Edit(step(down));
     let up = format!("Move {one} up");
-    let up = act(&glyphs::CHEVRON_UP, &up, index > 0, move_to(false), k);
+    let off = at_end(false, index, count);
+    let up = act(&glyphs::CHEVRON_UP, &up, off, move_to(false), k);
     let down = format!("Move {one} down");
-    let can_down = index + 1 < count;
-    let down = act(&glyphs::CHEVRON_DOWN, &down, can_down, move_to(true), k);
+    let off = at_end(true, index, count);
+    let down = act(&glyphs::CHEVRON_DOWN, &down, off, move_to(true), k);
     let copy = format!("Duplicate {one}");
     let copy = act(
         &lucide::COPY_PLUS,
         &copy,
-        true,
+        None,
         move || Action::Edit(duplicate.clone()),
         k,
     );

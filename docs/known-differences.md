@@ -417,7 +417,10 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
   Settings. The file dialog still lets the user pick any place.
 - The Admin API is off by default. Mockoon has it on. When switched on, it needs the token shown in
   Settings, which is new at each start of the app.
-- Certificates of HTTPS proxy targets are not checked by default, as in Mockoon.
+- Certificates of HTTPS proxy targets are not checked by default, as in Mockoon. The Proxy view says
+  so in text while that is so; Mockoon says it in a tooltip.
+- Fields are explained by tooltips on the field itself, which also show on keyboard focus, or by text.
+  Mockoon puts them behind info icons that only the pointer reaches. A switched-off button says why.
 - Quitting or closing with changes that cannot be saved asks first.
 - A Folder's add menu also offers a WebSocket Route. Mockoon's leaves it out.
 - A new Environment takes the port after the selected one, or 3000. It does not try random ports.
@@ -450,6 +453,7 @@ The Mockoon app has these and Mockaw's does not:
 - Selecting several Routes or other items, and actions on all of them.
 - Completions while a Template is typed.
 - A link from a Response to the last Transaction it answered.
+- The `Content-Type` a body is served with: the Body tab only shows the language it is highlighted as.
 - Importing an OpenAPI specification from pasted text.
 - Moving an Environment File to another folder.
 - A list of recently opened files.
