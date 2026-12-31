@@ -292,6 +292,7 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
 - Ports in messages are the ones really listened on.
 - The tool descriptions are our own.
 - A message of more than 4 MiB ends the program.
+- `list_mocks` leaves out files over 64 MiB.
 - Cloud tools are left out.
 
 ## Docker image

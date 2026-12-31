@@ -400,6 +400,25 @@ fn mocks_are_listed_from_the_app_folder_and_the_named_folders() {
 }
 
 #[test]
+fn a_file_over_64_mib_is_not_listed() {
+    let home = Home::new("list-large");
+    let mut large = environment(FIRST, "large");
+    large["routes"][0]["responses"][0]["body"] = "x".repeat(64 << 20).into();
+    home.write("mocks/large.json", &large.to_string());
+    home.write(
+        "mocks/small.json",
+        &environment(SECOND, "small").to_string(),
+    );
+
+    let list = Client::new(home.command(&["--data-dir", "mocks"])).list();
+
+    assert!(
+        list.contains("] small (") && !list.contains("] large ("),
+        "{list}"
+    );
+}
+
+#[test]
 fn an_empty_list_names_the_folders_searched() {
     let home = Home::new("empty");
     let mut client = Client::new(home.command(&["--data-dir", "named"]));
