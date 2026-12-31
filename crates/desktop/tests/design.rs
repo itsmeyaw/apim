@@ -13,10 +13,11 @@ use mockaw_desktop::state::{Install, Release, Server, Step, View};
 use mockaw_desktop::{Launch, Places, Window};
 use rune::{ElementInfo, Env, Key, Mods, Runtime};
 use serde_json::{Value, json};
-use ui::{click, loaded, press, step, tap, type_text, view};
+use ui::{click, loaded, press, step, tab, tap, type_text, view};
 
 const HELLO: &str = "11111111-1111-4111-8111-111111111111";
 const THINGS: &str = "55555555-5555-4555-8555-555555555555";
+const FOLDER: &str = "66666666-6666-4666-8666-666666666666";
 const OTHER: &str = "44444444-4444-4444-8444-444444444444";
 
 /// Two plain Routes and a CRUD Route, with something in every list.
@@ -561,5 +562,197 @@ fn the_smallest_window_keeps_the_path_usable_and_the_status_on_one_line() {
             field.rect[0] + field.rect[2] <= route.rect[0] + route.rect[2],
             "{key} runs out"
         );
+    }
+}
+
+const LONG: &str = "Reconciliation of the European warehouses, staging copy of the second quarter";
+
+/// Names, paths and headers that are longer than any place for them.
+fn long() -> Value {
+    let mut shop = environment(LONG);
+    shop["proxyMode"] = true.into();
+    shop["tlsOptions"] = json!({ "enabled": true });
+    shop["data"][0]["name"] = LONG.into();
+    shop["callbacks"][0]["name"] = LONG.into();
+    shop["callbacks"][0]["uri"] = format!("http://a.test/{}", "stock/".repeat(30)).into();
+    let header = json!([{ "key": "X-Long-".repeat(12), "value": "value ".repeat(30) }]);
+    for list in ["headers", "proxyReqHeaders", "proxyResHeaders"] {
+        shop[list] = header.clone();
+    }
+    let route = &mut shop["routes"][0];
+    route["endpoint"] = "warehouses/".repeat(20).into();
+    route["documentation"] = LONG.into();
+    let response = json!({ "label": LONG, "body": "hi", "headers": header });
+    route["responses"] = vec![response; 12].into();
+    let folder = json!({
+        "uuid": FOLDER, "name": LONG, "children": [{ "type": "route", "uuid": OTHER }],
+    });
+    shop["folders"] = json!([folder]);
+    shop["rootChildren"][1] = json!({ "type": "folder", "uuid": FOLDER });
+    shop
+}
+
+/// The part of `element` that shows, as left, top, right and bottom.
+fn shows(element: &ElementInfo) -> [f32; 4] {
+    let [x, y, width, height] = element.rect;
+    let [left, top, across, down] = element.visible;
+    let width = element.text_size.map_or(width, |[text, _]| width.min(text));
+    [
+        x.max(left),
+        y.max(top),
+        (x + width).min(left + across),
+        (y + height).min(top + down),
+    ]
+}
+
+/// Fails when words run into others or out of the window. Looks only at what is `within`.
+fn assert_apart(rt: &Runtime<Window>, within: &str, (width, height): (f32, f32), what: &str) {
+    let texts: Vec<(String, [f32; 4])> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| !e.exiting && e.opacity > 0.01 && e.path.contains(within))
+        // An editor lays out its own lines.
+        .filter(|e| !e.path.contains("code-pane") && !e.path.contains("editor"))
+        .filter_map(|e| Some((e.text.clone()?, shows(&e))))
+        .filter(|(_, [left, top, right, bottom])| right > left && bottom > top)
+        .collect();
+    assert!(texts.len() > 5, "{what}: {texts:?}");
+    for (index, (words, at)) in texts.iter().enumerate() {
+        assert!(
+            at[0] >= 0.0 && at[2] <= width + 0.5 && at[3] <= height + 0.5,
+            "{what}: {words:?} is out of the window at {at:?}"
+        );
+        for (other, by) in &texts[index + 1..] {
+            let across = at[2].min(by[2]) - at[0].max(by[0]);
+            let down = at[3].min(by[3]) - at[1].max(by[1]);
+            assert!(
+                across <= 1.0 || down <= 1.5,
+                "{what}: {words:?} at {at:?} runs into {other:?} at {by:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn long_words_do_not_run_into_each_other_at_either_size() {
+    let folder = Folder::new();
+    let file = folder.environment("shop.json", &long());
+    let bank = folder.environment("bank.json", &environment("Bank"));
+    for size in [(1400.0, 900.0), SMALLEST] {
+        let mut rt = sized(&folder, vec![file.clone(), bank.clone()], size);
+        rt.state.workspace.settings.admin_api = true;
+        click(&mut rt, "button", LONG);
+        // The view of the last window is remembered.
+        view(&mut rt, "Routes");
+        for part in ["Body", "Headers", "Rules", "Callbacks", "Settings"] {
+            tab(&mut rt, "response-tabs", part);
+            settle(&mut rt);
+            assert_apart(&rt, "", size, &format!("{part} at {size:?}"));
+        }
+        for name in ["Data", "Headers", "Callbacks", "Logs", "Proxy", "Settings"] {
+            view(&mut rt, name);
+            settle(&mut rt);
+            assert_apart(&rt, "", size, &format!("{name} at {size:?}"));
+        }
+        open_settings(&mut rt);
+        let what = format!("the settings at {size:?}");
+        assert_apart(&rt, "preferences-dialog-dialog", size, &what);
+    }
+}
+
+/// Fails unless all of `elements` start at the same place.
+fn assert_in_line(elements: &[(&str, ElementInfo)], what: &str) {
+    let lefts: Vec<(&str, f32)> = elements.iter().map(|(n, e)| (*n, e.rect[0])).collect();
+    let first = lefts.first().map(|(_, left)| *left);
+    assert!(
+        lefts.iter().all(|(_, left)| Some(*left) == first),
+        "{what}: {lefts:?}"
+    );
+}
+
+/// The texts under `within` that say exactly these `words`.
+fn texts(
+    rt: &Runtime<Window>,
+    within: &str,
+    words: &[&'static str],
+) -> Vec<(&'static str, ElementInfo)> {
+    let find = |words: &&'static str| {
+        let element = found(rt, words, |e| {
+            e.path.contains(within) && e.text.as_deref() == Some(*words)
+        });
+        (*words, element)
+    };
+    words.iter().map(find).collect()
+}
+
+/// The elements under `within` that have these `keys`.
+fn keys(
+    rt: &Runtime<Window>,
+    within: &str,
+    keys: &[&'static str],
+) -> Vec<(&'static str, ElementInfo)> {
+    let find = |key: &&'static str| (*key, keyed_in(rt, within, key));
+    keys.iter().map(find).collect()
+}
+
+#[test]
+fn what_stands_in_a_column_shares_one_left_edge() {
+    let folder = Folder::new();
+    let file = folder.environment("shop.json", &environment("Shop"));
+    for size in [(1400.0, 900.0), SMALLEST] {
+        let mut rt = sized(&folder, vec![file.clone()], size);
+        // The view of the last window is remembered.
+        view(&mut rt, "Routes");
+        let mut environments = texts(&rt, "/environments/", &["Environments", "Shop"]);
+        environments.extend(keys(&rt, "/environments/", &["new"]));
+        assert_in_line(&environments, "Environments");
+        let mut routes = texts(&rt, "/routes/", &["Routes", "GET", "POST", "CRUD"]);
+        routes.extend(keys(&rt, "/routes/", &["filter"]));
+        assert_in_line(&routes, "Routes");
+        let route = ["address", "about", "responses", "summary", "tab-content"];
+        assert_in_line(&keys(&rt, "/route/", &route), "the Route");
+        view(&mut rt, "Data");
+        let list = ["Data Buckets", "Things"];
+        assert_in_line(&texts(&rt, "/main/", &list), "Data Buckets");
+        view(&mut rt, "Callbacks");
+        let list = ["Callbacks", "Notify"];
+        assert_in_line(&texts(&rt, "callbacks", &list), "Callbacks");
+        view(&mut rt, "Settings");
+        let words = ["Mock Server", "Name", "Host", "Port", "Path prefix", "TLS"];
+        assert_in_line(&texts(&rt, "/main/", &words), "Environment settings");
+    }
+}
+
+#[test]
+fn the_settings_share_one_left_edge() {
+    let folder = Folder::new();
+    let file = folder.environment("shop.json", &environment("Shop"));
+    for size in [(1400.0, 900.0), SMALLEST] {
+        let mut rt = sized(&folder, vec![file.clone()], size);
+        open_settings(&mut rt);
+        let words = [
+            "Settings",
+            "Appearance",
+            "Updates",
+            "Files",
+            "When another program changes a file",
+            "Folder for new Environments",
+            "Mock Servers",
+            "Transactions per Environment",
+            "Environment variable prefix",
+        ];
+        let mut settings = texts(&rt, "preferences-dialog", &words);
+        let fields = [
+            "theme",
+            "watch-trigger",
+            "storage-folder",
+            "storage-choose",
+            "limit",
+            "prefix",
+            "proxy-verify",
+            "admin-api",
+        ];
+        settings.extend(keys(&rt, "preferences-dialog", &fields));
+        assert_in_line(&settings, "the settings");
     }
 }
