@@ -247,7 +247,11 @@ fn update(live: &Live, headers: HeaderMap, request: &HeaderMap, body: &[u8]) -> 
 
 /// One Transaction as a message of the event stream.
 fn message(transaction: &Transaction) -> Bytes {
-    let event = json!({ "event": "transaction-complete", "transaction": transaction.log_entry() });
+    let name = match transaction.callback {
+        Some(_) => "callback-transaction-complete",
+        None => "transaction-complete",
+    };
+    let event = json!({ "event": name, "transaction": transaction.log_entry() });
     format!("data: {event}\n\n").into()
 }
 
