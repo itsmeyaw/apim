@@ -561,11 +561,10 @@ async fn a_request_that_is_deep_already_sends_nothing() {
 
 #[tokio::test]
 async fn a_callback_that_is_not_answered_is_recorded_as_failed() {
-    // Bound and dropped, so that nothing listens there.
+    // It hangs up without an answer.
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("binds");
-    let address = listener.local_addr().expect("address");
-    drop(listener);
-    let uri = format!("http://{address}/x");
+    let uri = format!("http://{}/x", listener.local_addr().expect("address"));
+    tokio::spawn(async move { while listener.accept().await.is_ok() {} });
     let server = sending(callback("gone", "post", &uri, json!({})), json!({})).await;
 
     server.get("/go").await;
