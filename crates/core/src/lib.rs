@@ -8,7 +8,7 @@ mod refs;
 mod save;
 mod schema;
 
-pub use file::{OpenError, Opened};
+pub use file::{OpenError, Opened, check};
 pub use model::{
     BodyType, Callback, CallbackInvocation, ChildType, DataBucket, Environment, Extra, Folder,
     FolderChild, Header, KeyOrder, LogicalOperator, Method, ResponseMode, Route, RouteResponse,

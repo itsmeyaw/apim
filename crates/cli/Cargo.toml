@@ -10,5 +10,17 @@ publish.workspace = true
 name = "mockaw"
 path = "src/main.rs"
 
+[dependencies]
+mockaw-core = { workspace = true }
+# No colour support: the help and errors read the same, and the binary stays smaller.
+clap = { version = "4.6", default-features = false, features = [
+    "derive",
+    "error-context",
+    "help",
+    "std",
+    "suggestions",
+    "usage",
+] }
+
 [lints]
 workspace = true

@@ -49,6 +49,19 @@ fn read(json: &str) -> Result<(Map<String, Value>, Option<f64>), OpenError> {
     Ok((object, version))
 }
 
+/// What is wrong with an Environment File as it is, without upgrading or repairing it, in Mockoon's
+/// wording. Nothing wrong gives an empty list.
+pub fn check(json: &str) -> Result<Vec<String>, serde_json::Error> {
+    Ok(match read(json) {
+        Ok((mut object, version)) => match version.filter(|&v| v > f64::from(NEWEST)) {
+            Some(newer) => vec![OpenError::TooNew(newer).to_string()],
+            None => schema::repair(&mut object),
+        },
+        Err(OpenError::Json(error)) => return Err(error),
+        Err(_) => vec!["\"value\" must be of type object".to_owned()],
+    })
+}
+
 impl Environment {
     /// Reads the Environment File at `path`, see [`Environment::parse`].
     pub fn open(path: &Path) -> Result<Opened, OpenError> {
