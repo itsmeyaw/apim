@@ -1,11 +1,13 @@
 //! Reading what a client sent.
 
 use std::borrow::Cow;
+use std::pin::Pin;
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use http_body_util::{BodyExt as _, LengthLimitError, Limited};
-use hyper::body::{Body, Bytes};
-use tokio::time::timeout;
+use hyper::body::{Body, Bytes, Frame, SizeHint};
+use tokio::time::{Sleep, sleep, timeout};
 
 use crate::response::BoxError;
 
@@ -28,17 +30,69 @@ where
     B: Body,
     B::Error: Into<BoxError>,
 {
+    match timeout(BODY_TIMEOUT, limited(body, limit)?.collect()).await {
+        Ok(Ok(collected)) => Ok(collected.to_bytes()),
+        Ok(Err(error)) => Err(body_error(error)),
+        Err(_elapsed) => Err(BodyError::TooSlow),
+    }
+}
+
+fn limited<B: Body>(body: B, limit: u64) -> Result<Limited<B>, BodyError> {
     let limit = if limit == 0 { u64::MAX } else { limit };
     // A declared length that is too large is refused before anything is read.
     if body.size_hint().lower() > limit {
         return Err(BodyError::TooLarge);
     }
     let limit = usize::try_from(limit).unwrap_or(usize::MAX);
-    match timeout(BODY_TIMEOUT, Limited::new(body, limit).collect()).await {
-        Ok(Ok(collected)) => Ok(collected.to_bytes()),
-        Ok(Err(error)) if error.is::<LengthLimitError>() => Err(BodyError::TooLarge),
-        Ok(Err(error)) => Err(BodyError::Broken(error)),
-        Err(_elapsed) => Err(BodyError::TooSlow),
+    Ok(Limited::new(body, limit))
+}
+
+fn body_error(error: BoxError) -> BodyError {
+    if error.is::<LengthLimitError>() {
+        BodyError::TooLarge
+    } else {
+        BodyError::Broken(error)
+    }
+}
+
+/// The body as it arrives, under the limits of [`read_body`]. It fails with a [`BodyError`].
+pub(crate) fn streamed_body<B: Body>(body: B, limit: u64) -> Result<Streamed<B>, BodyError> {
+    Ok(Streamed {
+        body: limited(body, limit)?,
+        late: Box::pin(sleep(BODY_TIMEOUT)),
+    })
+}
+
+pub(crate) struct Streamed<B> {
+    body: Limited<B>,
+    late: Pin<Box<Sleep>>,
+}
+
+impl<B> Body for Streamed<B>
+where
+    B: Body + Unpin,
+    B::Error: Into<BoxError>,
+{
+    type Data = B::Data;
+    type Error = BodyError;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<B::Data>, BodyError>>> {
+        if let Poll::Ready(frame) = Pin::new(&mut self.body).poll_frame(context) {
+            return Poll::Ready(frame.map(|frame| frame.map_err(body_error)));
+        }
+        let late = self.late.as_mut().poll(context);
+        late.map(|()| Some(Err(BodyError::TooSlow)))
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.body.is_end_stream()
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        self.body.size_hint()
     }
 }
 

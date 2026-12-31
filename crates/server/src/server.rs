@@ -14,6 +14,7 @@ use tokio::time::timeout;
 use crate::events::{Event, Events};
 use crate::handler::Shared;
 use crate::listener;
+use crate::proxy::Proxy;
 
 /// Settings of a Mock Server that are not part of the Environment File.
 #[derive(Clone, Debug)]
@@ -28,6 +29,9 @@ pub struct Options {
     pub route_metadata_headers: bool,
     /// Bytes. 0 means no limit.
     pub max_request_body_size: u64,
+    /// Checks the certificate of an HTTPS proxy host. Mockoon does not by default, so that
+    /// targets with self-signed certificates work.
+    pub proxy_verify_tls: bool,
 }
 
 impl Default for Options {
@@ -38,6 +42,7 @@ impl Default for Options {
             random_latency: false,
             route_metadata_headers: false,
             max_request_body_size: 100 * 1024 * 1024,
+            proxy_verify_tls: false,
         }
     }
 }
@@ -87,9 +92,12 @@ impl MockServer {
         if environment.tls_options.enabled {
             return Err(StartError::Tls);
         }
+        let proxy = Proxy::new(&environment, options.proxy_verify_tls, &events)
+            .map_err(StartError::Other)?;
         let listener = listener::bind(&environment.hostname, environment.port).await?;
         let address = listener.local_addr().map_err(StartError::Other)?;
-        let shared = Arc::new(Shared::new(environment, &options, Arc::clone(&events)));
+        let shared = Shared::new(environment, &options, proxy, Arc::clone(&events));
+        let shared = Arc::new(shared);
         let (stop, stopping) = watch::channel(false);
         let accepting = tokio::spawn(listener::run(listener, shared, stopping));
         Ok(Self {

@@ -361,6 +361,7 @@ async fn every_request_and_failure_is_reported() {
                 method,
                 path,
                 status,
+                ..
             } => format!("{method} {path} {status}"),
             Event::Error { message, route } => {
                 format!("{message} @ {}", route.as_ref().expect("route").path)

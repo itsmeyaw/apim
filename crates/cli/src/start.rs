@@ -180,6 +180,7 @@ impl Args {
             random_latency: self.enable_random_latency,
             route_metadata_headers: self.enable_route_metadata_headers,
             max_request_body_size: self.max_request_body_size,
+            proxy_verify_tls: false,
         };
         let events = Arc::clone(&log);
         let server = MockServer::start(environment, options, move |event| events.event(event));
