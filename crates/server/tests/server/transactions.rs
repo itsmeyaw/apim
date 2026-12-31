@@ -1,0 +1,277 @@
+//! What a Mock Server records.
+
+use mockaw_server::{Event, MAX_STORED_BODY, Options, Transaction};
+use serde_json::{Value, json};
+use tokio::task::JoinSet;
+
+use crate::support::{environment, route, send, start, start_with, uuid};
+
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+async fn entry(server: &crate::support::Server, request: &str) -> Value {
+    send(server.address(), request).await;
+    let kept = server.server.transactions().list();
+    kept.last().expect("recorded").log_entry()
+}
+
+fn post(path: &str, headers: &str, body: &str) -> String {
+    format!(
+        "POST {path} HTTP/1.1\r\nHost: test\r\nConnection: close\r\nContent-Length: {}\r\n\
+         {headers}\r\n{body}",
+        body.len()
+    )
+}
+
+#[tokio::test]
+async fn a_transaction_has_mockoons_shape() {
+    let routes = [route("post", "users/:id", "made")];
+    let server = start(&routes, json!({ "endpointPrefix": "api" })).await;
+
+    let mut entry = entry(
+        &server,
+        &post(
+            "/api/users/a%20b?q=%2520&tag=one&tag=two&filter%5Bstate%5D=open&l[0]=x",
+            "Content-Type: text/plain\r\nX-Twice: 1\r\nX-Twice: 2\r\n",
+            "hello",
+        ),
+    )
+    .await;
+
+    let object = entry.as_object_mut().expect("object");
+    assert!(object.remove("timestampMs").expect("time").as_u64() > Some(1_700_000_000_000));
+    let id = object.remove("uuid").expect("uuid");
+    assert_eq!(id.as_str().map(str::len), Some(36));
+    let found = server.server.transactions().list()[0].uuid;
+    assert!(server.server.transactions().get(found).is_some());
+    assert_eq!(
+        entry,
+        json!({
+            "request": {
+                "method": "post",
+                "urlPath": "/api/users/a%20b",
+                "route": "/api/users/:id",
+                "params": [{ "name": "id", "value": "a b" }],
+                "query": "q=%2520&tag=one&tag=two&filter%5Bstate%5D=open&l[0]=x",
+                "queryParams": {
+                    "q": "%20", "tag": ["one", "two"], "filter": { "state": "open" }, "l": ["x"],
+                },
+                "body": "hello",
+                "headers": [
+                    { "key": "connection", "value": "close" },
+                    { "key": "content-length", "value": "5" },
+                    { "key": "content-type", "value": "text/plain" },
+                    { "key": "host", "value": "test" },
+                    { "key": "x-twice", "value": "1, 2" },
+                ],
+            },
+            "response": {
+                "statusCode": 200,
+                "statusMessage": "OK",
+                "headers": [
+                    { "key": "content-length", "value": "4" },
+                    { "key": "content-type", "value": "text/html; charset=utf-8" },
+                ],
+                "body": "made",
+            },
+            "routeResponseUUID": uuid("made"),
+            "routeUUID": uuid("post users/:id made"),
+            "proxied": false,
+        })
+    );
+}
+
+#[tokio::test]
+async fn an_unanswered_request_has_no_route_or_response_body() {
+    let server = start(&[], json!({})).await;
+
+    let entry = entry(&server, &post("/none", "", "")).await;
+
+    assert_eq!(entry["request"]["route"], Value::Null);
+    assert_eq!(entry["request"]["body"], "");
+    assert_eq!(entry["request"]["params"], json!([]));
+    assert_eq!(entry["response"]["statusCode"], 404);
+    assert_eq!(entry["response"].get("body"), None);
+    assert_eq!(entry.get("routeUUID"), None);
+}
+
+#[tokio::test]
+async fn secrets_are_redacted_only_in_the_log_entry() {
+    let mut secret = route("get", "x", "");
+    secret["responses"][0]["headers"] = json!([{ "key": "Set-Cookie", "value": "a=1" }]);
+    let server = start(&[secret], json!({})).await;
+
+    let entry = entry(
+        &server,
+        "GET /x HTTP/1.1\r\nHost: t\r\nConnection: close\r\nAuthorization: Bearer secret\r\n\
+         Proxy-Authorization: secret\r\nCookie: a=1\r\nCookie: b=2\r\nX-Api-Key: k\r\n\
+         Api-Key: k\r\nX-Auth-Token: k\r\nX-Custom: not-secret\r\n\r\n",
+    )
+    .await;
+
+    let value = |side: &str, key: &str| {
+        let headers = entry[side]["headers"].as_array().expect("headers");
+        let header = headers.iter().find(|header| header["key"] == key);
+        header.expect("header")["value"].clone()
+    };
+    assert_eq!(value("request", "authorization"), "Bearer [REDACTED]");
+    for key in [
+        "proxy-authorization",
+        "cookie",
+        "x-api-key",
+        "api-key",
+        "x-auth-token",
+    ] {
+        assert_eq!(value("request", key), "[REDACTED]", "{key}");
+    }
+    assert_eq!(value("request", "x-custom"), "not-secret");
+    assert_eq!(value("response", "set-cookie"), "[REDACTED]");
+    let kept = &server.server.transactions().list()[0];
+    let raw = kept.request_headers.list();
+    assert!(raw.contains(&("cookie".to_owned(), "a=1; b=2".to_owned())));
+}
+
+#[tokio::test]
+async fn large_bodies_are_cut() {
+    let long = "a".repeat(MAX_STORED_BODY + 1);
+    let server = start(&[route("post", "x", &long)], json!({})).await;
+
+    let entry = entry(&server, &post("/x", "", &long)).await;
+
+    for side in ["request", "response"] {
+        assert_eq!(
+            entry[side]["body"].as_str().map(str::len),
+            Some(MAX_STORED_BODY)
+        );
+        assert_eq!(entry[side]["truncated"], true);
+    }
+}
+
+/// An inline body that is sent as exactly these bytes.
+fn compressed(encoding: &str, bytes: &[u8]) -> Value {
+    let body: String = bytes.iter().map(|&b| char::from(b)).collect();
+    let mut route = route("get", encoding, &body);
+    route["responses"][0]["headers"] = json!([
+        { "key": "Content-Encoding", "value": encoding },
+        { "key": "Content-Type", "value": "text/plain; charset=latin1" },
+    ]);
+    route["responses"][0]["disableTemplating"] = json!(true);
+    route
+}
+
+#[tokio::test]
+async fn compressed_response_bodies_are_shown_decompressed() {
+    // "hello", compressed with Python's gzip and zlib, `brotli` and `zstd`.
+    let cases: [(&str, &[u8]); 4] = [
+        (
+            "gzip",
+            &[
+                31, 139, 8, 0, 0, 0, 0, 0, 2, 255, 203, 72, 205, 201, 201, 7, 0, 134, 166, 16, 54,
+                5, 0, 0, 0,
+            ],
+        ),
+        (
+            "deflate",
+            &[120, 156, 203, 72, 205, 201, 201, 7, 0, 6, 44, 2, 21],
+        ),
+        ("br", &[11, 2, 128, 104, 101, 108, 108, 111, 3]),
+        (
+            "zstd",
+            &[40, 181, 47, 253, 32, 5, 41, 0, 0, 104, 101, 108, 108, 111],
+        ),
+    ];
+    let routes: Vec<Value> = cases
+        .iter()
+        .map(|(name, bytes)| compressed(name, bytes))
+        .chain([compressed("identity", b"plain")])
+        .collect();
+    let server = start(&routes, json!({})).await;
+
+    for (encoding, _) in cases {
+        server.get(&format!("/{encoding}")).await;
+    }
+    server.get("/identity").await;
+
+    let bodies: Vec<String> = server
+        .server
+        .transactions()
+        .list()
+        .iter()
+        .map(|t| {
+            t.response_body
+                .as_ref()
+                .expect("body")
+                .text()
+                .0
+                .into_owned()
+        })
+        .collect();
+    assert_eq!(bodies, ["hello", "hello", "hello", "hello", "plain"]);
+}
+
+#[tokio::test]
+async fn the_owner_is_told_of_each_transaction() {
+    let server = start(&[route("get", "x", "y")], json!({})).await;
+
+    server.get("/x").await;
+
+    let events = server.events.lock().expect("lock");
+    let Some(Event::Transaction(told)) = events.first() else {
+        panic!("no Transaction: {events:?}");
+    };
+    let kept = server.server.transactions();
+    assert_eq!(
+        kept.get(told.uuid).map(|t| t.path.clone()),
+        Some("/x".to_owned())
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn the_limit_holds_under_load() {
+    let server = start(&[route("get", "x", "y")], json!({})).await;
+    let address = server.address();
+
+    let mut clients = JoinSet::new();
+    for _ in 0..50 {
+        clients.spawn(async move {
+            for _ in 0..50 {
+                send(
+                    address,
+                    "GET /x HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n",
+                )
+                .await;
+            }
+        });
+    }
+    let transactions = server.server.transactions();
+    while clients.join_next().await.is_some() {
+        assert!(transactions.list().len() <= 1000);
+    }
+
+    let kept: Vec<_> = transactions.list();
+    assert_eq!(kept.len(), 1000);
+    transactions.clear();
+    assert!(transactions.list().is_empty());
+}
+
+#[tokio::test]
+async fn the_newest_are_kept() {
+    for (limit, kept) in [(2, &["/b", "/c"][..]), (0, &[])] {
+        let options = Options {
+            max_transactions: limit,
+            ..Options::default()
+        };
+        let server = start_with(environment(&[], json!({})), options).await;
+        for path in ["/a", "/b", "/c"] {
+            server.get(path).await;
+        }
+
+        let paths: Vec<String> = server
+            .server
+            .transactions()
+            .list()
+            .iter()
+            .map(|t: &std::sync::Arc<Transaction>| t.path.clone())
+            .collect();
+
+        assert_eq!(paths, kept);
+    }
+}

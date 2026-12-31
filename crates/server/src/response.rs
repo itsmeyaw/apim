@@ -13,10 +13,12 @@ pub(crate) type BoxError = Box<dyn Error + Send + Sync>;
 /// Boxed, so that a body can also be streamed.
 pub(crate) type Response = hyper::Response<BoxBody<Bytes, BoxError>>;
 
-fn response(status: StatusCode, headers: HeaderMap, body: Vec<u8>) -> Response {
-    let body = Full::new(Bytes::from(body))
-        .map_err(|never| match never {})
-        .boxed();
+/// What a Transaction shows as the body of a [`Response`]. A response without it has none.
+#[derive(Clone)]
+pub(crate) struct Logged(pub(crate) Bytes);
+
+fn response(status: StatusCode, headers: HeaderMap, body: Bytes) -> Response {
+    let body = Full::new(body).map_err(|never| match never {}).boxed();
     let mut response = hyper::Response::new(body);
     *response.status_mut() = status;
     *response.headers_mut() = headers;
@@ -134,7 +136,10 @@ pub(crate) fn send(status: StatusCode, mut headers: HeaderMap, text: &str) -> Re
     if matches!(status, StatusCode::NO_CONTENT | StatusCode::NOT_MODIFIED) {
         headers.remove(header::CONTENT_TYPE);
         headers.remove(header::CONTENT_LENGTH);
-        return response(status, headers, Vec::new());
+        let mut response = response(status, headers, Bytes::new());
+        let logged = Logged(Bytes::copy_from_slice(text.as_bytes()));
+        response.extensions_mut().insert(logged);
+        return response;
     }
     let content_type = headers.get(header::CONTENT_TYPE);
     let mut body = if let Some(charset) = content_type.and_then(|t| charset_value(t.as_bytes())) {
@@ -153,14 +158,24 @@ pub(crate) fn send(status: StatusCode, mut headers: HeaderMap, text: &str) -> Re
         body.clear();
     }
     headers.insert(header::CONTENT_LENGTH, HeaderValue::from(body.len()));
-    response(status, headers, body)
+    let sent = Bytes::from(body);
+    // A Transaction shows the text, but the bytes of a compressed body.
+    let compressed = !sent.is_empty() && headers.contains_key(header::CONTENT_ENCODING);
+    let logged = if compressed || sent == text.as_bytes() {
+        sent.clone()
+    } else {
+        Bytes::copy_from_slice(text.as_bytes())
+    };
+    let mut response = response(status, headers, sent);
+    response.extensions_mut().insert(Logged(logged));
+    response
 }
 
 /// An answer with no body and no Content-Type of its own.
 pub(crate) fn empty(status: StatusCode, mut headers: HeaderMap) -> Response {
     headers.remove(header::TRANSFER_ENCODING);
     headers.insert(header::CONTENT_LENGTH, HeaderValue::from(0));
-    response(status, headers, Vec::new())
+    response(status, headers, Bytes::new())
 }
 
 /// Mockoon's error answers are plain text.
@@ -201,7 +216,10 @@ pub(crate) fn not_found(mut headers: HeaderMap, method: &str, path: &str) -> Res
     );
     let html = HeaderValue::from_static("text/html; charset=utf-8");
     headers.insert(header::CONTENT_TYPE, html);
-    send(StatusCode::NOT_FOUND, headers, &page)
+    let mut response = send(StatusCode::NOT_FOUND, headers, &page);
+    // Express writes this page itself, so Mockoon records no body for it.
+    response.extensions_mut().remove::<Logged>();
+    response
 }
 
 /// Percent-encodes what may not stand in a URL, keeping what is already encoded.

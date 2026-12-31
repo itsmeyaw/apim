@@ -1,0 +1,357 @@
+//! The record of one request and its answer, and the Transactions a Mock Server keeps.
+//!
+//! The JSON shape and the redaction are Mockoon's, MIT licence, see `THIRD_PARTY_NOTICES.md`.
+
+use std::borrow::Cow;
+use std::collections::{BTreeMap, VecDeque};
+use std::io::Read;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use hyper::StatusCode;
+use hyper::body::Bytes;
+use hyper::header::{self, HeaderMap, HeaderValue};
+use hyper::http::request::Parts;
+use serde_json::{Map, Value, json};
+use tokio::sync::broadcast;
+use uuid::Uuid;
+
+use crate::query;
+use crate::response::{Logged, Response};
+
+/// How many Transactions a Mock Server keeps unless told otherwise.
+pub const MAX_TRANSACTIONS: usize = 1000;
+
+/// How many bytes of each body a Transaction keeps.
+pub const MAX_STORED_BODY: usize = 64 * 1024;
+
+/// How far a slow reader of the event stream may fall behind before it misses Transactions.
+const BACKLOG: usize = 1024;
+
+/// One request received by a Mock Server and the answer it gave. Secrets are as received; see
+/// [`Transaction::log_entry`] for the redacted form.
+#[derive(Clone, Debug)]
+pub struct Transaction {
+    pub uuid: Uuid,
+    /// When the answer was ready.
+    pub time: SystemTime,
+    /// As received.
+    pub method: String,
+    /// As received, without the query.
+    pub path: String,
+    /// Without the `?`.
+    pub query: String,
+    pub request_headers: Headers,
+    /// `None` if it was refused before it was read.
+    pub request_body: Option<Body>,
+    pub status: u16,
+    pub response_headers: Headers,
+    /// `None` where Mockoon records none: its 404 page and CORS preflights.
+    pub response_body: Option<Body>,
+    /// `None` if no Route answered.
+    pub route: Option<Matched>,
+    /// Answered by the server that Proxy Mode forwards to.
+    pub proxied: bool,
+}
+
+/// The Route and Response that answered.
+#[derive(Clone, Debug)]
+pub struct Matched {
+    pub route_uuid: String,
+    pub response_uuid: String,
+    /// With the Environment's prefix.
+    pub path: String,
+    /// The path's parameters, decoded.
+    pub params: Vec<(String, String)>,
+}
+
+/// Headers packed into one allocation, as hundreds of requests are kept.
+#[derive(Clone, Debug)]
+pub struct Headers(Box<[u8]>);
+
+impl Headers {
+    fn new(headers: &HeaderMap) -> Self {
+        let size = headers
+            .iter()
+            .map(|(name, value)| name.as_str().len() + value.len() + 2);
+        let mut packed = Vec::with_capacity(size.sum());
+        for (name, value) in headers {
+            // Neither byte can be part of a name or a value.
+            for part in [name.as_str().as_bytes(), b"\0", value.as_bytes(), b"\n"] {
+                packed.extend_from_slice(part);
+            }
+        }
+        Self(packed.into())
+    }
+
+    /// Names in lower case and their values, sorted by name. Repeats are joined as Node does.
+    pub fn list(&self) -> Vec<(String, String)> {
+        let latin1 = |bytes: &[u8]| bytes.iter().map(|&b| char::from(b)).collect::<String>();
+        let mut listed = BTreeMap::<String, String>::new();
+        for line in self.0.split(|&b| b == b'\n') {
+            let mut parts = line.splitn(2, |&b| b == 0);
+            let (Some(name), Some(value)) = (parts.next(), parts.next()) else {
+                continue;
+            };
+            let name = latin1(name);
+            match listed.get_mut(&name) {
+                Some(joined) => {
+                    if let Some(separator) = separator(&name) {
+                        joined.push_str(separator);
+                        joined.push_str(&latin1(value));
+                    }
+                }
+                None => _ = listed.insert(name, latin1(value)),
+            }
+        }
+        listed.into_iter().collect()
+    }
+}
+
+/// What Node puts between the values of a repeated header; `None` if it keeps only the first.
+fn separator(name: &str) -> Option<&'static str> {
+    match name {
+        "cookie" => Some("; "),
+        "set-cookie" => Some(","),
+        "age"
+        | "authorization"
+        | "content-length"
+        | "content-type"
+        | "etag"
+        | "expires"
+        | "from"
+        | "host"
+        | "if-modified-since"
+        | "if-unmodified-since"
+        | "last-modified"
+        | "location"
+        | "max-forwards"
+        | "proxy-authorization"
+        | "referer"
+        | "retry-after"
+        | "server"
+        | "user-agent" => None,
+        _ => Some(", "),
+    }
+}
+
+/// A stored body: at most [`MAX_STORED_BODY`] bytes of it.
+#[derive(Clone, Debug)]
+pub struct Body {
+    bytes: Bytes,
+    cut: bool,
+    /// Its `Content-Encoding`.
+    encoding: Option<HeaderValue>,
+}
+
+impl Body {
+    fn new(mut bytes: Bytes, encoding: Option<HeaderValue>) -> Self {
+        let cut = bytes.len() > MAX_STORED_BODY;
+        if cut {
+            // A copy, so that the rest is freed.
+            bytes = Bytes::copy_from_slice(&bytes[..MAX_STORED_BODY]);
+        }
+        Self {
+            bytes,
+            cut,
+            encoding,
+        }
+    }
+
+    /// The body as Mockoon shows it, decompressed and read as UTF-8, and whether it was cut to
+    /// [`MAX_STORED_BODY`] bytes.
+    pub fn text(&self) -> (Cow<'_, str>, bool) {
+        let encoding = self.encoding.as_ref().and_then(|e| e.to_str().ok());
+        match encoding.and_then(|encoding| decompress(encoding, &self.bytes)) {
+            Some((text, cut)) => {
+                let text = String::from_utf8_lossy(&text).into_owned();
+                (text.into(), cut || self.cut)
+            }
+            None => (String::from_utf8_lossy(&self.bytes), self.cut),
+        }
+    }
+}
+
+/// The start of the decompressed bytes and whether there is more. `None` if `bytes` are not in
+/// that encoding.
+fn decompress(encoding: &str, bytes: &[u8]) -> Option<(Vec<u8>, bool)> {
+    let reader: Box<dyn Read + '_> = match encoding {
+        "gzip" => Box::new(flate2::read::GzDecoder::new(bytes)),
+        "deflate" => Box::new(flate2::read::ZlibDecoder::new(bytes)),
+        "br" => Box::new(brotli_decompressor::Decompressor::new(bytes, 4096)),
+        "zstd" => Box::new(ruzstd::decoding::StreamingDecoder::new(bytes).ok()?),
+        _ => return None,
+    };
+    let mut text = Vec::new();
+    let limit = u64::try_from(MAX_STORED_BODY).unwrap_or(u64::MAX);
+    // One byte more, to see that there is more.
+    let read = reader.take(limit.saturating_add(1)).read_to_end(&mut text);
+    if read.is_err() && text.is_empty() {
+        return None;
+    }
+    let cut = read.is_err() || text.len() > MAX_STORED_BODY;
+    text.truncate(MAX_STORED_BODY);
+    Some((text, cut))
+}
+
+impl Transaction {
+    /// Takes what [`Response`] carries for it.
+    pub(crate) fn new(head: &Parts, request_body: Option<&[u8]>, response: &mut Response) -> Self {
+        let logged = response.extensions_mut().remove::<Logged>();
+        let route = response.extensions_mut().remove::<Matched>();
+        let encoding = response.headers().get(header::CONTENT_ENCODING);
+        let response_body = logged.map(|Logged(bytes)| Body::new(bytes, encoding.cloned()));
+        Self {
+            // Not a secret, so it need not come from the system's random numbers.
+            uuid: uuid::Builder::from_random_bytes(fastrand::u128(..).to_le_bytes()).into_uuid(),
+            time: SystemTime::now(),
+            method: head.method.as_str().to_owned(),
+            path: head.uri.path().to_owned(),
+            query: head.uri.query().unwrap_or("").to_owned(),
+            request_headers: Headers::new(&head.headers),
+            // A copy, so that the connection's read buffer is not kept with it.
+            request_body: request_body.map(|bytes| {
+                let kept = &bytes[..bytes.len().min(MAX_STORED_BODY + 1)];
+                Body::new(Bytes::copy_from_slice(kept), None)
+            }),
+            status: response.status().as_u16(),
+            response_headers: Headers::new(response.headers()),
+            response_body,
+            route,
+            proxied: false,
+        }
+    }
+
+    /// The Transaction as Mockoon writes it in its Admin API and logs: secret headers redacted.
+    /// A body that was cut adds `"truncated": true`.
+    pub fn log_entry(&self) -> Value {
+        let route = self.route.as_ref();
+        let params = route.map_or(&[][..], |route| &route.params);
+        let params: Vec<Value> = params
+            .iter()
+            .map(|(name, value)| json!({ "name": name, "value": value }))
+            .collect();
+        let mut request = object([
+            ("method", self.method.to_ascii_lowercase().into()),
+            ("urlPath", self.path.as_str().into()),
+            ("route", route.map(|route| route.path.as_str()).into()),
+            ("params", params.into()),
+            ("query", self.query.as_str().into()),
+            ("queryParams", query::parse(&self.query)),
+        ]);
+        add_body(&mut request, self.request_body.as_ref());
+        request.insert("headers".to_owned(), redacted(&self.request_headers));
+
+        let status = StatusCode::from_u16(self.status).ok();
+        let message = status.and_then(|status| status.canonical_reason());
+        let mut response = object([
+            ("statusCode", self.status.into()),
+            ("statusMessage", message.unwrap_or("").into()),
+            ("headers", redacted(&self.response_headers)),
+        ]);
+        add_body(&mut response, self.response_body.as_ref());
+
+        let mut entry = object([("request", request.into()), ("response", response.into())]);
+        if let Some(route) = route {
+            let response_uuid = route.response_uuid.as_str().into();
+            entry.insert("routeResponseUUID".to_owned(), response_uuid);
+            entry.insert("routeUUID".to_owned(), route.route_uuid.as_str().into());
+        }
+        let since = self.time.duration_since(UNIX_EPOCH);
+        let millis = since.map_or(0, |since| since.as_millis());
+        let millis = u64::try_from(millis).unwrap_or(u64::MAX);
+        entry.insert("proxied".to_owned(), self.proxied.into());
+        entry.insert("timestampMs".to_owned(), millis.into());
+        entry.insert("uuid".to_owned(), self.uuid.to_string().into());
+        entry.into()
+    }
+}
+
+fn object<const N: usize>(entries: [(&str, Value); N]) -> Map<String, Value> {
+    entries
+        .into_iter()
+        .map(|(key, value)| (key.to_owned(), value))
+        .collect()
+}
+
+fn add_body(target: &mut Map<String, Value>, body: Option<&Body>) {
+    let Some(body) = body else {
+        return;
+    };
+    let (text, cut) = body.text();
+    target.insert("body".to_owned(), text.into());
+    if cut {
+        target.insert("truncated".to_owned(), true.into());
+    }
+}
+
+/// Mockoon's list of headers that hold secrets.
+fn redacted(headers: &Headers) -> Value {
+    let headers = headers.list().into_iter().map(|(key, value)| {
+        let value = match key.as_str() {
+            "authorization" | "proxy-authorization" => match value.split_once(' ') {
+                Some((scheme, _)) => format!("{scheme} [REDACTED]"),
+                None => "[REDACTED]".to_owned(),
+            },
+            "cookie" | "set-cookie" | "x-api-key" | "api-key" | "x-auth-token" => {
+                "[REDACTED]".to_owned()
+            }
+            _ => value,
+        };
+        json!({ "key": key, "value": value })
+    });
+    headers.collect()
+}
+
+/// The newest Transactions of one Mock Server, oldest first.
+#[derive(Debug)]
+pub struct Transactions {
+    kept: Mutex<VecDeque<Arc<Transaction>>>,
+    limit: usize,
+    added: broadcast::Sender<Arc<Transaction>>,
+}
+
+impl Transactions {
+    pub(crate) fn new(limit: usize) -> Self {
+        Self {
+            kept: Mutex::default(),
+            limit,
+            added: broadcast::Sender::new(BACKLOG),
+        }
+    }
+
+    fn kept(&self) -> MutexGuard<'_, VecDeque<Arc<Transaction>>> {
+        // No step under the lock can leave the list half changed.
+        self.kept.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn list(&self) -> Vec<Arc<Transaction>> {
+        self.kept().iter().cloned().collect()
+    }
+
+    pub fn get(&self, uuid: Uuid) -> Option<Arc<Transaction>> {
+        self.kept().iter().find(|kept| kept.uuid == uuid).cloned()
+    }
+
+    pub fn clear(&self) {
+        self.kept().clear();
+    }
+
+    pub(crate) fn push(&self, transaction: Arc<Transaction>) {
+        let mut kept = self.kept();
+        if self.limit > 0 {
+            if kept.len() >= self.limit {
+                kept.pop_front();
+            }
+            kept.push_back(Arc::clone(&transaction));
+        }
+        // An error means that nobody is listening.
+        drop(self.added.send(transaction));
+    }
+
+    /// What is kept now, and then every new Transaction, without a gap between them.
+    pub(crate) fn follow(&self) -> (Vec<Arc<Transaction>>, broadcast::Receiver<Arc<Transaction>>) {
+        let kept = self.kept();
+        (kept.iter().cloned().collect(), self.added.subscribe())
+    }
+}

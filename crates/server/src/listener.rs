@@ -16,8 +16,8 @@ use tokio::sync::watch;
 use tokio::task::JoinSet;
 
 use crate::events::Event;
-use crate::handler::{Shared, handle};
-use crate::server::StartError;
+use crate::handler::handle;
+use crate::server::{Live, StartError};
 
 /// Node's limits on the size of a request head and on the time to send it.
 const MAX_HEAD: usize = 16 * 1024;
@@ -68,11 +68,7 @@ fn listen(address: SocketAddr) -> io::Result<TcpListener> {
 }
 
 /// Accepts connections until told to stop, then waits for them to finish.
-pub(crate) async fn run(
-    listener: TcpListener,
-    shared: Arc<Shared>,
-    mut stop: watch::Receiver<bool>,
-) {
+pub(crate) async fn run(listener: TcpListener, live: Arc<Live>, mut stop: watch::Receiver<bool>) {
     let mut connections = JoinSet::new();
     loop {
         tokio::select! {
@@ -81,10 +77,10 @@ pub(crate) async fn run(
                 Ok((stream, _)) => {
                     // Only delays small answers if it fails.
                     drop(stream.set_nodelay(true));
-                    connections.spawn(serve(stream, Arc::clone(&shared), stop.clone()));
+                    connections.spawn(serve(stream, Arc::clone(&live), stop.clone()));
                 }
                 Err(error) => {
-                    shared.report(Event::Error {
+                    live.current().report(Event::Error {
                         message: format!("Cannot accept a connection: {error}"),
                         route: None,
                     });
@@ -101,11 +97,11 @@ pub(crate) async fn run(
 }
 
 /// Serves one connection, over any stream so that TLS can wrap it.
-async fn serve<S>(stream: S, shared: Arc<Shared>, mut stop: watch::Receiver<bool>)
+async fn serve<S>(stream: S, live: Arc<Live>, mut stop: watch::Receiver<bool>)
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
-    let service = service_fn(move |request| handle(Arc::clone(&shared), request));
+    let service = service_fn(move |request| handle(Arc::clone(&live), request));
     let mut connection = pin!(
         http1::Builder::new()
             .timer(TokioTimer::new())

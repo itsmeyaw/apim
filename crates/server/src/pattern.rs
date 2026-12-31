@@ -8,6 +8,8 @@ use std::cell::Cell;
 
 use regress::Regex;
 
+use crate::request::percent_decode;
+
 const MAX_COMBINATIONS: usize = 256;
 /// Deeper groups could not be told apart within `MAX_COMBINATIONS`, and would exhaust the stack.
 const MAX_DEPTH: usize = 32;
@@ -28,7 +30,11 @@ pub(crate) enum PatternError {
     Regex(#[from] regress::Error),
 }
 
-pub(crate) struct Pattern(Regex);
+pub(crate) struct Pattern {
+    regex: Regex,
+    /// The name of each capture group of `regex`.
+    names: Vec<String>,
+}
 
 impl Pattern {
     pub(crate) fn new(path: &str) -> Result<Self, PatternError> {
@@ -38,17 +44,47 @@ impl Pattern {
             index: 0,
         }
         .tokens(None, 0)?;
-        let sources = combinations(&tokens)?
+        let sequences = combinations(&tokens)?;
+        let sources = sequences
             .iter()
             .map(|sequence| source(sequence))
             .collect::<Result<Vec<_>, _>>()?;
         // Ignores case and an optional trailing slash, Express's defaults.
         let pattern = format!("^(?:{})(?:\\/$)?$", sources.join("|"));
-        Ok(Self(Regex::with_flags(&pattern, "i")?))
+        let names = sequences
+            .iter()
+            .flatten()
+            .filter_map(|token| match token {
+                Token::Param(name) | Token::Wildcard(name) => Some(name.clone()),
+                Token::Text(_) | Token::Group(_) => None,
+            })
+            .collect();
+        Ok(Self {
+            regex: Regex::with_flags(&pattern, "i")?,
+            names,
+        })
     }
 
     pub(crate) fn matches(&self, path: &str) -> bool {
-        self.0.find(path).is_some()
+        self.regex.find(path).is_some()
+    }
+
+    /// The parameters of a path that matches, decoded as Express decodes them.
+    pub(crate) fn params(&self, path: &str) -> Vec<(String, String)> {
+        if self.names.is_empty() {
+            return Vec::new();
+        }
+        let Some(found) = self.regex.find(path) else {
+            return Vec::new();
+        };
+        let values = self.names.iter().zip(found.groups().skip(1));
+        values
+            .filter_map(|(name, range)| {
+                let value = &path[range?];
+                let decoded = percent_decode(value);
+                Some((name.clone(), decoded.unwrap_or_else(|| value.to_owned())))
+            })
+            .collect()
     }
 }
 
@@ -80,8 +116,8 @@ fn convert_old_syntax(path: &str) -> Result<String, regress::Error> {
 
 enum Token {
     Text(String),
-    Param,
-    Wildcard,
+    Param(String),
+    Wildcard(String),
     /// An optional part.
     Group(Vec<Token>),
 }
@@ -114,11 +150,11 @@ impl Parser<'_> {
                     continue;
                 }
                 ':' | '*' => {
-                    self.name()?;
+                    let name = self.name()?;
                     if value == ':' {
-                        Token::Param
+                        Token::Param(name)
                     } else {
-                        Token::Wildcard
+                        Token::Wildcard(name)
                     }
                 }
                 '{' if depth < MAX_DEPTH => Token::Group(self.tokens(Some('}'), depth + 1)?),
@@ -146,8 +182,8 @@ impl Parser<'_> {
         }
     }
 
-    /// Skips the name of a parameter: an identifier or a quoted string.
-    fn name(&mut self) -> Result<(), PatternError> {
+    /// Reads the name of a parameter: an identifier or a quoted string.
+    fn name(&mut self) -> Result<String, PatternError> {
         let start = self.index;
         let starts = |c: char| c.is_alphabetic() || c == '$' || c == '_';
         let continues = |c: char| starts(c) || c.is_numeric() || c == '\u{200c}' || c == '\u{200d}';
@@ -156,23 +192,22 @@ impl Parser<'_> {
                 while self.chars.get(self.index).is_some_and(|&c| continues(c)) {
                     self.index += 1;
                 }
-                Ok(())
+                Ok(self.chars[start..self.index].iter().collect())
             }
             Some('"') => {
                 self.index += 1;
-                let mut length = 0;
+                let mut name = String::new();
                 loop {
                     match self.next().ok_or(PatternError::End)? {
                         '"' => break,
-                        '\\' => _ = self.next(),
-                        _ => {}
+                        '\\' => name.extend(self.next()),
+                        c => name.push(c),
                     }
-                    length += 1;
                 }
-                if length == 0 {
+                if name.is_empty() {
                     return Err(PatternError::MissingName(start));
                 }
-                Ok(())
+                Ok(name)
             }
             _ => Err(PatternError::MissingName(start)),
         }
@@ -223,12 +258,12 @@ fn source(tokens: &[&Token]) -> Result<String, PatternError> {
                     (param_in_segment, wildcard_in_segment) = (false, false);
                 }
             }
-            Token::Param | Token::Wildcard => {
+            Token::Param(_) | Token::Wildcard(_) => {
                 if after_capture && backtrack.is_empty() {
                     return Err(PatternError::MissingText);
                 }
                 after_capture = true;
-                after_wildcard = matches!(token, Token::Wildcard);
+                after_wildcard = matches!(token, Token::Wildcard(_));
                 let capture = if after_wildcard {
                     let capture = if wildcard_in_segment {
                         format!("({}+)", negate(&backtrack, ""))
@@ -271,7 +306,7 @@ fn wildcard_later_in_segment(tokens: &[&Token]) -> bool {
     tokens
         .iter()
         .take_while(|token| !matches!(token, Token::Text(text) if text.contains('/')))
-        .any(|token| matches!(token, Token::Wildcard))
+        .any(|token| matches!(token, Token::Wildcard(_)))
 }
 
 fn text_after(tokens: &[&Token]) -> String {
