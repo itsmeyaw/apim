@@ -986,6 +986,83 @@ fn a_routes_row_says_with_an_icon_how_it_picks_a_response() {
     assert_on_one_line(&twin, "the duplicate");
 }
 
+const ROWS: [&str; 5] = [
+    "77777777-7777-4777-8777-777777777770",
+    "77777777-7777-4777-8777-777777777771",
+    "77777777-7777-4777-8777-777777777772",
+    "77777777-7777-4777-8777-777777777773",
+    "77777777-7777-4777-8777-777777777774",
+];
+
+/// An Environment with [`ROWS`], all disabled but the last.
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+fn with_disabled_routes(folder: &Folder) {
+    let route = |n: usize, path: &str| {
+        json!({
+            "uuid": ROWS[n], "type": "http", "method": "get", "endpoint": path,
+            "responses": [{ "default": true }],
+        })
+    };
+    let mut random = route(1, "random");
+    random["responseMode"] = "RANDOM".into();
+    random["documentation"] = "Words".into();
+    let mut two = route(2, "two");
+    two["responses"] = json!([{ "default": true }, {}]);
+    let mut shop = environment("Shop");
+    shop["routes"] = json!([
+        route(0, "plain"),
+        random,
+        two,
+        route(3, "plain"),
+        route(4, "on")
+    ]);
+    let order = ROWS.map(|uuid| json!({ "type": "route", "uuid": uuid }));
+    shop["rootChildren"] = order.to_vec().into();
+    let file = folder.environment("shop.json", &shop);
+    let off = json!({ file.to_string_lossy(): ROWS[..4] });
+    let list = json!({ "environments": [file], "disabledRoutes": off });
+    std::fs::write(folder.0.join("environments.json"), list.to_string()).expect("written");
+}
+
+#[test]
+fn a_disabled_route_has_its_icon_in_one_column_and_keeps_its_other_marks() {
+    let folder = Folder::new();
+    with_disabled_routes(&folder);
+    let mut rt = open_files(&folder, &[]);
+    settle(&mut rt);
+
+    let icons: Vec<ElementInfo> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| e.help.as_deref() == Some("Disabled"))
+        .collect();
+    assert_eq!(icons.len(), 4);
+    assert!(
+        icons
+            .iter()
+            .all(|i| (i.rect[0] - icons[0].rect[0]).abs() < 0.01)
+    );
+
+    let said = [
+        "Disabled",
+        "Disabled, Random Responses",
+        "Disabled, 2 Responses",
+        "Disabled",
+    ];
+    for (uuid, said) in ROWS.iter().zip(said) {
+        let row = keyed(&rt, &format!("route-list-item-{uuid}"));
+        assert_eq!(row.description.as_deref(), Some(said));
+    }
+    let on = keyed(&rt, &format!("route-list-item-{}", ROWS[4]));
+    assert_eq!(on.description, None);
+    let list = shown(&rt);
+    for words in ["Words", "Duplicate of an earlier Route"] {
+        assert!(list.contains(words), "{list}");
+    }
+    let written = rt.elements().into_iter().filter_map(|e| e.text);
+    assert_eq!(written.filter(|t| t == "Disabled").count(), 0);
+}
+
 /// Whether `element` holds one icon and no words.
 fn only_an_icon(elements: &[ElementInfo], element: &ElementInfo) -> bool {
     let within = format!("{}/", element.path);

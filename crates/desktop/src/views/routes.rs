@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 
 use mockaw_core::{Environment, Place, ResponseMode, Route, RouteType};
-use rune::{El, Key, KeyEvent, TextEdit, Tx, col, el, row, text};
+use rune::{Color, El, Key, KeyEvent, TextEdit, Tx, col, el, row, text};
 use rune_kit::{
     Badge, Button, ButtonVariant, Kit, MenuItem, SortableDropOnto, SortableItem,
     SortableKeyboardMode, SortableList, SortableMove, glyphs,
@@ -21,7 +21,7 @@ use crate::{MenuTarget, Renaming, RowMenu, Window};
 /// Points a Route moves to the right for each Folder around it.
 const INDENT: f32 = 16.0;
 const ROUTE_HEIGHT: f32 = 28.0;
-/// Of a Route with a second line: its documentation, or that it is switched off.
+/// Of a Route with a second line: its documentation, or that it is a duplicate.
 const NOTED_HEIGHT: f32 = 44.0;
 const FOLDER_HEIGHT: f32 = 28.0;
 /// The width of a method, so that the paths of a list start in one line.
@@ -124,12 +124,11 @@ fn folder_item(window: &Window, row_: &Row, name: &str, open: bool, theme: &Them
 }
 
 const DUPLICATE: &str = "Duplicate of an earlier Route";
+const DISABLED: &str = "Disabled";
 
 /// The second line of a Route's row, if it has one.
 fn note<'a>(document: &Document, route: &'a Route) -> Option<&'a str> {
-    let note = if document.disabled.contains(&route.uuid) {
-        "Disabled"
-    } else if document.duplicates.contains(&route.uuid) {
+    let note = if document.duplicates.contains(&route.uuid) {
         DUPLICATE
     } else {
         route.documentation.as_str()
@@ -138,9 +137,8 @@ fn note<'a>(document: &Document, route: &'a Route) -> Option<&'a str> {
 }
 
 /// How a Route picks its Response if not by the Rules, or else how many it has: as shown on its
-/// row and as said.
-fn picks(route: &Route, theme: &Theme) -> Option<(El, String)> {
-    let k = &theme.kit;
+/// row in `color` and as said.
+fn picks(route: &Route, color: Color, k: &Kit) -> Option<(El, String)> {
     let (glyph, said) = match route.response_mode {
         Some(ResponseMode::Random) => (&lucide::SHUFFLE, "Random Responses"),
         Some(ResponseMode::Sequential) => (&lucide::REPEAT, "Sequential Responses"),
@@ -148,11 +146,22 @@ fn picks(route: &Route, theme: &Theme) -> Option<(El, String)> {
         Some(ResponseMode::Fallback) => (&lucide::LIST_END, "Fallback mode"),
         None => {
             let count = route.responses.len();
-            let badge = || Badge::new(count.to_string()).build(k).a11y_hidden();
-            return (count > 1).then(|| (badge(), format!("{count} Responses")));
+            let badge = || Badge::new(count.to_string()).color(color).build(k);
+            return (count > 1).then(|| (badge().a11y_hidden(), format!("{count} Responses")));
         }
     };
-    Some((mark(glyph, said, k.c.text_muted), said.to_owned()))
+    Some((mark(glyph, said, color), said.to_owned()))
+}
+
+/// The marks of a Route's row, as said.
+fn marks(document: &Document, route: &Route, k: &Kit) -> Option<String> {
+    let disabled = document.disabled.contains(&route.uuid);
+    let picks = picks(route, k.c.text_muted, k).map(|(_, said)| said);
+    match (disabled, picks) {
+        (true, Some(picks)) => Some(format!("{DISABLED}, {picks}")),
+        (true, None) => Some(DISABLED.to_owned()),
+        (false, picks) => picks,
+    }
 }
 
 fn row_height(document: &Document, row_: &Row) -> f32 {
@@ -165,14 +174,13 @@ fn row_height(document: &Document, row_: &Row) -> f32 {
     }
 }
 
-fn note_line(note: &str, theme: &Theme) -> El {
-    let k = &theme.kit;
+fn note_line(note: &str, dim: Option<Color>, k: &Kit) -> El {
     let duplicate = note == DUPLICATE;
-    let color = if duplicate {
+    let color = dim.unwrap_or(if duplicate {
         k.c.warning.fg
     } else {
         k.c.text_muted
-    };
+    });
     let words = text(note.to_owned())
         .font(k.ty.small)
         .color(color)
@@ -189,6 +197,8 @@ fn note_line(note: &str, theme: &Theme) -> El {
 fn route_item(document: &Document, route: &Route, selected: bool, theme: &Theme) -> El {
     let k = &theme.kit;
     let disabled = document.disabled.contains(&route.uuid);
+    // All of a disabled Route but the icon that says so.
+    let dim = disabled.then_some(k.c.text_faint);
     let path = format!("/{}", route.endpoint);
     let note = note(document, route);
     let title = row()
@@ -198,23 +208,21 @@ fn route_item(document: &Document, route: &Route, selected: bool, theme: &Theme)
         .child(
             text(method_label(route))
                 .font(k.ty.small_medium)
-                .color(theme.method(route.method))
+                .color(dim.unwrap_or(theme.method(route.method)))
                 .w(METHOD_WIDTH),
         )
         .child(
             text(path.clone())
                 .font(k.ty.mono)
-                .color(if disabled {
-                    k.c.text_faint
-                } else {
-                    k.c.text_base
-                })
+                .color(dim.unwrap_or(k.c.text_base))
                 .truncate()
                 .help_when_truncated(path.clone())
                 .grow(1.0),
         )
         // Read out as the row's description, not as part of its name.
-        .children(picks(route, theme).map(|(shown, _)| shown))
+        .children(picks(route, dim.unwrap_or(k.c.text_muted), k).map(|(shown, _)| shown))
+        // Last, so that these are in one column whatever else a row has.
+        .children(disabled.then(|| mark(&lucide::POWER_OFF, DISABLED, k.c.text_base)))
         .child(actions_button(
             &route.uuid,
             &format!("{} {path}", method_label(route)),
@@ -226,7 +234,7 @@ fn route_item(document: &Document, route: &Route, selected: bool, theme: &Theme)
     } else {
         ROUTE_HEIGHT
     };
-    let note = note.map(|note| note_line(note, theme));
+    let note = note.map(|note| note_line(note, dim, k));
     col()
         .w_full()
         .h(height)
@@ -256,7 +264,7 @@ fn item(window: &Window, index: usize, theme: &Theme) -> SortableItem {
         RowItem::Route { index } => {
             let route = &document.environment.routes[index];
             let label = format!("{} /{}", method_label(route), route.endpoint);
-            said = picks(route, theme).map(|(_, said)| said);
+            said = marks(document, route, &theme.kit);
             (label, route_item(document, route, selected, theme), None)
         }
     };
@@ -479,15 +487,15 @@ fn entries(window: &Window, document: &Document, target: &MenuTarget) -> Vec<Vec
             vec![delete],
         ];
     }
-    let toggle = if document.disabled.contains(uuid) {
-        "Enable"
+    let (toggle, icon) = if document.disabled.contains(uuid) {
+        ("Enable", &lucide::POWER)
     } else {
-        "Disable"
+        ("Disable", &lucide::POWER_OFF)
     };
     vec![
         vec![
             edit_choice("Duplicate", Edit::Duplicate(uuid.clone())).icon(&lucide::COPY_PLUS),
-            edit_choice(toggle, Edit::ToggleRoute(uuid.clone())).icon(&lucide::POWER),
+            edit_choice(toggle, Edit::ToggleRoute(uuid.clone())).icon(icon),
         ],
         move_choices(environment, uuid),
         vec![delete_choice(window, uuid)],
