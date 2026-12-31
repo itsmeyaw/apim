@@ -150,7 +150,7 @@ pub(crate) fn root(window: &Window, cx: &mut Cx<Window>) -> El {
         )
         .child(footer::view(&window.workspace, &theme).key("foot"));
     dialogs(window, &theme, &mut layer);
-    motion::root(with_overlays(page, layer))
+    motion::root(with_overlays(page, layer), cx.system_reduced_motion())
 }
 
 /// The dialogs that are open, over what is in `layer`.

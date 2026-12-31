@@ -35,7 +35,8 @@ times are the ones given to the spring. What is left after them is too little to
 - Anything on both sides of a change. A field does not go to another place because one there has the
   same key.
 
-With the system's setting for less motion nothing changes its place. Fades stay.
+With the system's setting for less motion nothing changes its place. Fades stay. What moves when it
+is switched on is at its end in the next frame.
 
 ## Adding motion
 

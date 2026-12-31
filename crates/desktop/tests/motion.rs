@@ -424,6 +424,52 @@ fn nothing_moves_for_who_wants_less_motion() {
     still(&mut rt);
 }
 
+#[test]
+fn what_moves_is_at_its_end_once_less_motion_is_wanted() {
+    type Moving = fn(&mut Runtime<Window>);
+    let cases: [(&str, Moving); 5] = [
+        ("a view", |rt| tab(rt, "views", "Logs")),
+        ("a Response tab", |rt| tab(rt, "response-tabs", "Rules")),
+        ("a switch", |rt| {
+            rt.click_by_role("switch", "Enabled");
+        }),
+        ("a notice", |rt| {
+            show(rt, Action::Failed("Something went wrong".to_owned()));
+        }),
+        ("rows", |rt| {
+            let row = format!("route-list-item-{}/inner", route(3));
+            let row = rt.elements().into_iter().find(|e| e.path.ends_with(&row));
+            let [x, y, _, height] = row.map_or([0.0; 4], |e| e.rect);
+            let middle = (x + 80.0, y + height / 2.0);
+            rt.pointer_move(middle.0, middle.1);
+            rt.frame(FRAME);
+            rt.pointer_down(middle.0, middle.1);
+            rt.frame(FRAME);
+            for by in [2.0, 8.0, 16.0, 24.0, 32.0] {
+                rt.pointer_move(middle.0, middle.1 + by);
+                rt.frame(FRAME);
+            }
+        }),
+    ];
+    for (name, start) in cases {
+        for less in [false, true] {
+            let folder = Folder::new();
+            let mut rt = open(&folder);
+            start(&mut rt);
+            rt.frame(FRAME);
+            if less {
+                rt.set_system_reduced_motion(true);
+                rt.frame(FRAME);
+            }
+            let film = film(&mut rt, LONG);
+            let moving = moves(&film)
+                .values()
+                .any(|by| by[0].abs() > 0.1 || by[1].abs() > 0.1);
+            assert_eq!(moving, !less, "{name}: {:#?}", moves(&film));
+        }
+    }
+}
+
 #[expect(clippy::expect_used, reason = "a test helper fails the test")]
 fn server_button(rt: &Runtime<Window>) -> ElementInfo {
     let mut elements = rt.elements().into_iter();

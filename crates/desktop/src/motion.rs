@@ -1,6 +1,6 @@
 //! How things move. `docs/motion.md` has the rules: whatever is not named here stands still.
 
-use rune::{Cx, El, KeyEvent, Spring, SpringPair, Transition, Tx};
+use rune::{Cx, El, KeyEvent, Spring, SpringPair, Transition, Tx, el};
 use rune_kit::Kit;
 
 use crate::Window;
@@ -25,9 +25,17 @@ pub(crate) fn still<S>(cx: &mut Cx<S>) {
     cx.default_transition(Transition::none());
 }
 
-/// The same for places, sizes and colours in all that `window` holds.
-pub(crate) fn root(window: El) -> El {
-    window.motion(Spring::NONE)
+/// The same for places, sizes and colours in all that `window` holds. With the system's setting for
+/// less motion, what already moves is at its end in the same frame.
+pub(crate) fn root(window: El, less: bool) -> El {
+    let land = |_: &mut Window, tx: &mut Tx| tx.settle_keep_scroll();
+    let landing = less.then(|| {
+        el().key("less-motion")
+            .absolute(0.0, 0.0)
+            .size(0.0, 0.0)
+            .on_mount(land)
+    });
+    window.motion(Spring::NONE).children(landing)
 }
 
 /// The same for the kit's controls.
