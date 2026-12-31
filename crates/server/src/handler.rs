@@ -362,7 +362,7 @@ fn as_written(response: &RouteResponse) -> bool {
     let marked = response
         .extra
         .get(AS_WRITTEN)
-        .and_then(|mark| mark.as_bool());
+        .and_then(serde_json::Value::as_bool);
     response.disable_templating && marked == Some(true)
 }
 

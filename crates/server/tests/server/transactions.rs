@@ -355,7 +355,6 @@ async fn an_admin_request_is_not_forwarded() {
 }
 
 #[tokio::test]
-#[expect(clippy::expect_used, reason = "the test fails without it")]
 async fn the_owners_list_outlives_the_mock_server() {
     let transactions = Arc::new(Transactions::new(2));
     let environment = environment(&[route("get", "x", "y")], json!({}));

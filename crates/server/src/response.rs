@@ -160,7 +160,7 @@ pub(crate) fn written(
     } else {
         Bytes::copy_from_slice(text.as_bytes())
     };
-    if !bodiless && !(head && body.is_empty() && headers.contains_key(header::CONTENT_LENGTH)) {
+    if !(bodiless || head && body.is_empty() && headers.contains_key(header::CONTENT_LENGTH)) {
         headers.insert(header::CONTENT_LENGTH, HeaderValue::from(body.len()));
     }
     let logged = Logged(body.clone());

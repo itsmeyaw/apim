@@ -253,6 +253,13 @@ impl Transaction {
         (transaction, response)
     }
 
+    /// The status in words, such as `Not Found`.
+    pub fn status_message(&self) -> &'static str {
+        let status = StatusCode::from_u16(self.status).ok();
+        let message = status.and_then(|status| status.canonical_reason());
+        message.unwrap_or("")
+    }
+
     /// The query as Mockoon's `queryParams` object.
     pub fn query_params(&self) -> Value {
         query::parse(&self.query)
@@ -278,11 +285,9 @@ impl Transaction {
         add_body(&mut request, self.request_body.as_ref());
         request.insert("headers".to_owned(), redacted(&self.request_headers));
 
-        let status = StatusCode::from_u16(self.status).ok();
-        let message = status.and_then(|status| status.canonical_reason());
         let mut response = object([
             ("statusCode", self.status.into()),
-            ("statusMessage", message.unwrap_or("").into()),
+            ("statusMessage", self.status_message().into()),
             ("headers", redacted(&self.response_headers)),
         ]);
         add_body(&mut response, self.response_body.as_ref());
