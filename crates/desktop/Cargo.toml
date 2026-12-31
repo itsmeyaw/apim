@@ -7,7 +7,35 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-rune = { workspace = true }
+mockaw-core = { workspace = true }
+mockaw-server = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "sync"] }
+# Features are chosen one by one to keep the app small. Notably absent: bundled fonts (the system's
+# are used), media, image codecs, spell checking, the runtime shader compiler and developer tools.
+rune = { workspace = true, features = [
+    "aat",
+    "accessibility",
+    "autohint",
+    "cpu-boot",
+    "dbus",
+    "desktop-shell",
+    "dx12-backend",
+    "icons",
+    "macos-standard-menus",
+    "metal-backend",
+    "native-file-dialog",
+    "partial-damage",
+    "retained-paint",
+    "text-edit",
+    "tt-hinting",
+    "virtual-list",
+    "x11",
+] }
+rune-kit = { workspace = true, features = ["code-editor", "shell-layout"] }
+
+[dev-dependencies]
+rune = { workspace = true, features = ["headless", "json"] }
 
 [lints]
 workspace = true

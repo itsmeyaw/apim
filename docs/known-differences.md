@@ -165,3 +165,11 @@
 - A `--data` file is never overwritten with other content; the command fails instead.
 - A URL that answers with an error status fails the command. Mockoon saves the error page.
 - `COPY` sets the owner of the files, so they can be read whatever their permissions were.
+
+## Desktop app
+
+- A file that is missing or cannot be read stays in the list of open Environments with its error.
+  Mockoon drops it from the list.
+- A running Mock Server has a Restart button and a Stop button. Mockoon has one button that becomes
+  "restart" only after a change that needs it.
+- A disabled Route says "Disabled" instead of being dimmed.
