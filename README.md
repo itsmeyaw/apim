@@ -17,6 +17,9 @@ Mockaw is **not affiliated with Mockoon**.
 The packages are not signed, so macOS and Windows warn at the first start; the release notes say what
 to do.
 
+The desktop app looks for a new version at the start and once a day, which **Settings** can switch
+off, and installs it only after you agree ([how](docs/update-key.md#what-the-app-does)).
+
 ## First use
 
 In the app, open an environment file (`.json`), or make a new one or the example, and press

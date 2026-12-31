@@ -1,13 +1,21 @@
 #!/bin/sh
 # Builds this system's release packages into dist/. Needs `rune` (rune-cli at the pinned revision)
 # and THIRD_PARTY_LICENSES.txt (scripts/notices.sh). Linux also needs APPIMAGETOOL_REAL and
-# APPIMAGE_RUNTIME_FILE. Publishes nothing.
+# APPIMAGE_RUNTIME_FILE. With MOCKAW_UPDATE_PUBLIC_KEY set, the app can update itself, and macOS
+# and Windows need `rune-update-pack` for what it updates from. Publishes nothing.
 set -eu
 cd "$(dirname "$0")/.."
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
 out=target/package
 rm -rf dist "$out"
 mkdir -p dist "$out"
+
+# What the installed app of this system updates itself from: update_payload DIR NAME TARGET [ROOT]
+update_payload() {
+    [ -n "${MOCKAW_UPDATE_PUBLIC_KEY:-}" ] || return 0
+    rune-update-pack --app-dir "$1" --out "dist/Mockaw-$version-$2.tar.zst" --target "$3" \
+        --receipt "$out/update.bundle.json" ${4:+--root-prefix "$4"}
+}
 
 # Puts the `mockaw` command and the notices into one folder, ready to be packed.
 cli_folder() {
@@ -34,6 +42,7 @@ Darwin)
     ln -s /Applications "$out/dmg/Applications"
     hdiutil create -quiet -volname Mockaw -srcfolder "$out/dmg" -format ULMO \
         "dist/Mockaw-$version-macos-arm64.dmg"
+    update_payload "$app" macos-arm64 aarch64-apple-darwin Mockaw.app
 
     cargo build --release --locked -p mockaw-cli
     name="mockaw-cli-$version-macos-arm64"
@@ -56,8 +65,9 @@ Linux)
 *)
     # No Visual C++ Redistributable needed.
     export RUSTFLAGS='-C target-feature=+crt-static'
-    rune bundle --out-dir "$out" --format win-zip
+    rune bundle --out-dir "$out" --format win-dir,win-zip
     cp "$out"/*.zip "dist/Mockaw-$version-windows-x64.zip"
+    update_payload "$(echo "$out"/*-windows-*/)" windows-x64 x86_64-pc-windows-msvc
     # `rune bundle` puts the binary it is given in front of the packed app, and packs that same
     # binary as the app. Give it the small installer, and the app as a resource under the same
     # name, which replaces the installer in the packed files.
