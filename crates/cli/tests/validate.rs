@@ -465,3 +465,46 @@ fn strict_reports_a_uuid_used_twice() {
         ]
     );
 }
+
+/// The start of a specification is enough to know it by.
+#[test]
+fn a_specification_is_named_as_one_with_what_to_do() {
+    let spec = [
+        (
+            "spec.yaml",
+            "openapi: 3.0.0\ninfo: {title: t, version: '1'}\npaths: {}\n",
+        ),
+        ("spec.json", "{\"swagger\": \"2.0\", \"paths\": {}}"),
+    ];
+    let [yaml, json] = spec.map(|(name, content)| temporary(name, content));
+    let told = |file: &str| {
+        format!(
+            "{file} is an OpenAPI file, not an Environment File; run \
+             `mockaw import --input {file} --output FILE` first"
+        )
+    };
+
+    let run = mockaw(&["validate", "--strict", "--data", &yaml]);
+    assert_eq!(
+        (run.stdout.as_str(), run.stderr.as_str(), run.code),
+        ("", format!("Error: {}\n", told(&yaml)).as_str(), Some(2))
+    );
+
+    let run = mockaw(&["validate", "--strict", "--data", &json, "mock1.json"]);
+    assert_eq!(
+        run.stdout,
+        format!(
+            "⨯ Invalid environment: {json}\n  ⨯ {}\n✓ Valid environment: mock1.json\n",
+            told(&json)
+        )
+    );
+    assert_eq!(run.stderr, "Error: Environments validation failed\n");
+    assert_eq!(run.code, Some(2));
+
+    let run = mockaw(&["validate", "--json", "--data", &yaml]);
+    let problem = &parse(&run.stdout)["files"][0]["problems"][0];
+    assert_eq!(
+        *problem,
+        json!({ "kind": "openapi", "path": "", "message": told(&yaml) })
+    );
+}

@@ -14,4 +14,4 @@ mod yaml;
 pub use deref::{Document, LoadReference, is_url};
 pub use export::{Format, export};
 pub use files::file_loader;
-pub use import::{ImportError, Imported, import};
+pub use import::{ImportError, Imported, import, is_specification};

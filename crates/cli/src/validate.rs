@@ -3,6 +3,7 @@
 use std::io::{self, IsTerminal as _, Write};
 
 use mockaw_core::Problem;
+use mockaw_core::openapi::is_specification;
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -74,7 +75,21 @@ async fn check(file: &str, stricter: bool) -> Result<Vec<Entry>, Entry> {
         let message = format!("could not load file {file}: not valid JSON: {error}");
         Entry::unchecked("syntax", message)
     };
-    let problems = mockaw_core::check(&json).map_err(syntax)?;
+    let specification = || {
+        let message = format!(
+            "{file} is an OpenAPI file, not an Environment File; run \
+             `mockaw import --input {file} --output FILE` first"
+        );
+        is_specification(&json).then(|| Entry::unchecked("openapi", message))
+    };
+    let problems = mockaw_core::check(&json)
+        .map_err(|error| specification().unwrap_or_else(|| syntax(error)))?;
+    // What a specification lacks of an Environment File says nothing to anyone.
+    if !problems.is_empty()
+        && let Some(found) = specification()
+    {
+        return Ok(vec![found]);
+    }
     let version = problems.iter().any(|problem| problem.path.is_empty());
     let kind = if version { "version" } else { "schema" };
     let problems = problems.into_iter();
@@ -92,8 +107,13 @@ async fn check(file: &str, stricter: bool) -> Result<Vec<Entry>, Entry> {
 fn hinted(message: String, checked: &[Checked<'_>]) -> String {
     let there = |checked: &Checked<'_>| {
         let mut problems = checked.problems.iter();
-        // Bytes that can be read but are not text are the file's fault, not the path's.
-        problems.any(|entry| entry.kind != "unreadable" || std::fs::read(checked.file).is_ok())
+        problems.any(|entry| match entry.kind {
+            // Its message says what to do.
+            "openapi" => false,
+            // Bytes that can be read but are not text are the file's fault, not the path's.
+            "unreadable" => std::fs::read(checked.file).is_ok(),
+            _ => true,
+        })
     };
     if checked.iter().any(there) {
         format!("{message}\n{HINT}")
