@@ -20,7 +20,7 @@ fn unchecked_certificate(window: &Window, document: &Document, theme: &Theme) ->
         .workspace
         .selected_environment()
         .is_some_and(|selected| selected.verifies_proxy_tls(settings));
-    if verified || !may_be_https(environment.proxy_mode, &environment.proxy_host) {
+    if verified || !is_https(environment.proxy_mode, &environment.proxy_host) {
         return None;
     }
     let turn_on = if settings.proxy_verify_tls {
@@ -110,13 +110,10 @@ pub(super) fn view(window: &Window, document: &Document, theme: &Theme) -> El {
         .child(listed(window, HeaderList::ProxyResponse, response, theme))
 }
 
-/// Whether Proxy Mode sends to a target that may be HTTPS. A Template can give any address.
-fn may_be_https(proxy_mode: bool, target: &str) -> bool {
-    let target = target.trim();
-    let http = target
-        .get(..7)
-        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("http://"));
-    proxy_mode && !target.is_empty() && (!http || target.contains("{{"))
+/// Whether Proxy Mode sends to an HTTPS target. Templates are not filled in there.
+fn is_https(proxy_mode: bool, target: &str) -> bool {
+    let scheme = target.trim().get(..8);
+    proxy_mode && scheme.is_some_and(|scheme| scheme.eq_ignore_ascii_case("https://"))
 }
 
 #[cfg(test)]
@@ -124,19 +121,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_certificate_matters_only_for_a_target_that_may_be_https() {
-        for target in [
-            "https://a.test",
-            "HTTPS://a.test",
-            "a.test",
-            "{{getEnvVar 'TARGET'}}",
-            "http://{{getEnvVar 'TARGET'}}",
-        ] {
-            assert!(may_be_https(true, target), "{target}");
-            assert!(!may_be_https(false, target), "Proxy Mode off: {target}");
+    fn a_certificate_matters_only_for_an_https_target() {
+        for target in ["https://a.test", " HTTPS://a.test"] {
+            assert!(is_https(true, target), "{target}");
+            assert!(!is_https(false, target), "Proxy Mode off: {target}");
         }
-        for target in ["", "  ", "http://a.test", "HTTP://a.test", " Http://a.test"] {
-            assert!(!may_be_https(true, target), "{target}");
+        for target in ["", "a.test", "HTTP://a.test", "{{getEnvVar 'TARGET'}}"] {
+            assert!(!is_https(true, target), "{target}");
         }
     }
 }
