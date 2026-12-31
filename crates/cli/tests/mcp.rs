@@ -431,6 +431,23 @@ fn a_mock_is_started_listed_and_stopped() {
 }
 
 #[test]
+fn a_started_mock_serves_crud_routes() {
+    let home = Home::new("crud");
+    let mut mock = environment(FIRST, "First");
+    mock["data"] = json!([{ "id": "list", "name": "list", "value": "[1,2]" }]);
+    mock["routes"][0]["type"] = "crud".into();
+    mock["routes"][0]["responses"][0]["bodyType"] = "DATABUCKET".into();
+    mock["routes"][0]["responses"][0]["databucketID"] = "list".into();
+    let file = home.write("named/first.json", &mock.to_string());
+    let mut client = Client::new(home.command(&["--data-dir", "named"]));
+
+    let port = client.start(&file);
+
+    assert!(get(port).is_ok_and(|answer| answer.ends_with("[1,2]")));
+    assert_eq!(client.close(), "");
+}
+
+#[test]
 fn mocks_stop_when_the_client_goes_away() {
     let home = Home::new("disconnect");
     let file = home.write("named/first.json", &environment(FIRST, "First").to_string());
