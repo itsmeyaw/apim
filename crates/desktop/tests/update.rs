@@ -32,6 +32,9 @@ const TARGET: &str = if cfg!(target_os = "macos") {
     "linux-x64-appimage"
 };
 
+/// The button while the version of [`NEWER`] waits.
+const WAITS: &str = "Mockaw 999.0.0 is available";
+
 const PAYLOAD: &str = if cfg!(target_os = "linux") {
     "mockaw.AppImage"
 } else {
@@ -280,14 +283,31 @@ fn a_new_version_is_told_of_at_the_start_with_its_notes() {
     publish(&server, &key, NEWER, b"new");
     let mut rt = window(&folder, &server, &key, Install::Itself, &[]);
     wait(&mut rt, "the check at start", available);
-    assert!(shown(&rt).contains("Mockaw 999.0.0 is available."));
+    let said = |rt: &mut Runtime<Window>| {
+        let said = rt.take_announcements().into_iter();
+        said.filter(|said| said.0 == WAITS).count()
+    };
+    assert_eq!(said(&mut rt), 1);
+    assert!(!rt.state.workspace.update.open);
 
-    click(&mut rt, "button", "Show update");
+    click(&mut rt, "button", WAITS);
     let dialog = shown(&rt);
     assert!(dialog.contains("Faster starts."), "{dialog}");
     assert!(dialog.contains("Download update"), "{dialog}");
-    // The notice alone downloads nothing.
+    // The button alone downloads nothing.
     assert_eq!(server.asked(), 1);
+
+    // It still waits, and is not told of again, when a later check fails.
+    click(&mut rt, "button", "Later");
+    server.put("/latest.json", b"broken".to_vec(), 6);
+    check_now(&mut rt);
+    assert!(failure(&rt).starts_with("Cannot check for updates:"));
+    press(&mut rt, Key::Escape, Mods::NONE);
+    rt.update(|_, tx| tx.focus("update-show", true));
+    step(&mut rt);
+    press(&mut rt, Key::Enter, Mods::NONE);
+    assert!(rt.state.workspace.update.open && available(&rt.state));
+    assert_eq!(said(&mut rt), 0);
 }
 
 #[test]
@@ -351,7 +371,7 @@ fn an_install_of_another_tool_only_shows_how_to_update() {
         publish(&server, &key, NEWER, b"new");
         let mut rt = window(&folder, &server, &key, install, &[]);
         wait(&mut rt, "the check at start", available);
-        click(&mut rt, "button", "Show update");
+        click(&mut rt, "button", WAITS);
         let dialog = shown(&rt);
         assert!(dialog.contains(command), "{install:?}: {dialog}");
         assert!(!dialog.contains("Download update"), "{install:?}");
@@ -464,7 +484,7 @@ fn release_notes_are_shown_as_plain_text_and_cut_when_long() {
     );
     let mut rt = window(&folder, &server, &key, Install::Itself, &[]);
     wait(&mut rt, "the check at start", available);
-    click(&mut rt, "button", "Show update");
+    click(&mut rt, "button", WAITS);
 
     assert!(shown(&rt).contains("[more](https://example.com) <a href="));
     assert!(!rt.elements().iter().any(|e| e.role == "link"));
@@ -486,7 +506,7 @@ fn refused_download(body: &[u8], send: usize) -> String {
     let before = bytes_of(&exe);
     let mut rt = window(&folder, &server, &key, Install::Itself, &[]);
     wait(&mut rt, "the check at start", available);
-    click(&mut rt, "button", "Show update");
+    click(&mut rt, "button", WAITS);
     click(&mut rt, "button", "Download update");
     wait(&mut rt, "the download", settled);
     assert_eq!(bytes_of(&exe), before);

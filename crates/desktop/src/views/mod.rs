@@ -154,8 +154,7 @@ fn main_area(window: &Window, room: Room, theme: &Theme, layer: &mut Vec<El>) ->
         .w_full()
         .h_full()
         .min_w(0.0)
-        .children(notices::messages(window, theme))
-        .children(update::notice(window, theme));
+        .children(notices::messages(window, theme));
     let Some(environment) = window.workspace.selected_environment() else {
         return area.child(library::welcome(theme));
     };
