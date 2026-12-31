@@ -1,11 +1,14 @@
-//! Editing an Environment: adding, copying, moving and removing its Routes, Folders and Responses,
-//! as the Mockoon app does (`reducer.ts`, `reducer-utils.ts`). Every edit leaves the references
-//! right.
+//! Editing an Environment: adding, copying, moving and removing its Routes, Folders, Responses,
+//! Data Buckets and Callbacks, as the Mockoon app does (`reducer.ts`, `reducer-utils.ts`). Every
+//! edit leaves the references right.
 //!
 //! Derived from Mockoon, MIT license, see `THIRD_PARTY_NOTICES.md`.
 
-use crate::model::{ChildType, Environment, Folder, FolderChild, Route, RouteResponse, RouteType};
-use crate::schema::new_uuid;
+use crate::model::{
+    Callback, CallbackInvocation, ChildType, DataBucket, Environment, Folder, FolderChild, Route,
+    RouteResponse, RouteType,
+};
+use crate::schema::{new_short_id, new_uuid};
 
 /// Where a Route or Folder is moved to.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -31,6 +34,60 @@ enum Item {
     Route(Box<Route>, Option<String>),
     Folder(Folder, Option<String>),
     Response(String, Box<RouteResponse>),
+    /// With the Route and Response UUIDs that named it.
+    DataBucket(Box<DataBucket>, Vec<(String, String)>),
+    /// With where it was sent from.
+    Callback(Box<Callback>, Vec<Sent>),
+}
+
+/// One place in a Response's list of Callbacks.
+#[derive(Debug)]
+struct Sent {
+    route: String,
+    response: String,
+    at: usize,
+    invocation: CallbackInvocation,
+}
+
+impl Removed {
+    /// How many Responses used the Data Bucket or Callback that was deleted.
+    pub fn references(&self) -> usize {
+        match &self.item {
+            Item::DataBucket(_, named) => named.len(),
+            Item::Callback(_, sent) => {
+                let mut responses: Vec<&str> = sent.iter().map(|s| s.response.as_str()).collect();
+                responses.dedup();
+                responses.len()
+            }
+            _ => 0,
+        }
+    }
+}
+
+/// Swaps the item with `uuid` with its neighbour below or above.
+fn step<T>(list: &mut [T], uuid: &str, down: bool, id: impl Fn(&T) -> &str) -> bool {
+    let Some(from) = list.iter().position(|item| id(item) == uuid) else {
+        return false;
+    };
+    let to = if down {
+        Some(from + 1).filter(|&to| to < list.len())
+    } else {
+        from.checked_sub(1)
+    };
+    to.is_some_and(|to| {
+        list.swap(from, to);
+        true
+    })
+}
+
+/// A short id that none of `used` has.
+fn unused_id(used: &[&str]) -> String {
+    loop {
+        let id = new_short_id();
+        if !used.contains(&id.as_str()) {
+            return id;
+        }
+    }
 }
 
 /// Whether a Response is the one a CRUD Route serves its Data Bucket with, which stays first and
@@ -270,6 +327,16 @@ impl Environment {
     pub fn restore(&mut self, removed: Removed) -> bool {
         let after = removed.after.as_deref();
         let (child, folder) = match removed.item {
+            Item::DataBucket(bucket, named) => {
+                self.name_again(&bucket.id, &named);
+                insert_after(&mut self.data, *bucket, after, |b| &b.uuid);
+                return true;
+            }
+            Item::Callback(callback, sent) => {
+                self.send_again(sent);
+                insert_after(&mut self.callbacks, *callback, after, |c| &c.uuid);
+                return true;
+            }
             Item::Route(route, folder) => {
                 let child = FolderChild::new(ChildType::Route, route.uuid.as_str());
                 self.routes.push(*route);
@@ -298,6 +365,133 @@ impl Environment {
             insert_after(children, child, after, |c| &c.uuid);
         }
         true
+    }
+
+    /// Gives the Data Bucket back to the Responses that have not chosen another since.
+    fn name_again(&mut self, id: &str, named: &[(String, String)]) {
+        for (route, response) in named {
+            if let Some(response) = self.response_mut(route, response)
+                && response.data_bucket_id.is_empty()
+            {
+                id.clone_into(&mut response.data_bucket_id);
+            }
+        }
+    }
+
+    fn send_again(&mut self, sent: Vec<Sent>) {
+        for each in sent {
+            if let Some(response) = self.response_mut(&each.route, &each.response) {
+                let at = each.at.min(response.callbacks.len());
+                response.callbacks.insert(at, each.invocation);
+            }
+        }
+    }
+
+    fn bucket_ids(&self) -> Vec<&str> {
+        self.data.iter().map(|b| b.id.as_str()).collect()
+    }
+
+    fn callback_ids(&self) -> Vec<&str> {
+        self.callbacks.iter().map(|c| c.id.as_str()).collect()
+    }
+
+    /// Appends a new Data Bucket and returns its UUID.
+    pub fn add_data_bucket(&mut self) -> String {
+        let id = unused_id(&self.bucket_ids());
+        let bucket = DataBucket {
+            id,
+            ..DataBucket::new()
+        };
+        let uuid = bucket.uuid.clone();
+        self.data.push(bucket);
+        uuid
+    }
+
+    /// Puts a copy of a Data Bucket, with its own id, after the original.
+    pub fn duplicate_data_bucket(&mut self, uuid: &str) -> Option<String> {
+        let index = self.data.iter().position(|b| b.uuid == uuid)?;
+        let mut copy = self.data[index].clone();
+        copy.uuid = new_uuid();
+        copy.id = unused_id(&self.bucket_ids());
+        copy.name = format!("{} (copy)", copy.name);
+        let new = copy.uuid.clone();
+        self.data.insert(index + 1, copy);
+        Some(new)
+    }
+
+    /// Deletes a Data Bucket. The Responses that used it then use none.
+    pub fn remove_data_bucket(&mut self, uuid: &str) -> Option<Removed> {
+        let index = self.data.iter().position(|b| b.uuid == uuid)?;
+        let bucket = self.data.remove(index);
+        let mut named = Vec::new();
+        for route in &mut self.routes {
+            for response in &mut route.responses {
+                if !bucket.id.is_empty() && response.data_bucket_id == bucket.id {
+                    response.data_bucket_id.clear();
+                    named.push((route.uuid.clone(), response.uuid.clone()));
+                }
+            }
+        }
+        let after = index.checked_sub(1).map(|i| self.data[i].uuid.clone());
+        let item = Item::DataBucket(Box::new(bucket), named);
+        Some(Removed { item, after })
+    }
+
+    /// Moves a Data Bucket one place down or up.
+    pub fn step_data_bucket(&mut self, uuid: &str, down: bool) -> bool {
+        step(&mut self.data, uuid, down, |b| &b.uuid)
+    }
+
+    /// Appends a new Callback and returns its UUID.
+    pub fn add_callback(&mut self) -> String {
+        let id = unused_id(&self.callback_ids());
+        let callback = Callback {
+            id,
+            ..Callback::new()
+        };
+        let uuid = callback.uuid.clone();
+        self.callbacks.push(callback);
+        uuid
+    }
+
+    /// Puts a copy of a Callback, with its own id, after the original.
+    pub fn duplicate_callback(&mut self, uuid: &str) -> Option<String> {
+        let index = self.callbacks.iter().position(|c| c.uuid == uuid)?;
+        let mut copy = self.callbacks[index].clone();
+        copy.uuid = new_uuid();
+        copy.id = unused_id(&self.callback_ids());
+        copy.name = format!("{} (copy)", copy.name);
+        let new = copy.uuid.clone();
+        self.callbacks.insert(index + 1, copy);
+        Some(new)
+    }
+
+    /// Deletes a Callback. No Response sends it then.
+    pub fn remove_callback(&mut self, uuid: &str) -> Option<Removed> {
+        let index = self.callbacks.iter().position(|c| c.uuid == uuid)?;
+        let callback = self.callbacks.remove(index);
+        let mut sent = Vec::new();
+        for route in &mut self.routes {
+            for response in &mut route.responses {
+                let taken = response.callbacks.iter().enumerate();
+                let taken = taken.filter(|(_, c)| c.uuid == uuid);
+                sent.extend(taken.map(|(at, invocation)| Sent {
+                    route: route.uuid.clone(),
+                    response: response.uuid.clone(),
+                    at,
+                    invocation: invocation.clone(),
+                }));
+                response.callbacks.retain(|c| c.uuid != uuid);
+            }
+        }
+        let after = index.checked_sub(1).map(|i| self.callbacks[i].uuid.clone());
+        let item = Item::Callback(Box::new(callback), sent);
+        Some(Removed { item, after })
+    }
+
+    /// Moves a Callback one place down or up.
+    pub fn step_callback(&mut self, uuid: &str, down: bool) -> bool {
+        step(&mut self.callbacks, uuid, down, |c| &c.uuid)
     }
 
     /// Makes a Response the default of its Route. A CRUD Route's cannot change.

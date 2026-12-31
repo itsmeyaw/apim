@@ -28,6 +28,10 @@ pub struct Document {
     pub route: Option<String>,
     /// UUID of the selected Response.
     pub response: Option<String>,
+    /// UUID of the Data Bucket shown in the Data view.
+    pub bucket: Option<String>,
+    /// UUID of the Callback shown in the Callbacks view.
+    pub callback: Option<String>,
     /// UUIDs of closed Folders.
     pub collapsed: BTreeSet<String>,
     /// UUIDs of switched off Routes.
@@ -111,10 +115,14 @@ fn rows(environment: &Environment, collapsed: &BTreeSet<String>, filter: &str) -
 
 impl Document {
     pub(super) fn new(opened: Opened) -> Self {
+        let bucket = opened.environment.data.first().map(|b| b.uuid.clone());
+        let callback = opened.environment.callbacks.first().map(|c| c.uuid.clone());
         let mut document = Self {
             environment: opened.environment,
             route: None,
             response: None,
+            bucket,
+            callback,
             collapsed: opened.collapsed_folders.into_iter().collect(),
             disabled: opened.disabled_routes.into_iter().collect(),
             filter: String::new(),
@@ -212,6 +220,20 @@ impl Document {
         let uuid = self.response.as_ref()?;
         let responses = &self.selected_route()?.responses;
         responses.iter().find(|r| &r.uuid == uuid)
+    }
+
+    /// Whether an earlier Route of the list takes the requests of the selected one.
+    pub fn is_duplicate_route(&self) -> bool {
+        let Some(route) = self.selected_route() else {
+            return false;
+        };
+        let all = rows(&self.environment, &BTreeSet::new(), "");
+        let listed = all.iter().filter_map(|row| match row.item {
+            RowItem::Route { index } => self.environment.routes.get(index),
+            RowItem::Folder { .. } => None,
+        });
+        let mut earlier = listed.take_while(|other| other.uuid != route.uuid);
+        earlier.any(|other| other.covers(route))
     }
 
     /// Whether this is the Response a CRUD Route serves its Data Bucket with.

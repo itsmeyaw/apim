@@ -1,15 +1,22 @@
 //! The window, one module for each region.
 
+mod body;
+mod callbacks;
+mod data;
 mod dialogs;
 mod environments;
 mod footer;
 mod header;
+mod headers;
 mod library;
+mod master;
 mod notices;
 pub(crate) mod preferences;
+mod proxy;
 mod route;
 mod routes;
 mod settings;
+mod status;
 mod tabs;
 mod widgets;
 
@@ -20,6 +27,11 @@ use rune_kit::{Button, ButtonVariant, root as with_overlays};
 use crate::Window;
 use crate::state::{Action, Columns, Content, OpenEnvironment, ThemeChoice, View};
 use crate::theme::Theme;
+
+pub(crate) use route::Tab;
+
+/// The sizes of the last frame's editor box and Route editor.
+type Room = (Option<[f32; 2]>, Option<[f32; 2]>);
 
 /// A handler that sends an [`Action`] to the state.
 fn send(action: impl Fn() -> Action + 'static) -> impl Fn(&mut Window, &mut Tx) + 'static {
@@ -38,10 +50,12 @@ pub(crate) fn root(window: &Window, cx: &mut Cx<Window>) -> El {
     let k = &theme.kit;
     // Menus, open selects, dialogs and notices above the window.
     let mut layer = Vec::new();
+    // The code editors need their height in points, and the Response tabs their width.
+    let room = (cx.layout_size(widgets::BOX), cx.layout_size("route"));
     let columns = SplitPane::horizontal(
         window.workspace.columns.environments,
         environments::view(window, &theme, &mut layer),
-        main_area(window, &theme, &mut layer),
+        main_area(window, room, &theme, &mut layer),
     )
     .key("columns")
     .min_sizes(200.0, 660.0)
@@ -71,7 +85,7 @@ pub(crate) fn root(window: &Window, cx: &mut Cx<Window>) -> El {
     with_overlays(page, layer)
 }
 
-fn main_area(window: &Window, theme: &Theme, layer: &mut Vec<El>) -> El {
+fn main_area(window: &Window, room: Room, theme: &Theme, layer: &mut Vec<El>) -> El {
     let area = col()
         .key("main")
         .w_full()
@@ -86,6 +100,7 @@ fn main_area(window: &Window, theme: &Theme, layer: &mut Vec<El>) -> El {
         .child(col().w_full().grow(1.0).min_h(0.0).child(content(
             window,
             environment,
+            room,
             theme,
             layer,
         )))
@@ -94,6 +109,7 @@ fn main_area(window: &Window, theme: &Theme, layer: &mut Vec<El>) -> El {
 fn content(
     window: &Window,
     environment: &OpenEnvironment,
+    room: Room,
     theme: &Theme,
     layer: &mut Vec<El>,
 ) -> El {
@@ -102,26 +118,32 @@ fn content(
     match &environment.content {
         Content::Loading => centered().child(muted("Loading…", theme)),
         Content::Failed(reason) => failed(environment, reason, theme),
-        Content::Loaded(document) if view == View::Routes => SplitPane::horizontal(
-            window.workspace.columns.routes,
-            routes::view(window, document, theme, layer),
-            route::view(window, document, theme, layer),
-        )
-        .key("route-columns")
-        .min_sizes(220.0, 360.0)
-        .label("Resize the Route column")
-        .tab_stop(true)
-        .divider_color(k.c.border_muted)
-        .on_change_tx(|window: &mut Window, routes, tx| {
-            let columns = Columns {
-                routes,
-                ..window.workspace.columns
-            };
-            window.dispatch(Action::Resize(columns), tx);
-        })
-        .build(k),
-        Content::Loaded(_) if view == View::Settings => settings::view(window, theme),
-        Content::Loaded(_) => tabs::view(view, theme),
+        Content::Loaded(document) => match view {
+            View::Routes => SplitPane::horizontal(
+                window.workspace.columns.routes,
+                routes::view(window, document, theme, layer),
+                route::view(window, document, room, theme, layer),
+            )
+            .key("route-columns")
+            .min_sizes(220.0, 360.0)
+            .label("Resize the Route column")
+            .tab_stop(true)
+            .divider_color(k.c.border_muted)
+            .on_change_tx(|window: &mut Window, routes, tx| {
+                let columns = Columns {
+                    routes,
+                    ..window.workspace.columns
+                };
+                window.dispatch(Action::Resize(columns), tx);
+            })
+            .build(k),
+            View::Data => data::view(window, document, room.0, theme),
+            View::Headers => headers::view(window, theme),
+            View::Callbacks => callbacks::view(window, document, room.0, theme, layer),
+            View::Proxy => proxy::view(window, document, theme),
+            View::Settings => settings::view(window, &document.environment, theme, layer),
+            View::Logs => tabs::view(view, theme),
+        },
     }
 }
 

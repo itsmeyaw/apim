@@ -1,86 +1,20 @@
 //! Editing Routes and Responses in the window, with real files and Mock Servers.
 
 mod common;
+mod ui;
 
 use std::fs;
-use std::path::Path;
+
 use std::time::{Duration, Instant};
 
 use common::{Folder, get, named, port, shop, shown, wait, window};
 use mockaw_desktop::Window;
-use mockaw_desktop::state::{Action, Content, Server};
+use mockaw_desktop::state::{Action, Server};
 use rune::{Key, KeyEvent, Mods, QuitReason, QuitResponse, Runtime};
 use serde_json::{Value, json};
+use ui::{choose, click, confirm, loaded, press, retype, saved, search, step, tab, tap, view};
 
 const HELLO: &str = "11111111-1111-4111-8111-111111111111";
-
-fn step(rt: &mut Runtime<Window>) {
-    for _ in 0..3 {
-        rt.frame(1.0 / 60.0);
-    }
-}
-
-fn click(rt: &mut Runtime<Window>, role: &str, name: &str) {
-    rt.click_by_role(role, name);
-    step(rt);
-}
-
-fn tap(rt: &mut Runtime<Window>, key: &str) {
-    let target = key.to_owned();
-    rt.update(move |_, tx| tx.scroll_into_view(target));
-    step(rt);
-    rt.click(key);
-    step(rt);
-}
-
-fn press(rt: &mut Runtime<Window>, key: Key, mods: Mods) {
-    rt.key(KeyEvent { key, mods });
-    step(rt);
-}
-
-/// Replaces what is in the field keyed `key` by typing `text`.
-fn retype(rt: &mut Runtime<Window>, key: &str, text: &str) {
-    tap(rt, key);
-    let cmd = Mods {
-        cmd: true,
-        ..Mods::default()
-    };
-    press(rt, Key::Command('a'), cmd);
-    press(rt, Key::Backspace, Mods::default());
-    for c in text.chars() {
-        press(rt, Key::Text(c.to_string()), Mods::default());
-    }
-}
-
-/// Opens the list keyed `key` and picks the choice named `choice`.
-fn choose(rt: &mut Runtime<Window>, key: &str, choice: &str) {
-    tap(rt, &format!("{key}-trigger"));
-    click(rt, "option", choice);
-}
-
-#[expect(clippy::expect_used, reason = "a test helper fails the test")]
-fn on_disk(file: &Path) -> Value {
-    let text = fs::read_to_string(file).expect("the file");
-    serde_json::from_str(&text).expect("JSON")
-}
-
-/// Waits for the autosave to bring `file` to what `done` wants.
-fn saved(rt: &mut Runtime<Window>, file: &Path, done: impl Fn(&Value) -> bool) -> Value {
-    let read = || {
-        let text = fs::read_to_string(file).ok()?;
-        serde_json::from_str::<Value>(&text).ok()
-    };
-    wait(rt, "the save", |_| read().is_some_and(|file| done(&file)));
-    on_disk(file)
-}
-
-fn loaded(window: &Window) -> bool {
-    let entries = &window.workspace.environments;
-    !entries.is_empty()
-        && entries
-            .iter()
-            .all(|e| !matches!(e.content, Content::Loading))
-}
 
 /// A window on one Environment File with the Route `GET /hello`.
 fn shop_window(folder: &Folder) -> (Runtime<Window>, std::path::PathBuf) {
@@ -223,7 +157,7 @@ fn a_running_environment_serves_edits_and_shows_when_it_needs_a_restart() {
     tap(&mut rt, "enabled");
     assert!(!shown(&rt).contains("Needs restart"));
 
-    click(&mut rt, "tab", "Settings");
+    view(&mut rt, "Settings");
     retype(&mut rt, "hostname", "localhost");
     assert!(shown(&rt).contains("Needs restart"));
     let listening = format!("http://127.0.0.1:{first}/");
@@ -419,13 +353,15 @@ fn a_response_is_edited_in_every_field() {
     let folder = Folder::new();
     let (mut rt, file) = shop_window(&folder);
 
-    retype(&mut rt, "status", "418");
+    search(&mut rt, "status", "418", "418 I'm A Teapot");
     retype(&mut rt, "latency", "25");
     retype(&mut rt, "response-label", "Teapot");
     choose(&mut rt, "response-mode", "Sequential");
-    tap(&mut rt, "add-header");
+    tab(&mut rt, "response-tabs", "Headers");
+    tap(&mut rt, "add-header-Response");
     retype(&mut rt, "header-Response-0-Name", "Content-Type");
     retype(&mut rt, "header-Response-0-Value", "application/json");
+    tab(&mut rt, "response-tabs", "Body");
     retype(&mut rt, "body", "{\"tea\":1}");
     let written = saved(&mut rt, &file, |f| {
         f["routes"][0]["responses"][0]["body"] == "{\"tea\":1}"
@@ -440,8 +376,9 @@ fn a_response_is_edited_in_every_field() {
     );
     assert_eq!(written["routes"][0]["responseMode"], "SEQUENTIAL");
 
-    click(&mut rt, "button", "Delete header 1");
-    click(&mut rt, "button", "Confirm: Delete header 1");
+    tab(&mut rt, "response-tabs", "Headers");
+    confirm(&mut rt, "Delete header 1");
+    tab(&mut rt, "response-tabs", "Body");
     choose(&mut rt, "body-type", "File");
     retype(&mut rt, "file-path", "data.json");
     tap(&mut rt, "send-as-body");
@@ -472,7 +409,7 @@ fn responses_are_added_duplicated_reordered_and_marked_default() {
     };
 
     tap(&mut rt, "add-response");
-    retype(&mut rt, "status", "404");
+    search(&mut rt, "status", "404", "404 Not Found");
     tap(&mut rt, "set-default");
     saved(&mut rt, &file, |f| {
         statuses(f) == [(200, false), (404, true)]
@@ -482,19 +419,13 @@ fn responses_are_added_duplicated_reordered_and_marked_default() {
         statuses(f) == [(200, false), (404, true), (404, false)]
     });
 
-    // Alt and an arrow move the focused Response.
-    let alt = Mods {
-        alt: true,
-        ..Mods::default()
-    };
-    focus(&mut rt, "2. 404 (default)");
-    press(&mut rt, Key::Left, alt);
+    search(&mut rt, "response", "default", "2. 404 (default)");
+    tap(&mut rt, "response-up");
     saved(&mut rt, &file, |f| {
         statuses(f) == [(404, true), (200, false), (404, false)]
     });
 
-    click(&mut rt, "button", "Delete Response");
-    click(&mut rt, "button", "Confirm: Delete Response");
+    confirm(&mut rt, "Delete Response");
     saved(&mut rt, &file, |f| {
         statuses(f) == [(200, true), (404, false)]
     });
@@ -514,7 +445,7 @@ fn a_crud_route_chooses_its_data_bucket() {
     assert!(
         !rt.elements()
             .iter()
-            .any(|e| e.key.as_deref() == Some("status"))
+            .any(|e| e.key.as_deref() == Some("status-trigger"))
     );
     choose(&mut rt, "bucket", "Things");
     retype(&mut rt, "crud-key", "key");
@@ -563,7 +494,8 @@ fn all_repairs_can_be_read() {
 fn the_editor_has_no_unnamed_control_and_tab_leaves_the_body() {
     let folder = Folder::new();
     let (mut rt, file) = four_rows(&folder);
-    tap(&mut rt, "add-header");
+    tab(&mut rt, "response-tabs", "Headers");
+    tap(&mut rt, "add-header-Response");
     for dark in [true, false] {
         rt.set_system_dark(dark);
         step(&mut rt);
@@ -579,6 +511,7 @@ fn the_editor_has_no_unnamed_control_and_tab_leaves_the_body() {
         f["routes"][0]["responses"][0]["headers"] == json!([{ "key": "", "value": "" }])
     });
 
+    tab(&mut rt, "response-tabs", "Body");
     tap(&mut rt, "body");
     let focused = |rt: &Runtime<Window>| {
         let focused = rt.elements().into_iter().find(|e| e.focused);

@@ -61,10 +61,10 @@ impl Workspace {
             Content::Loaded(document) => document,
             // A file that could not be opened is read again when it changes.
             Content::Failed(_) => {
-                if let OnDisk::Changed(_, read) = found {
-                    self.loaded(id, read);
-                }
-                return Vec::new();
+                return match found {
+                    OnDisk::Changed(_, read) => self.loaded(id, read),
+                    _ => Vec::new(),
+                };
             }
             Content::Loading => return Vec::new(),
         };

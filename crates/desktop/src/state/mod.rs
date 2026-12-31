@@ -7,6 +7,7 @@ mod document;
 mod edit;
 mod environment;
 mod library;
+mod parts;
 mod preferences;
 mod save;
 mod server;
@@ -24,6 +25,7 @@ pub use document::{Document, Row, RowItem};
 pub use edit::{Edit, HeaderChange, HeaderList, ResponseField, RouteField, Setting, clean_path};
 pub use environment::{Content, OpenEnvironment, Server, View};
 pub use library::{Candidate, Job, LibraryAction, Note, Offer, Report};
+pub use parts::{BucketChange, CallbackChange, RuleChange, SendChange, TlsChange};
 pub use preferences::{Settings, ThemeChoice, WatchMode};
 pub use save::{Problem, Save};
 
@@ -81,6 +83,8 @@ pub struct Undo {
     pub id: EnvironmentId,
     /// What was deleted, for the user.
     pub words: String,
+    /// What the deletion did to the things that used it.
+    pub note: Option<String>,
     /// Counts the deletions, to tell one from the next.
     pub number: u64,
     removed: Removed,
@@ -105,6 +109,8 @@ pub enum Action {
     Show(View),
     SelectRoute(String),
     SelectResponse(String),
+    SelectBucket(String),
+    SelectCallback(String),
     ToggleFolder(String),
     /// Shows only the Routes that match.
     Filter(String),
@@ -317,10 +323,7 @@ impl Workspace {
             Action::Open(paths) => self.open(paths),
             Action::Create(path) => self.create(path),
             Action::Retry(id) => self.retry(id),
-            Action::Loaded(id, result) => {
-                self.loaded(id, result);
-                Vec::new()
-            }
+            Action::Loaded(id, result) => self.loaded(id, result),
             Action::Edit(edit) => self.edit(edit),
             Action::Undo => self.undo(),
             Action::ToggleFolder(uuid) => self.toggle_folder(&uuid),
@@ -343,12 +346,14 @@ impl Workspace {
             | Action::Show(_)
             | Action::SelectRoute(_)
             | Action::SelectResponse(_)
+            | Action::SelectBucket(_)
+            | Action::SelectCallback(_)
             | Action::Filter(_) => self.navigate(action),
-            Action::Disk(id, action) => self.disk(id, action),
-            Action::Prefer(settings) => self.prefer(*settings),
-            Action::Library(action) => self.library(action),
-            Action::Resize(columns) => self.resize(columns),
-            Action::LayoutDue(number) => self.layout_due(number),
+            Action::Disk(..)
+            | Action::Prefer(_)
+            | Action::Library(_)
+            | Action::Resize(_)
+            | Action::LayoutDue(_) => self.keep(action),
             Action::DismissUndo
             | Action::Disarm(_)
             | Action::HideUndo(_)
@@ -367,6 +372,18 @@ impl Workspace {
     fn selected_mut(&mut self) -> Option<&mut Document> {
         let id = self.selected?;
         self.environment_mut(id)?.document_mut()
+    }
+
+    /// Files, settings and the layout.
+    fn keep(&mut self, action: Action) -> Vec<Effect> {
+        match action {
+            Action::Disk(id, action) => self.disk(id, action),
+            Action::Prefer(settings) => self.prefer(*settings),
+            Action::Library(action) => self.library(action),
+            Action::Resize(columns) => self.resize(columns),
+            Action::LayoutDue(number) => self.layout_due(number),
+            _ => Vec::new(),
+        }
     }
 
     fn resize(&mut self, columns: Columns) -> Vec<Effect> {
@@ -400,6 +417,16 @@ impl Workspace {
             Action::SelectResponse(uuid) => {
                 if let Some(document) = self.selected_mut() {
                     document.response = Some(uuid);
+                }
+            }
+            Action::SelectBucket(uuid) => {
+                if let Some(document) = self.selected_mut() {
+                    document.bucket = Some(uuid);
+                }
+            }
+            Action::SelectCallback(uuid) => {
+                if let Some(document) = self.selected_mut() {
+                    document.callback = Some(uuid);
                 }
             }
             Action::Filter(filter) => {
@@ -655,9 +682,9 @@ impl Workspace {
         effects
     }
 
-    fn loaded(&mut self, id: EnvironmentId, result: Result<Box<Opened>, String>) {
+    fn loaded(&mut self, id: EnvironmentId, result: Result<Box<Opened>, String>) -> Vec<Effect> {
         let Some(position) = self.environments.iter().position(|e| e.id == id) else {
-            return;
+            return Vec::new();
         };
         let entry = &mut self.environments[position];
         match result {
@@ -682,5 +709,6 @@ impl Workspace {
             }
             Err(reason) => entry.content = Content::Failed(reason),
         }
+        Vec::new()
     }
 }

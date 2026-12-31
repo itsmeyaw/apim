@@ -23,11 +23,12 @@ use rune::{
     App, AppSpec, CloseResponse, ColorScheme, LiveRegion, PointerPress, QuitReason, QuitResponse,
     TextEdit, Tx,
 };
-use rune_kit::{SelectState, SortableState};
+use rune_kit::{ComboboxState, SelectState, SortableState};
 
 use crate::background::Background;
 use crate::form::Form;
 use crate::state::{Action, Effect, ThemeChoice, WatchMode, Workspace};
+use crate::views::Tab;
 use crate::views::preferences::PreferenceFields;
 
 const SIZE: (f32, f32) = (1100.0, 720.0);
@@ -73,10 +74,15 @@ pub struct Window {
     menu: Option<RowMenu>,
     renaming: Option<Renaming>,
     /// Which lists of choices are open.
-    selects: HashMap<&'static str, SelectState>,
-    /// Drags in the Route list and among the Responses.
+    selects: HashMap<String, SelectState>,
+    /// The searchable lists of choices.
+    comboboxes: HashMap<&'static str, ComboboxState>,
+    /// Which part of the selected Response is shown.
+    response_tab: Tab,
+    /// Whether the selected Callback shows its headers, not its body.
+    callback_headers: bool,
+    /// Drags in the Route list.
     sortable: SortableState,
-    responses_sortable: SortableState,
     repairs_open: bool,
     /// The menu of the Environment column, while it is open.
     files_menu: Option<PointerPress>,
@@ -93,8 +99,10 @@ impl Window {
             menu: None,
             renaming: None,
             selects: HashMap::new(),
+            comboboxes: HashMap::new(),
+            response_tab: Tab::default(),
+            callback_headers: false,
             sortable: SortableState::default(),
-            responses_sortable: SortableState::default(),
             repairs_open: false,
             files_menu: None,
             preferences: None,

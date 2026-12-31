@@ -4,6 +4,8 @@
 mod key;
 mod self_signed;
 
+pub(crate) use self_signed::CERTIFICATE;
+
 use std::fmt::Display;
 use std::fs;
 use std::io;

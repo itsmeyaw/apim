@@ -1,0 +1,315 @@
+//! The editor of the selected Route: its method and path, the Responses to pick from, and the
+//! selected one in tabs.
+
+mod callbacks;
+mod response;
+mod rules;
+mod settings;
+
+use mockaw_core::{Method, ResponseMode, Route, RouteType, StreamingMode};
+use rune::{El, ScrollSpec, Tx, col, row, text};
+use rune_kit::{SegmentedControl, SelectOption, glyphs};
+
+use crate::Window;
+use crate::state::{Action, Document, Edit, RouteField, clean_path};
+use crate::theme::Theme;
+use crate::views::widgets::{
+    Choice, Confirm, Number, act, confirm, input, number, number_lens, options, select, toggle,
+};
+use crate::views::{Room, centered, muted};
+
+pub(crate) use response::Tab;
+
+const PADDING: f32 = 12.0;
+
+fn route_edit(field: RouteField) -> Action {
+    Action::Edit(Edit::Route(field))
+}
+
+fn method_select(window: &Window, route: &Route, theme: &Theme, layer: &mut Vec<El>) -> El {
+    let choices: Vec<SelectOption> = Method::NAMES
+        .iter()
+        .filter(|name| !name.is_empty())
+        .map(|&name| SelectOption::new(name, name.to_uppercase()))
+        .collect();
+    let change = |id: &str| {
+        let method = serde_json::from_value::<Method>(id.into()).unwrap_or(Method::Get);
+        route_edit(RouteField::Method(method))
+    };
+    let choice = Choice {
+        key: "method",
+        label: "Method",
+        options: &choices,
+        current: route.method.as_str(),
+    };
+    select(window, &choice, change, &theme.kit, layer)
+}
+
+/// Why requests for the Route do not reach it, if the Route itself shows that.
+fn path_warning(document: &Document, route: &Route) -> Option<String> {
+    let path = &route.endpoint;
+    let problem = (route.kind == RouteType::Http)
+        .then(|| mockaw_server::path_problem(path))
+        .flatten();
+    if problem.is_some() {
+        return problem;
+    }
+    let query = path.find('?').map(|start| &path[start..]);
+    if query.is_some_and(|query| query.contains('=')) {
+        return Some("A path cannot hold query parameters. Add them when you call it.".to_owned());
+    }
+    let duplicate = if route.kind == RouteType::Http {
+        "An earlier Route has the same method and path, so requests go to that one."
+    } else {
+        "An earlier Route has the same path, so requests go to that one."
+    };
+    document.is_duplicate_route().then(|| duplicate.to_owned())
+}
+
+fn path_field(window: &Window, invalid: bool, theme: &Theme) -> El {
+    input(
+        &window.form.route.path,
+        |window: &mut Window| Some(&mut window.form.route.path),
+        |window: &mut Window, typed, tx: &mut Tx| {
+            // Cleaned here as well, so that the caret stays where it was.
+            let path = &mut window.form.route.path;
+            let clean = clean_path(&typed);
+            if clean != typed {
+                let caret = clean_path(typed.get(..path.focus).unwrap_or(&typed)).len();
+                path.replace_text(clean.as_str());
+                path.set_selection(caret, caret);
+            }
+            window.dispatch(route_edit(RouteField::Path(clean)), tx);
+        },
+    )
+    .label("Path")
+    .placeholder("Path, with :params and *")
+    .invalid(invalid)
+    .width(None)
+    .build(&theme.kit)
+    .key("path")
+}
+
+/// Method, path, on or off, copy and delete.
+fn address(
+    window: &Window,
+    document: &Document,
+    route: &Route,
+    theme: &Theme,
+    layer: &mut Vec<El>,
+) -> El {
+    let k = &theme.kit;
+    let uuid = route.uuid.clone();
+    let method = match route.kind {
+        RouteType::Http => method_select(window, route, theme, layer),
+        RouteType::Crud => text("CRUD").font(k.ty.body_medium).color(k.c.text_base),
+        RouteType::Ws => text("WS").font(k.ty.body_medium).color(k.c.text_base),
+    };
+    let target = uuid.clone();
+    let enabled = toggle(
+        "Enabled",
+        "enabled",
+        !document.disabled.contains(&uuid),
+        move |_| Action::Edit(Edit::ToggleRoute(target.clone())),
+        k,
+    );
+    let target = uuid.clone();
+    let copy = move || Action::Edit(Edit::Duplicate(target.clone()));
+    let delete = Confirm {
+        key: format!("delete-route-{uuid}"),
+        label: None,
+        name: "Delete Route",
+    };
+    let remove = move || Action::Edit(Edit::Delete(uuid.clone()));
+    let invalid =
+        route.kind == RouteType::Http && mockaw_server::path_problem(&route.endpoint).is_some();
+    row()
+        .key("address")
+        .w_full()
+        .gap(8.0)
+        .items_center()
+        .child(col().key("kind").child(method))
+        .child(text("/").key("slash").font(k.ty.mono).color(k.c.text_muted))
+        .child(
+            col()
+                .key("path-column")
+                .grow(1.0)
+                .min_w(0.0)
+                .child(path_field(window, invalid, theme)),
+        )
+        .child(enabled)
+        .child(act(&glyphs::COPY, "Duplicate Route", true, copy, k).key("duplicate"))
+        .child(confirm(window, delete, remove, k))
+}
+
+fn response_mode(window: &Window, route: &Route, theme: &Theme, layer: &mut Vec<El>) -> El {
+    let mut choices = vec![
+        ("", "Default mode"),
+        ("RANDOM", "Random"),
+        ("SEQUENTIAL", "Sequential"),
+        ("DISABLE_RULES", "Rules off"),
+    ];
+    if route.kind != RouteType::Ws {
+        choices.push(("FALLBACK", "Fallback"));
+    }
+    let change = |id: &str| {
+        let mode = serde_json::from_value::<ResponseMode>(id.into()).ok();
+        route_edit(RouteField::ResponseMode(mode))
+    };
+    let choice = Choice {
+        key: "response-mode",
+        label: "Response mode",
+        options: &options(&choices),
+        current: route.response_mode.map_or("", ResponseMode::as_str),
+    };
+    col()
+        .w(150.0)
+        .child(select(window, &choice, change, &theme.kit, layer))
+}
+
+/// The documentation of the Route and how it picks a Response.
+fn about(window: &Window, route: &Route, theme: &Theme, layer: &mut Vec<El>) -> El {
+    let documentation = input(
+        &window.form.route.documentation,
+        |window: &mut Window| Some(&mut window.form.route.documentation),
+        |window: &mut Window, text, tx| {
+            window.dispatch(route_edit(RouteField::Documentation(text)), tx);
+        },
+    )
+    .label("Documentation")
+    .placeholder("Documentation")
+    .width(None)
+    .build(&theme.kit)
+    .key("documentation");
+    row()
+        .key("about")
+        .w_full()
+        .gap(8.0)
+        .items_center()
+        .child(col().grow(1.0).min_w(0.0).child(documentation))
+        .child(response_mode(window, route, theme, layer))
+}
+
+/// The streaming settings of a WebSocket Route.
+fn streaming(window: &Window, route: &Route, theme: &Theme, layer: &mut Vec<El>) -> El {
+    let k = &theme.kit;
+    let choices = options(&[
+        ("", "No streaming"),
+        ("UNICAST", "Stream to each client"),
+        ("BROADCAST", "Stream to all clients"),
+    ]);
+    let change = |id: &str| {
+        let mode = serde_json::from_value::<StreamingMode>(id.into()).ok();
+        route_edit(RouteField::StreamingMode(mode))
+    };
+    let choice = Choice {
+        key: "streaming-mode",
+        label: "Streaming",
+        options: &choices,
+        current: route.streaming_mode.map_or("", StreamingMode::as_str),
+    };
+    let mode = select(window, &choice, change, k, layer);
+    let interval = route.streaming_mode.map(|_| {
+        let interval = Number {
+            label: "Streaming interval",
+            state: &window.form.route.interval,
+            limits: (10, u32::MAX),
+            unit: "ms",
+        };
+        let lens = number_lens(|window: &mut Window| Some(&mut window.form.route.interval));
+        let edit = |value| Edit::Route(RouteField::StreamingInterval(value));
+        number(&interval, lens, edit, k).key("interval")
+    });
+    let every = route
+        .streaming_mode
+        .map(|_| muted("every", theme).key("every"));
+    row()
+        .key("streaming")
+        .w_full()
+        .gap(8.0)
+        .items_center()
+        .child(mode)
+        .children(every)
+        .children(interval)
+}
+
+/// Given `width`, a long name gets more than an equal share of it rather than being cut.
+fn tabs(tabs: &[(Tab, String)], shown: Tab, width: Option<f32>, theme: &Theme) -> El {
+    let titles: Vec<&str> = tabs.iter().map(|(_, title)| title.as_str()).collect();
+    let selected = tabs.iter().position(|&(tab, _)| tab == shown);
+    let ids: Vec<Tab> = tabs.iter().map(|&(tab, _)| tab).collect();
+    SegmentedControl::new(&titles, selected)
+        .as_tabs()
+        .width(width)
+        .label("Response")
+        .on_pick(move |window: &mut Window, index, _| {
+            if let Some(&tab) = ids.get(index) {
+                window.response_tab = tab;
+            }
+        })
+        .build(&theme.kit)
+        .key("response-tabs")
+}
+
+pub(super) fn view(
+    window: &Window,
+    document: &Document,
+    (room, size): Room,
+    theme: &Theme,
+    layer: &mut Vec<El>,
+) -> El {
+    let k = &theme.kit;
+    let Some(route) = document.selected_route() else {
+        return centered().child(muted("No Route is selected.", theme));
+    };
+    let warning = path_warning(document, route).map(|words| {
+        text(words)
+            .key("warning")
+            .font(k.ty.small)
+            .color(k.c.warning.fg)
+            .wrap()
+            .w_full()
+    });
+    let streaming = (route.kind == RouteType::Ws).then(|| streaming(window, route, theme, layer));
+    let mut column = col()
+        .key("route")
+        .w_full()
+        .h_full()
+        .min_w(0.0)
+        .padding(PADDING)
+        .gap(8.0)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .child(address(window, document, route, theme, layer))
+        .children(warning)
+        .child(about(window, route, theme, layer))
+        .children(streaming)
+        .child(response::picker(window, document, route, theme, layer));
+    if let Some(response) = document.selected_response() {
+        let shown = response::tabs_of(document, route, response);
+        let tab = window.response_tab;
+        let tab = if shown.iter().any(|&(t, _)| t == tab) {
+            tab
+        } else {
+            Tab::Body
+        };
+        let selected = (document, route, response);
+        column = column
+            .child(response::summary(window, selected, theme, layer))
+            .child(tabs(
+                &shown,
+                tab,
+                size.map(|[width, _]| width - 2.0 * PADDING),
+                theme,
+            ))
+            .child(response::content(
+                window,
+                selected,
+                (tab, room),
+                theme,
+                layer,
+            ));
+    }
+    column
+}
