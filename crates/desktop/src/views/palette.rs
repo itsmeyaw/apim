@@ -247,5 +247,5 @@ pub(super) fn view(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
         .open(true)
         .on_close(|window: &mut Window| window.palette = None)
         .child(body)
-        .build(k, layer);
+        .build(&theme.dialog(), layer);
 }

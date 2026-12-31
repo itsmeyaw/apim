@@ -2,9 +2,10 @@
 //! theme is our own, from the same hues.
 
 use mockaw_core::Method;
-use rune::Color;
+use rune::{Color, TextStyle};
 use rune_kit::{
-    CheckboxColors, Kit, PaletteFocus, PaletteSeed, StateColors, SwitchLook, legible_on_all,
+    CheckboxColors, DialogMetrics, Kit, PaletteFocus, PaletteSeed, StateColors, SwitchLook,
+    legible_on_all,
 };
 
 struct Colors {
@@ -152,6 +153,11 @@ fn visible(kit: &Kit) -> Kit {
     kit
 }
 
+/// The name of what is in front: the Environment and a dialog.
+pub(crate) fn leading() -> TextStyle {
+    TextStyle::new(16.0, 600.0).lh(22.0)
+}
+
 #[derive(Clone)]
 pub(crate) struct Theme {
     pub(crate) kit: Kit,
@@ -173,6 +179,18 @@ impl Theme {
             kit: visible(&kit),
             colors,
         }
+    }
+
+    /// The kit dialogs are built with. The line above their buttons only divides, so it is a
+    /// quiet one.
+    pub(crate) fn dialog(&self) -> Kit {
+        let mut kit = self.kit.clone();
+        kit.c.border_base = kit.c.border_muted;
+        kit.metrics.dialog = Some(DialogMetrics {
+            title: Some(leading()),
+            ..DialogMetrics::kit(&kit)
+        });
+        kit
     }
 
     pub(crate) fn method(&self, method: Method) -> Color {
@@ -261,6 +279,15 @@ mod tests {
             for (name, color, fill) in filled {
                 reads(&format!("{name}, dark: {dark}"), color, fill, 4.5);
             }
+        }
+    }
+
+    #[test]
+    fn the_line_above_the_buttons_of_a_dialog_is_quiet_in_both_themes() {
+        for dark in [true, false] {
+            let kit = Theme::new(dark, false).dialog();
+            let ratio = contrast(kit.c.border_base, kit.c.layer_01);
+            assert!(ratio < 1.5, "{ratio:.2}, dark: {dark}");
         }
     }
 

@@ -1,11 +1,11 @@
 //! The headers every Response of the Environment gets.
 
-use rune::{El, ScrollSpec, col, text};
+use rune::{El, ScrollSpec, col};
 
 use crate::Window;
 use crate::state::HeaderList;
 use crate::theme::Theme;
-use crate::views::muted;
+use crate::views::preferences::titled;
 use crate::views::widgets::headers;
 
 /// A titled list of headers, with what it is for.
@@ -20,13 +20,8 @@ pub(super) fn section(
         .key(format!("section-{list:?}"))
         .w_full()
         .max_w(720.0)
-        .gap(6.0)
-        .child(
-            text(title.to_owned())
-                .font(k.ty.body_medium)
-                .color(k.c.text_base),
-        )
-        .child(muted(about, theme))
+        .gap(14.0)
+        .child(titled(title, about, theme))
         .child(headers(window, list, k))
 }
 

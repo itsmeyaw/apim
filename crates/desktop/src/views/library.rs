@@ -203,7 +203,6 @@ pub(super) fn offer(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
     else {
         return;
     };
-    let k = &theme.kit;
     let chosen = candidates.iter().filter(|c| c.chosen).count();
     let words = if *searching {
         "Looking for Mockoon…"
@@ -238,7 +237,7 @@ pub(super) fn offer(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
         .on_close_tx(library(|| LibraryAction::DismissOffer))
         .child(list)
         .footer(footer)
-        .build(k, layer);
+        .build(&theme.dialog(), layer);
 }
 
 fn offer_footer(chosen: usize, theme: &Theme) -> El {

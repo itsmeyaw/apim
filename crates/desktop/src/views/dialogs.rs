@@ -71,7 +71,7 @@ fn quitting(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
             ("Quit without saving", leave),
             theme,
         ))
-        .build(&theme.kit, layer);
+        .build(&theme.dialog(), layer);
 }
 
 /// Asked when an Environment is closed and its file cannot be written.
@@ -98,7 +98,7 @@ fn closing(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
             ("Close without saving", send(move || Action::Discard(id))),
             theme,
         ))
-        .build(&theme.kit, layer);
+        .build(&theme.dialog(), layer);
 }
 
 fn repairs(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
@@ -130,7 +130,7 @@ fn repairs(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
                 })
                 .children(lines),
         )
-        .build(k, layer);
+        .build(&theme.dialog(), layer);
 }
 
 /// Which Environment the selected Route is to be copied into.
@@ -179,7 +179,7 @@ fn duplicate_to(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
                 })
                 .children(targets),
         )
-        .build(k, layer);
+        .build(&theme.dialog(), layer);
 }
 
 fn note(window: &Window, k: &Kit) -> Option<El> {

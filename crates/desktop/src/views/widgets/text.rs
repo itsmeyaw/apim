@@ -24,5 +24,7 @@ pub(crate) fn input(
 
 /// A control with its name above it.
 pub(crate) fn labelled(label: &str, control: El, k: &Kit) -> El {
-    Field::new().label(label).control(control).build(k)
+    let field = Field::new().label(label).control(control).build(k);
+    // The kit leaves 8, as much as between two fields of a form.
+    field.gap(4.0)
 }

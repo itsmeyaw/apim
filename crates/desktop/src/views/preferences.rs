@@ -11,8 +11,8 @@ use rune_kit::{
 use crate::Window;
 use crate::state::{Action, Settings, ThemeChoice, WatchMode};
 use crate::theme::Theme;
-use crate::views::update;
 use crate::views::widgets::{Choice, labelled, select, toggle};
+use crate::views::{title, update};
 
 /// What is in the fields of the dialog.
 pub(crate) struct PreferenceFields {
@@ -57,18 +57,34 @@ fn seed_in(text: &str) -> Result<Option<u64>, ()> {
     text.parse().or_else(|_| signed()).map(Some).map_err(drop)
 }
 
-pub(super) fn section(title: &str, theme: &Theme) -> El {
-    let k = &theme.kit;
-    col().w_full().gap(10.0).child(
-        text(title.to_owned())
-            .font(k.ty.ui_medium)
-            .color(k.c.text_base),
-    )
+/// A group of settings under `head`. Its parts are further from each other than a name is from its
+/// field, and groups are further still.
+pub(super) fn section(head: El) -> El {
+    col().w_full().gap(14.0).child(head)
+}
+
+/// A title with what it is about under it.
+pub(super) fn titled(words: &str, about: &str, theme: &Theme) -> El {
+    col()
+        .w_full()
+        .gap(4.0)
+        .child(title(words, theme))
+        .child(hint(about, theme))
+}
+
+/// A switch with what it does under its name.
+pub(super) fn explained(switch: El, words: &str, theme: &Theme) -> El {
+    col()
+        .w_full()
+        .gap(4.0)
+        .child(switch)
+        // In line with the name, past the switch.
+        .child(col().w_full().pl(40.0).child(hint(words, theme)))
 }
 
 pub(super) fn hint(words: &str, theme: &Theme) -> El {
     text(words.to_owned())
-        .font(theme.kit.ty.small)
+        .font(theme.kit.ty.caption())
         .color(theme.kit.c.text_muted)
         .wrap()
         .w_full()
@@ -87,7 +103,7 @@ fn appearance(window: &Window, theme: &Theme) -> El {
         })
         .build(&theme.kit)
         .key("theme");
-    section("Appearance", theme).child(control)
+    section(title("Appearance", theme)).child(control)
 }
 
 fn watch_mode(window: &Window, theme: &Theme, layer: &mut Vec<El>) -> El {
@@ -134,16 +150,28 @@ fn storage_folder(window: &Window, theme: &Theme) -> El {
     let k = &theme.kit;
     let folder = window.workspace.storage_folder();
     let shown = folder.map_or_else(|| "None".to_owned(), |f| f.display().to_string());
-    let mut buttons = row().gap(8.0).child(
-        Button::new("Choose…")
-            .variant(ButtonVariant::Neutral)
-            .on_press(choose_folder)
-            .build(k)
-            .label("Choose the folder for new Environments")
-            .key("storage-choose"),
-    );
+    let path = text(shown)
+        .key("storage-folder")
+        .font(k.ty.mono)
+        .color(k.c.text_muted)
+        .selectable(true)
+        .wrap()
+        .w_full();
+    let mut line = row()
+        .w_full()
+        .gap(8.0)
+        .items_center()
+        .child(col().grow(1.0).min_w(0.0).child(path))
+        .child(
+            Button::new("Choose…")
+                .variant(ButtonVariant::Neutral)
+                .on_press(choose_folder)
+                .build(k)
+                .label("Choose the folder for new Environments")
+                .key("storage-choose"),
+        );
     if window.workspace.settings.storage_folder.is_some() {
-        buttons = buttons.child(
+        line = line.child(
             Button::new("Use the app's folder")
                 .variant(ButtonVariant::Ghost)
                 .on_press(|window: &mut Window, tx: &mut Tx| {
@@ -153,24 +181,7 @@ fn storage_folder(window: &Window, theme: &Theme) -> El {
                 .key("storage-default"),
         );
     }
-    col()
-        .w_full()
-        .gap(6.0)
-        .child(
-            text("Folder for new Environments")
-                .font(k.ty.ui)
-                .color(k.c.text_base),
-        )
-        .child(
-            text(shown)
-                .key("storage-folder")
-                .font(k.ty.mono)
-                .color(k.c.text_muted)
-                .selectable(true)
-                .wrap()
-                .w_full(),
-        )
-        .child(buttons)
+    labelled("Folder for new Environments", line, k)
 }
 
 fn limit_field(fields: &PreferenceFields, k: &Kit) -> El {
@@ -217,7 +228,7 @@ fn seed_field(fields: &PreferenceFields, k: &Kit) -> El {
     if fields.seed_invalid {
         field = field.error("Enter a whole number, or nothing");
     }
-    field.build(k)
+    field.build(k).gap(4.0)
 }
 
 fn prefix_field(fields: &PreferenceFields, k: &Kit) -> El {
@@ -238,17 +249,22 @@ fn prefix_field(fields: &PreferenceFields, k: &Kit) -> El {
 
 fn numbers(fields: &PreferenceFields, theme: &Theme) -> El {
     let k = &theme.kit;
-    col()
+    let pair = row()
         .w_full()
-        .gap(10.0)
-        .child(limit_field(fields, k))
-        .child(seed_field(fields, k))
+        .gap(14.0)
+        .items_start()
+        .child(col().grow(1.0).min_w(0.0).child(limit_field(fields, k)))
+        .child(col().grow(1.0).min_w(0.0).child(seed_field(fields, k)));
+    let prefix = col()
+        .w_full()
+        .gap(4.0)
         .child(prefix_field(fields, k))
         .child(hint(
             "Templates read only environment variables whose name starts with this. Empty allows \
              every variable.",
             theme,
-        ))
+        ));
+    col().w_full().gap(14.0).child(pair).child(prefix)
 }
 
 /// The token of the Admin API, to copy into a client.
@@ -289,9 +305,12 @@ fn switches(window: &Window, theme: &Theme) -> El {
     let k = &theme.kit;
     let settings = &window.workspace.settings;
     let flag = |label, key, on, set| flag(settings, (label, key, on), set, k);
+    let admin = flag("Admin API", "admin-api", settings.admin_api, |s, on| {
+        s.admin_api = on;
+    });
     let column = col()
         .w_full()
-        .gap(10.0)
+        .gap(14.0)
         .child(flag(
             "Check the certificate of an HTTPS proxy target",
             "proxy-verify",
@@ -304,15 +323,8 @@ fn switches(window: &Window, theme: &Theme) -> El {
             settings.random_latency,
             |s, on| s.random_latency = on,
         ))
-        .child(flag(
-            "Admin API",
-            "admin-api",
-            settings.admin_api,
-            |s, on| {
-                s.admin_api = on;
-            },
-        ))
-        .child(hint(
+        .child(explained(
+            admin,
             "Lets a client that has the token read environment variables and Transactions, and \
              change what is served.",
             theme,
@@ -337,25 +349,26 @@ pub(super) fn view(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
             .build(k)
             .key("preferences-done"),
     );
+    let servers = titled(
+        "Mock Servers",
+        "A running Mock Server takes changes here when it is restarted.",
+        theme,
+    );
     let body = col()
         .key("preferences")
         .w_full()
-        .gap(16.0)
+        .gap(26.0)
         .child(appearance(window, theme))
         .child(update::setting(window, theme))
         .child(
-            section("Files", theme)
+            section(title("Files", theme))
                 .child(watch)
                 .child(storage_folder(window, theme)),
         )
         .child(
-            section("Mock Servers", theme)
+            section(servers)
                 .child(numbers(fields, theme))
-                .child(switches(window, theme))
-                .child(hint(
-                    "A running Mock Server takes changes here when it is restarted.",
-                    theme,
-                )),
+                .child(switches(window, theme)),
         );
     Dialog::new("preferences-dialog", "Settings")
         .width(520.0)
@@ -366,5 +379,5 @@ pub(super) fn view(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
         .on_close(|window: &mut Window| window.preferences = None)
         .child(body)
         .footer(done)
-        .build(k, layer);
+        .build(&theme.dialog(), layer);
 }

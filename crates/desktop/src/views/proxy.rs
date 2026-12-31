@@ -52,7 +52,7 @@ pub(super) fn view(window: &Window, document: &Document, theme: &Theme) -> El {
         .w_full()
         .h_full()
         .padding(16.0)
-        .gap(16.0)
+        .gap(26.0)
         .items_start()
         .scroll(ScrollSpec {
             stick_bottom: false,

@@ -165,7 +165,7 @@ fn source_dialog(window: &Window, source: &Source, theme: &Theme, layer: &mut Ve
                 .child(labelled(label, field, k)),
         )
         .footer(footer)
-        .build(k, layer);
+        .build(&theme.dialog(), layer);
 }
 
 fn dismiss(window: &mut Window, tx: &mut Tx) {
@@ -236,7 +236,7 @@ fn preview(window: &Window, reimporting: &Reimporting, theme: &Theme, layer: &mu
         .on_close_tx(dismiss)
         .child(list)
         .footer(footer)
-        .build(k, layer);
+        .build(&theme.dialog(), layer);
 }
 
 pub(super) fn view(window: &Window, theme: &Theme, layer: &mut Vec<El>) {

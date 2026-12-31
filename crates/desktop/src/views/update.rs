@@ -7,8 +7,8 @@ use crate::Window;
 use crate::state::{Action, Install, Release, Server, Step, UpdateAction};
 use crate::theme::Theme;
 use crate::update::RELEASES;
-use crate::views::preferences::{flag, hint, section};
-use crate::views::send;
+use crate::views::preferences::{explained, flag, section, titled};
+use crate::views::{send, title};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -258,17 +258,14 @@ pub(super) fn dialog(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
         .on_close_tx(press(|| UpdateAction::Close))
         .child(col().key("update-body").w_full().gap(10.0).children(body))
         .footer(footer)
-        .build(k, layer);
+        .build(&theme.dialog(), layer);
 }
 
 pub(super) fn setting(window: &Window, theme: &Theme) -> El {
     let settings = &window.workspace.settings;
-    let section = section("Updates", theme);
     if window.workspace.update.install.is_none() {
-        return section.child(hint(
-            "This build of Mockaw cannot check for updates.",
-            theme,
-        ));
+        let about = "This build of Mockaw cannot check for updates.";
+        return section(titled("Updates", about, theme));
     }
     let check = flag(
         settings,
@@ -280,7 +277,8 @@ pub(super) fn setting(window: &Window, theme: &Theme) -> El {
         |s, on| s.check_for_updates = on,
         &theme.kit,
     );
-    section.child(check).child(hint(
+    section(title("Updates", theme)).child(explained(
+        check,
         "At the start and once a day, Mockaw asks GitHub for the latest release. The request says \
          nothing about you or your work.",
         theme,

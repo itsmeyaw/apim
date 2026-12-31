@@ -7,7 +7,8 @@ use rune_kit::{Button, ButtonVariant};
 use crate::Window;
 use crate::state::{Action, Edit, Setting, TlsChange};
 use crate::theme::Theme;
-use crate::views::muted;
+use crate::views::preferences::hint;
+use crate::views::title;
 use crate::views::widgets::{
     Choice, Lens, Number, PathField, input, labelled, lens, number, number_lens, options,
     path_field, select, toggle,
@@ -19,12 +20,6 @@ fn setting(setting: Setting) -> Action {
 
 fn tls(change: TlsChange) -> Action {
     setting(Setting::Tls(change))
-}
-
-fn heading(words: &str, theme: &Theme) -> El {
-    text(words.to_owned())
-        .font(theme.kit.ty.body_medium)
-        .color(theme.kit.c.text_base)
 }
 
 /// A text setting with its name above it.
@@ -140,9 +135,9 @@ fn server(window: &Window, environment: &Environment, theme: &Theme) -> El {
     col()
         .key("server")
         .w_full()
-        .gap(12.0)
+        .gap(14.0)
         .items_start()
-        .child(heading("Mock Server", theme))
+        .child(title("Mock Server", theme))
         .children(name_and_host(window, theme).map(|field| col().w_full().child(field)))
         .child(numbers(window, theme))
         .child(col().w_full().child(prefix))
@@ -274,7 +269,7 @@ fn self_signed(environment: &Environment, theme: &Theme) -> Option<El> {
             .w_full()
             .gap(6.0)
             .items_start()
-            .child(muted(words, theme))
+            .child(hint(words, theme))
             .child(
                 text(shown)
                     .key("certificate-path")
@@ -301,9 +296,9 @@ fn security(window: &Window, environment: &Environment, theme: &Theme, layer: &m
     let column = col()
         .key("tls-section")
         .w_full()
-        .gap(12.0)
+        .gap(14.0)
         .items_start()
-        .child(heading("TLS", theme))
+        .child(title("TLS", theme))
         .child(enabled);
     if !options_.enabled {
         return column;
@@ -342,7 +337,7 @@ pub(super) fn view(
     let column = col()
         .w_full()
         .max_w(560.0)
-        .gap(24.0)
+        .gap(26.0)
         .child(server)
         .child(security);
     col()

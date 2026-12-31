@@ -30,7 +30,7 @@ pub(crate) use widgets::pretty;
 
 use std::path::Path;
 
-use rune::{Cx, El, KeyPlatform, Tx, col, el, row, text};
+use rune::{Cx, El, KeyPlatform, TextStyle, Tx, col, el, row, text};
 use rune_kit::shell::SplitPane;
 use rune_kit::{Button, ButtonVariant, Kit, native_menu_bar, root as with_overlays};
 
@@ -203,6 +203,16 @@ fn counted(name: &str, count: usize) -> String {
         0 => name.to_owned(),
         count => format!("{name} ({count})"),
     }
+}
+
+/// The title of a group of settings, or of what an empty view says.
+fn title(words: &str, theme: &Theme) -> El {
+    let k = &theme.kit;
+    let style = TextStyle {
+        weight: 600.0,
+        ..k.ty.body_medium
+    };
+    text(words.to_owned()).font(style).color(k.c.text_strong)
 }
 
 /// A column that centres what it holds, both ways.
