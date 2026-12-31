@@ -853,6 +853,7 @@ dependencies = [
  "mockaw-server",
  "rcgen",
  "rustls",
+ "serde",
  "serde_json",
  "tokio",
 ]

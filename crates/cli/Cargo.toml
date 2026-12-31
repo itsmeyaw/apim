@@ -13,8 +13,9 @@ path = "src/main.rs"
 [dependencies]
 mockaw-core = { workspace = true }
 mockaw-server = { workspace = true }
+serde = { version = "1", features = ["derive"] }
 serde_json = { workspace = true }
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal", "time"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
 # No colour support: the help and errors read the same, and the binary stays smaller.
 clap = { version = "4.6", default-features = false, features = [
     "derive",
