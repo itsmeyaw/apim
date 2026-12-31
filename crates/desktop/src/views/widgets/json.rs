@@ -75,6 +75,8 @@ fn string_end(text: &str, start: usize, tags: &mut Tags<'_>, line: usize) -> Res
         match text.as_bytes().get(at) {
             Some(b'"') if blocks == 0 => return Ok(at + 1),
             Some(b'"') => return Err(crossed()),
+            // Handlebars reads a tag after `\\\`, which would otherwise be taken as escaped.
+            Some(b'\\') if tags.peek().is_some_and(|(span, _)| span.start == at + 1) => at += 1,
             Some(b'\\') => at += 2,
             Some(b'\n') | None => return Err(format!("A string is not closed at line {line}")),
             Some(_) => at += 1,
@@ -383,6 +385,7 @@ mod tests {
             "[\r\n\t{{~#each x~}} {{this}} {{~/each~}}\r\n]".to_owned(),
             "{ \"a\":[{{#repeat 2}}{}{{/repeat}}], \"b\": {{a}} {{b}} }".to_owned(),
             "[{{{{raw}}}} {{ x }}  y {{{{/raw}}}}]".to_owned(),
+            "[\"a \\\\\\{{x \"}\"}}\", {{y}}]".to_owned(),
         ];
         for text in texts {
             let once = pretty(&text).expect("a layout");
