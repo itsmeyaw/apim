@@ -22,6 +22,7 @@ mod routes;
 mod settings;
 mod socket_log;
 mod status;
+mod update;
 mod widgets;
 
 pub(crate) use widgets::pretty;
@@ -113,6 +114,7 @@ pub(crate) fn root(window: &Window, cx: &mut Cx<Window>) -> El {
     library::offer(window, &theme, &mut layer);
     preferences::view(window, &theme, &mut layer);
     dialogs::views(window, &theme, &mut layer);
+    update::dialog(window, &theme, &mut layer);
     palette::view(window, &theme, &mut layer);
     with_overlays(page, layer)
 }
@@ -123,7 +125,8 @@ fn main_area(window: &Window, room: Room, theme: &Theme, layer: &mut Vec<El>) ->
         .w_full()
         .h_full()
         .min_w(0.0)
-        .children(notices::messages(window, theme));
+        .children(notices::messages(window, theme))
+        .children(update::notice(window, theme));
     let Some(environment) = window.workspace.selected_environment() else {
         return area.child(library::welcome(theme));
     };

@@ -11,6 +11,7 @@ use rune_kit::{
 use crate::Window;
 use crate::state::{Action, Settings, ThemeChoice, WatchMode};
 use crate::theme::Theme;
+use crate::views::update;
 use crate::views::widgets::{Choice, labelled, select, toggle};
 
 /// What is in the fields of the dialog.
@@ -56,7 +57,7 @@ fn seed_in(text: &str) -> Result<Option<u64>, ()> {
     text.parse().or_else(|_| signed()).map(Some).map_err(drop)
 }
 
-fn section(title: &str, theme: &Theme) -> El {
+pub(super) fn section(title: &str, theme: &Theme) -> El {
     let k = &theme.kit;
     col().w_full().gap(10.0).child(
         text(title.to_owned())
@@ -65,7 +66,7 @@ fn section(title: &str, theme: &Theme) -> El {
     )
 }
 
-fn hint(words: &str, theme: &Theme) -> El {
+pub(super) fn hint(words: &str, theme: &Theme) -> El {
     text(words.to_owned())
         .font(theme.kit.ty.small)
         .color(theme.kit.c.text_muted)
@@ -269,7 +270,7 @@ fn token_rows(token: &str, k: &Kit) -> [El; 2] {
 }
 
 /// A setting that is on or off.
-fn flag(
+pub(super) fn flag(
     settings: &Settings,
     (label, key, on): (&str, &str, bool),
     set: fn(&mut Settings, bool),
@@ -341,6 +342,7 @@ pub(super) fn view(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
         .w_full()
         .gap(16.0)
         .child(appearance(window, theme))
+        .child(update::setting(window, theme))
         .child(
             section("Files", theme)
                 .child(watch)

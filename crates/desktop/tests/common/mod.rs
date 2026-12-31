@@ -73,6 +73,7 @@ pub fn window_beside(data: &Folder, mockoon: &[&Path], files: &[&Path]) -> Runti
     let places = Places {
         data: Some(data.0.clone()),
         mockoon: owned(mockoon),
+        update: None,
     };
     launch(
         places,

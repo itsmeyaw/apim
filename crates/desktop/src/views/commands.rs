@@ -10,7 +10,7 @@ use rune::{KeyPlatform, MenuItem, Shortcut, Tx};
 use crate::Window;
 use crate::state::{
     Action, BucketChange, CallbackChange, Document, Edit, LibraryAction, OpenEnvironment, Server,
-    View, Workspace,
+    UpdateAction, View, Workspace,
 };
 use crate::views::palette::Palette;
 use crate::views::{environments, library, preferences};
@@ -29,6 +29,7 @@ pub(crate) enum Command {
     ExportYaml,
     AddExample,
     Settings,
+    CheckForUpdates,
     Quit,
     AddHttpRoute,
     AddCrudRoute,
@@ -126,6 +127,7 @@ pub(crate) const COMMANDS: &[Entry] = {
         entry("File", C::ExportYaml, "Export as OpenAPI (YAML)…", None),
         entry("File", C::AddExample, "Add the Example", None),
         group(entry("File", C::Settings, "Settings…", Some("mod+comma"))),
+        entry("File", C::CheckForUpdates, "Check for Updates…", None),
         entry("File", C::Quit, "Quit", Some("mod+q")),
         entry(
             "Routes",
@@ -194,6 +196,7 @@ pub(crate) fn modal_open(window: &Window) -> bool {
         || window.preferences.is_some()
         || window.duplicating
         || window.repairs_open
+        || workspace.update.open
         || workspace.offer.is_some()
         || workspace
             .environments
@@ -222,6 +225,7 @@ pub(crate) fn available(workspace: &Workspace, command: Command) -> bool {
         | C::ImportOpenApi
         | C::AddExample
         | C::Settings
+        | C::CheckForUpdates
         | C::Quit
         | C::Palette => true,
         C::CloseEnvironment => workspace.selected.is_some(),
@@ -252,7 +256,7 @@ pub(crate) fn available(workspace: &Workspace, command: Command) -> bool {
 fn menu_of(platform: KeyPlatform, entry: &Entry) -> Option<&'static str> {
     match (platform, entry.command) {
         (KeyPlatform::Mac, Command::Quit) => None,
-        (KeyPlatform::Mac, Command::Settings) => Some(""),
+        (KeyPlatform::Mac, Command::Settings | Command::CheckForUpdates) => Some(""),
         _ => Some(entry.menu),
     }
 }
@@ -414,6 +418,7 @@ pub(crate) fn run(window: &mut Window, command: Command, tx: &mut Tx) {
         C::PreviousEnvironment => step_environment(window, false, tx),
         C::NextEnvironment => step_environment(window, true, tx),
         C::Settings => preferences::open(window),
+        C::CheckForUpdates => window.dispatch(Action::AppUpdate(UpdateAction::Ask), tx),
         C::Quit => {
             if window.may_quit(tx) {
                 tx.quit();
@@ -497,7 +502,7 @@ mod tests {
         let names: Vec<&str> = menus.iter().map(|(name, _)| name.as_str()).collect();
         assert_eq!(names, ["File", "App", "Routes", "Run", "View"]);
         assert_eq!(menus[0].1, file(&[]));
-        assert_eq!(menus[1].1, ["Settings…"]);
+        assert_eq!(menus[1].1, ["Settings…", "Check for Updates…"]);
     }
 
     #[test]
@@ -506,7 +511,10 @@ mod tests {
             let menus = menus(platform);
             let names: Vec<&str> = menus.iter().map(|(name, _)| name.as_str()).collect();
             assert_eq!(names, ["File", "Routes", "Run", "View"]);
-            assert_eq!(menus[0].1, file(&["-", "Settings…", "Quit"]));
+            assert_eq!(
+                menus[0].1,
+                file(&["-", "Settings…", "Check for Updates…", "Quit"])
+            );
         }
     }
 

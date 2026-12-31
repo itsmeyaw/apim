@@ -69,6 +69,7 @@ fn a_file_named_at_a_start_with_start_serves_at_once() {
     let places = Places {
         data: Some(folder.0.clone()),
         mockoon: Vec::new(),
+        update: None,
     };
     let mut rt = launch(
         places,

@@ -69,6 +69,8 @@ pub struct Settings {
     /// Off by default, as in Mockoon, so that targets with self-signed certificates work.
     pub proxy_verify_tls: bool,
     pub random_latency: bool,
+    /// Looks for a new version at the start and once a day. The request says nothing of the user.
+    pub check_for_updates: bool,
     /// Whether the first start has looked for Mockoon's Environments.
     pub mockoon_offered: bool,
 }
@@ -85,6 +87,7 @@ impl Default for Settings {
             admin_api: false,
             proxy_verify_tls: false,
             random_latency: false,
+            check_for_updates: true,
             mockoon_offered: false,
         }
     }
@@ -157,6 +160,10 @@ impl Workspace {
         if (old.watch == WatchMode::Off) != (new.watch == WatchMode::Off) {
             effects.push(Effect::Watching(new.watch != WatchMode::Off));
         }
+        if new.check_for_updates && !old.check_for_updates {
+            effects.extend(self.check_automatically());
+        }
+        let new = &self.settings;
         if old.served() != new.served() {
             for entry in &mut self.environments {
                 entry.needs_restart |= entry.serving();

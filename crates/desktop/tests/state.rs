@@ -4,7 +4,8 @@ use std::path::PathBuf;
 
 use mockaw_core::Environment;
 use mockaw_desktop::state::{
-    Action, Effect, EnvironmentId, MAX_PROBLEMS, Remembered, Server, Workspace,
+    Action, Edit, Effect, EnvironmentId, Install, MAX_PROBLEMS, Release, Remembered, Server, Step,
+    UpdateAction, UpdateEffect, Workspace,
 };
 
 fn paths(names: &[&str]) -> Vec<PathBuf> {
@@ -151,4 +152,49 @@ fn server_problems_are_kept_up_to_a_limit_and_cleared_by_a_new_start() {
     workspace.apply(Action::Started(id, Err("no".to_owned())));
     workspace.apply(Action::Start(id));
     assert_eq!(workspace.environments[0].problems, [] as [String; 0]);
+}
+
+fn hands_off(effects: &[Effect]) -> bool {
+    let hand_off = |e: &Effect| matches!(e, Effect::AppUpdate(UpdateEffect::HandOff));
+    effects.iter().any(hand_off)
+}
+
+/// An app with a downloaded update and an edit that is not written yet, after the user agreed to
+/// the restart.
+fn agreed_to_update() -> (Workspace, Vec<Effect>) {
+    let mut workspace = workspace(&["/a"]);
+    workspace.apply(Action::Edit(Edit::AddFolder(None)));
+    workspace.update.install = Some(Install::Itself);
+    workspace.update.step = Step::Ready(Release {
+        version: "999.0.0".to_owned(),
+        notes: None,
+    });
+    let effects = workspace.apply(Action::AppUpdate(UpdateAction::Install));
+    (workspace, effects)
+}
+
+#[test]
+fn unsaved_edits_are_written_before_the_installer_starts() {
+    let (mut workspace, effects) = agreed_to_update();
+    assert!(!hands_off(&effects), "{effects:?}");
+    let written = effects.iter().find_map(|e| match e {
+        Effect::Write { id, revision, .. } => Some((*id, *revision)),
+        _ => None,
+    });
+    let (id, revision) = written.expect("a write");
+
+    let effects = workspace.apply(Action::Saved(id, revision, Ok(())));
+    assert!(hands_off(&effects), "{effects:?}");
+    assert!(!effects.iter().any(|e| matches!(e, Effect::Quit)));
+
+    let handed = UpdateAction::HandedOff(Ok(false));
+    let effects = workspace.apply(Action::AppUpdate(handed));
+    assert!(matches!(effects[..], [Effect::Quit]), "{effects:?}");
+}
+
+#[test]
+fn an_app_that_is_not_to_quit_after_all_keeps_the_update_for_later() {
+    let (mut workspace, _) = agreed_to_update();
+    workspace.apply(Action::CancelQuit);
+    assert!(matches!(workspace.update.step, Step::Ready(_)));
 }

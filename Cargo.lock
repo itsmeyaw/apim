@@ -1381,6 +1381,11 @@ version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=ac9d103e3622c4b952013478ea397279378899c9#ac9d103e3622c4b952013478ea397279378899c9"
 
 [[package]]
+name = "rune-base64"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/rune?rev=ac9d103e3622c4b952013478ea397279378899c9#ac9d103e3622c4b952013478ea397279378899c9"
+
+[[package]]
 name = "rune-core"
 version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=ac9d103e3622c4b952013478ea397279378899c9#ac9d103e3622c4b952013478ea397279378899c9"
@@ -1577,6 +1582,11 @@ dependencies = [
  "rune-x11",
  "web-sys",
 ]
+
+[[package]]
+name = "rune-http"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/rune?rev=ac9d103e3622c4b952013478ea397279378899c9#ac9d103e3622c4b952013478ea397279378899c9"
 
 [[package]]
 name = "rune-image"
@@ -1966,11 +1976,18 @@ name = "rune-update"
 version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=ac9d103e3622c4b952013478ea397279378899c9#ac9d103e3622c4b952013478ea397279378899c9"
 dependencies = [
+ "libc",
+ "rune-base64",
  "rune-core",
  "rune-deflate",
+ "rune-http",
  "rune-json",
+ "rune-objc",
+ "rune-rand",
  "rune-sha",
+ "rune-unicode",
  "rune-win32",
+ "rune-zstd",
 ]
 
 [[package]]
@@ -2050,6 +2067,11 @@ source = "git+https://github.com/anomalyco/rune?rev=ac9d103e3622c4b952013478ea39
 dependencies = [
  "libc",
 ]
+
+[[package]]
+name = "rune-zstd"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/rune?rev=ac9d103e3622c4b952013478ea397279378899c9#ac9d103e3622c4b952013478ea397279378899c9"
 
 [[package]]
 name = "rusticata-macros"

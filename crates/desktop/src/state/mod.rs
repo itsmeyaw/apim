@@ -15,6 +15,7 @@ mod recorded;
 mod save;
 mod server;
 mod sockets;
+mod update;
 
 use std::collections::BTreeMap;
 use std::mem;
@@ -35,6 +36,7 @@ pub use parts::{BucketChange, CallbackChange, RuleChange, SendChange, TlsChange}
 pub use preferences::{Settings, ThemeChoice, WatchMode};
 pub use save::{Problem, Save};
 pub use sockets::{SocketEntry, SocketEvent};
+pub use update::{Found, Install, Release, Step, Update, UpdateAction, UpdateEffect};
 
 /// How many server problems one Environment keeps.
 pub const MAX_PROBLEMS: usize = 20;
@@ -163,6 +165,7 @@ pub enum Action {
     DismissRepairs(EnvironmentId),
     DismissProblems(EnvironmentId),
     DismissMessages,
+    AppUpdate(UpdateAction),
     /// What was remembered from the last run. Without `writable` it must not be saved over.
     ListRead {
         remembered: Remembered,
@@ -230,6 +233,9 @@ pub enum Effect {
     /// The Environment was closed: its file is no longer of interest.
     Forget(EnvironmentId, PathBuf),
     Job(Job),
+    AppUpdate(UpdateEffect),
+    /// The installer waits: end the app and start it again.
+    Relaunch,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -258,6 +264,7 @@ pub struct Workspace {
     /// The question whether to copy Mockoon's Environments, while it is asked.
     pub offer: Option<Offer>,
     pub columns: Columns,
+    pub update: Update,
     resizes: u64,
     notes: u64,
     /// The key of what was pressed once and asks for a second press, and which press that was.
@@ -383,6 +390,7 @@ impl Workspace {
             | Action::Library(_)
             | Action::Resize(_)
             | Action::LayoutDue(_) => self.keep(action),
+            Action::AppUpdate(action) => self.update(action),
             Action::DismissUndo
             | Action::Disarm(_)
             | Action::HideUndo(_)

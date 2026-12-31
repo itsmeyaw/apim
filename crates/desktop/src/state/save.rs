@@ -159,7 +159,7 @@ impl Workspace {
             effects.extend(self.remove(id));
         }
         if self.quitting && self.unsaved().next().is_none() {
-            effects.push(Effect::Quit);
+            effects.push(self.quit_effect());
         }
         effects
     }
@@ -179,7 +179,7 @@ impl Workspace {
         for entry in &mut self.environments {
             entry.save.saved = entry.save.revision;
         }
-        vec![Effect::Quit]
+        vec![self.quit_effect()]
     }
 
     pub(super) fn save(&mut self, action: Action) -> Vec<Effect> {
@@ -208,6 +208,7 @@ impl Workspace {
             }
             Action::CancelQuit => {
                 self.quitting = false;
+                self.keep_update();
                 Vec::new()
             }
             Action::QuitWithoutSaving => self.quit_without_saving(),

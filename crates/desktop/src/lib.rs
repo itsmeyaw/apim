@@ -6,6 +6,7 @@ pub mod install;
 #[cfg(windows)]
 mod product;
 pub mod state;
+pub mod update;
 
 mod background;
 mod files;
@@ -31,7 +32,7 @@ use rune_kit::{ComboboxState, MenubarState, SelectState, SortableState};
 
 use crate::background::Background;
 use crate::form::Form;
-use crate::state::{Action, Effect, ThemeChoice, WatchMode, Workspace};
+use crate::state::{Action, Effect, ThemeChoice, UpdateAction, WatchMode, Workspace};
 use crate::views::Tab;
 use crate::views::commands::{self, COMMANDS};
 use crate::views::palette::Palette;
@@ -139,6 +140,7 @@ impl Window {
                 Effect::Announce(text) => tx.announce(text, LiveRegion::Polite),
                 Effect::Copy(text) => tx.copy(text),
                 Effect::Quit => tx.quit(),
+                Effect::Relaunch => tx.relaunch(),
                 Effect::Theme(theme) => tx.set_color_scheme(match theme {
                     ThemeChoice::System => ColorScheme::System,
                     ThemeChoice::Dark => ColorScheme::Dark,
@@ -175,6 +177,13 @@ impl Window {
         saved
     }
 
+    /// Applies `action` where there is no frame to draw yet or any more.
+    fn apply(&mut self, action: Action) {
+        for effect in self.workspace.apply(action) {
+            self.send(effect);
+        }
+    }
+
     fn send(&mut self, effect: Effect) {
         let sent = self.background.as_ref().map(|b| b.send(effect));
         if let Some(Err(message)) = sent {
@@ -202,7 +211,9 @@ fn workspace(places: &Places) -> Workspace {
     // One token for as long as the app runs, so that a client keeps working over restarts.
     let mut admin = AdminApi::default();
     let token = admin.ensure_token().ok().and(admin.token);
-    Workspace::configured(settings, places.data.clone(), token, problem)
+    let mut workspace = Workspace::configured(settings, places.data.clone(), token, problem);
+    workspace.update.install = places.update.as_ref().map(|source| source.install);
+    workspace
 }
 
 fn availability(workspace: &Workspace) -> Vec<bool> {
@@ -247,9 +258,7 @@ pub fn app(places: Places, launch: impl FnOnce() -> Launch + 'static) -> App<Win
             }
         })
         .on_quit(|window, _| {
-            for effect in window.workspace.apply(Action::Flush) {
-                window.send(effect);
-            }
+            window.apply(Action::Flush);
             if let Some(background) = &mut window.background {
                 background.close();
             }
@@ -281,9 +290,8 @@ pub fn app(places: Places, launch: impl FnOnce() -> Launch + 'static) -> App<Win
                 .workspace
                 .apply(Action::StartWhenLoaded(files.clone()));
         }
-        for effect in window.workspace.apply(Action::Launch(files)) {
-            window.send(effect);
-        }
+        window.apply(Action::Launch(files));
+        window.apply(Action::AppUpdate(UpdateAction::Launched));
         window
     })
 }

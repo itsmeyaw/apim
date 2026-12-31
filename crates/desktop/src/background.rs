@@ -23,6 +23,7 @@ use crate::state::{
     Action, DiskAction, Effect, EnvironmentId, LibraryAction, LogsAction, MAX_PROBLEMS, Problem,
     SocketEntry, SocketEvent,
 };
+use crate::update::{Source, Updates};
 use crate::watch::{self, Watching};
 use crate::{jobs, store};
 
@@ -39,6 +40,8 @@ pub struct Places {
     pub data: Option<PathBuf>,
     /// Where Mockoon keeps its settings.
     pub mockoon: Vec<PathBuf>,
+    /// Where updates come from. `None` for a build that cannot check for them.
+    pub update: Option<Source>,
 }
 
 /// Takes results to the window. Called from any thread, so it must not block.
@@ -117,17 +120,14 @@ async fn run(
         Arc::clone(&deliver),
     ));
     let (to_watcher, watched) = watch_files(&writes, watching, &deliver);
+    let updates = Updates::new(places.update, places.data.clone());
     // Sends to the watcher, which ends only when told to below.
     let watch = |message| drop(to_watcher.send(message));
     let mut servers: HashMap<EnvironmentId, UnboundedSender<Command>> = HashMap::new();
     while let Some(effect) = effects.recv().await {
         match effect {
             // Awaited, so that the list is read before anything is written.
-            Effect::ReadList => {
-                let folder = places.data.clone();
-                let read = spawn_blocking(move || store::read(folder.as_deref())).await;
-                deliver(read.unwrap_or_else(|error| Action::Failed(error.to_string())));
-            }
+            Effect::ReadList => deliver(read_list(places.data.clone()).await),
             effect @ (Effect::SaveList(_)
             | Effect::SaveSettings(_)
             | Effect::Check(..)
@@ -149,11 +149,16 @@ async fn run(
             }
             Effect::Watching(enabled) => watch(watch::Message::Enable(enabled)),
             Effect::Later(delay, action) => later(delay, *action, &deliver),
+            Effect::AppUpdate(effect) => updates.carry_out(effect, &deliver),
             effect @ (Effect::Start { .. } | Effect::Update { .. } | Effect::Stop(_)) => {
                 to_server(&mut servers, effect, &deliver);
             }
             // The window's own work.
-            Effect::Announce(_) | Effect::Copy(_) | Effect::Quit | Effect::Theme(_) => {}
+            Effect::Announce(_)
+            | Effect::Copy(_)
+            | Effect::Quit
+            | Effect::Relaunch
+            | Effect::Theme(_) => {}
         }
     }
     watch(watch::Message::Stop);
@@ -165,6 +170,11 @@ async fn run(
     if writing.await.is_err() {
         deliver(Action::Failed("The writer task failed".to_owned()));
     }
+}
+
+async fn read_list(folder: Option<PathBuf>) -> Action {
+    let read = spawn_blocking(move || store::read(folder.as_deref())).await;
+    read.unwrap_or_else(|error| Action::Failed(error.to_string()))
 }
 
 /// Passes an effect about a Mock Server on to its task.

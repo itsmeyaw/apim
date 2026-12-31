@@ -1,0 +1,285 @@
+//! Updates of the app: the notice, the dialog and its setting.
+
+use rune::{El, ScrollSpec, Tx, col, row, text};
+use rune_kit::{Button, ButtonVariant, Callout, Dialog, Kit, Progress};
+
+use crate::Window;
+use crate::state::{Action, Install, Release, Server, Step, UpdateAction};
+use crate::theme::Theme;
+use crate::update::RELEASES;
+use crate::views::preferences::{flag, hint, section};
+use crate::views::send;
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+fn press(action: fn() -> UpdateAction) -> impl Fn(&mut Window, &mut Tx) + 'static {
+    send(move || Action::AppUpdate(action()))
+}
+
+fn button(
+    label: &str,
+    key: &str,
+    variant: ButtonVariant,
+    action: fn() -> UpdateAction,
+    k: &Kit,
+) -> El {
+    Button::new(label)
+        .variant(variant)
+        .on_press(press(action))
+        .build(k)
+        .key(key)
+}
+
+/// The notice that stays at the top while the dialog is closed.
+pub(super) fn notice(window: &Window, theme: &Theme) -> Option<El> {
+    let update = &window.workspace.update;
+    if update.open || update.hidden {
+        return None;
+    }
+    let words = match &update.step {
+        Step::Available(release) => format!("Mockaw {} is available.", release.version),
+        Step::Downloading(release, percent) => match percent {
+            Some(percent) => format!("Downloading Mockaw {}: {percent}%", release.version),
+            None => format!("Downloading Mockaw {}…", release.version),
+        },
+        Step::Ready(release) => format!("Mockaw {} is ready to install.", release.version),
+        _ => return None,
+    };
+    let k = &theme.kit;
+    let show = button(
+        "Show Update",
+        "update-show",
+        ButtonVariant::Neutral,
+        || UpdateAction::Show,
+        k,
+    );
+    let notice = Callout::info()
+        .description(words)
+        .action(show)
+        .banner()
+        .closable()
+        .on_close_tx(press(|| UpdateAction::HideNotice))
+        .build(k)
+        .key("update-notice");
+    Some(notice)
+}
+
+/// Who updates a copy that the app must not replace, and the command or address for that.
+fn how(install: Install, version: &str) -> (&'static str, String) {
+    match install {
+        Install::Homebrew => (
+            "Homebrew installed Mockaw, so Homebrew updates it. Quit Mockaw, then run:",
+            "brew upgrade --cask mockaw".to_owned(),
+        ),
+        Install::Scoop => (
+            "Scoop installed Mockaw, so Scoop updates it. Quit Mockaw, then run:",
+            "scoop update mockaw".to_owned(),
+        ),
+        Install::Deb => (
+            "A package installed Mockaw. Download the new .deb, then install it in the folder it \
+             is in:",
+            format!("sudo apt install ./mockaw-desktop_{version}_amd64.deb"),
+        ),
+        Install::Unwritable => (
+            "Mockaw cannot replace itself where it is. Move it to a folder you can write to, such \
+             as Applications, and open it from there. Or download the new version from:",
+            RELEASES.to_owned(),
+        ),
+        Install::Manual | Install::Itself => (
+            "Download the new version and replace this one with it:",
+            RELEASES.to_owned(),
+        ),
+    }
+}
+
+fn words(words: impl Into<String>, k: &Kit) -> El {
+    text(words.into())
+        .font(k.ty.ui)
+        .color(k.c.text_base)
+        .wrap()
+        .selectable(true)
+        .w_full()
+}
+
+/// A line to select or copy.
+fn copyable(line: String, k: &Kit) -> [El; 2] {
+    let shown = text(line.clone())
+        .key("update-command")
+        .font(k.ty.mono)
+        .color(k.c.text_base)
+        .selectable(true)
+        .wrap()
+        .w_full();
+    let copy = Button::new("Copy")
+        .variant(ButtonVariant::Neutral)
+        .on_press(move |_: &mut Window, tx: &mut Tx| tx.copy(line.clone()))
+        .build(k)
+        .key("update-copy");
+    [shown, row().child(copy)]
+}
+
+fn notes(release: &Release, k: &Kit) -> Option<El> {
+    let notes = release.notes.as_ref()?;
+    Some(
+        col()
+            .key("update-notes")
+            .w_full()
+            .max_h(220.0)
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .child(words(notes.clone(), k)),
+    )
+}
+
+/// What a restart takes away, to be agreed to.
+fn question(window: &Window, version: &str, k: &Kit) -> Vec<El> {
+    let mut lines = vec![words(
+        format!("Mockaw {version} is downloaded. Installing it restarts Mockaw."),
+        k,
+    )];
+    let workspace = &window.workspace;
+    let running: Vec<String> = workspace
+        .environments
+        .iter()
+        .filter(|e| matches!(e.server, Server::Running { .. }))
+        .map(crate::state::OpenEnvironment::name)
+        .collect();
+    if !running.is_empty() {
+        let names = running.join(", ");
+        lines.push(words(format!("These Mock Servers stop: {names}."), k));
+    }
+    if workspace.unsaved().next().is_some() {
+        lines.push(words("Your unsaved changes are saved first.", k));
+    }
+    lines
+}
+
+/// What the dialog says and the buttons under it.
+type Content = (Vec<El>, Vec<El>);
+
+fn close(label: &str, k: &Kit) -> El {
+    let variant = ButtonVariant::Neutral;
+    button(label, "update-close", variant, || UpdateAction::Close, k)
+}
+
+fn main_button(label: &str, key: &str, action: fn() -> UpdateAction, k: &Kit) -> El {
+    button(label, key, ButtonVariant::Contrast, action, k)
+}
+
+fn no_key(k: &Kit) -> Content {
+    let why = "This build of Mockaw cannot check for updates. Download new versions from:";
+    let mut body = vec![words(why, k)];
+    body.extend(copyable(RELEASES.to_owned(), k));
+    (body, vec![close("Close", k)])
+}
+
+fn available(release: &Release, install: Install, k: &Kit) -> Content {
+    let version = &release.version;
+    let news = format!("Mockaw {version} is available. This is Mockaw {VERSION}.");
+    let mut body = vec![words(news, k)];
+    body.extend(notes(release, k));
+    if install == Install::Itself {
+        body.push(words("Nothing restarts until you agree.", k));
+        let download = || UpdateAction::Download;
+        let download = main_button("Download Update", "update-download", download, k);
+        return (body, vec![close("Later", k), download]);
+    }
+    let (why, line) = how(install, version);
+    body.push(words(why, k));
+    body.extend(copyable(line, k));
+    (body, vec![close("Close", k)])
+}
+
+fn downloading(release: &Release, percent: Option<u8>, k: &Kit) -> Content {
+    let label = format!("Downloading Mockaw {}", release.version);
+    let share = percent.map(|percent| f32::from(percent) / 100.0);
+    let bar = Progress::new(share)
+        .label(label.clone())
+        .show_value()
+        .build(k)
+        .key("update-progress");
+    let variant = ButtonVariant::Neutral;
+    let cancel = || UpdateAction::Cancel;
+    let cancel = button("Cancel Download", "update-cancel", variant, cancel, k);
+    (vec![words(label, k), bar], vec![cancel, close("Hide", k)])
+}
+
+fn content(window: &Window, k: &Kit) -> Content {
+    let update = &window.workspace.update;
+    let Some(install) = update.install else {
+        return no_key(k);
+    };
+    let said = |line: String| vec![words(line, k)];
+    match &update.step {
+        Step::Idle | Step::Checking => (
+            said("Checking for updates…".to_owned()),
+            vec![close("Close", k)],
+        ),
+        Step::Current => (
+            said(format!("Mockaw {VERSION} is the latest version.")),
+            vec![close("Close", k)],
+        ),
+        Step::Failed(reason) => {
+            let again = || UpdateAction::Ask;
+            let again = main_button("Check again", "update-again", again, k);
+            (said(reason.clone()), vec![close("Close", k), again])
+        }
+        Step::Available(release) => available(release, install, k),
+        Step::Downloading(release, percent) => downloading(release, *percent, k),
+        Step::Ready(release) => {
+            let install = || UpdateAction::Install;
+            let install = main_button("Install and Restart", "update-install", install, k);
+            let body = question(window, &release.version, k);
+            (body, vec![close("Later", k), install])
+        }
+        Step::Installing(release) => (
+            said(format!("Installing Mockaw {}…", release.version)),
+            vec![close("Hide", k)],
+        ),
+    }
+}
+
+pub(super) fn dialog(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
+    if !window.workspace.update.open {
+        return;
+    }
+    let k = &theme.kit;
+    let (body, buttons) = content(window, k);
+    let footer = row().w_full().gap(8.0).justify_end().children(buttons);
+    Dialog::new("update", "Software Update")
+        .width(480.0)
+        .fit()
+        .body_padded(true)
+        .open(true)
+        .on_close_tx(press(|| UpdateAction::Close))
+        .child(col().key("update-body").w_full().gap(10.0).children(body))
+        .footer(footer)
+        .build(k, layer);
+}
+
+pub(super) fn setting(window: &Window, theme: &Theme) -> El {
+    let settings = &window.workspace.settings;
+    let section = section("Updates", theme);
+    if window.workspace.update.install.is_none() {
+        return section.child(hint(
+            "This build of Mockaw cannot check for updates.",
+            theme,
+        ));
+    }
+    let check = flag(
+        settings,
+        (
+            "Check for updates automatically",
+            "check-updates",
+            settings.check_for_updates,
+        ),
+        |s, on| s.check_for_updates = on,
+        &theme.kit,
+    );
+    section.child(check).child(hint(
+        "At the start and once a day, Mockaw asks GitHub for the latest release. The request says \
+         nothing about you or your work.",
+        theme,
+    ))
+}

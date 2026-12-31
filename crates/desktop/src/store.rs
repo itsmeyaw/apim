@@ -144,6 +144,7 @@ fn settings_in(object: &Map<String, Value>) -> Settings {
         admin_api: flag("adminApi", default.admin_api),
         proxy_verify_tls: flag("proxyVerifyTls", default.proxy_verify_tls),
         random_latency: flag("randomLatency", default.random_latency),
+        check_for_updates: flag("checkForUpdates", default.check_for_updates),
         mockoon_offered: flag("mockoonOffered", default.mockoon_offered),
     }
 }
@@ -193,6 +194,7 @@ pub(crate) fn write_settings(folder: &Path, settings: &Settings) -> Result<(), S
         ("adminApi", json!(settings.admin_api)),
         ("proxyVerifyTls", json!(settings.proxy_verify_tls)),
         ("randomLatency", json!(settings.random_latency)),
+        ("checkForUpdates", json!(settings.check_for_updates)),
         ("mockoonOffered", json!(settings.mockoon_offered)),
     ];
     object.extend(known.map(|(key, value)| (key.to_owned(), value)));
