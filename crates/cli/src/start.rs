@@ -40,7 +40,8 @@ pub(crate) struct Args {
     #[arg(long)]
     disable_external_refs: bool,
     /// Only log to stdout
-    #[arg(short = 'X', long)]
+    // The Docker image passes it already, and a script may pass it again.
+    #[arg(short = 'X', long, overrides_with = "disable_log_to_file")]
     disable_log_to_file: bool,
     /// Disable Routes by UUID, or a part of the Route path or Folder name; `*` disables all
     #[arg(short = 'e', long, value_name = "ROUTE", num_args = 1..)]

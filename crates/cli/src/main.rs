@@ -1,6 +1,7 @@
 //! The `mockaw` command.
 
 mod data;
+mod dockerize;
 mod log;
 mod openapi;
 mod start;
@@ -23,6 +24,7 @@ struct Cli {
 enum Command {
     Start(Box<start::Args>),
     Validate(validate::Args),
+    Dockerize(dockerize::Args),
     #[command(flatten)]
     Openapi(openapi::Command),
 }
@@ -39,6 +41,7 @@ fn main() -> ExitCode {
                 match command {
                     Command::Start(args) => start::run(&args).await,
                     Command::Validate(args) => validate::run(&args).await,
+                    Command::Dockerize(args) => dockerize::run(&args).await,
                     Command::Openapi(command) => openapi::run(&command).await,
                 }
             })
