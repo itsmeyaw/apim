@@ -77,6 +77,8 @@ fn a_file_named_at_a_start_with_start_serves_at_once() {
             start: true,
         },
     );
+    // Before that, the Environment does not have its name yet.
+    wait(&mut rt, "the file", loaded);
     wait(&mut rt, "the start", running("Shop"));
     let answer = get(port(&rt.state, "Shop"), "/hello").expect("an answer");
     assert!(answer.ends_with("Shop"), "{answer}");
