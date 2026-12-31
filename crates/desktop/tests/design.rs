@@ -354,6 +354,10 @@ fn a_restart_moves_nothing_and_shows_that_it_works_after_a_while() {
     for name in ["Restart", "Stop"] {
         let button = control(&rt, "button", name);
         assert!(button.disabled, "{name}");
+        assert_eq!(
+            button.help.as_deref(),
+            Some("The Mock Server is restarting.")
+        );
     }
 }
 

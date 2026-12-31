@@ -8,7 +8,7 @@ use crate::Window;
 use crate::state::{Action, OpenEnvironment, Problem, Server, View};
 use crate::theme::{Theme, leading, space};
 use crate::views::commands::Command;
-use crate::views::widgets::{beside, lucide, with_keys};
+use crate::views::widgets::{beside, explain, lucide, with_keys};
 use crate::views::{MAIN_MIN_WIDTH, counted, environments, send};
 
 /// How long a restart takes before the button shows that it works, in seconds.
@@ -83,7 +83,10 @@ fn server_buttons(environment: &OpenEnvironment, theme: &Theme) -> Vec<El> {
                 .build(k)
                 .key("stop");
             // The one shortcut restarts a Mock Server that needs it and stops any other.
-            if stale {
+            if restarting {
+                let why = "The Mock Server is restarting.";
+                vec![explain(restart, "restart", why), explain(stop, "stop", why)]
+            } else if stale {
                 vec![shortcut(restart, "Restart to apply the changes"), stop]
             } else {
                 vec![restart, shortcut(stop, "Stop the Mock Server")]
