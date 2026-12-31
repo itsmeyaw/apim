@@ -1,26 +1,105 @@
-//! `mockaw validate`: the output of Mockoon's `validate` command.
+//! `mockaw validate`: the output of Mockoon's `validate` command, and our `--strict` and `--json`.
 
 use std::io::{self, IsTerminal as _, Write};
 
-use crate::{data, unless_closed};
+use mockaw_core::Problem;
+use serde::Serialize;
+use serde_json::{Value, json};
+
+use crate::{data, strict, unless_closed};
 
 /// Validate Environment Files.
 #[derive(clap::Args)]
-#[command(after_help = "Examples:\n  mockaw validate --data ~/data1.json ~/data2.json")]
+#[command(
+    after_help = "Examples:\n  mockaw validate --data ~/data1.json ~/data2.json\n  \
+    mockaw validate --strict --json --data ~/data.json"
+)]
 pub(crate) struct Args {
     /// Path(s) or URL(s) to your Environment File(s)
     #[arg(short, long, value_name = "FILE", required = true, num_args = 1..)]
     data: Vec<String>,
+    /// Also report unknown properties, Route paths that cannot be served, Templates that do not
+    /// parse and references to what does not exist
+    #[arg(long)]
+    strict: bool,
+    /// Print one JSON document for all files
+    #[arg(long)]
+    json: bool,
+}
+
+const FAILED: &str = "Environments validation failed";
+const HINT: &str = "Hint: `mockaw skill format` describes the file format.";
+
+/// A problem and its kind.
+#[derive(Serialize)]
+struct Entry {
+    kind: &'static str,
+    #[serde(flatten)]
+    problem: Problem,
+}
+
+impl Entry {
+    /// Why a file has nothing to check.
+    fn unchecked(kind: &'static str, message: String) -> Self {
+        let path = String::new();
+        let problem = Problem { path, message };
+        Self { kind, problem }
+    }
 }
 
 /// A file and what is wrong with it.
-type Checked<'a> = (&'a str, Vec<String>);
+#[derive(Serialize)]
+struct Checked<'a> {
+    file: &'a str,
+    valid: bool,
+    problems: Vec<Entry>,
+}
 
-async fn check(file: &str) -> Result<Checked<'_>, String> {
-    let json = data::load(file, None).await?;
-    let problems = mockaw_core::check(&json)
-        .map_err(|error| format!("could not load file {file}: not valid JSON: {error}"))?;
-    Ok((file, problems))
+impl<'a> Checked<'a> {
+    fn new(file: &'a str, problems: Vec<Entry>) -> Self {
+        Self {
+            file,
+            valid: problems.is_empty(),
+            problems,
+        }
+    }
+}
+
+/// The problems of one file, or why there is nothing to check.
+async fn check(file: &str, stricter: bool) -> Result<Vec<Entry>, Entry> {
+    let json = data::load(file, None)
+        .await
+        .map_err(|message| Entry::unchecked("unreadable", message))?;
+    let syntax = |error: serde_json::Error| {
+        let message = format!("could not load file {file}: not valid JSON: {error}");
+        Entry::unchecked("syntax", message)
+    };
+    let problems = mockaw_core::check(&json).map_err(syntax)?;
+    let version = problems.iter().any(|problem| problem.path.is_empty());
+    let kind = if version { "version" } else { "schema" };
+    let problems = problems.into_iter();
+    let mut found: Vec<Entry> = problems.map(|problem| Entry { kind, problem }).collect();
+    // What a newer version means, or what is not an object, cannot be told.
+    if stricter && !version {
+        let value: Value = serde_json::from_str(&json).map_err(syntax)?;
+        let stricter = strict::check(&value).into_iter();
+        found.extend(stricter.map(|(kind, problem)| Entry { kind, problem }));
+    }
+    Ok(found)
+}
+
+/// `message`, with the hint where there is a file to correct: not one that cannot be read at all.
+fn hinted(message: String, checked: &[Checked<'_>]) -> String {
+    let there = |checked: &Checked<'_>| {
+        let mut problems = checked.problems.iter();
+        // Bytes that can be read but are not text are the file's fault, not the path's.
+        problems.any(|entry| entry.kind != "unreadable" || std::fs::read(checked.file).is_ok())
+    };
+    if checked.iter().any(there) {
+        format!("{message}\n{HINT}")
+    } else {
+        message
+    }
 }
 
 /// A tick or a cross, in Mockoon's colours on a terminal.
@@ -34,33 +113,56 @@ fn mark(valid: bool, colour: bool) -> &'static str {
 }
 
 fn report(out: &mut impl Write, checked: &[Checked<'_>], colour: bool) -> io::Result<()> {
-    for (file, problems) in checked {
-        let valid = problems.is_empty();
-        let verdict = if valid { "Valid" } else { "Invalid" };
-        writeln!(out, "{} {verdict} environment: {file}", mark(valid, colour))?;
-        for problem in problems {
+    for Checked {
+        file,
+        valid,
+        problems,
+    } in checked
+    {
+        let verdict = if *valid { "Valid" } else { "Invalid" };
+        writeln!(
+            out,
+            "{} {verdict} environment: {file}",
+            mark(*valid, colour)
+        )?;
+        for Entry { problem, .. } in problems {
             writeln!(out, "  {} {problem}", mark(false, colour))?;
         }
     }
-    if checked.iter().all(|(_, problems)| problems.is_empty()) {
+    if checked.iter().all(|file| file.valid) {
         writeln!(out, "{} All environments are valid", mark(true, colour))?;
     }
     Ok(())
 }
 
 pub(crate) async fn run(args: &Args) -> Result<(), String> {
-    // As in Mockoon, one file that cannot be loaded stops the command before anything is reported.
     let mut checked = Vec::with_capacity(args.data.len());
     for file in &args.data {
-        checked.push(check(file).await?);
+        let problems = match check(file, args.strict).await {
+            Ok(problems) => problems,
+            Err(unchecked) if args.json => vec![unchecked],
+            // As in Mockoon, one file that cannot be loaded stops the command before anything is
+            // reported.
+            Err(unchecked) => {
+                let message = unchecked.problem.message.clone();
+                return Err(hinted(message, &[Checked::new(file, vec![unchecked])]));
+            }
+        };
+        checked.push(Checked::new(file, problems));
     }
+    let valid = checked.iter().all(|file| file.valid);
     let mut out = io::stdout().lock();
-    let colour = out.is_terminal();
-    unless_closed(report(&mut out, &checked, colour))
-        .map_err(|error| format!("cannot write: {error}"))?;
-    if checked.iter().all(|(_, problems)| problems.is_empty()) {
+    let written = if args.json {
+        let document = json!({ "valid": valid, "files": checked });
+        writeln!(out, "{document:#}")
+    } else {
+        let colour = out.is_terminal();
+        report(&mut out, &checked, colour)
+    };
+    unless_closed(written).map_err(|error| format!("cannot write: {error}"))?;
+    if valid {
         Ok(())
     } else {
-        Err("Environments validation failed".to_owned())
+        Err(hinted(FAILED.to_owned(), &checked))
     }
 }

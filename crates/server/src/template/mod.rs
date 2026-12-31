@@ -128,6 +128,26 @@ pub fn template_problem(source: &str) -> Option<String> {
     Template::parse(source).err().map(|error| error.to_string())
 }
 
+/// What is wrong with a text as a Template: why it cannot be read, or else the Data Buckets it
+/// names that none of `buckets` is.
+pub fn missing_data_buckets(source: &str, buckets: &[(&str, &str)]) -> Result<Vec<String>, String> {
+    if !source.contains("{{") {
+        return Ok(Vec::new());
+    }
+    let template = Template::parse(source).map_err(|error| error.to_string())?;
+    let buckets: Vec<(&str, String)> = buckets
+        .iter()
+        .map(|&(id, name)| (id, name.to_lowercase()))
+        .collect();
+    let mut missing = template.data_buckets();
+    missing.retain(|wanted| {
+        !buckets
+            .iter()
+            .any(|(id, name)| helpers::named(id, name, wanted))
+    });
+    Ok(missing.iter().map(ToString::to_string).collect())
+}
+
 /// The sources that will be rendered, so that each is parsed once.
 fn sources(environment: &Environment) -> impl Iterator<Item = &String> {
     fn values(headers: &[Header]) -> impl Iterator<Item = &String> {

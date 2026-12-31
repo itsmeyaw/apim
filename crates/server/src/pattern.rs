@@ -85,6 +85,23 @@ impl Pattern {
     }
 }
 
+/// A character this path needs and no request path holds: `?` and `#` end a path, and the server
+/// refuses the others.
+pub(crate) fn never_requested(path: &str) -> Result<Option<char>, PatternError> {
+    let chars: Vec<char> = convert_old_syntax(path)?.chars().collect();
+    let tokens = Parser {
+        chars: &chars,
+        index: 0,
+    }
+    .tokens(None, 0)?;
+    let never = |c: &char| "?#<>`".contains(*c) || c.is_ascii_control();
+    // An optional part can be left out.
+    Ok(tokens.iter().find_map(|token| match token {
+        Token::Text(text) => text.chars().find(never),
+        _ => None,
+    }))
+}
+
 fn decoded(value: &str) -> String {
     percent_decode(value).unwrap_or_else(|| value.to_owned())
 }

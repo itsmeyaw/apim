@@ -8,14 +8,9 @@ use http_body_util::{BodyExt as _, Full};
 use hyper::StatusCode;
 use hyper::body::Bytes;
 use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
-use mockaw_core::{Header, RouteResponse};
+use mockaw_core::{AS_WRITTEN, Header, RouteResponse};
 
 use crate::request::BodyError;
-
-/// A property of a Response in an Environment File. With it, and templating off, the headers are
-/// sent as written and no `Content-Type` or charset is added, so that a Route made from a
-/// Transaction gives the answer that was recorded.
-pub const AS_WRITTEN: &str = "mockawAsWritten";
 
 /// What a Transaction shows as the body of a file that was sent as it is.
 pub const BINARY_BODY: &str = "#######BINARY-CONTENT#######";

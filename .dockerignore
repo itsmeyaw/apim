@@ -4,6 +4,7 @@
 !Cargo.lock
 !rust-toolchain.toml
 !crates
+!skills
 !LICENSE
 !THIRD_PARTY_NOTICES.md
 !THIRD_PARTY_LICENSES.txt
