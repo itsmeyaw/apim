@@ -7,7 +7,7 @@ use rune_kit::{Button, ButtonVariant, SegmentedControl};
 use crate::Window;
 use crate::state::{Action, OpenEnvironment, Problem, Server, View};
 use crate::theme::Theme;
-use crate::views::{counted, environments, send};
+use crate::views::{MAIN_MIN_WIDTH, counted, environments, send};
 
 fn server_buttons(environment: &OpenEnvironment, theme: &Theme) -> Vec<El> {
     let k = &theme.kit;
@@ -68,6 +68,8 @@ fn saving(environment: &OpenEnvironment, theme: &Theme) -> Option<(&'static str,
     }
 }
 
+const TABS_WIDTH: f32 = MAIN_MIN_WIDTH - 24.0;
+
 /// The views, with how much each holds. Logs are not counted: that would change all the time.
 fn tabs(shown: View, environment: &Environment, theme: &Theme) -> El {
     let titles = View::ALL.map(|view| {
@@ -84,7 +86,8 @@ fn tabs(shown: View, environment: &Environment, theme: &Theme) -> El {
     let selected = View::ALL.iter().position(|&view| view == shown);
     SegmentedControl::new(&titles, selected)
         .as_tabs()
-        .fit()
+        // Each as wide as its label needs, and all in sight when the main area is narrowest.
+        .width(Some(TABS_WIDTH))
         .label("Views of the Environment")
         .on_pick(|window: &mut Window, index, tx| {
             if let Some(&view) = View::ALL.get(index) {

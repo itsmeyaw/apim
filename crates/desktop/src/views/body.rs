@@ -136,7 +136,7 @@ fn show_button(path: &str, k: &Kit) -> Option<El> {
     let known = !path.is_empty() && !path.contains("{{");
     let path = path.to_owned();
     let button = Button::new("Show in file manager")
-        .variant(ButtonVariant::Ghost)
+        .variant(ButtonVariant::Neutral)
         .on_press(move |window: &mut Window, tx: &mut Tx| {
             let environment = window.workspace.selected_environment();
             if let Some(found) = environment.map(|e| e.folder().join(&path)) {

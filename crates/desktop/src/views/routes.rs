@@ -139,8 +139,9 @@ fn note<'a>(document: &Document, route: &'a Route) -> Option<&'a str> {
 /// row and as said.
 fn mark(route: &Route) -> Option<(String, String)> {
     let (shown, said) = match route.response_mode {
-        Some(ResponseMode::Random) => ("random", "Random Responses"),
-        Some(ResponseMode::Sequential) => ("sequence", "Sequential Responses"),
+        // Short, as the path beside it needs the room.
+        Some(ResponseMode::Random) => ("rand", "Random Responses"),
+        Some(ResponseMode::Sequential) => ("seq", "Sequential Responses"),
         Some(ResponseMode::DisableRules) => ("no rules", "Rules off"),
         Some(ResponseMode::Fallback) => ("fallback", "Fallback mode"),
         None => {

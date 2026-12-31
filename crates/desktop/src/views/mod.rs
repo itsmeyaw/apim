@@ -83,7 +83,7 @@ pub(crate) fn root(window: &Window, cx: &mut Cx<Window>) -> El {
         main_area(window, room, &theme, &mut layer),
     )
     .key("columns")
-    .min_sizes(200.0, 660.0)
+    .min_sizes(200.0, MAIN_MIN_WIDTH)
     .label("Resize the Environment column")
     .tab_stop(true)
     .divider_color(k.c.border_muted)
@@ -182,6 +182,9 @@ fn content(
         },
     }
 }
+
+/// The width the area right of the Environment column keeps.
+const MAIN_MIN_WIDTH: f32 = 660.0;
 
 /// Shows a file in the system's file manager.
 fn reveal(window: &mut Window, path: &Path, tx: &mut Tx) {

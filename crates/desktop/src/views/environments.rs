@@ -78,11 +78,19 @@ fn entry(environment: &OpenEnvironment, selected: bool, theme: &Theme) -> El {
         None => state.to_owned(),
     };
     if let Some(document) = environment.document() {
-        if document.environment.tls_options.enabled {
-            detail.push_str(" · TLS");
-        }
-        if document.environment.proxy_mode {
-            detail.push_str(" · Proxy");
+        let environment = &document.environment;
+        let marks = [
+            (environment.tls_options.enabled, "TLS"),
+            (environment.proxy_mode, "Proxy"),
+        ];
+        let marks: Vec<&str> = marks
+            .iter()
+            .filter_map(|&(on, m)| on.then_some(m))
+            .collect();
+        // On a line of their own: the column is too narrow for one.
+        if !marks.is_empty() {
+            detail.push('\n');
+            detail.push_str(&marks.join(" · "));
         }
     }
     if environment.disk.is_some() {
