@@ -1,19 +1,28 @@
 //! Reading and writing Environment Files. One task writes, so that no two writes of a file ever
 //! run at once. Everything here blocks.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hasher as _};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::{fs, io};
 
 use mockaw_core::{Environment, Opened, replace_file_if};
 
-use crate::state::{MISSING, OnDisk, Problem, Stamp};
+use crate::state::{EnvironmentId, MISSING, OnDisk, Problem, Stamp};
 
-/// What a file held when it was last read or written, to notice that another program changed it.
+#[derive(Default)]
+struct Seen {
+    /// What a file held when it was last read or written, to notice that another program changed
+    /// it.
+    stamps: HashMap<PathBuf, Stamp>,
+    /// Whose writes are not wanted any more. Ids are never used again.
+    abandoned: HashSet<EnvironmentId>,
+}
+
+/// What the tasks share about the files.
 #[derive(Clone, Default)]
-pub(crate) struct Files(Arc<Mutex<HashMap<PathBuf, Stamp>>>);
+pub(crate) struct Files(Arc<Mutex<Seen>>);
 
 fn fingerprint(content: &[u8]) -> Stamp {
     let mut hasher = DefaultHasher::new();
@@ -22,19 +31,28 @@ fn fingerprint(content: &[u8]) -> Stamp {
 }
 
 impl Files {
+    fn seen(&self) -> MutexGuard<'_, Seen> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn known(&self, path: &Path) -> Option<Stamp> {
-        let files = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        files.get(path).copied()
+        self.seen().stamps.get(path).copied()
     }
 
     pub(crate) fn expect(&self, path: &Path, stamp: Stamp) {
-        let mut files = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        files.insert(path.to_owned(), stamp);
+        self.seen().stamps.insert(path.to_owned(), stamp);
     }
 
     pub(crate) fn forget(&self, path: &Path) {
-        let mut files = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        files.remove(path);
+        self.seen().stamps.remove(path);
+    }
+
+    pub(crate) fn abandon(&self, id: EnvironmentId) {
+        self.seen().abandoned.insert(id);
+    }
+
+    pub(crate) fn abandoned(&self, id: EnvironmentId) -> bool {
+        self.seen().abandoned.contains(&id)
     }
 
     fn remember(&self, path: &Path, content: &[u8]) {
@@ -69,6 +87,7 @@ impl Files {
     /// Writes an Environment File. Without `force`, only over what was last read or written.
     pub(crate) fn save(
         &self,
+        id: EnvironmentId,
         path: &Path,
         environment: &Environment,
         force: bool,
@@ -76,6 +95,9 @@ impl Files {
         let failed = |error: &dyn std::fmt::Display| Problem::Failed(error.to_string());
         let expected = self.known(path).filter(|_| !force);
         let unchanged = || {
+            if self.abandoned(id) {
+                return Ok(false);
+            }
             let Some(expected) = expected else {
                 return Ok(true);
             };

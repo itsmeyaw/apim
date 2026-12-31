@@ -176,10 +176,18 @@ impl Workspace {
     }
 
     fn quit_without_saving(&mut self) -> Vec<Effect> {
+        let mut effects: Vec<Effect> = self.unsaved().map(|e| Effect::Abandon(e.id)).collect();
         for entry in &mut self.environments {
             entry.save.saved = entry.save.revision;
         }
-        vec![Effect::Quit]
+        effects.push(Effect::Quit);
+        effects
+    }
+
+    fn discard(&mut self, id: EnvironmentId) -> Vec<Effect> {
+        let mut effects = vec![Effect::Abandon(id)];
+        effects.extend(self.remove(id));
+        effects
     }
 
     pub(super) fn save(&mut self, action: Action) -> Vec<Effect> {
@@ -187,7 +195,7 @@ impl Workspace {
             Action::SaveDue(id, revision) => self.save_due(id, revision),
             Action::Saved(id, revision, result) => self.saved(id, revision, result),
             Action::Close(id) => self.close(id),
-            Action::Discard(id) => self.remove(id),
+            Action::Discard(id) => self.discard(id),
             Action::KeepOpen(id) => {
                 if let Some(entry) = self.environment_mut(id) {
                     entry.closing = false;

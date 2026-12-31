@@ -143,6 +143,8 @@ async fn run(
                 watch(watch::Message::Add(id, path.clone()));
                 load(id, path, &files, &deliver);
             }
+            // Here and not in the writer task, so that it overtakes the writes queued there.
+            Effect::Abandon(id) => files.abandon(id),
             Effect::Forget(id, path) => {
                 watch(watch::Message::Remove(id));
                 files.forget(&path);
@@ -275,8 +277,8 @@ fn file_work(effect: Effect, places: &Places, files: &Files) -> Option<Action> {
             revision,
             force,
         } => {
-            let written = files.save(&path, &environment, force);
-            Some(Action::Saved(id, revision, written))
+            let written = files.save(id, &path, &environment, force);
+            (!files.abandoned(id)).then(|| Action::Saved(id, revision, written))
         }
         Effect::Check(id, path) => {
             let found = files.check(&path)?;

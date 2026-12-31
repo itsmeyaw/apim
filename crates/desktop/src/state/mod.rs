@@ -212,6 +212,8 @@ pub enum Effect {
     Copy(String),
     /// Writes a file that a recorded Route answers with.
     WriteFile(PathBuf, Vec<u8>),
+    /// The user gave up its unsaved edits: what is queued to write them is not to be written.
+    Abandon(EnvironmentId),
     /// Everything is saved: end the app.
     Quit,
     /// Tells screen readers.

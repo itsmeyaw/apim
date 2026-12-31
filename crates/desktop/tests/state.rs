@@ -207,3 +207,14 @@ fn a_late_search_for_mockoon_does_not_touch_a_newer_one() {
     workspace.apply(nothing_found(&chosen));
     assert!(workspace.offer.as_ref().is_some_and(|o| !o.searching));
 }
+
+#[test]
+fn closing_without_saving_takes_back_the_queued_writes() {
+    let mut workspace = workspace(&["/a"]);
+    let id = workspace.environments[0].id;
+    let effects = workspace.apply(Action::Discard(id));
+    assert!(
+        matches!(effects[..], [Effect::Abandon(left), ..] if left == id),
+        "{effects:?}"
+    );
+}
