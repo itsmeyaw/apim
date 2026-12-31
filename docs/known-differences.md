@@ -227,3 +227,12 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
 - A running Mock Server has a Restart button and a Stop button. Mockoon has one button that becomes
   "restart" only after a change that needs it.
 - A disabled Route says "Disabled" instead of being dimmed.
+- A file that another program changed is not saved over: saving stops until the user overwrites it,
+  or closes the Environment and opens it again. By default Mockoon writes over the change. There is
+  no file watcher, so the change is noticed at the next save.
+- Quitting or closing with changes that cannot be saved asks first.
+- A Folder's add menu also offers a WebSocket Route. Mockoon's leaves it out.
+- A new Environment takes the port after the selected one, or 3000. It does not try random ports.
+- The body editor always wraps long lines (Mockoon has a setting), and Tab moves to the next control
+  instead of indenting.
+- Alt with an arrow key moves the focused Route, Folder or Response.
