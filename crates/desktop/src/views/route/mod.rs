@@ -101,7 +101,9 @@ fn address(
     let k = &theme.kit;
     let uuid = route.uuid.clone();
     let method = match route.kind {
-        RouteType::Http => method_select(window, route, theme, layer),
+        RouteType::Http => col()
+            .w(110.0)
+            .child(method_select(window, route, theme, layer)),
         RouteType::Crud => text("CRUD").font(k.ty.body_medium).color(k.c.text_base),
         RouteType::Ws => text("WS").font(k.ty.body_medium).color(k.c.text_base),
     };
@@ -208,7 +210,9 @@ fn streaming(window: &Window, route: &Route, theme: &Theme, layer: &mut Vec<El>)
         options: &choices,
         current: route.streaming_mode.map_or("", StreamingMode::as_str),
     };
-    let mode = select(window, &choice, change, k, layer);
+    let mode = col()
+        .w(220.0)
+        .child(select(window, &choice, change, k, layer));
     let interval = route.streaming_mode.map(|_| {
         let interval = Number {
             label: "Streaming interval",

@@ -64,7 +64,7 @@ pub(crate) fn root(window: &Window, cx: &mut Cx<Window>) -> El {
     .min_sizes(200.0, 660.0)
     .label("Resize the Environment column")
     .tab_stop(true)
-    .divider_color(k.c.border_base)
+    .divider_color(k.c.border_muted)
     .on_change_tx(|window: &mut Window, environments, tx| {
         let columns = Columns {
             environments,

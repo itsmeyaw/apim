@@ -19,7 +19,7 @@ pub(super) fn view(workspace: &Workspace, theme: &Theme) -> El {
     let small = |words: String| text(words).font(k.ty.small).color(k.c.text_muted);
     col()
         .w_full()
-        .child(el().w_full().h(1.0).fill(k.c.border_base))
+        .child(el().w_full().h(1.0).fill(k.c.border_muted))
         .child(
             row()
                 .key("footer")

@@ -1,7 +1,7 @@
 //! A choice from a list.
 
 use rune::{El, Tx};
-use rune_kit::{Kit, Select, SelectOption, SelectState};
+use rune_kit::{Kit, Select, SelectAppearance, SelectOption, SelectState};
 
 use crate::Window;
 use crate::state::Action;
@@ -24,7 +24,7 @@ pub(crate) fn options(choices: &[(&str, &str)]) -> Vec<SelectOption> {
         .collect()
 }
 
-/// The open list goes into `layer`.
+/// A boxed field as wide as what holds it. The open list goes into `layer`.
 pub(crate) fn select(
     window: &Window,
     choice: &Choice<'_>,
@@ -37,6 +37,8 @@ pub(crate) fn select(
     Select::options(choice.key, choice.options)
         .current(Some(choice.current))
         .label(choice.label)
+        .appearance(SelectAppearance::Field)
+        .fill()
         .open_state(&open, move |window: &mut Window| -> &mut SelectState {
             window.selects.entry(key.clone()).or_default()
         })
