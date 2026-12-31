@@ -12,7 +12,7 @@ use super::{Action, Content, Effect, EnvironmentId, OpenEnvironment, Server, Wor
 impl OpenEnvironment {
     /// Whether a Mock Server is running or about to.
     pub(super) fn serving(&self) -> bool {
-        matches!(self.server, Server::Starting | Server::Running { .. })
+        self.server.is_up() || self.server.is_starting()
     }
 
     /// Sets `needs_restart` from what the Mock Server was started with and what it would be
@@ -35,8 +35,9 @@ impl Workspace {
             RouteType::Crud => true,
             RouteType::Ws => false,
         };
-        let running = matches!(environment.server, Server::Running { .. });
-        let address = environment.address().filter(|_| gets && running)?;
+        let address = environment
+            .address()
+            .filter(|_| gets && environment.server.is_up())?;
         // A browser cannot ask the address that means every interface.
         let address = address.replace("//0.0.0.0:", "//localhost:");
         let base = address.trim_end_matches('/');
@@ -59,23 +60,20 @@ impl Workspace {
         let Some(entry) = self.environment_mut(id) else {
             return Vec::new();
         };
-        let allowed = match entry.server {
-            Server::Running { .. } => restart,
-            Server::Stopped | Server::Failed(_) => !restart,
-            Server::Starting | Server::Stopping => false,
+        let next = match entry.server {
+            Server::Running { port } if restart => Server::Restarting { port },
+            Server::Stopped | Server::Failed(_) if !restart => Server::Starting,
+            _ => return Vec::new(),
         };
         let Content::Loaded(document) = &entry.content else {
             return Vec::new();
         };
-        if !allowed {
-            return Vec::new();
-        }
         let folder = entry.folder();
         let listening = entry.listens_on();
         let transactions = Arc::clone(&entry.logs.store);
         let environment = Box::new(document.environment.clone());
         let disabled: Vec<String> = document.disabled.iter().cloned().collect();
-        entry.server = Server::Starting;
+        entry.server = next;
         entry.stale = false;
         entry.problems.clear();
         entry.started = listening.map(|listening| Started {
@@ -106,7 +104,7 @@ impl Workspace {
         let Some(entry) = self.environment_mut(id) else {
             return Vec::new();
         };
-        if entry.server != Server::Starting {
+        if !entry.server.is_starting() {
             return Vec::new();
         }
         let name = entry.name();
@@ -142,7 +140,7 @@ impl Workspace {
     /// once it runs.
     pub(super) fn update_server(&mut self, id: EnvironmentId) -> Option<Effect> {
         let entry = self.environment_mut(id)?;
-        entry.stale |= entry.server == Server::Starting;
+        entry.stale |= entry.server.is_starting();
         if !matches!(entry.server, Server::Running { .. }) {
             return None;
         }

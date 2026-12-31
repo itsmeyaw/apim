@@ -2,7 +2,7 @@
 
 use rune::{El, LiveRegion, col, el, row, text};
 
-use crate::state::{Server, Workspace};
+use crate::state::Workspace;
 use crate::theme::{Theme, space};
 
 pub(super) fn view(workspace: &Workspace, theme: &Theme) -> El {
@@ -10,7 +10,7 @@ pub(super) fn view(workspace: &Workspace, theme: &Theme) -> El {
     let running = workspace
         .environments
         .iter()
-        .filter(|e| matches!(e.server, Server::Running { .. }))
+        .filter(|e| e.server.is_up())
         .count();
     let servers = match running {
         1 => "1 Mock Server running".to_owned(),

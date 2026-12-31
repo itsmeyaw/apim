@@ -4,7 +4,7 @@ use rune::{El, ScrollSpec, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Callout, Dialog, Kit, Progress, glyphs};
 
 use crate::Window;
-use crate::state::{Action, Install, Release, Server, Step, UpdateAction};
+use crate::state::{Action, Install, Release, Step, UpdateAction};
 use crate::theme::{Theme, space};
 use crate::update::RELEASES;
 use crate::views::preferences::set;
@@ -147,7 +147,7 @@ fn question(window: &Window, version: &str, k: &Kit) -> Vec<El> {
     let running: Vec<String> = workspace
         .environments
         .iter()
-        .filter(|e| matches!(e.server, Server::Running { .. }))
+        .filter(|e| e.server.is_up())
         .map(crate::state::OpenEnvironment::name)
         .collect();
     if !running.is_empty() {

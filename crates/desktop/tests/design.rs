@@ -5,6 +5,7 @@ mod common;
 #[expect(dead_code, reason = "shared with the other tests")]
 mod ui;
 
+use std::collections::BTreeMap;
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 
@@ -277,6 +278,92 @@ fn started(rt: &mut Runtime<Window>) -> u16 {
         panic!("not running");
     };
     port
+}
+
+/// Where each element is, by its path. The icon of Restart gives way to a spinner.
+fn places(rt: &Runtime<Window>) -> BTreeMap<String, [f32; 4]> {
+    let elements = rt.elements().into_iter();
+    elements
+        .filter(|e| !e.exiting && !e.path.contains("restart-icon"))
+        .map(|e| (e.path, e.rect))
+        .collect()
+}
+
+/// Everything that was there `before` is there still, where it was.
+fn assert_unmoved(before: &BTreeMap<String, [f32; 4]>, rt: &Runtime<Window>, when: &str) {
+    let now = places(rt);
+    for (path, rect) in before {
+        assert_eq!(now.get(path), Some(rect), "{path} {when}");
+    }
+}
+
+#[test]
+fn a_restart_moves_nothing_and_shows_that_it_works_after_a_while() {
+    let folder = Folder::new();
+    // A port of its own, so that the address reads the same before and after.
+    let free = TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr());
+    let mut shop = environment("Shop");
+    shop["port"] = free.expect("a port").port().into();
+    let file = folder.environment("shop.json", &shop);
+    let mut rt = open_files(&folder, &[&file]);
+    let listening = started(&mut rt);
+    settle(&mut rt);
+    let before = places(&rt);
+    assert!(before.keys().any(|path| path.ends_with("/open-in-browser")));
+
+    rt.click("restart");
+    for frame in 0..1000 {
+        rt.frame(1.0 / 60.0);
+        assert_unmoved(&before, &rt, &format!("in frame {frame}"));
+        if frame > 30 && matches!(named(&rt.state, "Shop").server, Server::Running { .. }) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert_eq!(port(&rt.state, "Shop"), listening);
+
+    // A restart that takes long, which a test cannot make the Mock Server do.
+    settle(&mut rt);
+    rt.update(move |window: &mut Window, tx| {
+        tx.animated();
+        window.workspace.environments[0].server = Server::Restarting { port: listening };
+    });
+    let spinner = |rt: &Runtime<Window>| keyed(rt, "restarting").opacity;
+    for frame in 0..60 {
+        rt.frame(1.0 / 60.0);
+        assert_unmoved(&before, &rt, &format!("in frame {frame} of a long restart"));
+        if frame == 6 {
+            assert!(spinner(&rt) < 0.05, "{}", spinner(&rt));
+        }
+    }
+    assert!(spinner(&rt) > 0.9, "{}", spinner(&rt));
+    for name in ["Restart", "Stop"] {
+        let button = control(&rt, "button", name);
+        assert!(button.disabled, "{name}");
+    }
+}
+
+#[test]
+fn the_address_stays_where_it_is_whatever_the_server_does() {
+    let folder = Folder::new();
+    let mut rt = open(&folder);
+    let states = [
+        Server::Stopped,
+        Server::Starting,
+        Server::Running { port: 3000 },
+        Server::Restarting { port: 3000 },
+        Server::Stopping,
+        Server::Failed("Busy".to_owned()),
+    ];
+    let mut places = Vec::new();
+    for state in states {
+        rt.state.workspace.environments[0].server = state;
+        rt.update(|_, _| {});
+        settle(&mut rt);
+        let address = keyed(&rt, "address").rect;
+        places.push([address[0], address[1]]);
+    }
+    assert!(places.windows(2).all(|two| two[0] == two[1]), "{places:?}");
 }
 
 #[test]

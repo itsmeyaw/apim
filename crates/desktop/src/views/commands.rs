@@ -309,7 +309,7 @@ fn start_or_stop(environment: &OpenEnvironment) -> Option<Action> {
         Server::Running { .. } if environment.needs_restart => Some(Action::Restart(id)),
         Server::Running { .. } => Some(Action::Stop(id)),
         Server::Stopped | Server::Failed(_) => Some(Action::Start(id)),
-        Server::Starting | Server::Stopping => None,
+        Server::Starting | Server::Restarting { .. } | Server::Stopping => None,
     }
 }
 
