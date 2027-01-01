@@ -1104,12 +1104,32 @@ fn assert_inside(rt: &Runtime<Window>, dialog: &str) {
     assert!(x >= 16.0 && x + width <= SMALLEST.0 - 16.0, "{dialog}");
 }
 
+/// That the scroll bar of `list` is in the padding of its `dialog`, clear of what is listed.
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+fn assert_bar_is_beside(rt: &Runtime<Window>, dialog: &str, list: &str) {
+    let bar = thumb(rt, &format!("{dialog}-dialog/"))
+        .expect("a scroll bar")
+        .rect;
+    let [x, _, width, _] = keyed(rt, &format!("{dialog}-dialog")).rect;
+    assert!(bar[0] + bar[2] <= x + width, "{dialog}: {bar:?}");
+    for e in rt.elements() {
+        if !e.path.contains(&format!("/{list}/")) || e.path.contains("/scroll-bar") {
+            continue;
+        }
+        let read = e.text.is_some() || e.role == "textbox";
+        let clear = if read { 4.0 } else { 0.0 };
+        let end = e.rect[0] + e.rect[2];
+        assert!(end + clear <= bar[0], "{dialog}: {} {end} {bar:?}", e.path);
+    }
+}
+
 /// That the whole `dialog` is in the smallest window, and only its `list` scrolls.
 fn assert_fits(rt: &Runtime<Window>, dialog: &str, list: &str, button: Option<&str>) {
     let [x, y, width, height] = keyed(rt, &format!("{dialog}-dialog")).rect;
     assert_inside(rt, dialog);
     let within = format!("{dialog}-dialog/");
     assert!(thumb(rt, &within).is_some(), "{dialog}");
+    assert_bar_is_beside(rt, dialog, list);
     let list = keyed(rt, list).rect;
     assert!(list[1] > y && list[1] + list[3] <= y + height, "{dialog}");
     if let Some(button) = button {

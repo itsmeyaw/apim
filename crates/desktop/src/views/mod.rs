@@ -483,9 +483,9 @@ fn scrolling(column: El, k: &Kit) -> El {
 /// the box. A field's edge is drawn just outside it and the column clips at its own, so that is a
 /// little further out.
 fn scrolling_within(column: El, k: &Kit) -> El {
-    let column = column.padding(space::TIGHT).pr(space::NEAR);
+    let column = column.padding(space::TIGHT).pr(space::APART);
     let out = -space::TIGHT;
-    scrolling(column.mx(out).mr(-space::NEAR).mt(out), k)
+    scrolling(column.mx(out).mr(-space::APART).mt(out), k)
 }
 
 /// Lets the keyboard get to a `list` that only has words, to scroll it.
@@ -495,9 +495,10 @@ fn read(list: El, label: &str, k: &Kit) -> El {
 }
 
 /// [`scrolling`] for rows in a padded box: their words are in line with those above them, and what
-/// marks a row is in the padding of the box.
+/// marks a row is in the padding of the box, with the bar beside it.
 fn scrolling_rows(column: El, k: &Kit) -> El {
-    scrolling(column.mx(-space::NEAR), k)
+    let column = column.pr(space::EDGE - space::NEAR);
+    scrolling(column.ml(-space::NEAR).mr(-space::EDGE), k)
 }
 
 /// The space inside a row of a list. The list is that much nearer to the edge of its column, which
