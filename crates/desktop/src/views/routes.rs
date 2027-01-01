@@ -7,7 +7,7 @@ use mockaw_core::{Environment, Place, ResponseMode, Route, RouteType};
 use rune::{Color, El, Key, KeyEvent, TextEdit, Tx, col, el, row, text};
 use rune_kit::{
     Badge, Button, ButtonVariant, Kit, MenuItem, SortableDropOnto, SortableItem,
-    SortableKeyboardMode, SortableList, SortableMove, glyphs, watch_scroll_viewport,
+    SortableKeyboardMode, SortableList, SortableMove, watch_scroll_viewport,
 };
 
 use crate::motion;
@@ -34,10 +34,10 @@ const LIST: &str = "route-list";
 const SCROLLED: &str = "route-list-scroll";
 
 /// The new Routes a menu offers, in Mockoon's order.
-const KINDS: [(&str, RouteType); 3] = [
-    ("CRUD Route", RouteType::Crud),
-    ("HTTP Route", RouteType::Http),
-    ("WebSocket Route", RouteType::Ws),
+const KINDS: [(&str, RouteType, &rune::Icon); 3] = [
+    ("CRUD Route", RouteType::Crud, &lucide::DATABASE),
+    ("HTTP Route", RouteType::Http, &lucide::ZAP),
+    ("WebSocket Route", RouteType::Ws, &lucide::RADIO),
 ];
 
 /// What a Route is called where its method is shown.
@@ -190,7 +190,7 @@ fn note_line(note: &str, dim: Option<Color>, k: &Kit) -> El {
         .w_full()
         .gap(space::TIGHT)
         .items_center()
-        .children(duplicate.then(|| beside(&glyphs::WARNING, color).key("duplicate")))
+        .children(duplicate.then(|| beside(&lucide::TRIANGLE_ALERT, color).key("duplicate")))
         .child(words)
 }
 
@@ -405,13 +405,13 @@ fn edit_choice(label: &str, edit: Edit) -> MenuItem {
 fn add_choices(folder: Option<&str>, prefix: &str) -> Vec<MenuItem> {
     let mut choices: Vec<MenuItem> = KINDS
         .iter()
-        .map(|&(name, kind)| {
+        .map(|&(name, kind, icon)| {
             let edit = Edit::AddRoute(kind, folder.map(str::to_owned));
-            edit_choice(&format!("{prefix}{name}"), edit)
+            edit_choice(&format!("{prefix}{name}"), edit).icon(icon)
         })
         .collect();
     let edit = Edit::AddFolder(folder.map(str::to_owned));
-    choices.push(edit_choice(&format!("{prefix}Folder"), edit));
+    choices.push(edit_choice(&format!("{prefix}Folder"), edit).icon(&lucide::FOLDER));
     choices
 }
 
@@ -439,8 +439,8 @@ fn move_choices(environment: &Environment, uuid: &str) -> Vec<MenuItem> {
         down,
     };
     let mut choices = vec![
-        edit_choice("Move up", step(false)).icon(&glyphs::CHEVRON_UP),
-        edit_choice("Move down", step(true)).icon(&glyphs::CHEVRON_DOWN),
+        edit_choice("Move up", step(false)).icon(&lucide::CHEVRON_UP),
+        edit_choice("Move down", step(true)).icon(&lucide::CHEVRON_DOWN),
     ];
     let before = environment.sibling_before(uuid);
     if before.is_some_and(|before| environment.folders.iter().any(|f| f.uuid == before)) {
@@ -486,10 +486,7 @@ fn entries(window: &Window, document: &Document, target: &MenuTarget) -> Vec<Vec
                 .aria_disabled(true)
         };
         return vec![
-            add_choices(Some(uuid), "Add ")
-                .into_iter()
-                .map(|choice| choice.icon(&glyphs::PLUS))
-                .collect(),
+            add_choices(Some(uuid), "Add "),
             vec![rename, toggle],
             move_choices(environment, uuid),
             vec![delete],
@@ -527,7 +524,7 @@ fn filter_field(window: &Window, k: &Kit) -> El {
     )
     .label("Filter the Routes")
     .placeholder("Filter")
-    .leading_icon(&glyphs::SEARCH)
+    .leading_icon(&lucide::SEARCH)
     .clear_button()
     .on_action(|window: &mut Window, tx| window.dispatch(Action::Filter(String::new()), tx))
     .on_key(clear_filter)
@@ -546,7 +543,7 @@ pub(super) fn view(window: &Window, document: &Document, theme: &Theme, layer: &
         .child(column_title("Routes", theme))
         .child(
             Button::new("Add")
-                .icon(&glyphs::PLUS)
+                .icon(&lucide::PLUS)
                 .variant(ButtonVariant::Neutral)
                 .on_press(|window: &mut Window| {
                     let at = MenuAt::Button("add-route".to_owned());

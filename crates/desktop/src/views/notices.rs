@@ -10,7 +10,7 @@ use crate::motion;
 use crate::state::{Action, Disk, DiskAction, EnvironmentId, OpenEnvironment, Problem, View};
 use crate::theme::Theme;
 use crate::views::environments::failure;
-use crate::views::widgets::{Confirm, confirm};
+use crate::views::widgets::{Confirm, confirm, lucide};
 use crate::views::{library, send};
 
 /// Longer lists are cut, so that the notice leaves room for the rest of the window.
@@ -202,6 +202,7 @@ pub(super) fn environment(
     }
     if !environment.problems.is_empty() {
         let callout = Callout::warning()
+            .icon(&lucide::TRIANGLE_ALERT)
             .title("The Mock Server reported problems")
             .description(lines(&environment.problems));
         let dismiss = move || Action::DismissProblems(id);
@@ -209,6 +210,7 @@ pub(super) fn environment(
     }
     if !environment.repairs.is_empty() {
         let mut callout = Callout::warning()
+            .icon(&lucide::TRIANGLE_ALERT)
             .title("Invalid values were replaced on open. The file has not been changed.")
             .description(lines(&environment.repairs));
         if environment.repairs.len() > SHOWN {

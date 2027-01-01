@@ -1,7 +1,7 @@
 //! Buttons that show a glyph, named for screen readers and by a tooltip.
 
 use rune::{Color, El, Icon, Tx, icon};
-use rune_kit::{Button, IconButton, IconButtonVariant, Kit, glyphs};
+use rune_kit::{Button, IconButton, IconButtonVariant, Kit};
 
 use super::lucide;
 use crate::Window;
@@ -37,9 +37,9 @@ pub(crate) const CARET: f32 = 12.0;
 /// The mark before a title that folds what is under it.
 pub(crate) fn caret(open: bool, k: &Kit) -> El {
     let glyph = if open {
-        &glyphs::CHEVRON_DOWN
+        &lucide::CHEVRON_DOWN
     } else {
-        &glyphs::CHEVRON_RIGHT
+        &lucide::CHEVRON_RIGHT
     };
     icon(glyph, CARET).color(k.c.icon_muted).a11y_hidden()
 }

@@ -2,9 +2,10 @@
 
 use rune::{El, Tx, el, icon, row, text};
 use rune_kit::{
-    Button, ButtonSkin, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, glyphs,
+    Button, ButtonSkin, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit,
 };
 
+use super::lucide;
 use crate::Window;
 use crate::state::Action;
 use crate::theme::space;
@@ -32,7 +33,7 @@ pub(crate) fn copy(
     k: &Kit,
 ) -> El {
     let mut button = Button::new(label)
-        .icon(&glyphs::COPY)
+        .icon(&lucide::COPY)
         .variant(variant)
         .on_press(press)
         .build(k);
@@ -53,7 +54,7 @@ pub(crate) fn copy(
             .center()
             .gap(space::TIGHT)
             .a11y_hidden()
-            .child(icon(&glyphs::CHECK, ICON).color(skin.icon))
+            .child(icon(&lucide::CHECK, ICON).color(skin.icon))
             .child(words),
     )
 }
@@ -63,9 +64,9 @@ pub(crate) fn copy(
 pub(crate) fn copy_icon(window: &Window, name: &str, text: String, k: &Kit) -> El {
     let copied = window.workspace.copied(&text);
     let glyph = if copied {
-        &glyphs::CHECK
+        &lucide::CHECK
     } else {
-        &glyphs::COPY
+        &lucide::COPY
     };
     IconButton::new(glyph)
         .control_size(ControlSize::Small)

@@ -5,14 +5,14 @@ use mockaw_core::{
     StreamingMode,
 };
 use rune::{El, TextEdit, col, row, text};
-use rune_kit::{Button, ButtonVariant, Checkbox, SelectOption, SelectState, glyphs};
+use rune_kit::{Button, ButtonVariant, Checkbox, SelectOption, SelectState};
 
 use super::response::response_edit;
 use crate::Window;
 use crate::state::{Action, Edit, ResponseField, RuleChange};
 use crate::theme::{Theme, size, space};
 use crate::views::widgets::{
-    Choice, Confirm, Lens, act, at_end, confirm, input, lens, options, select,
+    Choice, Confirm, Lens, act, at_end, confirm, input, lens, lucide, options, select,
 };
 use crate::views::{muted, send};
 
@@ -202,10 +202,10 @@ fn actions(window: &Window, index: usize, count: usize, theme: &Theme) -> [El; 3
     let move_to = |down| move || change(RuleChange::Step(index, down));
     let up = format!("Move Rule {number} up");
     let off = at_end(false, index, count);
-    let up = act(&glyphs::CHEVRON_UP, &up, off, move_to(false), k);
+    let up = act(&lucide::CHEVRON_UP, &up, off, move_to(false), k);
     let down = format!("Move Rule {number} down");
     let off = at_end(true, index, count);
-    let down = act(&glyphs::CHEVRON_DOWN, &down, off, move_to(true), k);
+    let down = act(&lucide::CHEVRON_DOWN, &down, off, move_to(true), k);
     let delete = Confirm {
         key: format!("delete-rule-{index}"),
         label: None,
@@ -311,7 +311,7 @@ pub(super) fn view(
         .map(|each| rule(window, each, count, theme, layer))
         .collect();
     let add = Button::new("Add Rule")
-        .icon(&glyphs::PLUS)
+        .icon(&lucide::PLUS)
         .variant(ButtonVariant::Neutral)
         .on_press(send(|| change(RuleChange::Add)))
         .build(k)

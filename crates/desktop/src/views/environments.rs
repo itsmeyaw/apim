@@ -1,7 +1,7 @@
 //! The column of open Environments.
 
 use rune::{Color, El, FileDialogOptions, Icon, LiveRegion, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, MenuItem, glyphs};
+use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, MenuItem};
 
 use crate::Window;
 use crate::state::{
@@ -88,7 +88,7 @@ const BUTTONS: f32 = 48.0;
 /// they are always there for the keyboard and for assistive technology.
 fn buttons(id: EnvironmentId, name: &str, selected: bool, theme: &Theme) -> El {
     let k = &theme.kit;
-    let close = IconButton::new(k.glyph.close)
+    let close = IconButton::new(&lucide::X)
         .variant(IconButtonVariant::GhostMuted)
         .help(format!("Close {name}"))
         .on_press(send(move || Action::Close(id)))
@@ -121,7 +121,7 @@ fn marks(
     let marks = [
         (
             on.is_some_and(|e| e.tls_options.enabled),
-            ("TLS", &glyphs::LOCK, c.warning.fg),
+            ("TLS", &lucide::LOCK, c.warning.fg),
         ),
         (
             on.is_some_and(|e| e.proxy_mode),
@@ -276,7 +276,7 @@ fn actions(window: &Window, id: EnvironmentId) -> Vec<Vec<MenuItem>> {
     });
     let show = item(
         "Show in file manager",
-        &glyphs::FOLDER_OPEN,
+        &lucide::FOLDER_OPEN,
         move |window, tx| {
             let path = window.workspace.environment(id).map(|e| e.path.clone());
             if let Some(path) = path {
@@ -284,18 +284,18 @@ fn actions(window: &Window, id: EnvironmentId) -> Vec<Vec<MenuItem>> {
             }
         },
     );
-    let up = listed("Move up", &glyphs::CHEVRON_UP, Listed::Move { down: false });
+    let up = listed("Move up", &lucide::CHEVRON_UP, Listed::Move { down: false });
     let down = listed(
         "Move down",
-        &glyphs::CHEVRON_DOWN,
+        &lucide::CHEVRON_DOWN,
         Listed::Move { down: true },
     );
-    let close = item("Close", &glyphs::CLOSE, move |window, tx| {
+    let close = item("Close", &lucide::X, move |window, tx| {
         window.dispatch(Action::Close(id), tx);
     });
     let unread = (!loaded).then_some("The file is not open.");
     let count = environments.len();
-    let copy = listed("Copy address", &glyphs::COPY, Listed::CopyAddress);
+    let copy = listed("Copy address", &lucide::COPY, Listed::CopyAddress);
     vec![
         vec![off(copy, unread), off(duplicate, unread), show],
         vec![
@@ -357,7 +357,7 @@ fn title(workspace: &Workspace, theme: &Theme) -> El {
         .gap(space::NEAR)
         .child(with_keys(
             Button::new("New…")
-                .icon(&glyphs::PLUS)
+                .icon(&lucide::PLUS)
                 .variant(ButtonVariant::Neutral)
                 .help("Create an Environment File")
                 .on_press(choose_new_file)
@@ -367,7 +367,7 @@ fn title(workspace: &Workspace, theme: &Theme) -> El {
         ))
         .child(with_keys(
             Button::new("Open…")
-                .icon(&glyphs::FOLDER_OPEN)
+                .icon(&lucide::FOLDER_OPEN)
                 .variant(ButtonVariant::Neutral)
                 .help("Open Environment Files")
                 .on_press(choose_files)

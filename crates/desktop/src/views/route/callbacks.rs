@@ -2,13 +2,13 @@
 
 use mockaw_core::{CallbackInvocation, RouteResponse};
 use rune::{El, col, row};
-use rune_kit::{Button, ButtonVariant, SelectOption, glyphs};
+use rune_kit::{Button, ButtonVariant, SelectOption};
 
 use crate::Window;
 use crate::state::{Action, Document, Edit, SendChange};
 use crate::theme::{Theme, space};
 use crate::views::widgets::{
-    Choice, Confirm, Number, act, at_end, confirm, explain, number, number_lens, select,
+    Choice, Confirm, Number, act, at_end, confirm, explain, lucide, number, number_lens, select,
 };
 use crate::views::{muted, send};
 
@@ -63,10 +63,10 @@ fn actions(window: &Window, index: usize, count: usize, theme: &Theme) -> [El; 3
     let move_to = |down| move || change(SendChange::Step(index, down));
     let up = format!("Move Callback {number} up");
     let off = at_end(false, index, count);
-    let up = act(&glyphs::CHEVRON_UP, &up, off, move_to(false), k);
+    let up = act(&lucide::CHEVRON_UP, &up, off, move_to(false), k);
     let down = format!("Move Callback {number} down");
     let off = at_end(true, index, count);
-    let down = act(&glyphs::CHEVRON_DOWN, &down, off, move_to(true), k);
+    let down = act(&lucide::CHEVRON_DOWN, &down, off, move_to(true), k);
     let delete = Confirm {
         key: format!("delete-send-{index}"),
         label: None,
@@ -113,7 +113,7 @@ pub(super) fn view(
         .collect();
     let add = (!none).then(|| {
         Button::new("Add Callback")
-            .icon(&glyphs::PLUS)
+            .icon(&lucide::PLUS)
             .variant(ButtonVariant::Neutral)
             .on_press(send(|| change(SendChange::Add)))
             .build(k)

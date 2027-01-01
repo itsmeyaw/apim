@@ -1,7 +1,6 @@
 //! What the pages of a Data Bucket and a Callback share.
 
 use rune::El;
-use rune_kit::glyphs;
 
 use crate::Window;
 use crate::state::{Action, Edit};
@@ -26,10 +25,10 @@ pub(super) fn actions(
     let move_to = |down| move || Action::Edit(step(down));
     let up = format!("Move {one} up");
     let off = at_end(false, index, count);
-    let up = act(&glyphs::CHEVRON_UP, &up, off, move_to(false), k);
+    let up = act(&lucide::CHEVRON_UP, &up, off, move_to(false), k);
     let down = format!("Move {one} down");
     let off = at_end(true, index, count);
-    let down = act(&glyphs::CHEVRON_DOWN, &down, off, move_to(true), k);
+    let down = act(&lucide::CHEVRON_DOWN, &down, off, move_to(true), k);
     let copy = format!("Duplicate {one}");
     let copy = act(
         &lucide::COPY_PLUS,

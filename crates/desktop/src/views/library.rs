@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use mockaw_core::openapi::Format;
 use mockaw_server::is_url;
 use rune::{El, FileDialogOptions, Icon, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, Checkbox, CheckboxColors, Dialog, Kit, MenuItem, glyphs};
+use rune_kit::{Button, ButtonVariant, Checkbox, CheckboxColors, Dialog, Kit, MenuItem};
 
 use crate::Window;
 use crate::state::{
@@ -360,14 +360,14 @@ pub(super) fn welcome(theme: &Theme) -> El {
         .child(button(
             "New Environment…",
             "new-first",
-            &glyphs::PLUS,
+            &lucide::PLUS,
             ButtonVariant::Contrast,
             environments::choose_new_file,
         ))
         .child(button(
             "Open a file…",
             "open-first",
-            &glyphs::FOLDER_OPEN,
+            &lucide::FOLDER_OPEN,
             ButtonVariant::Neutral,
             environments::choose_files,
         ))

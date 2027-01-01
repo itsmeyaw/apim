@@ -2,7 +2,7 @@
 
 use mockaw_core::{BodyType, Environment, Header};
 use rune::{El, TextEdit, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, Kit, SelectOption, glyphs};
+use rune_kit::{Button, ButtonVariant, Kit, SelectOption};
 use serde_json::Value;
 
 use crate::Window;
@@ -10,8 +10,8 @@ use crate::state::Action;
 use crate::theme::{Theme, space};
 use crate::views::reveal;
 use crate::views::widgets::{
-    Choice, Code, Lens, PathField, editor, format_json, labelled, options, path_field, select,
-    toggle,
+    Choice, Code, Lens, PathField, editor, format_json, labelled, lucide, options, path_field,
+    select, toggle,
 };
 
 /// The keys of the controls, which differ between the views.
@@ -136,7 +136,7 @@ fn show_button(path: &str, k: &Kit) -> Option<El> {
     let known = !path.is_empty() && !path.contains("{{");
     let path = path.to_owned();
     let button = Button::new("Show in file manager")
-        .icon(&glyphs::FOLDER_OPEN)
+        .icon(&lucide::FOLDER_OPEN)
         .variant(ButtonVariant::Neutral)
         .on_press(move |window: &mut Window, tx: &mut Tx| {
             let environment = window.workspace.selected_environment();

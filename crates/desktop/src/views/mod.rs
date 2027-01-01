@@ -25,7 +25,7 @@ mod socket_log;
 mod status;
 mod strip;
 mod update;
-mod widgets;
+pub(crate) mod widgets;
 
 pub(crate) use widgets::{MenuAt, pretty};
 

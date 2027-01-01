@@ -2,7 +2,7 @@
 
 use mockaw_core::Method;
 use rune::{El, col, row, text};
-use rune_kit::{ButtonVariant, glyphs};
+use rune_kit::ButtonVariant;
 
 use crate::Window;
 use crate::state::{Document, LogsAction, SocketEntry, SocketEvent, local_time};
@@ -10,6 +10,7 @@ use crate::theme::{Theme, space};
 use crate::views::logs::{body, button, head, headers};
 use crate::views::muted;
 use crate::views::routes::METHOD_WIDTH;
+use crate::views::widgets::lucide;
 
 fn target(entry: &SocketEntry) -> String {
     let connection = &entry.connection;
@@ -70,7 +71,7 @@ fn route_line(document: Option<&Document>, entry: &SocketEntry, theme: &Theme) -
             response: String::new(),
         };
         button(
-            ("Go to Route", &glyphs::ARROW_RIGHT),
+            ("Go to Route", &lucide::ARROW_RIGHT),
             "go-to-route",
             ButtonVariant::Neutral,
             action,

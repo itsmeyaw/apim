@@ -7,7 +7,7 @@ use mockaw_core::Method;
 use mockaw_server::{Headers, Transaction};
 use rune::{Color, El, Icon, Key, KeyEvent, TextStyle, Tx, col, row, text};
 use rune_kit::code_editor::CodeEditor;
-use rune_kit::{Button, ButtonVariant, Kit, MenuItem, glyphs};
+use rune_kit::{Button, ButtonVariant, Kit, MenuItem};
 use serde_json::Value;
 
 use crate::Window;
@@ -222,7 +222,7 @@ fn show_menu(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
     // Only in a row's own menu, not under a button that exports.
     let copy = match (only.clone(), at) {
         (Some(id), MenuAt::Pointer(_)) => {
-            let copy = menu_item("Copy as cURL", &glyphs::COPY, move |window, tx| {
+            let copy = menu_item("Copy as cURL", &lucide::COPY, move |window, tx| {
                 // Its detail says what came of it.
                 window.dispatch(logs_action(LogsAction::Select(id.clone())), tx);
                 window.dispatch(logs_action(LogsAction::CopyAsCurl), tx);
@@ -355,7 +355,7 @@ fn filter_field(window: &Window, k: &Kit) -> El {
     )
     .label("Filter the requests")
     .placeholder("Filter by path, status, header, body…")
-    .leading_icon(&glyphs::SEARCH)
+    .leading_icon(&lucide::SEARCH)
     .clear_button()
     .on_action(|window: &mut Window, tx| {
         window.dispatch(logs_action(LogsAction::Filter(String::new())), tx);
@@ -659,7 +659,7 @@ fn answered_by(
             response: response.clone(),
         };
         button(
-            ("Go to Route", &glyphs::ARROW_RIGHT),
+            ("Go to Route", &lucide::ARROW_RIGHT),
             "go-to-route",
             ButtonVariant::Neutral,
             action,
@@ -697,7 +697,7 @@ fn notice_line(notice: &Notice, theme: &Theme) -> El {
             response: response.clone(),
         };
         button(
-            ("Open the Route", &glyphs::ARROW_RIGHT),
+            ("Open the Route", &lucide::ARROW_RIGHT),
             "open-route",
             ButtonVariant::Ghost,
             action,
@@ -831,7 +831,7 @@ fn transaction_detail(
     // A Callback was sent by the Mock Server: no Route takes it.
     let create = transaction.callback.is_none().then(|| {
         button(
-            ("Create a Route", &glyphs::PLUS),
+            ("Create a Route", &lucide::PLUS),
             "create-route",
             variant,
             || LogsAction::CreateRoute,

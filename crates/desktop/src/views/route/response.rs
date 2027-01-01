@@ -3,7 +3,7 @@
 use mockaw_core::{ResponseMode, Route, RouteResponse, RouteType};
 use rune::{El, Icon, col, row};
 use rune_kit::headless::filter_combobox_options;
-use rune_kit::{ComboboxOption, Kit, glyphs};
+use rune_kit::{ComboboxOption, Kit};
 
 use super::{APART, JOINED, callbacks, rules, settings};
 use crate::Window;
@@ -56,7 +56,7 @@ fn actions(window: &Window, document: &Document, route: &Route, theme: &Theme) -
     let k = &theme.kit;
     let edit = |edit: Edit| move || Action::Edit(edit.clone());
     let add = act(
-        &glyphs::PLUS,
+        &lucide::PLUS,
         "Add Response",
         None,
         edit(Edit::AddResponse),
@@ -83,20 +83,20 @@ fn actions(window: &Window, document: &Document, route: &Route, theme: &Theme) -
     let copy = act(&lucide::COPY_PLUS, "Duplicate Response", None, copy, k);
     actions.push(copy.key("duplicate-response"));
     let star = if response.is_default {
-        &glyphs::STAR_FILLED
+        &lucide::STAR_FILLED
     } else {
-        &glyphs::STAR
+        &lucide::STAR
     };
     actions.push(set_default(route, response, star, k).key("set-default"));
     let up = index.checked_sub(1);
     let off_up = off(false, up);
     let up = edit(Edit::MoveResponse(up.unwrap_or(0)));
-    let up = act(&glyphs::CHEVRON_UP, "Move Response up", off_up, up, k);
+    let up = act(&lucide::CHEVRON_UP, "Move Response up", off_up, up, k);
     actions.push(up.key("response-up"));
     let off_down = off(true, Some(index + 1));
     let down = edit(Edit::MoveResponse(index + 1));
     let down = act(
-        &glyphs::CHEVRON_DOWN,
+        &lucide::CHEVRON_DOWN,
         "Move Response down",
         off_down,
         down,

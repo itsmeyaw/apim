@@ -10,7 +10,7 @@ mod headers;
 mod help;
 mod icon;
 mod json;
-pub(super) mod lucide;
+pub(crate) mod lucide;
 mod menu;
 mod number;
 mod parts;

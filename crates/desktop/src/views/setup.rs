@@ -1,11 +1,12 @@
 //! Setup: what an Environment has besides its Routes. Its pages are picked in the list on the left.
 
 use rune::{El, col, text};
-use rune_kit::{ControlSize, IconButton, IconButtonVariant, glyphs};
+use rune_kit::{ControlSize, IconButton, IconButtonVariant};
 
 use crate::state::{Action, Document, View};
 use crate::theme::{Theme, size, space};
 use crate::views::commands::{self, Command};
+use crate::views::widgets::lucide;
 use crate::views::{ROW_PADDING, group, marked, scrolling, send};
 use crate::{Tx, Window};
 
@@ -38,7 +39,7 @@ fn line(
 }
 
 fn add(key: &str, name: &str, command: Command, theme: &Theme) -> El {
-    IconButton::new(&glyphs::PLUS)
+    IconButton::new(&lucide::PLUS)
         .control_size(ControlSize::Small)
         .variant(IconButtonVariant::GhostMuted)
         .help(name.to_owned())

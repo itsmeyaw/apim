@@ -2,7 +2,7 @@
 
 use mockaw_core::Route;
 use rune::{El, ScrollFade, Tx, col, el, row, text};
-use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit, MenuItem, glyphs};
+use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit, MenuItem};
 
 use crate::Window;
 use crate::motion;
@@ -10,7 +10,7 @@ use crate::state::{Action, Document, OpenEnvironment, View};
 use crate::theme::{Theme, size, space};
 use crate::views::commands::Command;
 use crate::views::routes::method_label;
-use crate::views::widgets::{MenuAt, OpenMenu, menu, on_hover, with_keys};
+use crate::views::widgets::{MenuAt, OpenMenu, lucide, menu, on_hover, with_keys};
 use crate::views::{Widths, send};
 
 /// The tab of a Route gets no narrower than this. What does not fit then scrolls.
@@ -109,7 +109,7 @@ fn fixed(window: &Window, shown: Option<View>, widths: &Widths, theme: &Theme) -
 
 /// The button that closes the tab `name` with `action`.
 fn close_button(name: &str, picked: bool, action: impl Fn() -> Action + 'static, k: &Kit) -> El {
-    let button = IconButton::new(k.glyph.close)
+    let button = IconButton::new(&lucide::X)
         .control_size(ControlSize::Small)
         .variant(IconButtonVariant::GhostMuted)
         .help(format!("Close {name}"))
@@ -234,7 +234,7 @@ fn all(window: &Window, document: &Document, theme: &Theme, layer: &mut Vec<El>)
             window.tabs_menu = Some(MenuAt::Button(MORE.to_owned()));
         })
         .child(text(count.to_string()).font(k.ty.ui_medium).color(ink))
-        .child(rune::icon(&glyphs::CHEVRON_DOWN, 14.0).color(ink))
+        .child(rune::icon(&lucide::CHEVRON_DOWN, 14.0).color(ink))
 }
 
 /// The tabs of the selected Environment in the space above the panel.

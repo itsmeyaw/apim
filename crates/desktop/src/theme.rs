@@ -5,12 +5,13 @@ use mockaw_core::Method;
 use rune::{Color, Shadow, TextStyle};
 use rune_kit::{
     ButtonMetrics, CalloutMetrics, CheckboxColors, CheckboxMetrics, ControlSize, DialogMetrics,
-    FieldMetrics, IconButtonMetrics, Kit, MenuMetrics, PaletteFocus, PaletteSeed, PopupRowMetrics,
-    Radius, SegmentedLook, SegmentedMetrics, SelectMetrics, StateColors, SwitchLook,
-    legible_on_all,
+    FieldMetrics, Glyphs, IconButtonMetrics, Kit, MenuMetrics, PaletteFocus, PaletteSeed,
+    PopupRowMetrics, Radius, SegmentedLook, SegmentedMetrics, SelectMetrics, StateColors,
+    SwitchLook, legible_on_all,
 };
 
 use crate::motion;
+use crate::views::widgets::lucide;
 
 /// The distances between things, in points. They are steps of one scale, 4, 8, 12, 16, 24, 32, 48,
 /// 64, 96, 128, 192, 256, 384, 512, of which no two are closer than a quarter. A gap, a padding or
@@ -293,6 +294,26 @@ fn lifted(kit: &mut Kit, colors: &Colors) {
     kit.elevation = kit.elevation.clone().with_input([edge]);
 }
 
+/// What the kit draws inside its own controls.
+const GLYPHS: Glyphs = Glyphs {
+    check: &lucide::CHECK_BOLD,
+    check_small: &lucide::CHECK,
+    chevron_down: &lucide::CHEVRON_DOWN,
+    chevron_up: &lucide::CHEVRON_UP,
+    caret_right: &lucide::CHEVRON_RIGHT,
+    triangle_down: &lucide::CHEVRON_DOWN,
+    triangle_right: &lucide::CHEVRON_RIGHT,
+    close: &lucide::X,
+    clear: &lucide::X,
+    copy: &lucide::COPY,
+    search: &lucide::SEARCH,
+    lock: &lucide::LOCK,
+    eye: &lucide::EYE,
+    eye_off: &lucide::EYE_OFF,
+    circle_x: &lucide::CIRCLE_X,
+    dash: &lucide::MINUS,
+};
+
 /// The sizes, corners and padding of the kit's buttons, fields and boxes to tick.
 fn shaped(kit: &mut Kit) {
     let radius = kit.radius;
@@ -435,6 +456,7 @@ impl Theme {
         worded(&mut kit);
         kit = visible(kit);
         lifted(&mut kit, colors);
+        kit.glyph = GLYPHS;
         shaped(&mut kit);
         picking(&mut kit);
         Self { kit, colors }
