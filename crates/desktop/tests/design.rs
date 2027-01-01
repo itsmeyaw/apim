@@ -2811,6 +2811,25 @@ fn the_mark_beside_a_status_has_room_and_moves_nothing() {
     }
 }
 
+#[test]
+fn the_title_of_a_request_is_on_the_line_of_the_filter_and_of_a_routes_title() {
+    let folder = Folder::new();
+    let file = folder.environment("shop.json", &environment("Shop"));
+    for size in [(1100.0, 720.0), SMALLEST] {
+        let mut rt = logs(&folder, &file, size);
+        let rows = rt.elements().into_iter().filter(|e| e.role == "option");
+        let row = rows.into_iter().find_map(|e| e.key).expect("a request");
+        tap(&mut rt, &row);
+        settle(&mut rt);
+        let line = ["log-filter", "logs-actions", "request-path"].map(|key| keyed(&rt, key));
+        assert_on_one_line(&line, "the top of Logs");
+        ui::show_route(&mut rt);
+        settle(&mut rt);
+        let off = (middle(&line[2]) - middle(&keyed(&rt, "path"))).abs();
+        assert!(off <= 0.5, "the titles are {off} apart");
+    }
+}
+
 /// Whether `element` holds one icon and no words.
 fn only_an_icon(elements: &[ElementInfo], element: &ElementInfo) -> bool {
     let within = format!("{}/", element.path);

@@ -1073,7 +1073,8 @@ fn detail(window: &Window, environment: &OpenEnvironment, theme: &Theme) -> El {
             .h_full()
             .min_w(0.0)
             .px(space::EDGE)
-            .pt(space::APART)
+            // Its title is in the middle of a header, as that of the list beside it.
+            .pt((size::HEADER - theme.kit.ty.ui.line_height) / 2.0)
             .gap(space::GROUP)
             .children(parts),
         &theme.kit,
