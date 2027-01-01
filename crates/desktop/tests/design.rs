@@ -1139,15 +1139,29 @@ fn an_environments_row_says_its_state_its_address_and_what_is_on() {
         view(&mut rt, "Logs");
         tap(&mut rt, "record");
         settle(&mut rt);
-        // The most there can be leaves room for the name.
-        let marks = keyed_in(&rt, &row, "marks");
-        assert_eq!(marks.text.as_deref(), Some("TLS, Proxy, Recording"));
-        assert!(!marks.text_cut || marks.help.as_deref() == Some("TLS, Proxy, Recording"));
+        let marks = keyed_in(&rt, &row, "marks").text;
+        assert_eq!(marks.as_deref(), Some("Recording, TLS, Proxy"));
         says(&rt, "server-name", "Shop");
         // Bank has nothing on, and no Routes.
         let bank = trigger(&rt, "Bank").description;
         assert_eq!(bank.as_deref(), Some("Stopped · 127.0.0.1:0"));
     }
+}
+
+#[test]
+fn a_name_is_whole_before_all_that_is_on_is() {
+    let folder = Folder::new();
+    let mut shop = environment("Bookshop API");
+    shop["proxyMode"] = true.into();
+    shop["tlsOptions"] = json!({ "enabled": true });
+    let file = folder.environment("shop.json", &shop);
+    let mut rt = sized(&folder, vec![file], SMALLEST);
+    rt.update(|window, _| window.workspace.environments[0].logs.recording = true);
+    settle(&mut rt);
+    let (name, marks) = (keyed(&rt, "server-name"), keyed(&rt, "marks"));
+    assert!(!name.text_cut, "{name:?}");
+    assert!(marks.text_cut && marks.rect[2] >= 64.0, "{marks:?}");
+    assert_eq!(marks.help.as_deref(), Some("Recording, TLS, Proxy"));
 }
 
 #[test]

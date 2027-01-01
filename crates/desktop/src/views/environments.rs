@@ -67,8 +67,8 @@ const DOT: f32 = 8.0;
 const INDENT: f32 = DOT + space::NEAR;
 /// The two buttons at the end of a row, which never lie over its words.
 const BUTTONS: f32 = 2.0 * size::SMALL + space::TIGHT;
-/// The most that is said beside a name, which needs the rest.
-const MARKS: f32 = 96.0;
+/// What is left of several words beside a name that needs the room: the first of them.
+const MARK: f32 = 64.0;
 /// The square is heavier than the other icons of its button.
 const SQUARE: f32 = 12.0;
 
@@ -101,9 +101,10 @@ fn dot(color: Option<Color>, k: &Kit) -> El {
 fn marks(environment: &OpenEnvironment) -> Vec<&'static str> {
     let on = environment.document().map(|d| &d.environment);
     let marks = [
+        // First, as it is what changes.
+        (environment.logs.recording, "Recording"),
         (on.is_some_and(|e| e.tls_options.enabled), "TLS"),
         (on.is_some_and(|e| e.proxy_mode), "Proxy"),
-        (environment.logs.recording, "Recording"),
     ];
     let marks = marks.into_iter();
     marks.filter_map(|(on, mark)| on.then_some(mark)).collect()
@@ -309,11 +310,15 @@ fn title(environment: &OpenEnvironment, name: &str, look: Look<'_>, k: &Kit) -> 
     let beside: Vec<String> = port.into_iter().chain(marks).collect();
     let beside = (!beside.is_empty()).then(|| {
         let words = beside.join(", ");
-        line(words.clone(), k.c.text_muted, k)
+        let marks = line(words.clone(), k.c.text_muted, k)
             .key("marks")
-            .max_w(MARKS)
-            .shrink_by(0.0)
-            .help_when_truncated(words)
+            .help_when_truncated(words);
+        // Several give way before the name does, a single one never.
+        if beside.len() > 1 {
+            marks.min_w(MARK).shrink_by(1e6)
+        } else {
+            marks.shrink_by(0.0)
+        }
     });
     let words = text(name.to_owned())
         .key("server-name")
