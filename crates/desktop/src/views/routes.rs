@@ -17,7 +17,7 @@ use crate::theme::{Theme, naming, size, space};
 use crate::views::commands::{self, Command};
 use crate::views::widgets::{
     INSET, MenuAt, OpenMenu, Way, at, at_end, beside, blank, caret, copy_icon, delete_choice,
-    input, late, lens, lucide, menu, more_in_row, says, ways, with_keys,
+    in_row, input, late, lens, lucide, menu, more_in_row, says, ways, with_keys,
 };
 use crate::views::{RING, ROW_PADDING, found_line, muted, scrolling, send};
 use crate::{MenuTarget, Renaming, RowMenu, Window};
@@ -103,7 +103,10 @@ fn with_buttons(window: &Window, line: Line<'_>, theme: &Theme) -> El {
     let press = move |window: &mut Window, _: &mut Tx| {
         open_menu(window, MenuTarget::Row(uuid.clone()), button.clone());
     };
-    let more = more_in_row(format!("Actions for {}", line.name), open, press, k).key(key);
+    let more = in_row(
+        more_in_row(format!("Actions for {}", line.name), open, press, k),
+        &key,
+    );
     let under = theme.row(line.selected);
     let buttons = line.copy.into_iter().chain([more]).collect();
     let buttons = late(buttons, under, line.fades, line.selected || open)

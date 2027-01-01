@@ -32,8 +32,8 @@ pub(super) use file::{PathField, path_field};
 pub(super) use headers::headers;
 pub(super) use help::{at, explain, with_keys};
 pub(super) use icon::{
-    CARET, INSET, act, at_end, beside, caret, icon_button, late, mark, more, more_in_row, on_hover,
-    with_icon, working,
+    CARET, INSET, act, at_end, beside, caret, icon_button, in_row, late, mark, more, more_in_row,
+    on_hover, with_icon, working,
 };
 pub(crate) use json::pretty;
 pub(super) use logo::logo;

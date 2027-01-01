@@ -3,7 +3,7 @@
 use rune::{El, Icon, Tx};
 use rune_kit::{Button, ButtonVariant, Kit, MenuItem};
 
-use super::{act, lucide, with_icon};
+use super::{act, in_row, lucide, with_icon};
 use crate::Window;
 use crate::state::Action;
 use crate::views::send;
@@ -42,7 +42,7 @@ pub(crate) fn confirm(
             .build(k)
             .label(name.to_owned())
     } else {
-        act(&lucide::TRASH_2, name, None, arm, k)
+        return in_row(act(&lucide::TRASH_2, name, None, arm, k), &key);
     };
     button.key(key)
 }

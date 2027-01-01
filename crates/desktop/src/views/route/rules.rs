@@ -261,7 +261,7 @@ fn rule(
             window,
             About::Rule(index),
             format!("Actions for Rule {}", index + 1),
-            format!("rule-more-{index}"),
+            &format!("rule-more-{index}"),
             &theme.kit,
         ))
 }

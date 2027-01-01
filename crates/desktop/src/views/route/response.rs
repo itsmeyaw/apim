@@ -14,7 +14,7 @@ use crate::views::body::{self, Body, Changes, Keys, bucket_select};
 use crate::views::routes::METHOD_WIDTH;
 use crate::views::status::CODES;
 use crate::views::widgets::{
-    Combo, MenuAt, Part, at, combo, explain, halves, headers, input, labelled, late, lens,
+    Combo, MenuAt, Part, at, combo, explain, halves, headers, in_row, input, labelled, late, lens,
     more_in_row, query, quiet,
 };
 use crate::views::{marked, muted, scrolling, send};
@@ -184,7 +184,10 @@ fn menu_button(
     let (uuid, at) = (response.uuid.clone(), MenuAt::Button(key.clone()));
     let press = move |window: &mut Window, tx: &mut Tx| open_menu(window, &uuid, at.clone(), tx);
     let name = format!("Actions for the Response {said}");
-    let button = more_in_row(name, more::is_open(window, &key), press, &theme.kit).key(key);
+    let button = in_row(
+        more_in_row(name, more::is_open(window, &key), press, &theme.kit),
+        &key,
+    );
     late(vec![button], theme.row(selected), false, selected)
 }
 

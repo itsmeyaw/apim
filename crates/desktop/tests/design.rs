@@ -2812,6 +2812,39 @@ fn the_mark_beside_a_status_has_room_and_moves_nothing() {
 }
 
 #[test]
+fn the_buttons_at_the_end_of_header_rows_are_as_quiet_as_the_others() {
+    let folder = Folder::new();
+    let mut shop = environment("Shop");
+    shop["headers"] = json!([{ "key": "X-A", "value": "1" }]);
+    let file = folder.environment("shop.json", &shop);
+    let mut rt = open_files(&folder, &[&file]);
+    for dark in [false, true] {
+        rt.set_system_dark(dark);
+        view(&mut rt, "Routes");
+        settle(&mut rt);
+        let quiet = keyed_in(&rt, "route-more", "icon").text_color;
+        assert_eq!(keyed_in(&rt, "open-in-browser", "icon").text_color, quiet);
+        view(&mut rt, "Headers");
+        rt.pointer_move(1.0, 1.0);
+        settle(&mut rt);
+        let delete = control(&rt, "button", "Delete header 1");
+        let key = delete.key.expect("a key");
+        assert_eq!(keyed_in(&rt, &key, "icon").text_color, quiet);
+        let [x, y, width, height] = delete.rect;
+        rt.pointer_move(x + width / 2.0, y + height / 2.0);
+        settle(&mut rt);
+        let strong = keyed_in(&rt, &key, "icon").text_color;
+        assert_ne!(strong, quiet, "hovered");
+        rt.pointer_move(1.0, 1.0);
+        let focus = key.clone();
+        rt.update(move |_, tx| tx.focus(focus, true));
+        settle(&mut rt);
+        assert_eq!(keyed_in(&rt, &key, "icon").text_color, strong, "focused");
+        view(&mut rt, "Routes");
+    }
+}
+
+#[test]
 fn the_title_of_a_request_is_on_the_line_of_the_filter_and_of_a_routes_title() {
     let folder = Folder::new();
     let file = folder.environment("shop.json", &environment("Shop"));

@@ -90,7 +90,7 @@ pub(super) fn view(
                     window,
                     About::Callback(index),
                     format!("Actions for Callback {}", index + 1),
-                    format!("send-more-{index}"),
+                    &format!("send-more-{index}"),
                     k,
                 ))
         })

@@ -16,8 +16,8 @@ use crate::state::{
 use crate::theme::{Theme, size, space};
 use crate::views::commands::{self, Command};
 use crate::views::widgets::{
-    CARET, MenuAt, OpenMenu, input, late, lucide, mark, menu, more_in_row, on_hover, with_keys,
-    working,
+    CARET, MenuAt, OpenMenu, in_row, input, late, lucide, mark, menu, more_in_row, on_hover,
+    with_keys, working,
 };
 use crate::views::{
     RING, ROW_PADDING, found, found_line, library, muted, openapi, preferences, reveal, scrolling,
@@ -228,7 +228,10 @@ fn buttons(environment: &OpenEnvironment, name: &str, look: Look<'_>, k: &Kit) -
     let open = move |window: &mut Window, _: &mut Tx| {
         window.environment_menu = Some((id, at.clone()));
     };
-    let actions = more_in_row(format!("Actions for {name}"), look.menu, open, k).key(key);
+    let actions = in_row(
+        more_in_row(format!("Actions for {name}"), look.menu, open, k),
+        &key,
+    );
     let actions = if look.covers() {
         late(vec![actions], look.hovered, true, look.menu)
             .pin(Some(0.0), Some(0.0), None, None)

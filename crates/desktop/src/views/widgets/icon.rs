@@ -5,7 +5,7 @@ use std::f32::consts::FRAC_PI_2;
 use rune::{Color, El, Icon, Tx, el, icon, row};
 use rune_kit::{Button, ControlSize, IconButton, IconButtonVariant, Kit, Spinner};
 
-use super::lucide;
+use super::{at, lucide};
 use crate::Window;
 use crate::motion;
 use crate::state::Action;
@@ -89,6 +89,15 @@ pub(crate) fn more_in_row(
         .build(k)
 }
 
+/// Gives a quiet icon button in a row its `key`, and has its icon stand out while it has the
+/// keyboard, as it does under the pointer.
+pub(crate) fn in_row(button: El, key: &str) -> El {
+    at(button, "icon", |icon| {
+        motion::hover_at_once(icon.group_focus_within(key))
+    })
+    .key(key)
+}
+
 /// What of a row, or of a tab, is there when that is hovered or has the focus, or always if it is
 /// `selected`. The row is a `hover_group` and keeps its room. The keyboard and assistive technology
 /// find it at any time.
@@ -136,7 +145,7 @@ pub(crate) fn icon_button(
     k: &Kit,
 ) -> El {
     let button = IconButton::new(glyph)
-        .variant(IconButtonVariant::Ghost)
+        .variant(IconButtonVariant::GhostMuted)
         .help(name)
         .aria_disabled(off.is_some());
     let Some(why) = off else {
