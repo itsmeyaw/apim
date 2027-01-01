@@ -643,15 +643,19 @@ fn a_request_to_copy_is_quoted_when_a_shell_would_read_into_it() {
 }
 
 #[test]
-fn the_buttons_of_the_first_screen_have_one_width() {
+fn the_choices_of_the_first_screen_start_where_its_words_do() {
     let folder = Folder::new();
     let mut rt = window(&folder, &[]);
     step(&mut rt);
-    let buttons = ["new-first", "open-first", "example-first", "mockoon-first"];
-    for button in buttons {
-        assert_eq!(keyed(&rt, button).rect[2], 200.0, "{button}");
-    }
+    let title = worded(&rt, "No Environment is open");
     let drop = worded(&rt, "You can also drop files");
+    for choice in ["new-first", "open-first", "example-first", "mockoon-first"] {
+        let row = keyed(&rt, choice);
+        assert_eq!(row.rect[0] + 8.0, title.rect[0], "{choice}");
+        assert_eq!(row.rect[2], 456.0, "{choice}");
+        assert_eq!(row.role, "button", "{choice}");
+    }
+    assert_eq!(drop.rect[0], title.rect[0]);
     assert_eq!(gap(&keyed(&rt, "mockoon-first"), &drop), 16.0);
 }
 
