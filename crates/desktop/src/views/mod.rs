@@ -30,9 +30,12 @@ pub(crate) mod widgets;
 pub(crate) use widgets::{MenuAt, pretty};
 use widgets::{blank, says};
 
+use std::ops::Range;
 use std::path::Path;
 
-use rune::{Color, Cx, El, KeyPlatform, ScrollSpec, TextStyle, Tx, col, el, row, text};
+use rune::{
+    Color, Cx, El, KeyPlatform, ScrollSpec, TextDecoration, TextStyle, Tx, col, el, row, text,
+};
 use rune_kit::shell::SplitPane;
 use rune_kit::{
     Button, ButtonVariant, Kit, ScrollBar, ScrollBarStyle, TooltipAppearance, TooltipStyle,
@@ -45,7 +48,7 @@ use crate::theme::{Theme, size, space};
 use crate::{Place, Window};
 
 pub(crate) use library::ask_destination;
-pub(crate) use route::Tab;
+pub(crate) use route::{About, Tab, reveal as reveal_response};
 pub(crate) use strip::reveal as reveal_tab;
 
 /// The sizes of the last frame's editor box and Route editor.
@@ -168,7 +171,7 @@ pub(crate) fn root(window: &Window, cx: &mut Cx<Window>) -> El {
     let strip = title_strip(window, &widths, &theme, &mut layer);
     // The window's own buttons are above the sidebar, but not in full screen or on other systems.
     let buttons = (cx.titlebar_inset() > 0.0).then(|| titlebar(el().key("window-buttons")));
-    let sidebar = environments::view(window, &theme, &mut layer);
+    let sidebar = environments::view(window, cx, &theme, &mut layer);
     let sidebar = col()
         .w_full()
         .h_full()
@@ -328,8 +331,9 @@ fn content(
     let view = window.workspace.view;
     let page = match view {
         View::Routes => {
+            routes::row_menu(window, document, theme, layer);
             let list = (document.route.is_none() || widths.beside)
-                .then(|| routes::view(window, document, theme, layer));
+                .then(|| routes::view(window, document, theme));
             if document.route.is_none() {
                 return list.unwrap_or_else(col);
             }
@@ -484,50 +488,41 @@ fn scrolling_rows(column: El, k: &Kit) -> El {
 /// keeps its words in line with everything above it.
 const ROW_PADDING: f32 = space::NEAR;
 
-/// What stands in a row for a named thing: its `name`, with `lines` about it under it, which are
-/// read out as its description, `said`. None of them wraps.
-fn entry(
-    name: &str,
-    title: El,
-    (lines, said): (Vec<El>, String),
-    action: impl Fn() -> Action + 'static,
-    theme: &Theme,
-) -> El {
-    let k = &theme.kit;
-    let title = title
-        .font(k.ty.ui_medium)
-        .color(k.c.text_base)
-        .truncate()
-        .help_when_truncated(name.to_owned())
-        .w_full();
-    col()
-        .role("button")
-        .label(name.to_owned())
-        .description(said)
-        .w_full()
-        .px(ROW_PADDING)
-        .py(space::NEAR)
-        .gap(space::TIGHT)
-        .radius(k.radius.md)
-        .focusable(true)
-        .press_on_return()
-        .on_press(send(action))
-        .child(title)
-        .children(lines.into_iter().map(El::a11y_hidden))
+/// Where a text first has `wanted` in it, which is in lower case.
+fn found(text: &str, wanted: &str) -> Option<Range<usize>> {
+    text.char_indices().find_map(|(start, _)| {
+        let mut left = wanted;
+        for (at, letter) in text[start..].char_indices() {
+            for lower in letter.to_lowercase() {
+                left = left.strip_prefix(lower)?;
+            }
+            if left.is_empty() {
+                return Some(start..start + at + letter.len_utf8());
+            }
+        }
+        None
+    })
 }
 
-/// A line under the name of an [`entry`].
-fn detail(words: String, theme: &Theme) -> El {
-    text(words)
-        .font(theme.kit.ty.caption())
-        .color(theme.kit.c.text_muted)
-        .truncate()
+/// The line under what was found in a text.
+fn found_line(found: Range<usize>, k: &Kit) -> TextDecoration {
+    TextDecoration::underline(found)
+        .color(k.c.border_focus)
+        .thickness(2.0)
+        .offset(3.0)
 }
 
-/// The fill of a row, the same in every list.
+/// How wide the focus ring of a row is. It lies inside the row, on its fill, as the edge of a list
+/// would cut off a ring around it.
+const RING: f32 = 2.0;
+
+/// The fill and the focus ring of a row, the same in every list.
 fn marked(row: El, selected: bool, theme: &Theme) -> El {
     let c = &theme.kit.c;
-    let row = row.radius(theme.kit.radius.md).focus_selected(selected);
+    let row = row
+        .radius(theme.kit.radius.md)
+        .focus_ring(RING, -RING, c.border_focus)
+        .focus_selected(selected);
     if selected {
         row.fill(c.surface_raised_hover)
     } else {
@@ -583,4 +578,23 @@ fn failed(environment: &OpenEnvironment, reason: &str, theme: &Theme) -> El {
         row().gap(space::NEAR).child(again).child(close),
     ])
     .key("failed")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::found;
+
+    #[test]
+    fn what_was_looked_for_is_found_in_a_name_whatever_its_case() {
+        for (name, wanted, at) in [
+            ("Bookshop API", "shop", Some(4..8)),
+            ("Bookshop API", "api", Some(9..12)),
+            ("Ääh Öl", "öl", Some(6..9)),
+            ("sshop", "shop", Some(1..5)),
+            ("Bookshop", "", None),
+            ("Bookshop", "shops", None),
+        ] {
+            assert_eq!(found(name, wanted), at, "{wanted} in {name}");
+        }
+    }
 }

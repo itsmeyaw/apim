@@ -1,24 +1,27 @@
-//! The Rules of a Response, each on two lines: what it looks at, and what that has to be.
+//! The Rules of a Response, each on a line: what it looks at, and what that has to be.
 
 use mockaw_core::{
     LogicalOperator, ResponseMode, Route, RouteResponse, Rule, RuleOperator, RuleTarget,
     StreamingMode,
 };
 use rune::{El, TextEdit, col, row, text};
-use rune_kit::{Button, ButtonVariant, Checkbox, SelectOption, SelectState};
+use rune_kit::{Button, ButtonVariant, ControlSize, SelectOption, SelectState};
 
+use super::more::{About, item_button};
 use super::response::response_edit;
 use crate::Window;
 use crate::state::{Action, Edit, ResponseField, RuleChange};
 use crate::theme::{Theme, size, space};
-use crate::views::widgets::{
-    Choice, Confirm, Lens, act, at_end, confirm, input, lens, lucide, options, select,
-};
+use crate::views::widgets::{Choice, Lens, input, lens, lucide, options, select};
 use crate::views::{muted, send};
 
-/// The two lines of a Rule line up: what is looked at is as wide as "Not" and the operator.
-const TARGET_WIDTH: f32 = 220.0;
-const NOT_WIDTH: f32 = 54.0;
+/// From this width of the editor on, all words of the choices fit.
+pub(super) const WIDE: f32 = 700.0;
+
+/// How wide the target and the operator are, which most of their words fit in, and in a wide
+/// editor all.
+const WIDTHS: [f32; 2] = [104.0, 136.0];
+const WIDE_WIDTHS: [f32; 2] = [128.0, 192.0];
 
 const TARGETS: [(&str, &str); 11] = [
     ("body", "Body"),
@@ -34,15 +37,44 @@ const TARGETS: [(&str, &str); 11] = [
     ("templating", "Templating"),
 ];
 
-const OPERATORS: [(&str, &str); 7] = [
-    ("equals", "equals"),
-    ("regex", "matches regex"),
-    ("regex_i", "matches regex (i)"),
-    ("null", "is null"),
-    ("empty_array", "is an empty array"),
-    ("array_includes", "array includes"),
-    ("valid_json_schema", "matches JSON schema"),
+/// Each operator with what it is called, and what its opposite is.
+const OPERATORS: [(RuleOperator, &str, &str); 7] = [
+    (RuleOperator::Equals, "equals", "does not equal"),
+    (RuleOperator::Regex, "matches regex", "does not match regex"),
+    (
+        RuleOperator::RegexCaseInsensitive,
+        "matches regex (i)",
+        "does not match regex (i)",
+    ),
+    (RuleOperator::Null, "is null", "is not null"),
+    (
+        RuleOperator::EmptyArray,
+        "is an empty array",
+        "is not an empty array",
+    ),
+    (
+        RuleOperator::ArrayIncludes,
+        "array includes",
+        "array does not include",
+    ),
+    (
+        RuleOperator::ValidJsonSchema,
+        "matches JSON schema",
+        "does not match JSON schema",
+    ),
 ];
+
+/// What the id of the opposite of an operator begins with.
+const NOT: char = '!';
+
+fn operator_id(operator: RuleOperator, invert: bool) -> String {
+    let id = operator.as_str();
+    if invert {
+        format!("{NOT}{id}")
+    } else {
+        id.to_owned()
+    }
+}
 
 fn change(change: RuleChange) -> Action {
     Action::Edit(Edit::Rules(change))
@@ -100,16 +132,17 @@ struct Text<'a> {
 
 fn typed(field: &Text<'_>, index: usize, lens: impl Lens, theme: &Theme) -> El {
     let to = field.change;
-    let built = input(field.edit, lens, move |window: &mut Window, text, tx| {
+    input(field.edit, lens, move |window: &mut Window, text, tx| {
         window.dispatch(change(to(index, text)), tx);
     })
     .label(field.label.clone())
     .placeholder(field.hint.unwrap_or(field.unused))
     .disabled(field.hint.is_none())
+    .text_style(theme.kit.ty.mono)
+    .height(size::CONTROL)
     .width(None)
     .build(&theme.kit)
-    .key(field.key.clone());
-    col().grow(1.0).min_w(0.0).child(built)
+    .key(field.key.clone())
 }
 
 fn modifier(window: &Window, index: usize, rule: &Rule, theme: &Theme) -> Option<El> {
@@ -159,8 +192,7 @@ fn target(window: &Window, index: usize, rule: &Rule, theme: &Theme, layer: &mut
         let target = serde_json::from_value(id.into()).unwrap_or(RuleTarget::Body);
         change(RuleChange::Target(index, target))
     };
-    let built = select(window, &choice, choose, &theme.kit, layer);
-    col().w(TARGET_WIDTH).child(built)
+    select(window, &choice, choose, &theme.kit, layer)
 }
 
 fn operator(window: &Window, index: usize, rule: &Rule, theme: &Theme, layer: &mut Vec<El>) -> El {
@@ -168,11 +200,14 @@ fn operator(window: &Window, index: usize, rule: &Rule, theme: &Theme, layer: &m
     let label = format!("Rule {} operator", index + 1);
     // The reason is an owned text for every switched-off choice of every Rule.
     let open = window.selects.get(&key).is_some_and(SelectState::is_open);
+    // Each has its opposite below it.
     let choices: Vec<SelectOption> = OPERATORS
         .iter()
-        .map(|&(id, words)| {
-            let option = SelectOption::new(id, words);
-            if allowed(rule.target, id) {
+        .flat_map(|each| [(false, each), (true, each)])
+        .map(|(invert, &(operator, is, is_not))| {
+            let words = if invert { is_not } else { is };
+            let option = SelectOption::new(operator_id(operator, invert), words);
+            if allowed(rule.target, operator.as_str()) {
                 option
             } else if open {
                 option.detail("not for this target").disabled(true)
@@ -185,78 +220,50 @@ fn operator(window: &Window, index: usize, rule: &Rule, theme: &Theme, layer: &m
         key: &key,
         label: &label,
         options: &choices,
-        current: rule.operator.as_str(),
+        current: &operator_id(rule.operator, rule.invert),
     };
     let choose = move |id: &str| {
-        let operator = serde_json::from_value(id.into()).unwrap_or(RuleOperator::Equals);
-        change(RuleChange::Operator(index, operator))
+        let name = id.strip_prefix(NOT);
+        let operator = serde_json::from_value(name.unwrap_or(id).into());
+        let operator = operator.unwrap_or(RuleOperator::Equals);
+        change(RuleChange::Operator(index, operator, name.is_some()))
     };
-    let built = select(window, &choice, choose, &theme.kit, layer);
-    col().w(TARGET_WIDTH - NOT_WIDTH - space::NEAR).child(built)
-}
-
-/// The Rule's place among the others and its removal.
-fn actions(window: &Window, index: usize, count: usize, theme: &Theme) -> [El; 3] {
-    let k = &theme.kit;
-    let number = index + 1;
-    let move_to = |down| move || change(RuleChange::Step(index, down));
-    let up = format!("Move Rule {number} up");
-    let off = at_end(false, index, count);
-    let up = act(&lucide::CHEVRON_UP, &up, off, move_to(false), k);
-    let down = format!("Move Rule {number} down");
-    let off = at_end(true, index, count);
-    let down = act(&lucide::CHEVRON_DOWN, &down, off, move_to(true), k);
-    let delete = Confirm {
-        key: format!("delete-rule-{index}"),
-        label: None,
-        name: &format!("Delete Rule {number}"),
-    };
-    let remove = move || change(RuleChange::Remove(index));
-    [
-        up.key(format!("rule-up-{index}")),
-        down.key(format!("rule-down-{index}")),
-        confirm(window, delete, remove, k),
-    ]
+    select(window, &choice, choose, &theme.kit, layer)
 }
 
 fn rule(
     window: &Window,
     (index, rule): (usize, &Rule),
-    count: usize,
+    wide: bool,
     theme: &Theme,
     layer: &mut Vec<El>,
 ) -> El {
-    let k = &theme.kit;
-    let inverted = rule.invert;
-    let invert = Checkbox::new(inverted)
-        .label("Not")
-        .on_toggle_tx(send(move || change(RuleChange::Invert(index, !inverted))))
-        .build(k)
-        .min_h(size::SMALL)
-        .key(format!("rule-invert-{index}"));
-    let first = row()
-        .w_full()
-        .gap(space::NEAR)
-        .items_center()
-        .child(target(window, index, rule, theme, layer))
-        .children(modifier(window, index, rule, theme))
-        .children(actions(window, index, count, theme));
-    let second = row()
-        .w_full()
-        .gap(space::NEAR)
-        .items_center()
-        .child(col().w(NOT_WIDTH).child(invert))
-        .child(operator(window, index, rule, theme, layer))
-        .children(value(window, index, rule, theme));
-    col()
+    let [target_width, operator_width] = if wide { WIDE_WIDTHS } else { WIDTHS };
+    let share = |part: f32, field: Option<El>| col().w(0.0).grow(part).min_w(0.0).children(field);
+    row()
         .key(format!("rule-{index}"))
         .w_full()
-        .padding(space::NEAR)
         .gap(space::NEAR)
-        .radius(k.radius.md)
-        .border(1.0, k.c.border_muted)
-        .child(first)
-        .child(second)
+        .items_center()
+        .child(
+            col()
+                .w(target_width)
+                .child(target(window, index, rule, theme, layer)),
+        )
+        .child(share(3.0, modifier(window, index, rule, theme)))
+        .child(
+            col()
+                .w(operator_width)
+                .child(operator(window, index, rule, theme, layer)),
+        )
+        .child(share(2.0, value(window, index, rule, theme)))
+        .child(item_button(
+            window,
+            About::Rule(index),
+            format!("Actions for Rule {}", index + 1),
+            format!("rule-more-{index}"),
+            &theme.kit,
+        ))
 }
 
 /// Whether all Rules have to hold, or one.
@@ -272,13 +279,13 @@ fn combine(window: &Window, response: &RouteResponse, theme: &Theme, layer: &mut
         response_edit(ResponseField::RulesOperator(operator))
     };
     let built = select(window, &choice, choose, &theme.kit, layer);
-    col().w(180.0).child(built)
+    col().w(136.0).child(built)
 }
 
 pub(super) fn view(
     window: &Window,
-    route: &Route,
-    response: &RouteResponse,
+    (route, response): (&Route, &RouteResponse),
+    wide: bool,
     theme: &Theme,
     layer: &mut Vec<El>,
 ) -> El {
@@ -288,41 +295,55 @@ pub(super) fn view(
     let ignored = matches!(
         route.response_mode,
         Some(ResponseMode::Random | ResponseMode::Sequential | ResponseMode::DisableRules)
-    ) || route.streaming_mode == Some(StreamingMode::Broadcast);
+    );
     let ignored = ignored.then(|| {
-        text("Rules are ignored in the response or streaming mode of this Route.")
+        text("Rules are ignored in the Response mode of this Route.")
             .key("rules-ignored")
             .font(k.ty.small)
             .color(k.c.warning.fg)
             .wrap()
             .w_full()
     });
-    let empty = (count == 0).then(|| {
+    // server/src/websocket/broadcast.rs makes each message once, for the client that came first.
+    let first = route.streaming_mode == Some(StreamingMode::Broadcast) && count > 0;
+    let first = (ignored.is_none() && first).then(|| {
         muted(
-            "This Response answers the requests that match its Rules.",
+            "Rules look at the request of the client that connected first.",
             theme,
         )
-        .key("no-rules")
+        .key("rules-first")
+        .font(k.ty.small)
+    });
+    let empty = (count == 0).then(|| {
+        let words = if response.is_default {
+            "The default Response is sent when no Rules match, so it needs none."
+        } else {
+            "This Response is sent when its Rules match."
+        };
+        muted(words, theme).key("no-rules")
     });
     let rules: Vec<El> = response
         .rules
         .iter()
         .enumerate()
-        .map(|each| rule(window, each, count, theme, layer))
+        .map(|each| rule(window, each, wide, theme, layer))
         .collect();
     let add = Button::new("Add Rule")
         .icon(&lucide::PLUS)
         .variant(ButtonVariant::Neutral)
+        .control_size(ControlSize::Small)
         .on_press(send(|| change(RuleChange::Add)))
         .build(k)
-        .key("add-rule");
+        .key("add-rule")
+        .mt(space::TIGHT);
     col()
         .key("rules")
         .w_full()
         .gap(space::NEAR)
         .items_start()
         .children(ignored)
-        .children(combine)
+        .children(first)
+        .children(combine.map(|combine| combine.mb(space::TIGHT)))
         .children(empty)
         .children(rules)
         .child(add)

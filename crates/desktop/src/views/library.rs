@@ -1,4 +1,4 @@
-//! Getting Environments into the app and out of it: the menu of the Environment column, the
+//! Getting Environments into the app and out of it: the menus of Add and Import, the
 //! question whether to copy Mockoon's, and the screen shown while nothing is open.
 
 use std::path::{Path, PathBuf};
@@ -14,7 +14,9 @@ use crate::state::{
 };
 use crate::theme::{Theme, space};
 use crate::views::commands::{self, Command};
-use crate::views::widgets::{self, OpenMenu, WIDER, Way, blank, dialog, logo, lucide, says, ways};
+use crate::views::widgets::{
+    self, MenuAt, OpenMenu, WIDER, Way, blank, dialog, logo, lucide, says, ways,
+};
 use crate::views::{hint, muted, openapi, scrolling_rows, send};
 
 fn library(
@@ -75,10 +77,7 @@ pub(super) fn choose_copy(window: &mut Window, id: EnvironmentId, keep_mine: boo
     });
 }
 
-pub(super) fn choose_export(window: &mut Window, format: Format, tx: &mut Tx) {
-    let Some(id) = window.workspace.selected else {
-        return;
-    };
+pub(super) fn choose_export(window: &mut Window, id: EnvironmentId, format: Format, tx: &mut Tx) {
     let Some((folder, stem)) = file_of(window, id) else {
         return;
     };
@@ -138,80 +137,65 @@ pub(crate) fn ask_destination(window: &mut Window, specification: &str, tx: &mut
     });
 }
 
-/// The menu of the Environment column, in groups.
-const MENU: [&[(&str, &Icon, Command)]; 3] = {
+/// An item of the menu of Add or of Import.
+type Choice = (&'static str, &'static Icon, Command);
+
+/// The keys of the two buttons that bring Environments in, which say which menu is open.
+pub(super) const ADD: &str = "add-environment";
+pub(super) const IMPORT: &str = "import-environment";
+
+const ADD_MENU: [Choice; 3] = {
     use Command as C;
     [
-        &[
-            (
-                "Copy from Mockoon…",
-                &lucide::FILE_INPUT,
-                C::CopyFromMockoon,
-            ),
-            ("Import OpenAPI…", &lucide::FILE_INPUT, C::ImportOpenApi),
-            (
-                "Import OpenAPI from a URL…",
-                &lucide::LINK,
-                C::ImportOpenApiUrl,
-            ),
-            ("Reimport OpenAPI…", &lucide::REFRESH_CW, C::ReimportOpenApi),
-            ("Add the example", &lucide::FLASK_CONICAL, C::AddExample),
-        ],
-        &[
-            (
-                "Duplicate Environment…",
-                &lucide::COPY_PLUS,
-                C::DuplicateEnvironment,
-            ),
-            (
-                "Export as OpenAPI (JSON)…",
-                &lucide::FILE_OUTPUT,
-                C::ExportJson,
-            ),
-            (
-                "Export as OpenAPI (YAML)…",
-                &lucide::FILE_OUTPUT,
-                C::ExportYaml,
-            ),
-        ],
-        &[("Settings…", &lucide::SETTINGS, C::Settings)],
+        ("New Environment…", &lucide::PLUS, C::NewEnvironment),
+        ("Open a file…", &lucide::FOLDER_OPEN, C::OpenEnvironment),
+        ("Add the example", &lucide::FLASK_CONICAL, C::AddExample),
+    ]
+};
+
+const IMPORT_MENU: [Choice; 3] = {
+    use Command as C;
+    [
+        ("OpenAPI…", &lucide::FILE_CODE, C::ImportOpenApi),
+        ("OpenAPI from a URL…", &lucide::LINK, C::ImportOpenApiUrl),
+        (
+            "Copy from Mockoon…",
+            &lucide::FILE_INPUT,
+            C::CopyFromMockoon,
+        ),
     ]
 };
 
 /// The menu at `window.files_menu`.
 pub(super) fn menu(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
-    let item = |&(label, icon, command): &(&str, &'static Icon, Command)| {
-        let mut item = MenuItem::new(label).icon(icon).on_select_tx(
-            move |window: &mut Window, tx: &mut Tx| {
-                commands::run(window, command, tx);
-            },
-        );
-        if let Some(keys) = commands::menu_keys(command) {
-            item = item.shortcut(keys);
-        }
-        if commands::available(&window.workspace, command) {
-            item
-        } else {
-            item.help("No readable Environment is selected.")
-                .aria_disabled(true)
-        }
-    };
     let Some(at) = &window.files_menu else {
         return;
     };
-    let groups = MENU.map(|group| group.iter().map(item).collect());
+    let (label, ways) = match at {
+        MenuAt::Button(button) if button == IMPORT => ("Import", IMPORT_MENU),
+        _ => ("Add", ADD_MENU),
+    };
+    let items = ways.map(|(words, icon, command)| {
+        let item = MenuItem::new(words).icon(icon).on_select_tx(
+            move |window: &mut Window, tx: &mut Tx| commands::run(window, command, tx),
+        );
+        match commands::menu_keys(command) {
+            Some(keys) => item.shortcut(keys),
+            None => item,
+        }
+    });
     let menu = OpenMenu {
         key: "files-menu",
-        label: "Import, export and settings",
+        label,
         at,
         close: |window| window.files_menu = None,
     };
-    widgets::menu(menu, groups.into(), &theme.kit, layer);
+    widgets::menu(menu, vec![items.into()], &theme.kit, layer);
 }
 
 fn choose_mockoon_folder(_: &mut Window, tx: &mut Tx) {
     let options = FileDialogOptions {
-        title: "Mockoon’s Data Folder".into(),
+        title: "Mockoon's Data Folder".into(),
         ..FileDialogOptions::default()
     };
     tx.open_folder(options, |window: &mut Window, answer, tx| match answer {
@@ -279,7 +263,7 @@ pub(super) fn offer(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
         "No Mockoon Environments found. If Mockoon keeps its data in another folder, as the \
          portable version does, choose that folder."
     } else {
-        "Copies them into Mockaw. Mockoon’s files stay unchanged."
+        "Copies them into Mockaw. Mockoon's files stay unchanged."
     };
     let list = scrolling_rows(
         col().key("candidates").max_h(320.0).children(
@@ -315,7 +299,7 @@ fn offer_footer(chosen: usize, theme: &Theme) -> El {
         .child(
             Button::new("Choose folder…")
                 .variant(ButtonVariant::Neutral)
-                .help("Choose Mockoon’s data folder")
+                .help("Choose Mockoon's data folder")
                 .on_press(choose_mockoon_folder)
                 .build(k)
                 .key("mockoon-folder"),
@@ -376,7 +360,7 @@ const WAYS: [Way; 4] = [
         key: "mockoon-first",
         icon: &lucide::FILE_INPUT,
         name: "Copy from Mockoon…",
-        about: "Mockoon’s own files stay unchanged",
+        about: "Mockoon's own files stay unchanged",
         command: Command::CopyFromMockoon,
     },
 ];

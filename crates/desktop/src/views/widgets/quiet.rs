@@ -3,8 +3,8 @@
 use rune::{Color, El};
 use rune_kit::{Kit, Select, SelectAppearance, TextInput};
 
-use super::Choice;
 use super::select::{OpensIn, built};
+use super::{Choice, at};
 use crate::Window;
 use crate::state::Action;
 
@@ -20,7 +20,7 @@ pub(crate) fn quiet(field: TextInput, empty: bool, k: &Kit) -> El {
     field.build(&bare).radius(k.radius.md).hover(k.c.hover)
 }
 
-/// A [`super::select()`] without an edge, as high as a line of text and as wide as its words.
+/// A [`super::select()`] without an edge, as high as a small control and as wide as its words.
 pub(crate) fn quiet_select(
     window: &Window,
     choice: &Choice<'_>,
@@ -30,5 +30,6 @@ pub(crate) fn quiet_select(
     let select = Select::options(choice.key, choice.options).appearance(SelectAppearance::Inline);
     let mut quiet = k.clone();
     quiet.ty.ui_medium = k.ty.ui;
-    built(window, select, choice, change, (&quiet, layer))
+    let built = built(window, select, choice, change, (&quiet, layer));
+    at(built, "value", |value| value.color(k.c.text_muted))
 }

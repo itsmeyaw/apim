@@ -16,9 +16,10 @@ pub(crate) struct Combo<'a> {
     pub(crate) rank: fn(&[ComboboxOption], &str) -> Vec<usize>,
     /// The id of the chosen one.
     pub(crate) current: &'a str,
-    pub(crate) width: Option<f32>,
-    /// Of the open list, when the names are wider than the field.
-    pub(crate) menu_width: Option<f32>,
+    /// What opens the list.
+    pub(crate) trigger: El,
+    /// The width of the open list.
+    pub(crate) menu_width: f32,
 }
 
 /// Lets a closure that is kept in a variable borrow for as long as its caller does.
@@ -38,7 +39,7 @@ pub(crate) fn query<'a>(window: &'a Window, key: &str) -> &'a str {
 /// The open list goes into `layer`.
 pub(crate) fn combo(
     window: &Window,
-    combo: &Combo<'_>,
+    combo: Combo<'_>,
     change: impl Fn(&str) -> Option<Action> + 'static,
     k: &Kit,
     layer: &mut Vec<El>,
@@ -56,16 +57,11 @@ pub(crate) fn combo(
                 window.dispatch(action, tx);
             }
         });
-    let built = match combo.width {
-        Some(width) => built.width(width),
-        None => built.fill(),
-    };
-    let built = match combo.menu_width {
-        Some(width) => built.menu_width(width),
-        None => built,
-    };
     let below = layer.len();
-    let built = built.build(k, layer);
+    let built = built
+        .trigger(combo.trigger)
+        .menu_width(combo.menu_width)
+        .build(k, layer);
     motion::menus(layer, below);
     built
 }

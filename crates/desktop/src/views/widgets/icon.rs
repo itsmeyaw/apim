@@ -1,7 +1,9 @@
 //! Buttons that show a glyph, named for screen readers and by a tooltip.
 
-use rune::{Color, El, Icon, Tx, icon};
-use rune_kit::{Button, IconButton, IconButtonVariant, Kit};
+use std::f32::consts::FRAC_PI_2;
+
+use rune::{Color, El, Icon, Tx, el, icon, row};
+use rune_kit::{Button, ControlSize, IconButton, IconButtonVariant, Kit, Spinner};
 
 use super::lucide;
 use crate::Window;
@@ -13,6 +15,26 @@ use crate::views::send;
 /// An icon beside words that say the same.
 pub(crate) fn beside(glyph: &'static Icon, color: Color) -> El {
     icon(glyph, size::ICON).color(color).a11y_hidden()
+}
+
+/// The icon of a button, which gives way to a spinner when what the button does takes long.
+pub(crate) fn working(glyph: &'static Icon, size: f32, busy: bool, color: Color, k: &Kit) -> El {
+    let shown = if busy {
+        Spinner::new()
+            .size(size)
+            .color(color)
+            .essential(true)
+            .build(k)
+            .key("working")
+            .enter_delay(motion::BUSY_AFTER)
+    } else {
+        icon(glyph, size)
+            .color(color)
+            .key("at-rest")
+            .exit_delay(motion::BUSY_AFTER)
+    };
+    el().size(size, size)
+        .child(shown.transition(motion::fades()))
 }
 
 /// A button with an icon beside its words, where there is room for one.
@@ -51,6 +73,22 @@ pub(crate) fn more(name: String, open: impl Fn(&mut Window, &mut Tx) + 'static, 
         .build(k)
 }
 
+/// The same in a row of a list: smaller, and lit while its menu is `open`.
+pub(crate) fn more_in_row(
+    name: String,
+    open: bool,
+    press: impl Fn(&mut Window, &mut Tx) + 'static,
+    k: &Kit,
+) -> El {
+    IconButton::new(&lucide::ELLIPSIS)
+        .control_size(ControlSize::Small)
+        .variant(IconButtonVariant::GhostMuted)
+        .help(name)
+        .expanded(open)
+        .on_press(press)
+        .build(k)
+}
+
 /// What of a row, or of a tab, is there when that is hovered or has the focus, or always if it is
 /// `selected`. The row is a `hover_group` and keeps its room. The keyboard and assistive technology
 /// find it at any time.
@@ -62,9 +100,35 @@ pub(crate) fn on_hover(button: El, selected: bool) -> El {
     }
 }
 
+/// The room around a small button in a row of one line, which centres it there.
+pub(crate) const INSET: f32 = (size::CONTROL - size::SMALL) / 2.0;
+/// Over which the words of a row fade before the buttons that lie on them.
+const FADE: f32 = 16.0;
+/// How round their ground is, to leave the inner edge of the row's focus ring whole.
+const ROUND: f32 = 4.0;
+
+/// The small `buttons` at the end of a row, shown as [`on_hover`] says. They lie over what the row
+/// ends with, on its own colour `under` them. `fades` if words can reach that far, which then end
+/// softly. Their place is that in a row of one line; `pin` them again for another.
+pub(crate) fn late(buttons: Vec<El>, under: Color, fades: bool, selected: bool) -> El {
+    let fade = fades.then(|| {
+        el().pin(Some(-FADE), Some(0.0), None, Some(0.0))
+            .w(FADE)
+            .linear_gradient(FRAC_PI_2, [(0.0, under.alpha(0.0)), (1.0, under)])
+            .a11y_hidden()
+    });
+    let buttons = row()
+        .pin(None, Some(INSET), Some(INSET), None)
+        .fill(under)
+        .corners([0.0, ROUND, ROUND, 0.0])
+        .children(fade)
+        .children(buttons);
+    on_hover(buttons, selected)
+}
+
 /// A button that is `name`d by its tooltip and does `press`. With a reason why it is `off` it stays
 /// in place and in reach of the keyboard, does nothing and gives the reason in its tooltip.
-fn icon_button(
+pub(crate) fn icon_button(
     glyph: &'static Icon,
     name: &str,
     off: Option<&str>,

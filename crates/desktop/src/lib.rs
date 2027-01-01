@@ -42,7 +42,7 @@ use crate::views::commands::{self, COMMANDS};
 use crate::views::openapi::Source;
 use crate::views::palette::Palette;
 use crate::views::preferences::PreferenceFields;
-use crate::views::{MenuAt, Tab};
+use crate::views::{About, MenuAt, Tab};
 
 const TITLE: &str = "Mockaw";
 const SIZE: (f32, f32) = (1100.0, 720.0);
@@ -102,6 +102,10 @@ pub struct Window {
     pub form: Form,
     background: Option<Background>,
     menu: Option<RowMenu>,
+    /// The menu of a part of the Route editor, while it is open.
+    part_menu: Option<(About, MenuAt)>,
+    /// What is being typed to find a Response, and when the last of it was.
+    typed: Option<(String, f64)>,
     renaming: Option<Renaming>,
     /// Which lists of choices are open.
     selects: HashMap<String, SelectState>,
@@ -119,7 +123,11 @@ pub struct Window {
     sortable: SortableState,
     /// The list that is shown in full over the window.
     listing: Option<Listing>,
-    /// The menu of the Environment column, while it is open.
+    /// What the field above the Environments finds, while there are many.
+    find: TextEdit,
+    /// Whether the list of Environments is in use with the pointer, and with the keyboard.
+    list_in_use: [bool; 2],
+    /// The menu of Add or Import, while it is open.
     files_menu: Option<MenuAt>,
     /// The Environment whose menu is open, and where.
     environment_menu: Option<(EnvironmentId, MenuAt)>,
@@ -156,6 +164,8 @@ impl Window {
             form: Form::default(),
             background: None,
             menu: None,
+            part_menu: None,
+            typed: None,
             renaming: None,
             selects: HashMap::new(),
             comboboxes: HashMap::new(),
@@ -166,6 +176,8 @@ impl Window {
             callback_side: Side::default(),
             sortable: SortableState::default(),
             listing: None,
+            find: TextEdit::default(),
+            list_in_use: [false; 2],
             files_menu: None,
             environment_menu: None,
             specification: None,
@@ -198,6 +210,10 @@ impl Window {
         self.workspace.document()?.route.as_ref()
     }
 
+    fn response(&self) -> Option<&String> {
+        self.workspace.document()?.response.as_ref()
+    }
+
     /// Applies `action` and carries out what follows from it.
     pub fn dispatch(&mut self, action: Action, tx: &mut Tx) {
         motion::pace(&action, tx);
@@ -207,6 +223,7 @@ impl Window {
         };
         let selects = matches!(action, Action::SelectRoute(_));
         let before = (self.place(), self.workspace.view, self.route().cloned());
+        let response = self.response().cloned();
         let effects = self.workspace.apply(action);
         let place = self.place();
         if place != before.0 {
@@ -224,6 +241,12 @@ impl Window {
             .filter(|&route| Some(route) != before.2.as_ref())
         {
             views::reveal_tab(route, tx);
+        }
+        // Its list starts at the top whenever it comes into view.
+        let now = (place, self.workspace.view, self.route().cloned());
+        let moved = self.response() != response.as_ref() || now != before;
+        if let Some(shown) = self.response().filter(|_| moved) {
+            views::reveal_response(shown, tx);
         }
         self.form.sync(&self.workspace);
         for effect in effects {

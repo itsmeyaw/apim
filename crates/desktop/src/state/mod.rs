@@ -140,10 +140,13 @@ pub struct Selection {
     callback: Option<String>,
 }
 
+/// More Environments than this are listed with the stopped ones apart.
+pub const FEW: usize = 8;
+
 /// What the menu of an Environment changes about the list, or takes from it.
 #[derive(Clone, Copy, Debug)]
 pub enum Listed {
-    /// Swaps it with the one below or above it.
+    /// To the place of the one that is listed below or above it.
     Move {
         down: bool,
     },
@@ -363,6 +366,8 @@ pub struct Workspace {
     start_when_loaded: Vec<PathBuf>,
     next_id: u64,
     deletions: u64,
+    /// The Environments that stay listed as the stopped ones while the list is in use.
+    held: Option<HashSet<EnvironmentId>>,
 }
 
 /// A name for a new Environment from the name of its file, as Mockoon makes one.
@@ -390,6 +395,36 @@ impl Workspace {
 
     pub fn selected_environment(&self) -> Option<&OpenEnvironment> {
         self.environment(self.selected?)
+    }
+
+    /// The Environments as they are listed: in their own order, but of more than [`FEW`] those with
+    /// a stopped Mock Server are apart, after all others.
+    pub fn listed(&self) -> (Vec<&OpenEnvironment>, Vec<&OpenEnvironment>) {
+        let many = self.environments.len() > FEW;
+        let first = |e: &&OpenEnvironment| match &self.held {
+            Some(stopped) => !stopped.contains(&e.id),
+            None => !(many && e.is_stopped()),
+        };
+        self.environments.iter().partition(first)
+    }
+
+    /// While the list is in use, no row changes its group: the next press would hit another one.
+    pub fn hold_list(&mut self, in_use: bool) {
+        if !in_use {
+            self.held = None;
+        } else if self.held.is_none() {
+            self.held = Some(self.listed().1.iter().map(|e| e.id).collect());
+        }
+    }
+
+    /// The Environment listed after this one, or before it, which it changes places with.
+    pub fn beside(&self, id: EnvironmentId, down: bool) -> Option<EnvironmentId> {
+        let (first, stopped) = self.listed();
+        [first, stopped].iter().find_map(|group| {
+            let at = group.iter().position(|e| e.id == id)?;
+            let to = if down { at + 1 } else { at.checked_sub(1)? };
+            group.get(to).map(|e| e.id)
+        })
     }
 
     /// The selected Environment, if its file has been read.
@@ -599,18 +634,13 @@ impl Workspace {
     }
 
     fn move_environment(&mut self, id: EnvironmentId, down: bool) -> Vec<Effect> {
-        let from = self.environments.iter().position(|e| e.id == id);
-        let to = from.and_then(|from| {
-            if down {
-                Some(from + 1).filter(|&to| to < self.environments.len())
-            } else {
-                from.checked_sub(1)
-            }
-        });
-        let Some((from, to)) = from.zip(to) else {
+        let position = |id| self.environments.iter().position(|e| e.id == id);
+        let to = self.beside(id, down).and_then(position);
+        let Some((from, to)) = position(id).zip(to) else {
             return Vec::new();
         };
-        self.environments.swap(from, to);
+        let moved = self.environments.remove(from);
+        self.environments.insert(to, moved);
         self.remember()
     }
 

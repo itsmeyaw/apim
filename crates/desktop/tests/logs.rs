@@ -7,7 +7,7 @@ mod ui;
 
 use std::fmt::Write as _;
 use std::io::{Read as _, Write as _};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -81,11 +81,8 @@ fn get(port: u16, path: &str) -> Answer {
     )
 }
 
-#[expect(clippy::expect_used, reason = "a test helper fails the test")]
-fn free_port() -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
-    listener.local_addr().expect("an address").port()
-}
+/// Nothing listens here, and no test gets it from the system.
+const DEAD: u16 = 1;
 
 fn route(number: u8, method: &str, endpoint: &str, response: Value) -> Value {
     let mut response = response;
@@ -135,14 +132,35 @@ fn started(folder: &Folder, files: &[&Path], names: &[&str]) -> Runtime<Window> 
     let mut rt = window(folder, files);
     wait(&mut rt, "the files", loaded);
     for name in names {
-        // The list shows the Environments; the header starts the selected one.
-        select(&mut rt, name);
-        server(&mut rt, "Start");
-        wait(&mut rt, "the start", |w| {
-            matches!(named(w, name).server, Server::Running { .. })
-        });
+        start(&mut rt, name);
     }
     rt
+}
+
+/// Opens one more file.
+fn also(rt: &mut Runtime<Window>, file: PathBuf) {
+    let count = rt.state.workspace.environments.len() + 1;
+    let open = Action::Open(vec![file]);
+    rt.update(move |window, tx| window.dispatch(open, tx));
+    wait(rt, "the file", |w| {
+        w.workspace.environments.len() == count && loaded(w)
+    });
+}
+
+/// Starts the Mock Server of the Environment with this name.
+fn start(rt: &mut Runtime<Window>, name: &str) {
+    // The list shows the Environments; the header starts the selected one.
+    select(rt, name);
+    server(rt, "Start");
+    wait(rt, "the start", |w| {
+        matches!(named(w, name).server, Server::Running { .. })
+    });
+}
+
+/// Makes `mock` forward to the running Mock Server `Target`.
+fn forward(mock: &mut Value, rt: &Runtime<Window>) {
+    mock["proxyMode"] = true.into();
+    mock["proxyHost"] = format!("http://127.0.0.1:{}", port(&rt.state, "Target")).into();
 }
 
 fn select(rt: &mut Runtime<Window>, name: &str) {
@@ -258,31 +276,29 @@ fn hard_routes() -> [Value; 4] {
     ]
 }
 
-/// A `Target` with answers that are hard to repeat, and a `Mock` that forwards to it. Returns the
-/// files of both.
+/// A `Target` with answers that are hard to repeat, and a `Mock` that forwards to it. Both run.
 #[expect(clippy::expect_used, reason = "a test helper fails the test")]
-fn behind_a_proxy(folder: &Folder, bytes: &[u8]) -> (PathBuf, PathBuf) {
+fn behind_a_proxy(folder: &Folder, bytes: &[u8]) -> Runtime<Window> {
     std::fs::write(folder.0.join("zipped"), ZIPPED).expect("a file");
     std::fs::write(folder.0.join("bytes"), bytes).expect("a file");
-    let target_port = free_port();
-    let target = environment("Target", target_port, &hard_routes());
+    let target = folder.environment("target.json", &environment("Target", 0, &hard_routes()));
+    let mut rt = started(folder, &[&target], &["Target"]);
     let mut mock = environment(
         "Mock",
         0,
         &[route(5, "get", "local", json!({ "body": "{{add 1 2}}" }))],
     );
-    mock["proxyMode"] = true.into();
-    mock["proxyHost"] = format!("http://127.0.0.1:{target_port}").into();
-    let target = folder.environment("target.json", &target);
-    (target, folder.environment("mock.json", &mock))
+    forward(&mut mock, &rt);
+    also(&mut rt, folder.environment("mock.json", &mock));
+    start(&mut rt, "Mock");
+    rt
 }
 
 #[test]
 fn a_route_made_from_a_transaction_gives_the_same_answer() {
     let folder = Folder::new();
     let bytes: Vec<u8> = (0..=255).collect();
-    let (target, mock) = behind_a_proxy(&folder, &bytes);
-    let mut rt = started(&folder, &[&target, &mock], &["Target", "Mock"]);
+    let mut rt = behind_a_proxy(&folder, &bytes);
     let port = port(&rt.state, "Mock");
 
     let braces_request = "POST /braces HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\
@@ -419,18 +435,16 @@ fn requests_can_be_filtered_copied_and_cleared_and_stay_after_the_stop() {
 #[test]
 fn recording_starts_the_mock_server_and_makes_a_route_of_each_new_request() {
     let folder = Folder::new();
-    let target_port = free_port();
     let target = environment(
         "Target",
-        target_port,
+        0,
         &[route(1, "get", "users", json!({ "body": "[{{add 1 1}}]" }))],
     );
-    let mut mock = environment("Mock", 0, &[]);
-    mock["proxyMode"] = true.into();
-    mock["proxyHost"] = format!("http://127.0.0.1:{target_port}").into();
     let target = folder.environment("target.json", &target);
-    let mock = folder.environment("mock.json", &mock);
-    let mut rt = started(&folder, &[&target, &mock], &["Target"]);
+    let mut rt = started(&folder, &[&target], &["Target"]);
+    let mut mock = environment("Mock", 0, &[]);
+    forward(&mut mock, &rt);
+    also(&mut rt, folder.environment("mock.json", &mock));
     select(&mut rt, "Mock");
     show_logs(&mut rt);
 
@@ -648,8 +662,7 @@ fn callbacks_and_a_web_socket(dead: u16) -> Value {
 #[test]
 fn callbacks_and_web_sockets_are_listed_within_the_limit() {
     let folder = Folder::new();
-    let dead = free_port();
-    let file = folder.environment("mock.json", &callbacks_and_a_web_socket(dead));
+    let file = folder.environment("mock.json", &callbacks_and_a_web_socket(DEAD));
     let mut rt = started(&folder, &[&file], &["Mock"]);
     let clipboard = rune::clipboard::memory();
     rt.use_clipboard(&clipboard);
@@ -662,7 +675,7 @@ fn callbacks_and_web_sockets_are_listed_within_the_limit() {
     click(
         &mut rt,
         "option",
-        &format!("GET http://127.0.0.1:{dead}/ 0"),
+        &format!("GET http://127.0.0.1:{DEAD}/ 0"),
     );
     let text = shown(&rt);
     for expected in ["Sent by the Callback unheard", "Callback failed"] {
@@ -717,8 +730,7 @@ fn callbacks_and_web_sockets_are_listed_within_the_limit() {
 #[test]
 fn a_failed_callback_is_told_in_one_line_and_in_logs_only_by_their_list() {
     let folder = Folder::new();
-    // Not a free port, which another test may take.
-    let mut mock = callbacks_and_a_web_socket(1);
+    let mut mock = callbacks_and_a_web_socket(DEAD);
     // This one never gets as far as Logs.
     let mut broken = mock["callbacks"][0].clone();
     broken["uuid"] = "44444444-4444-4444-8444-444444444443".into();
@@ -730,7 +742,7 @@ fn a_failed_callback_is_told_in_one_line_and_in_logs_only_by_their_list() {
         .push(broken);
     let sent = json!([{ "uuid": "44444444-4444-4444-8444-444444444443", "latency": 0 }]);
     mock["routes"][1]["responses"][0]["callbacks"] = sent;
-    mock["callbacks"][0]["uri"] = "http://127.0.0.1:1/".into();
+    mock["callbacks"][0]["uri"] = format!("http://127.0.0.1:{DEAD}/").into();
     let file = folder.environment("mock.json", &mock);
     let mut rt = started(&folder, &[&file], &["Mock"]);
     let port = port(&rt.state, "Mock");
@@ -934,14 +946,12 @@ fn assert_outcome(rt: &Runtime<Window>, name: &str, said: &str, words: Option<&s
 #[test]
 fn a_row_says_with_an_icon_what_became_of_its_request() {
     let folder = Folder::new();
-    let dead = free_port();
-    let mut mock = callbacks_and_a_web_socket(dead);
+    let mut mock = callbacks_and_a_web_socket(DEAD);
     let long = "tells the warehouse and the accounting system of the order";
     mock["callbacks"][1]["name"] = long.into();
     let file = folder.environment("mock.json", &mock);
-    let target_port = free_port();
     let target = [route(1, "get", "users", json!({ "body": "[]" }))];
-    let target = folder.environment("target.json", &environment("Target", target_port, &target));
+    let target = folder.environment("target.json", &environment("Target", 0, &target));
     let mut rt = started(&folder, &[&file, &target], &["Mock", "Target"]);
     select(&mut rt, "Mock");
     show_logs(&mut rt);
@@ -960,7 +970,7 @@ fn a_row_says_with_an_icon_what_became_of_its_request() {
     let callback = format!("GET http://127.0.0.1:{port}/heard 200");
     let said = "Sent by the Callback answered";
     assert_outcome(&rt, &callback, said, Some("Callback answered"));
-    let callback = format!("GET http://127.0.0.1:{dead}/ 0");
+    let callback = format!("GET http://127.0.0.1:{DEAD}/ 0");
     let (said, words) = (
         format!("Sent by the Callback {long}"),
         format!("Callback {long}"),
@@ -969,19 +979,9 @@ fn a_row_says_with_an_icon_what_became_of_its_request() {
 
     let mut proxy = environment("Proxy", 0, &[]);
     proxy["uuid"] = "33333333-3333-4333-8333-333333333339".into();
-    proxy["proxyMode"] = true.into();
-    proxy["proxyHost"] = format!("http://127.0.0.1:{target_port}").into();
-    let proxy = folder.environment("proxy.json", &proxy);
-    let open = Action::Open(vec![proxy]);
-    rt.update(move |window, tx| window.dispatch(open, tx));
-    wait(&mut rt, "the file", |w| {
-        w.workspace.environments.len() == 3 && loaded(w)
-    });
-    select(&mut rt, "Proxy");
-    server(&mut rt, "Start");
-    wait(&mut rt, "the start", |w| {
-        matches!(named(w, "Proxy").server, Server::Running { .. })
-    });
+    forward(&mut proxy, &rt);
+    also(&mut rt, folder.environment("proxy.json", &proxy));
+    start(&mut rt, "Proxy");
     show_logs(&mut rt);
     get(common::port(&rt.state, "Proxy"), "/users");
     wait(&mut rt, "the request", |w| listed(w) == 1);
@@ -996,7 +996,7 @@ const SECRET_REQUEST: &str = "GET /go?token=fake-secret HTTP/1.1\r\nHost: localh
 #[test]
 fn all_requests_and_one_are_exported_without_secrets() {
     let folder = Folder::new();
-    let file = folder.environment("mock.json", &callbacks_and_a_web_socket(free_port()));
+    let file = folder.environment("mock.json", &callbacks_and_a_web_socket(DEAD));
     let mut rt = started(&folder, &[&file], &["Mock"]);
     let port = port(&rt.state, "Mock");
     show_logs(&mut rt);
@@ -1065,7 +1065,7 @@ fn all_requests_and_one_are_exported_without_secrets() {
 #[test]
 fn sensitive_data_is_exported_only_after_a_confirmation() {
     let folder = Folder::new();
-    let file = folder.environment("mock.json", &callbacks_and_a_web_socket(free_port()));
+    let file = folder.environment("mock.json", &callbacks_and_a_web_socket(DEAD));
     let mut rt = started(&folder, &[&file], &["Mock"]);
     let port = port(&rt.state, "Mock");
     show_logs(&mut rt);
@@ -1134,7 +1134,7 @@ fn sensitive_data_is_exported_only_after_a_confirmation() {
 fn what_cannot_be_exported_or_written_is_said() {
     let folder = Folder::new();
     let long = "x".repeat(70_000);
-    let mut environment = callbacks_and_a_web_socket(free_port());
+    let mut environment = callbacks_and_a_web_socket(DEAD);
     environment["routes"][1]["responses"][0]["body"] = long.into();
     let file = folder.environment("mock.json", &environment);
     let mut rt = started(&folder, &[&file], &["Mock"]);

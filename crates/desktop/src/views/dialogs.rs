@@ -135,9 +135,12 @@ fn listing(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
     let full = matches!(window.listing, Some(Listing::Problems)) && all.len() >= MAX_PROBLEMS;
     let only = full.then(|| {
         let words = format!("Only the newest {MAX_PROBLEMS} are kept.");
-        muted(words, theme).font(theme.kit.ty.caption())
+        muted(words, theme).font(theme.kit.ty.caption()).key("kept")
     });
-    let lines = all.into_iter().map(|one| told(one, theme));
+    // The newest comes first, and the others keep their keys.
+    let keys = (0..all.len()).rev();
+    let lines = all.into_iter().zip(keys);
+    let lines = lines.map(|(one, key)| told(one, theme).key(format!("told-{key}")));
     let all = Dialog::new("listing", title)
         .width(WIDER)
         .body_padded(true)

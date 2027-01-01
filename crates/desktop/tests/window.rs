@@ -49,7 +49,7 @@ fn an_environment_starts_answers_restarts_and_stops_from_the_header() {
     assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
     assert!(answer.ends_with("Shop"), "{answer}");
     assert!(shown(&rt).contains("Running"));
-    assert!(shown(&rt).contains(&format!("http://127.0.0.1:{first}/")));
+    assert!(shown(&rt).contains(&format!("http://127.0.0.1:{first}")));
     assert!(shown(&rt).contains("1 of 1 running"));
 
     click(&mut rt, "button", "Restart");
@@ -107,7 +107,8 @@ fn several_environments_run_at_once() {
     }
     assert!(shown(&rt).contains("2 of 2 running"));
 
-    click(&mut rt, "button", "Close Bank");
+    click(&mut rt, "button", "Actions for Bank");
+    click(&mut rt, "menuitem", "Close");
     wait(&mut rt, "the close", |w| {
         w.workspace.environments.len() == 1
     });
@@ -325,6 +326,9 @@ fn open_environments_are_remembered_and_unreadable_ones_stay_listed() {
     let file = folder.environment("shop.json", &shop("Shop", 0));
     let broken = folder.0.join("broken.json");
     fs::write(&broken, "{ not JSON").expect("a file");
+    // A watched file is read again on its own once it is whole, maybe before the button is pressed.
+    let settings = folder.0.join("settings.json");
+    fs::write(settings, r#"{"fileWatching":"off"}"#).expect("the settings");
     let mut rt = window(&folder, &[&file, &broken]);
     wait(&mut rt, "the files", loaded);
     drop(rt);
@@ -347,7 +351,8 @@ fn open_environments_are_remembered_and_unreadable_ones_stay_listed() {
             .all(|e| e.document().is_some())
     });
 
-    click(&mut rt, "button", "Close Shop");
+    click(&mut rt, "button", "Actions for Shop");
+    click(&mut rt, "menuitem", "Close");
     wait(&mut rt, "the close", |w| {
         w.workspace.environments.len() == 1
     });
@@ -355,6 +360,25 @@ fn open_environments_are_remembered_and_unreadable_ones_stay_listed() {
     let mut rt = window(&folder, &[]);
     wait(&mut rt, "the list", |w| {
         w.workspace.environments.len() == 1 && loaded(w)
+    });
+}
+
+#[test]
+fn a_file_that_cannot_be_opened_is_read_again_once_it_is_whole() {
+    let folder = Folder::new();
+    let broken = folder.0.join("broken.json");
+    fs::write(&broken, "{ not JSON").expect("a file");
+    let mut rt = window(&folder, &[&broken]);
+    wait(&mut rt, "the failure", |w| {
+        let entries = &w.workspace.environments;
+        entries
+            .iter()
+            .any(|e| matches!(e.content, Content::Failed(_)))
+    });
+    folder.environment("broken.json", &shop("Bank", 0));
+    wait(&mut rt, "the file", |w| {
+        let entries = &w.workspace.environments;
+        entries.iter().all(|e| e.document().is_some())
     });
 }
 
@@ -442,9 +466,7 @@ fn routes_folders_responses_and_views_can_be_browsed() {
     click(&mut rt, "treeitem", "GET /users");
     assert_eq!(view_tabs(&rt), ["Routes", "Logs", "Setup", "GET /users"]);
     assert!(shown(&rt).contains("everyone"));
-    rt.click("response-trigger");
-    rt.frame(1.0 / 60.0);
-    click(&mut rt, "option", "2. 404 None");
+    click(&mut rt, "option", "Response 404 None");
     assert!(shown(&rt).contains("nobody"));
     rt.click_by_role_in("response-tabs", "tab", "Headers");
     rt.frame(1.0 / 60.0);
@@ -488,9 +510,9 @@ fn every_control_has_a_name_and_the_keyboard_reaches_it() {
         reached.extend(focused.and_then(|e| e.accessible_name));
     }
     for name in [
-        "Open…",
+        "Add",
         "Shop",
-        "Close Shop",
+        "Start Shop",
         "Start",
         "Routes",
         "GET /hello",

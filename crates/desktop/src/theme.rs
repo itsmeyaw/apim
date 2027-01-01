@@ -539,6 +539,15 @@ impl Theme {
         Color::srgb(self.colors.divider)
     }
 
+    /// The colour of a row on `surface` under the pointer. It is solid, as buttons on it cover words.
+    pub(crate) fn hovered(&self, surface: Color) -> Color {
+        /// How much of the accent is in it.
+        const TINT: f32 = 0.06;
+        let (under, accent) = (surface.to_oklab(), self.kit.c.bg_accent.to_oklab());
+        let mix = |lane: usize| under[lane] + (accent[lane] - under[lane]) * TINT;
+        Color::from_oklab(std::array::from_fn(mix))
+    }
+
     pub(crate) fn method(&self, method: Method) -> Color {
         let [get, post, put, delete, other] = self.colors.methods;
         Color::srgb(match method {
@@ -603,8 +612,9 @@ mod tests {
                 ("DELETE", theme.method(Method::Delete)),
                 ("ALL", theme.method(Method::All)),
             ];
+            let hovered = [c.bg_base, c.bg_deep].map(|surface| theme.hovered(surface));
             for (name, color) in tokens {
-                for (number, surface) in surfaces(&theme).into_iter().enumerate() {
+                for (number, surface) in surfaces(&theme).into_iter().chain(hovered).enumerate() {
                     reads(
                         &format!("{name} on {number}, dark: {dark}"),
                         color,
@@ -648,7 +658,7 @@ mod tests {
     }
 
     /// Views that still have distances of their own. Whoever works on one takes it off.
-    const NOT_YET: [&str; 2] = ["logs.rs", "routes.rs"];
+    const NOT_YET: [&str; 1] = ["logs.rs"];
 
     /// The calls in `source` that set a distance to a number other than 0.
     fn literal_distances(source: &str) -> Vec<String> {

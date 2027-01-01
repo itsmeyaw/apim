@@ -216,8 +216,7 @@ fn a_choice_made_in_the_middle_of_a_move_goes_on_from_there() {
     let folder = Folder::new();
     let settings = || {
         let mut rt = open(&folder);
-        rt.click("more");
-        pick(&mut rt, "Settings…");
+        rt.click("app-settings");
         rest(&mut rt);
         rt
     };
@@ -253,13 +252,8 @@ fn another_route_response_or_environment_is_there_at_once() {
     let row = format!("route-list-item-{}", route(4));
     rt.click(&row);
     only(&film(&mut rt, LONG), &["open-routes/"]);
-    rt.click("response-trigger");
-    rest(&mut rt);
-    rt.click_by_role("option", "2. 404");
-    only(
-        &film(&mut rt, LONG),
-        &["response-content", "response-scrim"],
-    );
+    rt.click_by_role("option", "Response 404 Not Found");
+    only(&film(&mut rt, LONG), &[]);
     let item = rt.elements().into_iter().find(|e| {
         e.accessible_name
             .as_deref()
@@ -341,12 +335,13 @@ fn a_notice_comes_from_the_edge_it_is_at() {
     let [x, y, fade] = moved(&film, "/messages");
     assert!(x.abs() < 0.1 && (-6.0..-2.0).contains(&y) && fade < -0.5);
 
-    let delete = format!("delete-route-{}", route(1));
-    rt.click(&delete);
+    rt.click("route-more");
+    rest(&mut rt);
+    rt.click_by_role("menuitem", "Delete");
     only(&self::film(&mut rt, LONG), &[]);
-    rt.click(&delete);
+    rt.click_by_role("menuitem", "Confirm delete");
     let film = self::film(&mut rt, LONG);
-    only(&film, &["toast-region", "actions-"]);
+    only(&film, &["toast-region", "actions-", "route-menu"]);
     let [x, y, fade] = moved(&film, "toast-region/undo-1");
     assert!(x.abs() < 0.1 && (4.0..=12.0).contains(&y) && fade < -0.5);
 }
@@ -362,9 +357,7 @@ fn a_menu_opens_at_once_and_fades_out_and_a_dialog_fades_in_where_it_is() {
     let film = self::film(&mut rt, LONG);
     moved(&film, "route-menu-menu leaves");
 
-    rt.click("more");
-    rest(&mut rt);
-    pick(&mut rt, "Settings…");
+    rt.click("app-settings");
     let film = self::film(&mut rt, LONG);
     let dialog = moved(&film, "preferences-dialog-layer");
     assert!(dialog[0].abs() < 0.1 && dialog[1].abs() < 0.1 && dialog[2] < -0.5);
@@ -378,11 +371,11 @@ fn rows_step_aside_for_a_dragged_one_and_else_are_there_at_once() {
     pick(&mut rt, "Duplicate");
     only(
         &film(&mut rt, LONG),
-        &["route-menu", "actions-", "open-routes/"],
+        &["route-menu", "late-", "open-routes/"],
     );
     for _ in 0..2 {
         rt.click(&format!("route-list-item-{FOLDER}"));
-        only(&film(&mut rt, LONG), &["actions-"]);
+        only(&film(&mut rt, LONG), &["late-"]);
     }
 
     let row = |rt: &Runtime<Window>, n: u32| {
@@ -475,7 +468,9 @@ fn what_moves_is_at_its_end_once_less_motion_is_wanted() {
         ("a view", |rt| tab(rt, "views", "Logs")),
         ("a Response tab", |rt| tab(rt, "response-tabs", "Rules")),
         ("a switch", |rt| {
-            rt.click_by_role("switch", "Enabled");
+            tab(rt, "response-tabs", "Settings");
+            rest(rt);
+            rt.click_by_role("switch", "Disable templating");
         }),
         ("a notice", |rt| {
             show(rt, Action::Failed("Something went wrong".to_owned()));

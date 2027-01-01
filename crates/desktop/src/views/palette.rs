@@ -5,7 +5,7 @@ use std::cmp::Reverse;
 use std::ops::Range;
 
 use mockaw_core::Method;
-use rune::{AutoComplete, El, Key, KeyEvent, Span, TextEdit, Tx, col, el, row, text};
+use rune::{AutoComplete, El, Key, KeyEvent, TextEdit, Tx, col, el, row, text};
 use rune_kit::{Dialog, Kit, PopupItem, PopupList, TextInput};
 
 use super::commands::{self, COMMANDS, Command};
@@ -14,8 +14,8 @@ use super::routes::method_label;
 use crate::Window;
 use crate::state::{Action, EnvironmentId};
 use crate::theme::{self, Theme, size, space};
-use crate::views::muted;
 use crate::views::widgets::{dialog, lucide, route_words};
+use crate::views::{found_line, muted};
 
 const WIDTH: f32 = 600.0;
 /// The space above it.
@@ -221,16 +221,12 @@ fn keys(window: &mut Window, event: &KeyEvent, tx: &mut Tx) -> bool {
 
 /// Where `text` has `typed` in one piece, or else each of its words.
 fn found(text: &str, typed: &str) -> Vec<Range<usize>> {
-    // Only what has one byte for each letter keeps its places in small letters.
-    if !text.is_ascii() {
-        return Vec::new();
+    let typed = typed.to_lowercase();
+    if let Some(whole) = super::found(text, &typed) {
+        return vec![whole];
     }
-    let (text, typed) = (text.to_ascii_lowercase(), typed.to_lowercase());
-    let place = |word: &str| text.find(word).map(|at| at..at + word.len());
-    match place(&typed) {
-        Some(whole) if !typed.is_empty() => vec![whole],
-        _ => typed.split_whitespace().filter_map(place).collect(),
-    }
+    let words = typed.split_whitespace();
+    words.filter_map(|word| super::found(text, word)).collect()
 }
 
 /// What to mark in the method, the name and the end of a row.
@@ -261,15 +257,14 @@ fn marks(hit: &Hit, typed: &str) -> [Vec<Range<usize>>; 3] {
 fn item(index: usize, hit: &Hit, typed: &str, theme: &Theme) -> PopupItem {
     let k = &theme.kit;
     let [in_method, in_name, in_kind] = marks(hit, typed).map(|places| {
-        let spans = places.into_iter();
-        let marked = spans.map(|at| Span::new(at.start, at.end).underline(k.c.border_focus));
-        marked.collect::<Vec<_>>()
+        let lines = places.into_iter().map(|at| found_line(at, k));
+        lines.collect::<Vec<_>>()
     });
-    let name = text(hit.name.clone()).spans(in_name);
+    let name = text(hit.name.clone()).text_decorations(in_name);
     let shown = match &hit.method {
         Some((method, color)) => {
             let [method, path] = route_words(method, theme.method(*color), name.shrink(), k);
-            row().child(method.spans(in_method)).child(path)
+            row().child(method.text_decorations(in_method)).child(path)
         }
         None => name.font(k.ty.ui).color(k.c.text_base).truncate(),
     };
@@ -277,7 +272,7 @@ fn item(index: usize, hit: &Hit, typed: &str, theme: &Theme) -> PopupItem {
     let end = match &hit.keys {
         Some(keys) => text(keys.clone()).font(theme::keys()).color(k.c.text_faint),
         None => text(hit.kind.clone())
-            .spans(in_kind)
+            .text_decorations(in_kind)
             .font(k.ty.caption())
             .color(k.c.text_muted),
     };
@@ -414,7 +409,7 @@ mod tests {
             ("Legacy Orders", "orders leg", &["Orders", "Leg"]),
             ("/orders", "odr", &[]),
             ("/orders", "", &[]),
-            ("Bücher", "cher", &[]),
+            ("Bücher", "CHER", &["cher"]),
         ] {
             assert_eq!(cut(text, &found(text, typed)), marked, "{typed}");
         }

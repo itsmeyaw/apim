@@ -162,7 +162,7 @@ pub(crate) const COMMANDS: &[Entry] = {
             "Duplicate Route to Environment…",
             None,
         ),
-        entry("Routes", C::ToggleRoute, "Switch Route On or Off", None),
+        entry("Routes", C::ToggleRoute, "Enable or Disable Route", None),
         entry(
             "Routes",
             C::DeleteRoute,
@@ -337,25 +337,28 @@ fn start_or_stop(environment: &OpenEnvironment) -> Option<Action> {
 }
 
 /// Starts or restarts every Mock Server that is not running as it should, or stops all if each is.
-fn start_or_stop_all(window: &mut Window, tx: &mut Tx) {
-    let actions: Vec<Action> = window
-        .workspace
-        .environments
-        .iter()
-        .filter(|e| e.document().is_some())
-        .filter_map(start_or_stop)
-        .collect();
+/// Nothing is left to do while all of them are on their way.
+pub(crate) fn all(workspace: &Workspace) -> Vec<Action> {
+    let environments = workspace.environments.iter();
+    let loaded = environments.filter(|e| e.document().is_some());
+    let mut actions: Vec<Action> = loaded.filter_map(start_or_stop).collect();
     let stops = |action: &Action| matches!(action, Action::Stop(_));
     let stop = actions.iter().all(stops);
-    for action in actions.into_iter().filter(|action| stops(action) == stop) {
+    actions.retain(|action| stops(action) == stop);
+    actions
+}
+
+fn start_or_stop_all(window: &mut Window, tx: &mut Tx) {
+    for action in all(&window.workspace) {
         window.dispatch(action, tx);
     }
 }
 
-/// Selects the Environment before or after the selected one, without going round.
+/// Selects the Environment listed before or after the selected one, without going round.
 fn step_environment(window: &mut Window, down: bool, tx: &mut Tx) {
     let workspace = &window.workspace;
-    let environments = &workspace.environments;
+    let (mut environments, stopped) = workspace.listed();
+    environments.extend(stopped);
     let selected = environments
         .iter()
         .position(|e| Some(e.id) == workspace.selected);
@@ -457,8 +460,17 @@ fn on_files(window: &mut Window, command: Command, tx: &mut Tx) {
                 openapi::ask(window, Some(id), tx);
             }
         }
-        C::ExportJson => library::choose_export(window, Format::PrettyJson, tx),
-        C::ExportYaml => library::choose_export(window, Format::Yaml, tx),
+        C::ExportJson | C::ExportYaml => {
+            let yaml = command == C::ExportYaml;
+            let format = if yaml {
+                Format::Yaml
+            } else {
+                Format::PrettyJson
+            };
+            if let Some(id) = selected {
+                library::choose_export(window, id, format, tx);
+            }
+        }
         C::AddExample => window.dispatch(Action::Library(LibraryAction::Example), tx),
         _ => {}
     }

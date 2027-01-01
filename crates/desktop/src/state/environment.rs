@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use mockaw_core::{RouteType, TlsOptions};
+use mockaw_core::{Route, RouteType, TlsOptions};
 
 use super::preferences::Served;
 use super::told::callback_failure;
@@ -193,6 +193,11 @@ impl OpenEnvironment {
         }
     }
 
+    /// Whether its Mock Server could run and does not. One that did not start says why instead.
+    pub(super) fn is_stopped(&self) -> bool {
+        self.document().is_some() && self.server == Server::Stopped
+    }
+
     pub fn document(&self) -> Option<&Document> {
         match &self.content {
             Content::Loaded(document) => Some(document),
@@ -232,6 +237,21 @@ impl OpenEnvironment {
             .endpoint_prefix
             .trim_matches('/');
         Some(format!("{origin}/{prefix}"))
+    }
+
+    /// Where a client on this computer reaches `route`.
+    pub fn url_of(&self, route: &Route) -> Option<String> {
+        // No client can ask the address that means every interface.
+        let address = self.address()?.replace("//0.0.0.0:", "//localhost:");
+        let address = match route.kind {
+            RouteType::Ws => address.replacen("http", "ws", 1),
+            RouteType::Http | RouteType::Crud => address,
+        };
+        Some(format!(
+            "{}/{}",
+            address.trim_end_matches('/'),
+            route.endpoint
+        ))
     }
 
     /// A command that sends the Mock Server a first request: to the first Route that is on and

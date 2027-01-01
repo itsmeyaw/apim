@@ -83,6 +83,7 @@ impl Notice {
         } else {
             let some = !self.actions.is_empty();
             let below = row()
+                .key("actions")
                 .pt(space::TIGHT)
                 .gap(space::NEAR)
                 .flex_wrap()

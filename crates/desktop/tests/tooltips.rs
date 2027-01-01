@@ -184,15 +184,13 @@ fn the_pointer_shows_a_tooltip_too() {
 fn a_route_explains_latency_mode_and_callbacks() {
     let folder = Folder::new();
     let mut rt = open(&folder);
-    explains(&mut rt, "latency", "input", "Delays this Response");
     let words = "The first Response whose Rules match";
     explains(&mut rt, "", "response-mode-trigger", words);
     tab(&mut rt, "response-tabs", "Callbacks");
     let words = "between the Response and this Callback";
     explains(&mut rt, "delay-0", "input", words);
     tab(&mut rt, "response-tabs", "Settings");
-    // handler.rs `render_body` and file.rs `respond`; headers and Data Buckets are still rendered.
-    explains(&mut rt, "", "disable-templating", "inline body or the file");
+    explains(&mut rt, "latency", "input", "Delays this Response");
 }
 
 #[test]
@@ -228,10 +226,9 @@ fn the_tooltips_of_buttons_with_shortcuts_show_the_keys() {
         }
     };
     let cases = [
-        ("", "new", keys("⌘ N", "Ctrl N")),
-        ("", "open", keys("⌘ O", "Ctrl O")),
+        ("", "all", keys("⇧ ⌘ A", "Ctrl Shift A")),
+        ("", "run", keys("⇧ ⌘ S", "Ctrl Shift S")),
         ("", "start-stop", keys("⇧ ⌘ S", "Ctrl Shift S")),
-        ("route-actions", "duplicate", keys("⇧ ⌘ D", "Ctrl Shift D")),
     ];
     for (within, key, keys) in cases {
         if key == "start-stop" {
@@ -244,32 +241,35 @@ fn the_tooltips_of_buttons_with_shortcuts_show_the_keys() {
         assert!(said.ends_with(keys), "{key}: {said}");
         inside_the_window(rect);
     }
-    // Once by its name, not again as its description.
-    assert_eq!(shown(&rt).matches("\"Duplicate Route\"").count(), 1);
 }
 
 #[test]
-fn the_menu_of_the_window_shows_the_keys() {
+fn the_menus_of_the_sidebar_show_the_keys() {
     let folder = Folder::new();
     let mut rt = open(&folder);
-    click(&mut rt, "button", "Import, export and settings");
-    settle(&mut rt);
-    let keys = "mod+comma".parse::<Shortcut>().expect("a shortcut");
-    assert!(shown(&rt).contains(&keys.menu_display()));
+    for (button, keys) in [("Add", "mod+n"), ("Actions for Shop", "mod+d")] {
+        click(&mut rt, "button", button);
+        settle(&mut rt);
+        let keys = keys.parse::<Shortcut>().expect("a shortcut");
+        assert!(shown(&rt).contains(&keys.menu_display()), "{button}");
+        press(&mut rt, Key::Escape, Mods::NONE);
+    }
 }
 
 #[test]
 fn switched_off_buttons_say_why() {
     let folder = Folder::new();
     let mut rt = open(&folder);
-    // The first of two Responses, and the default one.
-    explains(&mut rt, "responses", "response-up", "It is already first.");
-    explains(
-        &mut rt,
-        "responses",
-        "set-default",
-        "It is the default already",
-    );
+    // The default one of two Responses, which is always shown last.
+    let menu = ui::response_menu(&rt);
+    tap(&mut rt, &menu);
+    for why in [
+        "It is the default already.",
+        "The default Response keeps its place in this mode.",
+    ] {
+        assert!(shown(&rt).contains(why), "{why}");
+    }
+    press(&mut rt, Key::Escape, Mods::NONE);
     view(&mut rt, "Data");
     focus(&mut rt, "bucket", "up");
     assert!(tooltip(&rt).0.contains("already first"));
@@ -280,8 +280,7 @@ fn switched_off_buttons_say_why() {
 const UNCHECKED: &str = "The TLS certificate of the target is not checked";
 
 fn check_certificates(rt: &mut Runtime<Window>) {
-    click(rt, "button", "Import, export and settings");
-    click(rt, "menuitem", "Settings…");
+    click(rt, "button", "Settings");
     settle(rt);
     tap(rt, "proxy-verify");
     step(rt);
@@ -350,6 +349,7 @@ fn a_web_socket_latency_is_that_of_a_reply() {
         environment["routes"][0]["type"] = "ws".into();
         environment["routes"][0]["streamingMode"] = streaming;
         let mut rt = open_as(&folder, &environment);
+        tab(&mut rt, "response-tabs", "Settings");
         explains(&mut rt, "latency", "input", words);
     }
 }

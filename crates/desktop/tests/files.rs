@@ -771,8 +771,7 @@ fn a_drag_over_a_dialog_of_the_app_is_told_that_it_has_to_wait() {
     rt.drag_files_leave();
     step(&mut rt);
 
-    click(&mut rt, "Import, export and settings");
-    rt.click_by_role("menuitem", "Settings…");
+    click(&mut rt, "Settings");
     step(&mut rt);
     rt.drag_files(vec![pets], Some((600.0, 300.0)));
     step(&mut rt);
@@ -869,8 +868,8 @@ fn an_import_from_the_menu_waits_for_a_running_one_that_may_fail() {
 
     let (url, serve) = held("200 OK", PETS);
     serve.send(()).expect("a waiting server");
-    click(&mut rt, "Import, export and settings");
-    rt.click_by_role("menuitem", "Import OpenAPI from a URL…");
+    click(&mut rt, "Import");
+    rt.click_by_role("menuitem", "OpenAPI from a URL…");
     step(&mut rt);
     type_text(&mut rt, &url);
     click(&mut rt, "Import…");
