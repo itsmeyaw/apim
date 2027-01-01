@@ -657,7 +657,7 @@ mod tests {
     }
 
     /// Views that still have distances of their own. Whoever works on one takes it off.
-    const NOT_YET: [&str; 3] = ["library.rs", "logs.rs", "routes.rs"];
+    const NOT_YET: [&str; 2] = ["library.rs", "logs.rs"];
 
     /// The calls in `source` that set a distance to a number other than 0.
     fn literal_distances(source: &str) -> Vec<String> {

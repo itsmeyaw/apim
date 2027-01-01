@@ -63,7 +63,7 @@ fn route_rows_say_how_responses_are_picked_and_which_routes_are_never_reached() 
     let (mut rt, _) = open(&folder, &environment);
     let text = shown(&rt);
     assert!(text.contains("3 Responses"), "{text}");
-    assert!(text.contains("Random Responses"), "{text}");
+    assert!(text.contains("Random"), "{text}");
     assert!(!text.contains("1 Responses"));
     assert_eq!(text.matches("Duplicate of an earlier Route").count(), 1);
 
@@ -80,6 +80,80 @@ fn route_rows_say_how_responses_are_picked_and_which_routes_are_never_reached() 
         shown(&rt).matches("Duplicate of an earlier Route").count(),
         1
     );
+}
+
+#[test]
+fn the_address_of_a_route_is_one_that_a_client_can_ask() {
+    let folder = Folder::new();
+    let mut live = route(2, "", "live", 1);
+    live["type"] = json!("ws");
+    let mut environment = shop(&[route(1, "get", "hello", 1), live]);
+    environment["port"] = json!(4010);
+    environment["hostname"] = json!("0.0.0.0");
+    environment["endpointPrefix"] = json!("api");
+    let (rt, _) = open(&folder, &environment);
+    let shop = common::named(&rt.state, "Shop");
+    let routes = &shop.document().expect("a document").environment.routes;
+    let urls: Vec<_> = routes.iter().map(|route| shop.url_of(route)).collect();
+    assert_eq!(
+        urls,
+        [
+            "http://localhost:4010/api/hello",
+            "ws://localhost:4010/api/live"
+        ]
+        .map(|url| Some(url.to_owned()))
+    );
+    assert!(
+        rt.find_by_role("button", "Copy the URL of GET /hello")
+            .is_ok()
+    );
+}
+
+#[test]
+fn a_filter_keeps_the_folders_around_what_it_finds_and_says_how_much_is_left() {
+    const OUTER: &str = "a1111111-1111-4111-8111-111111111111";
+    const INNER: &str = "b1111111-1111-4111-8111-111111111111";
+    const OTHER: &str = "c1111111-1111-4111-8111-111111111111";
+    let folder = Folder::new();
+    let routes = [
+        route(1, "get", "alone", 1),
+        route(2, "get", "books", 1),
+        route(3, "get", "orders", 1),
+    ];
+    let child = |kind: &str, uuid: &Value| json!({ "type": kind, "uuid": uuid });
+    let mut environment = shop(&routes);
+    environment["folders"] = json!([
+        { "uuid": OUTER, "name": "Outer", "children": [child("folder", &json!(INNER))] },
+        { "uuid": INNER, "name": "Inner", "children": [child("route", &routes[1]["uuid"])] },
+        { "uuid": OTHER, "name": "Other", "children": [child("route", &routes[2]["uuid"])] },
+    ]);
+    environment["rootChildren"] = json!([
+        child("route", &routes[0]["uuid"]),
+        child("folder", &json!(OUTER)),
+        child("folder", &json!(OTHER)),
+    ]);
+    let (mut rt, _) = open(&folder, &environment);
+    let rows = |rt: &Runtime<Window>| {
+        let rows = rt.elements().into_iter().filter(|e| e.role == "treeitem");
+        rows.filter_map(|e| e.accessible_name).collect::<Vec<_>>()
+    };
+    let all = rows(&rt);
+    assert_eq!(all.len(), 6, "{all:?}");
+
+    retype(&mut rt, "filter", "book");
+    assert_eq!(rows(&rt), ["Outer", "Inner", "GET /books"]);
+    assert!(shown(&rt).contains("1 of 3 Routes"));
+    // They stay open.
+    click(&mut rt, "treeitem", "Outer");
+    assert_eq!(rows(&rt).len(), 3);
+
+    click(&mut rt, "button", "Clear the filter");
+    assert_eq!(rows(&rt), all);
+    assert!(!shown(&rt).contains("of 3 Routes"));
+
+    retype(&mut rt, "filter", "nothing");
+    assert!(rows(&rt).is_empty());
+    assert!(shown(&rt).contains("No Route matches."));
 }
 
 #[test]
