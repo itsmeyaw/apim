@@ -3244,6 +3244,37 @@ fn the_mark_of_a_part_of_a_request_is_that_of_a_folder() {
 }
 
 #[test]
+fn what_is_between_columns_keeps_its_colour_while_it_is_dragged() {
+    let folder = Folder::new();
+    let file = folder.environment("shop.json", &with_rules());
+    let mut rt = sized(&folder, vec![file], (1100.0, 720.0));
+    view(&mut rt, "Settings");
+    settle(&mut rt);
+    for list in [false, true] {
+        let parts = |rt: &Runtime<Window>, key: &str| {
+            let all = rt.elements().into_iter();
+            let mut of = all.filter(|e| {
+                e.key.as_deref() == Some(key) && e.path.contains("list-columns") == list
+            });
+            of.next()
+        };
+        let line = parts(&rt, "split-divider").expect("a divider");
+        let [x, y, w, h] = line.rect;
+        let (x, y) = (x + w / 2.0, y + h / 2.0);
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_move(x + 20.0, y);
+        rt.frame(0.016);
+        let moved = parts(&rt, "split-divider").expect("a divider");
+        assert!(moved.rect[0] > line.rect[0], "it is dragged");
+        let active = parts(&rt, "split-divider-active").expect("the dragged one");
+        assert_eq!(active.fill, line.fill);
+        rt.pointer_up(x + 20.0, y);
+        settle(&mut rt);
+    }
+}
+
+#[test]
 fn the_requests_have_rows_of_two_lines_in_two_columns() {
     let folder = Folder::new();
     let file = folder.environment("shop.json", &environment("Shop"));

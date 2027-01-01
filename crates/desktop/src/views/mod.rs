@@ -219,6 +219,7 @@ fn with_sidebar(sidebar: El, panel: El, widths: &Widths, theme: &Theme) -> El {
         .label("Resize the sidebar")
         .tab_stop(true)
         .divider_color(Color::TRANSPARENT)
+        .active_color(Color::TRANSPARENT)
         .on_change_tx(move |window: &mut Window, share, tx| {
             let columns = Columns {
                 environments: share * both,
@@ -367,6 +368,7 @@ fn beside(list: El, shown: El, widths: &Widths, theme: &Theme) -> El {
         .label("Resize the list")
         .tab_stop(true)
         .divider_color(theme.kit.c.border_muted)
+        .active_color(theme.kit.c.border_muted)
         .on_change_tx(move |window: &mut Window, share, tx| {
             let columns = Columns {
                 list: share * both,
