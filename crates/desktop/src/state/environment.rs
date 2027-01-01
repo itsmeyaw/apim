@@ -172,6 +172,11 @@ impl OpenEnvironment {
         }
     }
 
+    /// Whether its Mock Server could run and does not. One that did not start says why instead.
+    pub(super) fn is_stopped(&self) -> bool {
+        self.document().is_some() && self.server == Server::Stopped
+    }
+
     pub fn document(&self) -> Option<&Document> {
         match &self.content {
             Content::Loaded(document) => Some(document),
