@@ -7,6 +7,7 @@ use crate::Window;
 use crate::state::{Action, Install, Release, Step, Update, UpdateAction};
 use crate::theme::{Theme, space};
 use crate::update::RELEASES;
+use crate::views::dialogs::names;
 use crate::views::preferences::set;
 use crate::views::widgets::{self, NARROW, copy_line, explained};
 use crate::views::{hint, read, scrolling_within, section, send};
@@ -129,14 +130,9 @@ fn notes(release: &Release, k: &Kit) -> Option<El> {
 fn question(window: &Window, k: &Kit) -> Vec<El> {
     let mut lines = Vec::new();
     let workspace = &window.workspace;
-    let running: Vec<String> = workspace
-        .environments
-        .iter()
-        .filter(|e| e.server.is_up())
-        .map(crate::state::OpenEnvironment::name)
-        .collect();
-    if !running.is_empty() {
-        let names = running.join(", ");
+    let running = workspace.environments.iter().filter(|e| e.server.is_up());
+    let names = names(running);
+    if !names.is_empty() {
         lines.push(words(format!("These Mock Servers will stop: {names}."), k).key("stops"));
     }
     if workspace.unsaved().next().is_some() {

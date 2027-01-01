@@ -1096,13 +1096,18 @@ fn a_long_list_in_a_dialog_is_scrolled_with_the_keyboard() {
     assert_eq!(title(&rt), above);
 }
 
+/// That `dialog` is clear of the edges of the smallest window and of the window buttons of macOS.
+fn assert_inside(rt: &Runtime<Window>, dialog: &str) {
+    let [x, y, width, height] = keyed(rt, &format!("{dialog}-dialog")).rect;
+    let inside = y >= 36.0 && y + height <= SMALLEST.1 - 16.0;
+    assert!(inside, "{dialog}: {y} and {height} high");
+    assert!(x >= 16.0 && x + width <= SMALLEST.0 - 16.0, "{dialog}");
+}
+
 /// That the whole `dialog` is in the smallest window, and only its `list` scrolls.
 fn assert_fits(rt: &Runtime<Window>, dialog: &str, list: &str, button: Option<&str>) {
     let [x, y, width, height] = keyed(rt, &format!("{dialog}-dialog")).rect;
-    assert!(
-        y >= 0.0 && y + height <= SMALLEST.1,
-        "{dialog} {y} {height}"
-    );
+    assert_inside(rt, dialog);
     let within = format!("{dialog}-dialog/");
     assert!(thumb(rt, &within).is_some(), "{dialog}");
     let list = keyed(rt, list).rect;
@@ -1198,6 +1203,87 @@ fn what_is_copied_or_added_scrolls_between_the_title_and_the_buttons() {
         "reimport-list",
         Some("reimport-add"),
     );
+}
+
+#[test]
+fn settings_scroll_between_their_title_and_done_in_the_smallest_window() {
+    let folder = Folder::new();
+    let file = folder.environment("shop.json", &environment("Shop"));
+    let mut rt = sized(&folder, vec![file.clone()], SMALLEST);
+    rt.set_has_native_menubar(true);
+    open_settings(&mut rt);
+    click(&mut rt, "switch", "Admin API");
+    settle(&mut rt);
+    let done = keyed(&rt, "preferences-done").rect;
+    assert_fits(
+        &rt,
+        "preferences-dialog",
+        "preferences",
+        Some("preferences-done"),
+    );
+    let list = keyed(&rt, "preferences").rect;
+    rt.wheel(list[0] + 40.0, list[1] + 40.0, -5000.0);
+    settle(&mut rt);
+    let token = control(&rt, "button", "Copy token").rect;
+    assert!(token[1] + token[3] <= list[1] + list[3]);
+    assert_eq!(keyed(&rt, "preferences-done").rect, done);
+
+    // With room for all of it, nothing scrolls.
+    let mut rt = sized(&folder, vec![file], (1100.0, 720.0));
+    rt.set_has_native_menubar(true);
+    open_settings(&mut rt);
+    assert!(thumb(&rt, "preferences-dialog-dialog/").is_none());
+    let [_, y, _, height] = keyed(&rt, "preferences-dialog-dialog").rect;
+    assert!((y * 2.0 + height - 720.0).abs() <= 1.0, "in the middle");
+}
+
+#[test]
+fn a_question_about_many_environments_stays_in_the_smallest_window() {
+    let folder = Folder::new();
+    let files = (0..30).map(|n| {
+        let name = format!("{LONG} {n}");
+        folder.environment(&format!("{n}.json"), &environment(&name))
+    });
+    let mut rt = sized(&folder, files.collect(), SMALLEST);
+    rt.set_has_native_menubar(true);
+    let notes = "- A new thing in this version\n".repeat(60);
+    for install in [Install::Itself, Install::Deb, Install::Manual] {
+        rt.state.workspace.update.install = Some(install);
+        rt.state.workspace.update.open = true;
+        rt.state.workspace.update.step = Step::Available(Release {
+            version: "9.0.0".to_owned(),
+            notes: Some(notes.clone()),
+        });
+        rt.update(|_, _| {});
+        settle(&mut rt);
+        assert_fits(&rt, "update", "update-notes", Some("update-close"));
+    }
+    for environment in &mut rt.state.workspace.environments {
+        environment.server = Server::Running { port: 1 };
+    }
+    updating(&mut rt, Step::Ready);
+    rt.state.workspace.update.open = true;
+    rt.update(|_, _| {});
+    settle(&mut rt);
+    assert_inside(&rt, "update");
+    assert!(
+        worded(&rt, "These Mock Servers")
+            .text
+            .is_some_and(|t| t.ends_with(" and 25 more."))
+    );
+}
+
+#[test]
+fn a_long_path_over_a_long_list_stays_in_the_smallest_window() {
+    let folder = Folder::new();
+    let file = folder.environment("long.json", &long());
+    let others = (0..30).map(|n| folder.environment(&format!("{n}.json"), &environment("Other")));
+    let files = std::iter::once(file).chain(others).collect();
+    let mut rt = sized(&folder, files, SMALLEST);
+    rt.set_has_native_menubar(true);
+    ui::from_menu(&mut rt, "route-more", "Duplicate to Environment…");
+    settle(&mut rt);
+    assert_fits(&rt, "duplicate-to", "targets", Some("dialog-keep"));
 }
 
 #[test]

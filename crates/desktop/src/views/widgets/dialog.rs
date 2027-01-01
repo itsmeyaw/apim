@@ -4,7 +4,7 @@ use rune::{Color, El, text};
 use rune_kit::{Dialog, IconButtonVariant, Kit};
 
 use super::at;
-use crate::theme::{self, Theme, space};
+use crate::theme::{self, Theme, size, space};
 
 /// The widths of a dialog: for a question, and for one with fields or a list of short lines.
 pub(crate) const NARROW: f32 = 440.0;
@@ -17,6 +17,8 @@ pub(crate) fn dialog(dialog: Dialog, theme: &Theme, layer: &mut Vec<El>) {
     let below = layer.len();
     dialog
         .fit()
+        // Clear of the window buttons of macOS, which are in the strip.
+        .layer_margin(size::STRIP)
         .close_variant(IconButtonVariant::GhostMuted)
         .build(&theme.dialog(), layer);
     for over in layer.drain(below..).collect::<Vec<_>>() {

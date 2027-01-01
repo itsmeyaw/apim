@@ -44,9 +44,17 @@ fn choices(
         )
 }
 
-fn names<'a>(environments: impl Iterator<Item = &'a OpenEnvironment>) -> String {
-    let names: Vec<String> = environments.map(OpenEnvironment::name).collect();
-    names.join(", ")
+/// The names of the first few `environments`, and how many more there are.
+pub(super) fn names<'a>(environments: impl Iterator<Item = &'a OpenEnvironment>) -> String {
+    const MOST: usize = 5;
+    let mut names: Vec<String> = environments.map(OpenEnvironment::name).collect();
+    let more = names.len().saturating_sub(MOST);
+    names.truncate(MOST);
+    let first = names.join(", ");
+    match more {
+        0 => first,
+        _ => format!("{first} and {more} more"),
+    }
 }
 
 fn cancel_quit(window: &mut Window, tx: &mut rune::Tx) {
