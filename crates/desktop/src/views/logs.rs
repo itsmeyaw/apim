@@ -956,7 +956,8 @@ fn exchange(window: &Window, transaction: &Transaction, theme: &Theme) -> El {
     col()
         .w_full()
         .grow(1.0)
-        .gap(space::FIELD)
+        // As much as under the tabs of a Response.
+        .gap(space::APART)
         .child(row().child(tabs))
         .child(motion::tab(frame, window.log_side, key, scrolled(shown, k)))
 }

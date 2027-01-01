@@ -147,7 +147,12 @@ fn part(
     let column = col().grow(1.0);
     let (key, content) = if window.callback_headers {
         let headers = headers(window, HeaderList::Callback, &theme.kit);
-        let column = column.h(0.0).min_h(128.0).px(space::EDGE).pb(space::EDGE);
+        let column = column
+            .h(0.0)
+            .min_h(128.0)
+            .px(space::EDGE)
+            .pt(space::NEAR)
+            .pb(space::EDGE);
         ("headers", scrolling(column.child(headers), &theme.kit))
     } else if has_body(callback) {
         let lenses = (
@@ -158,7 +163,10 @@ fn part(
         ("body", body::content(window, &body, lenses, theme, layer))
     } else {
         let words = "Only POST, PUT and PATCH Callbacks are sent with a body.";
-        let words = muted(words, theme).key("no-body").px(space::EDGE);
+        let words = muted(words, theme)
+            .key("no-body")
+            .px(space::EDGE)
+            .mt(space::NEAR);
         ("body", column.child(words))
     };
     let frame = col().key("callback-content").w_full().grow(1.0);
@@ -201,6 +209,8 @@ fn request(
     let bar = row()
         .w_full()
         .pt(space::NEAR)
+        // With what each part has above it, the same room under the tabs as in a Route.
+        .pb(space::TIGHT)
         .items_center()
         .child(tabs(callback, shown, theme))
         .child(el().grow(1.0))
@@ -214,12 +224,7 @@ fn request(
         .children(warning)
         .child(bar);
     // What is under the tabs goes from edge to edge.
-    col()
-        .w_full()
-        .grow(1.0)
-        .gap(space::NEAR)
-        .child(lines)
-        .child(content)
+    col().w_full().grow(1.0).child(lines).child(content)
 }
 
 fn detail(

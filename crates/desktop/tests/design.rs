@@ -2365,6 +2365,43 @@ fn what_does_not_fit_has_a_scroll_bar_that_stays() {
 }
 
 #[test]
+fn what_is_under_the_tabs_of_a_callback_and_a_request_is_as_far_as_in_a_route() {
+    let folder = Folder::new();
+    let mut shop = environment("Shop");
+    let header = json!([{ "key": "X-One", "value": "1" }]);
+    shop["callbacks"] = json!([
+        { "uuid": OTHER, "name": "Posted", "method": "post", "uri": "http://a.test/hook",
+          "body": "hi", "headers": header },
+        { "uuid": HELLO, "name": "Fetched", "method": "get", "uri": "http://a.test/hook" },
+    ]);
+    let file = folder.environment("shop.json", &shop);
+    let mut rt = logs(&folder, &file, (1100.0, 720.0));
+    let under = |rt: &Runtime<Window>, tabs: &str, first: &str| {
+        let space = gap(&keyed(rt, tabs), &keyed(rt, first));
+        assert_eq!(space, 12.0, "{first} under {tabs}");
+    };
+    for (name, first) in [
+        ("Request", "fold-request-headers"),
+        ("Response", "fold-response-headers"),
+    ] {
+        tab(&mut rt, "exchange-tabs", name);
+        settle(&mut rt);
+        under(&rt, "exchange-tabs", first);
+    }
+    view(&mut rt, "Callbacks");
+    click(&mut rt, "listitem", "Posted");
+    settle(&mut rt);
+    under(&rt, "callback-tabs", "gutter-numbers");
+    tab(&mut rt, "callback-tabs", "Headers");
+    settle(&mut rt);
+    under(&rt, "callback-tabs", "header-Callback-0-Name");
+    tab(&mut rt, "callback-tabs", "Body");
+    click(&mut rt, "listitem", "Fetched");
+    settle(&mut rt);
+    under(&rt, "callback-tabs", "no-body");
+}
+
+#[test]
 fn the_parts_of_a_request_have_the_same_room_and_its_summary_stays_in_the_padding() {
     let folder = Folder::new();
     let mut shop = environment("Shop");
