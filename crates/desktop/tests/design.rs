@@ -2778,6 +2778,39 @@ fn the_buttons_of_a_row_leave_its_last_column_and_move_nothing() {
     }
 }
 
+#[test]
+fn the_mark_beside_a_status_has_room_and_moves_nothing() {
+    let folder = Folder::new();
+    let file = folder.environment("shop.json", &with_rules());
+    let mut rt = open_files(&folder, &[&file]);
+    settle(&mut rt);
+    let rows = rt.elements().into_iter().filter(|e| e.role == "option");
+    let rows: Vec<_> = rows.filter_map(|e| e.key).collect();
+    assert!(rows.len() > 1);
+    // The statuses and the sentences, which are in every row, whether it is selected or not.
+    let places = |rt: &Runtime<Window>| -> Vec<[f32; 2]> {
+        let all = rt.elements().into_iter().filter(|e| {
+            let words = e.text.as_deref().unwrap_or_default();
+            let status = words.len() == 3 && words.parse::<u16>().is_ok();
+            e.path.contains("/responses/") && (status || words.starts_with("When"))
+        });
+        all.map(|e| [e.rect[0], e.rect[1]]).collect()
+    };
+    let mut before = None;
+    for row in &rows {
+        tap(&mut rt, row);
+        settle(&mut rt);
+        let status = keyed_in(&rt, row, "value").rect;
+        let mark = keyed_in(&rt, row, "chevron").rect;
+        let gap = mark[0] - status[0] - status[2];
+        assert!((gap - 4.0).abs() < 0.5, "{gap} before the mark in {row}");
+        let column = keyed_in(&rt, row, "status-trigger").rect;
+        assert!(mark[0] + mark[2] <= column[0] + column[2] + 0.5, "{mark:?}");
+        let now = places(&rt);
+        assert_eq!(*before.get_or_insert_with(|| now.clone()), now);
+    }
+}
+
 /// Whether `element` holds one icon and no words.
 fn only_an_icon(elements: &[ElementInfo], element: &ElementInfo) -> bool {
     let within = format!("{}/", element.path);

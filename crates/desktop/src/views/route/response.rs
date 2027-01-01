@@ -157,8 +157,9 @@ fn cells(
     [code, Some(col().w(name_width).child(name))]
 }
 
-/// When a Response is sent, in two lines at most.
-fn sentence(when: &str, selected: bool, k: &Kit) -> El {
+/// When a Response is sent, in two lines at most. The lines are the same while the button of the
+/// menu is there, so that no row gets higher.
+fn sentence(when: &str, k: &Kit) -> El {
     let words = text(when.to_owned())
         .font(k.ty.ui)
         .color(k.c.text_muted)
@@ -166,14 +167,12 @@ fn sentence(when: &str, selected: bool, k: &Kit) -> El {
         .max_lines(2)
         .help_when_truncated(when.to_owned())
         .a11y_hidden();
-    // The room of the menu's button. It is inside the share, which it must not make wider.
-    let room = if selected { space::GROUP } else { 0.0 };
-    let words = col().w_full().pr(room).child(words);
+    // The room of that button. It is inside the share, which it must not make wider.
+    let words = col().w_full().pr(space::GROUP).child(words);
     col().w(0.0).grow(1.0).min_w(0.0).child(words)
 }
 
-/// The button for the menu of the Response that is `said` so. It lies over the end of the sentence,
-/// which has no room for it while the Response is not selected.
+/// The button for the menu of the Response that is `said` so, after the sentence.
 fn menu_button(
     window: &Window,
     response: &RouteResponse,
@@ -186,7 +185,7 @@ fn menu_button(
     let press = move |window: &mut Window, tx: &mut Tx| open_menu(window, &uuid, at.clone(), tx);
     let name = format!("Actions for the Response {said}");
     let button = more_in_row(name, more::is_open(window, &key), press, &theme.kit).key(key);
-    late(vec![button], theme.row(selected), !selected, selected)
+    late(vec![button], theme.row(selected), false, selected)
 }
 
 /// The Response at `index`, which is sent `when` it says.
@@ -231,7 +230,7 @@ fn line(
             .into_iter()
             .flatten(),
         )
-        .child(sentence(when, selected, k))
+        .child(sentence(when, k))
         .child(menu_button(window, response, &said, selected, theme));
     Some(marked(row, selected, theme))
 }
@@ -368,7 +367,7 @@ fn status(window: &Window, current: u16, theme: &Theme, layer: &mut Vec<El>) -> 
         .ml(-space::TIGHT)
         .pl(space::TIGHT)
         .pr(0.0)
-        .gap(0.0);
+        .gap(space::TIGHT);
     let list = Combo {
         key: "status",
         label: "Status",
