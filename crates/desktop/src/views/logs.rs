@@ -117,7 +117,7 @@ fn outcome(
     if let Some(name) = &transaction.callback {
         let said = format!("Sent by the Callback {name}");
         let words = format!("Callback {name}");
-        (said, &lucide::ARROW_UP_RIGHT, c.info.fg, Some(words))
+        (said, &lucide::WEBHOOK, c.info.fg, Some(words))
     } else if transaction.proxied {
         let said = "Answered by the proxy target".to_owned();
         let words = "Proxied".to_owned();

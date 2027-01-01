@@ -142,7 +142,7 @@ fn view_icon(view: View) -> &'static Icon {
         View::Routes => &lucide::ROUTE,
         View::Data => &lucide::DATABASE,
         View::Headers => &lucide::LIST,
-        View::Callbacks => &lucide::ARROW_UP_RIGHT,
+        View::Callbacks => &lucide::WEBHOOK,
         View::Logs => &lucide::HISTORY,
         View::Proxy => &lucide::SHIELD,
         View::Settings => &lucide::SETTINGS,
