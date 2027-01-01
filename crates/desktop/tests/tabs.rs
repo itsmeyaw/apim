@@ -8,6 +8,7 @@ mod ui;
 use std::fs;
 
 use common::{Folder, wait, window};
+use mockaw_core::Place;
 use mockaw_desktop::Window;
 use mockaw_desktop::state::{Action, Columns, Edit, View};
 use rune::{ElementInfo, Key, Mods, PointerButton, Runtime};
@@ -340,4 +341,132 @@ fn a_route_deleted_while_the_app_was_closed_gives_way_to_the_tab_beside_it() {
         wait(&mut rt, "the file", loaded);
         assert_eq!(tabs(&rt), are(left, shown), "without {gone:?}");
     }
+}
+
+#[test]
+fn tabs_stay_when_another_program_changes_the_file() {
+    let folder = Folder::new();
+    let mut rt = open(&folder, 4);
+    show(&mut rt, [3, 1, 2, 1]);
+    let routes = |window: &Window| {
+        let document = window.workspace.document();
+        document.map_or(0, |d| d.environment.routes.len())
+    };
+
+    folder.environment("shop.json", &shop(5));
+    wait(&mut rt, "a Route more", |w| routes(w) == 5);
+    assert_eq!(tabs(&rt), are(&[3, 1, 2], Some(1)));
+
+    // The one that is shown and one that is not.
+    folder.environment("shop.json", &without(5, &[1, 3]));
+    wait(&mut rt, "two Routes less", |w| routes(w) == 3);
+    step(&mut rt);
+    assert_eq!(tabs(&rt), are(&[2], Some(2)));
+    assert!(tab(&rt, "GET /path-2").item_selected);
+
+    // From the overview it stays the overview.
+    overview(&mut rt);
+    folder.environment("shop.json", &shop(4));
+    wait(&mut rt, "the Routes again", |w| routes(w) == 4);
+    assert_eq!(tabs(&rt), are(&[2], None));
+}
+
+#[test]
+fn a_tab_follows_its_route_when_that_is_renamed_or_moved() {
+    let folder = Folder::new();
+    let mut rt = open(&folder, 3);
+    show(&mut rt, [3, 1]);
+    ui::retype(&mut rt, "path", "renamed");
+    assert!(tab(&rt, "GET /renamed").item_selected);
+    assert_eq!(tabs(&rt), are(&[3, 1], Some(1)));
+
+    // The tabs are in the order in which they were opened, wherever their Routes are.
+    let (uuid, down) = (route(1), true);
+    send(&mut rt, Action::Edit(Edit::Step { uuid, down }));
+    assert_eq!(tabs(&rt), are(&[3, 1], Some(1)));
+    send(&mut rt, Action::Edit(Edit::AddFolder(None)));
+    let document = rt.state.workspace.document().expect("loaded");
+    let folder_uuid = document.environment.folders[0].uuid.clone();
+    let into = Edit::Move(route(3), Place::End(Some(folder_uuid)));
+    send(&mut rt, Action::Edit(into));
+    assert_eq!(tabs(&rt), are(&[3, 1], Some(1)));
+    assert!(!tab(&rt, "GET /path-3").item_selected);
+
+    // The same done by another program.
+    wait(&mut rt, "the save", |w| {
+        let entry = w.workspace.selected_environment();
+        entry.is_some_and(|e| !e.save.dirty())
+    });
+    let mut theirs = shop(3);
+    theirs["routes"][2]["endpoint"] = json!("theirs");
+    folder.environment("shop.json", &theirs);
+    wait(&mut rt, "their file", |w| {
+        let document = w.workspace.document();
+        document.is_some_and(|d| d.environment.routes[2].endpoint == "theirs")
+    });
+    step(&mut rt);
+    assert_eq!(tabs(&rt), are(&[3, 1], Some(1)));
+    assert!(!tab(&rt, "GET /theirs").item_selected);
+    assert!(tab(&rt, "GET /path-1").item_selected);
+}
+
+#[test]
+fn two_environments_with_the_same_routes_have_tabs_of_their_own() {
+    let folder = Folder::new();
+    let mut bank = shop(3);
+    bank["name"] = json!("Bank");
+    bank["routes"][0]["endpoint"] = json!("account");
+    let files = [("shop.json", &shop(3)), ("bank.json", &bank)];
+    let files = files.map(|(name, file)| folder.environment(name, file));
+    let mut rt = window(&folder, &[&files[0], &files[1]]);
+    wait(&mut rt, "the files", loaded);
+    step(&mut rt);
+    let select = |rt: &mut Runtime<Window>, name: &str| {
+        let id = common::named(&rt.state, name).id;
+        send(rt, Action::Select(id));
+    };
+    let path = |rt: &Runtime<Window>| {
+        let document = rt.state.workspace.document().expect("loaded");
+        document.selected_route().map(|r| r.endpoint.clone())
+    };
+
+    select(&mut rt, "Shop");
+    show(&mut rt, [2, 1]);
+    select(&mut rt, "Bank");
+    assert_eq!(tabs(&rt), are(&[], None));
+    show(&mut rt, [1, 3, 1]);
+    assert!(tab(&rt, "GET /account").item_selected);
+
+    // The same Route is shown in both, and each has its own path in the field.
+    ui::retype(&mut rt, "path", "balance");
+    select(&mut rt, "Shop");
+    assert_eq!(tabs(&rt), are(&[2, 1], Some(1)));
+    assert_eq!(path(&rt).as_deref(), Some("path-1"));
+    assert!(tab(&rt, "GET /path-1").item_selected);
+    ui::retype(&mut rt, "path", "basket");
+    send(&mut rt, Action::CloseRoute(route(2)));
+    select(&mut rt, "Bank");
+    assert_eq!(tabs(&rt), are(&[1, 3], Some(1)));
+    assert_eq!(path(&rt).as_deref(), Some("balance"));
+    send(&mut rt, Action::Edit(Edit::Delete(route(1))));
+    assert_eq!(tabs(&rt), are(&[3], Some(3)));
+    select(&mut rt, "Shop");
+    assert_eq!(tabs(&rt), are(&[1], Some(1)));
+
+    wait(&mut rt, "the saves", |w| {
+        w.workspace.unsaved().next().is_none()
+    });
+    remembered(&mut rt, &folder, |list| {
+        let all = list["openRoutes"].as_object();
+        all.is_some_and(|all| {
+            all.values()
+                .all(|open| open.as_array().map(Vec::len) == Some(1))
+        })
+    });
+    drop(rt);
+    let mut rt = window(&folder, &[]);
+    wait(&mut rt, "the files", loaded);
+    assert_eq!(tabs(&rt), are(&[1], Some(1)));
+    select(&mut rt, "Bank");
+    assert_eq!(tabs(&rt), are(&[3], Some(3)));
 }
