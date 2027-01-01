@@ -1,12 +1,12 @@
 //! The rows of a header list: name and value, both free text.
 
 use rune::{El, TextEdit, Tx, col, row};
-use rune_kit::{Button, ButtonVariant, Kit};
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
 
 use super::{Confirm, Lens, confirm, input, lens, lucide};
 use crate::Window;
 use crate::state::{Action, Edit, HeaderChange, HeaderList};
-use crate::theme::space;
+use crate::theme::{size, space};
 use crate::views::send;
 
 /// One of the two fields of a row.
@@ -30,6 +30,8 @@ fn cell(cell: &Cell, edit: &TextEdit, lens: impl Lens, k: &Kit) -> El {
     })
     .label(format!("Header {} {}", index + 1, name.to_lowercase()))
     .placeholder(name)
+    .text_style(k.ty.mono)
+    .height(size::CONTROL)
     .width(None)
     .build(k)
     .key(format!("header-{list:?}-{index}-{name}"))
@@ -75,8 +77,8 @@ fn line(
         .gap(space::NEAR)
         .items_center()
         // Shares of the width, whatever is in them, so that the values start in one line.
-        .child(col().w(0.0).grow(1.0).child(name))
-        .child(col().w(0.0).grow(2.0).child(content))
+        .child(col().w(0.0).grow(5.0).child(name))
+        .child(col().w(0.0).grow(6.0).child(content))
         .child(confirm(window, delete, remove, k))
 }
 
@@ -93,9 +95,11 @@ pub(crate) fn headers(window: &Window, list: HeaderList, k: &Kit) -> El {
         .child(
             Button::new("Add header")
                 .icon(&lucide::PLUS)
+                .control_size(ControlSize::Small)
                 .variant(ButtonVariant::Neutral)
                 .on_press(send(add))
                 .build(k)
-                .key(format!("add-header-{list:?}")),
+                .key(format!("add-header-{list:?}"))
+                .mt(space::TIGHT),
         )
 }

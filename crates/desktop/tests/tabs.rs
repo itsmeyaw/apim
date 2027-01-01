@@ -116,6 +116,39 @@ fn a_deleted_route_has_no_tab_and_has_one_again_once_that_is_undone() {
 }
 
 #[test]
+fn a_tab_keeps_its_parts_while_the_line_before_it_comes_and_goes() {
+    let folder = Folder::new();
+    let mut rt = open(&folder, 4);
+    show(&mut rt, 1..=4);
+    rt.enable_key_warnings();
+    // What a tab holds, by its path, which is what its hover, focus and motion belong to.
+    let parts = |rt: &Runtime<Window>, n: u32| {
+        let within = format!("/tab-{}/", route(n));
+        let all = rt.elements().into_iter().filter(|e| !e.exiting);
+        let parts = all.filter_map(|e| Some(e.path.split_once(&within)?.1.to_owned()));
+        let (line, rest): (Vec<_>, Vec<_>) = parts.partition(|part| part == "tab-line");
+        (line.len(), rest)
+    };
+    let (_, whole) = parts(&rt, 3);
+    assert!(
+        whole.iter().any(|part| part.ends_with("close")),
+        "{whole:?}"
+    );
+    let mut lines = Vec::new();
+    for shown in [3, 2, 1, 4] {
+        rt.update(move |window, tx| window.dispatch(Action::SelectRoute(route(shown)), tx));
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+            assert_eq!(rt.key_warnings(), Some(&[][..]), "{shown} is shown");
+        }
+        let (line, rest) = parts(&rt, 3);
+        assert_eq!(rest, whole, "{shown} is shown");
+        lines.push(line);
+    }
+    assert_eq!(lines, [0, 0, 1, 1]);
+}
+
+#[test]
 fn the_overview_keeps_the_tabs_and_a_press_on_one_goes_back() {
     let folder = Folder::new();
     let mut rt = open(&folder, 3);

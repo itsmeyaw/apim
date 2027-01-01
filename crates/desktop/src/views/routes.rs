@@ -16,8 +16,8 @@ use crate::state::{Action, Document, Edit, Row, RowItem};
 use crate::theme::{Theme, naming, size, space};
 use crate::views::commands::{self, Command};
 use crate::views::widgets::{
-    INSET, MenuAt, OpenMenu, Way, at, at_end, beside, blank, caret, copy_icon, input, late, lens,
-    lucide, menu, more_in_row, says, ways, with_keys,
+    INSET, MenuAt, OpenMenu, Way, at, at_end, beside, blank, caret, copy_icon, delete_choice,
+    input, late, lens, lucide, menu, more_in_row, says, ways, with_keys,
 };
 use crate::views::{RING, ROW_PADDING, found_line, muted, scrolling, send};
 use crate::{MenuTarget, Renaming, RowMenu, Window};
@@ -70,7 +70,8 @@ pub(super) fn method_label(route: &Route) -> String {
     }
 }
 
-fn open_menu(window: &mut Window, target: MenuTarget, at: MenuAt) {
+/// Opens the menu of a row, or of the Route that is shown.
+pub(super) fn open_menu(window: &mut Window, target: MenuTarget, at: MenuAt) {
     window.menu = Some(RowMenu { target, at });
 }
 
@@ -180,7 +181,8 @@ fn folder_item(window: &Window, row_: &Row, name: &str, open: bool, theme: &Them
             .grow(1.0)
             .min_w(0.0)
             .child(name_field(renaming, theme));
-        let content = content.child(field);
+        // Not the same element as the row it stands in for.
+        let content = content.child(field).key("renaming");
         return content
             .w_full()
             .h(size::CONTROL)
@@ -532,22 +534,10 @@ fn add_choices_in(folder: &str) -> Vec<MenuItem> {
     routes.chain([inner.icon(&lucide::FOLDER)]).collect()
 }
 
-/// The deletion at the end of a row's menu: the first choice arms it, the second carries it out.
-fn delete_choice(window: &Window, uuid: &str) -> MenuItem {
-    let key = format!("delete-{uuid}");
-    if window.workspace.armed(&key) {
-        let edit = Edit::Delete(uuid.to_owned());
-        return edit_choice("Confirm delete", edit)
-            .icon(&lucide::TRASH_2)
-            .danger(true);
-    }
-    MenuItem::new("Delete")
-        .icon(&lucide::TRASH_2)
-        .danger(true)
-        .close_on_select(false)
-        .on_select_tx(move |window: &mut Window, tx: &mut Tx| {
-            window.dispatch(Action::Arm(key.clone()), tx);
-        })
+fn delete_row(window: &Window, uuid: &str) -> MenuItem {
+    delete_choice(window, format!("delete-{uuid}"), |words| {
+        edit_choice(words, Edit::Delete(uuid.to_owned()))
+    })
 }
 
 /// What is beside a Route or Folder in the file, and itself.
@@ -611,7 +601,7 @@ fn entries(window: &Window, document: &Document, target: &MenuTarget) -> Vec<Vec
         let toggle = edit_choice("Toggle its Routes", Edit::ToggleRoutesIn(uuid.clone()))
             .icon(&lucide::POWER);
         let delete = if folder.children.is_empty() {
-            delete_choice(window, uuid)
+            delete_row(window, uuid)
         } else {
             MenuItem::new("Delete")
                 .icon(&lucide::TRASH_2)
@@ -665,7 +655,7 @@ fn route_choices(window: &Window, document: &Document, uuid: &str) -> Vec<Vec<Me
             edit_choice(toggle, Edit::ToggleRoute(uuid.to_owned())).icon(icon),
         ],
         move_choices(&document.environment, uuid),
-        vec![delete_choice(window, uuid)],
+        vec![delete_row(window, uuid)],
     ]
 }
 
@@ -692,6 +682,19 @@ fn filter_field(window: &Window, k: &Kit) -> El {
     .width(None)
     .build(k)
     .key("filter")
+}
+
+/// The menu of a row, or of the Route that is shown, while it is open.
+pub(super) fn row_menu(window: &Window, document: &Document, theme: &Theme, layer: &mut Vec<El>) {
+    if let Some(RowMenu { target, at }) = &window.menu {
+        let open = OpenMenu {
+            key: "route-menu",
+            label: "Route actions",
+            at,
+            close: |window| window.menu = None,
+        };
+        menu(open, entries(window, document, target), &theme.kit, layer);
+    }
 }
 
 /// The filter and the button that adds, over the list. In the overview that one has room for words.
@@ -809,7 +812,7 @@ fn no_routes(theme: &Theme) -> El {
     blank([says("No Routes yet", [about], theme), ways(&WAYS, theme)]).key("no-routes")
 }
 
-pub(super) fn view(window: &Window, document: &Document, theme: &Theme, layer: &mut Vec<El>) -> El {
+pub(super) fn view(window: &Window, document: &Document, theme: &Theme) -> El {
     let k = &theme.kit;
     let overview = document.route.is_none();
     if overview && document.environment.root_children.is_empty() {
@@ -823,22 +826,12 @@ pub(super) fn view(window: &Window, document: &Document, theme: &Theme, layer: &
     };
     let nothing = filtered && document.rows.is_empty();
     let nothing = nothing.then(|| muted("No Route matches.", theme).px(space::EDGE).pt(above));
-    let column = col()
+    col()
         .key("routes")
         .w_full()
         .h_full()
         .child(tools(window, overview, k))
         .children(filtered.then(|| left(document, overview, k)))
         .children(nothing)
-        .child(list(window, document, above, theme));
-    if let Some(RowMenu { target, at }) = &window.menu {
-        let open = OpenMenu {
-            key: "route-menu",
-            label: "Route actions",
-            at,
-            close: |window| window.menu = None,
-        };
-        menu(open, entries(window, document, target), k, layer);
-    }
-    column
+        .child(list(window, document, above, theme))
 }

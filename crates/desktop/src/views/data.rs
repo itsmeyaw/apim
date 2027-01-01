@@ -1,7 +1,7 @@
 //! The Data Buckets: the list, and the name, documentation and value of the selected one.
 
 use mockaw_core::DataBucket;
-use rune::{El, col, el, row, text};
+use rune::{El, el, row, text};
 use rune_kit::Kit;
 
 use super::master;
@@ -84,12 +84,7 @@ fn detail(
     );
     let actions = master::actions(window, "Data Bucket", place, edits, theme);
     let (name, documentation) = fields(window, theme);
-    let top = row()
-        .w_full()
-        .gap(space::TIGHT)
-        .items_center()
-        .child(col().grow(1.0).min_w(0.0).child(name))
-        .children(actions);
+    let top = master::named(name, actions);
     let id = text(format!("ID {}", bucket.id))
         .key("bucket-id")
         .font(k.ty.mono)
@@ -97,7 +92,7 @@ fn detail(
         .selectable(true);
     let value = lens(|window: &mut Window| Some(&mut window.form.bucket.value));
     let format = format_json(
-        "format-bucket",
+        ("format-bucket", "bucket-value"),
         &window.form.bucket.value.text,
         value,
         |text| change(BucketChange::Value(text)),
@@ -109,7 +104,7 @@ fn detail(
         .items_center()
         .child(id)
         .child(el().grow(1.0))
-        .child(format);
+        .children(format);
     let code = Code {
         key: "bucket-value",
         label: "Data Bucket value",
@@ -118,18 +113,10 @@ fn detail(
         change: |text| change(BucketChange::Value(text)),
         room,
     };
-    col()
-        .key("bucket")
-        .w_full()
-        .h_full()
-        .px(space::EDGE)
-        .py(space::FIELD)
-        .gap(space::NEAR)
-        .child(top)
-        .child(documentation)
-        .child(bar)
-        .children(found_by_its_id(&document.environment.data, bucket).then(|| usage(&bucket.id, k)))
-        .child(editor(&code, value, k))
+    let usage = found_by_its_id(buckets, bucket).then(|| usage(&bucket.id, k));
+    let mut lines = vec![top, documentation, bar];
+    lines.extend(usage);
+    master::page("bucket", lines, editor(&code, value, k))
 }
 
 pub(super) fn view(

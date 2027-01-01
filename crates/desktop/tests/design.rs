@@ -232,11 +232,6 @@ fn settings_titles_stand_out_and_groups_are_apart() {
     assert_eq!(font(&heading).0, 15.0);
 }
 
-/// The room between `left` and what is to the right of it.
-fn beside(left: &ElementInfo, right: &ElementInfo) -> f32 {
-    (right.rect[0] - left.rect[0] - left.rect[2]).round()
-}
-
 /// An Environment with a WebSocket Route as well.
 fn with_websocket() -> Value {
     let mut shop = environment("Shop");
@@ -253,50 +248,159 @@ fn with_websocket() -> Value {
 }
 
 #[test]
-fn the_route_its_response_and_what_that_sends_are_three_groups() {
+fn the_route_its_responses_and_what_one_sends_are_three_groups() {
     let folder = Folder::new();
     let file = folder.environment("shop.json", &with_websocket());
-    for (size, response_gap, content_gap) in [((1400.0, 900.0), 32.0, 24.0), (SMALLEST, 24.0, 16.0)]
-    {
+    for size in [(1400.0, 900.0), SMALLEST] {
         let mut rt = sized(&folder, vec![file.clone()], size);
         for route in ["GET /hello", "CRUD /things", "WS /chat"] {
             overview(&mut rt);
             rt.click_by_role_in("route-list", "treeitem", route);
             settle(&mut rt);
             let what = format!("{route} at {size:?}");
-            let in_editor = |key| keyed_in(&rt, "route/", key);
-            let mut about = in_editor("about");
-            assert_eq!(gap(&in_editor("address"), &about), 8.0, "{what}");
-            if route.starts_with("WS") {
-                let streaming = in_editor("streaming");
-                assert_eq!(gap(&about, &streaming), 8.0, "{what}");
-                about = streaming;
-            }
-            let [responses, summary, tabs, content] =
-                ["responses", "summary", "response-tabs", "tab-content"].map(in_editor);
-            assert_eq!(gap(&about, &responses), response_gap, "{what}");
-            assert_eq!(gap(&responses, &summary), 8.0, "{what}");
-            assert_eq!(gap(&summary, &tabs), content_gap, "{what}");
-            // A tab that scrolls reaches a little over its content.
-            assert!(gap(&tabs, &content) <= 8.0, "{what}");
-
-            // What is one thing is closer than what is beside it.
-            let [kind, path, latency_name, latency] =
-                ["kind", "path", "after", "latency"].map(in_editor);
-            assert_eq!(beside(&kind, &path), 4.0, "{what}");
-            assert_eq!(beside(&latency_name, &latency), 4.0, "{what}");
-            let add = in_editor("add-response");
-            assert_eq!(beside(&in_editor("response-trigger"), &add), 12.0, "{what}");
-            let label = in_editor("response-label");
-            if label.rect[1] < latency.rect[1] + latency.rect[3] {
-                assert_eq!(beside(&latency, &label), 16.0, "{what}");
-            }
-            if route.starts_with("GET") {
-                let status = in_editor("status-trigger");
-                assert_eq!(beside(&status, &latency_name), 16.0, "{what}");
+            let [address, about, bar, list, parts, content] = [
+                "address",
+                "about",
+                "responses-bar",
+                "responses",
+                "parts-bar",
+                "tab-content",
+            ]
+            .map(|key| keyed_in(&rt, "route/", key));
+            assert_eq!(gap(&address, &about), 0.0, "{what}");
+            assert_eq!(gap(&about, &bar), 16.0, "{what}");
+            assert_eq!(gap(&bar, &list), 4.0, "{what}");
+            assert_eq!(gap(&list, &parts), 16.0, "{what}");
+            assert!(gap(&parts, &content) <= 8.0, "{what}");
+            // The body goes on to the lower edge.
+            let pane = keyed(&rt, "route-scroll-area");
+            let end = |e: &ElementInfo| e.rect[1] + e.rect[3];
+            assert!((end(&content) - end(&pane)).abs() < 1.0, "{what}");
+            // The type of the body is in the line of its tab.
+            if !route.starts_with("CRUD") {
+                let middle = |e: &ElementInfo| e.rect[1] + e.rect[3] / 2.0;
+                let kind = keyed(&rt, "body-type-trigger");
+                let tabs = keyed(&rt, "response-tabs");
+                assert_eq!(middle(&kind), middle(&tabs), "{what}");
             }
         }
     }
+}
+
+/// An Environment whose first Route has Responses with and without Rules and names.
+fn with_rules() -> Value {
+    let mut shop = environment("Shop");
+    let rule = json!({ "target": "header", "modifier": "X-A", "operator": "equals", "value": "1" });
+    shop["routes"][0]["responses"] = json!([
+        { "body": "hi", "default": true, "label": "Usual", "callbacks": [{ "uuid": OTHER, "latency": 0 }] },
+        { "statusCode": 404, "label": "A name that is far too long for its column",
+          "rules": [rule, rule], "headers": [{ "key": "X-One", "value": "1" }] },
+        { "statusCode": 503, "label": "Down", "rules": vec![rule; 12], "rulesOperator": "AND" },
+    ]);
+    shop
+}
+
+#[test]
+fn the_columns_of_the_responses_stay_where_they_are() {
+    let folder = Folder::new();
+    let file = folder.environment("shop.json", &with_rules());
+    for size in [(1440.0, 900.0), (1100.0, 720.0), SMALLEST] {
+        let mut rt = sized(&folder, vec![file.clone()], size);
+        let mut rows = rt.elements();
+        rows.retain(|e| e.role == "option" && e.path.contains("/responses/"));
+        let mut lefts = Vec::new();
+        for selected in &rows {
+            rt.click(selected.key.as_deref().expect("a key"));
+            for name in ["Body", "Headers", "Rules", "Callbacks", "Settings"] {
+                tab(&mut rt, "response-tabs", name);
+                for row in &rows {
+                    let within = format!("{}/", row.path);
+                    // The left edges of the status, the name and the sentence.
+                    let mut words: Vec<f32> = rt
+                        .elements()
+                        .into_iter()
+                        .filter(|e| e.path.starts_with(&within))
+                        .filter(|e| e.text.as_ref().is_some_and(|t| !t.is_empty()))
+                        .map(|e| e.rect[0])
+                        .collect();
+                    words.sort_by(f32::total_cmp);
+                    words.dedup();
+                    lefts.push(words);
+                }
+            }
+        }
+        assert_eq!(lefts.len(), 45);
+        assert_eq!(lefts[0].len(), 3, "{lefts:?}");
+        assert!(lefts.iter().all(|l| *l == lefts[0]), "{size:?}: {lefts:?}");
+    }
+}
+
+#[test]
+fn every_part_of_a_response_starts_as_far_under_the_tabs() {
+    let folder = Folder::new();
+    let file = folder.environment("shop.json", &with_rules());
+    let mut rt = sized(&folder, vec![file], (1100.0, 720.0));
+    let under = |rt: &Runtime<Window>, first: &ElementInfo| gap(&keyed(rt, "response-tabs"), first);
+    let show = |rt: &mut Runtime<Window>, name: &str| {
+        tab(rt, "response-tabs", name);
+        settle(rt);
+    };
+    assert_eq!(under(&rt, &keyed(&rt, "gutter-numbers")), 12.0, "Body");
+    show(&mut rt, "Callbacks");
+    let send = keyed(&rt, "send-0-trigger");
+    assert_eq!(under(&rt, &send), 12.0, "Callbacks");
+    assert_eq!(gap(&send, &keyed(&rt, "add-send")), 12.0);
+    show(&mut rt, "Settings");
+    assert_eq!(under(&rt, &worded(&rt, "Latency")), 12.0, "Settings");
+    let name = "Response 404 A name that is far too long for its column";
+    click(&mut rt, "option", name);
+    show(&mut rt, "Headers");
+    let header = keyed(&rt, "header-Response-0-Name");
+    assert_eq!(under(&rt, &header), 12.0, "Headers");
+    show(&mut rt, "Rules");
+    let [combine, first, second, add] =
+        ["rules-operator-trigger", "rule-0", "rule-1", "add-rule"].map(|key| keyed(&rt, key));
+    assert_eq!(under(&rt, &combine), 12.0, "Rules");
+    assert_eq!(gap(&combine, &first), 12.0);
+    assert_eq!(gap(&first, &second), 8.0);
+    assert_eq!(gap(&second, &add), 12.0);
+}
+
+#[test]
+fn a_response_says_when_it_is_sent_and_its_settings_only_their_name() {
+    let folder = Folder::new();
+    let mut shop = environment("Shop");
+    let rule = json!({ "target": "header", "modifier": "X-A", "operator": "equals", "value": "1" });
+    shop["routes"][0]["responses"] = json!([
+        { "body": "hi", "default": true, "latency": 120 },
+        { "statusCode": 404, "rules": [rule] },
+        { "statusCode": 503, "rules": vec![rule; 12], "rulesOperator": "AND" },
+    ]);
+    let file = folder.environment("shop.json", &shop);
+    let rt = sized(&folder, vec![file], SMALLEST);
+    let mut rows: Vec<ElementInfo> = rt.elements();
+    rows.retain(|e| e.role == "option" && e.path.contains("/responses/"));
+    rows.sort_by(|a, b| a.rect[1].total_cmp(&b.rect[1]));
+    let said = |row: &ElementInfo| (row.accessible_name.clone(), row.description.clone());
+    let name = |name: &str| Some(name.to_owned());
+    assert_eq!(
+        said(&rows[0]),
+        (
+            name("Response 404 Not Found"),
+            name("When header X-A equals 1")
+        )
+    );
+    assert_eq!(said(&rows[2]), (name("Response 200 OK"), name("Otherwise")));
+    // Two lines are shown, and all of it in the tooltip.
+    let all = format!("When {}", ["header X-A equals 1"; 12].join(" and "));
+    assert_eq!(said(&rows[1]).1, Some(all.clone()));
+    let sentence = worded(&rt, "When header X-A equals 1 and");
+    assert_eq!(sentence.rect[3], 40.0);
+    assert_eq!(sentence.help, Some(all));
+
+    let settings = control(&rt, "tab", "Settings");
+    assert_eq!(settings.description, None);
+    assert!(!shown(&rt).contains("120"));
 }
 
 #[test]
@@ -721,7 +825,7 @@ fn searching_a_status_for_40_lists_400_first() {
     let mut options: Vec<ElementInfo> = rt
         .elements()
         .into_iter()
-        .filter(|e| e.role == "option" && !e.exiting)
+        .filter(|e| e.role == "option" && !e.exiting && !e.path.contains("/responses/"))
         .collect();
     options.sort_by(|a, b| a.rect[1].total_cmp(&b.rect[1]));
     let first = options.first().and_then(|e| e.accessible_name.clone());
@@ -860,7 +964,7 @@ fn the_smallest_window_keeps_the_path_usable_and_the_status_on_one_line() {
     assert!(keyed(&rt, "route").rect[2] >= 360.0);
     // Both lines of the address stay within the Route's column.
     let route = keyed(&rt, "route");
-    for key in ["path", "enabled", "duplicate"] {
+    for key in ["path", "route-more"] {
         let field = keyed(&rt, key);
         assert!(
             field.rect[0] + field.rect[2] <= route.rect[0] + route.rect[2],
@@ -1019,8 +1123,8 @@ fn what_stands_in_a_column_shares_one_left_edge() {
         view(&mut rt, "Routes");
         let environments = keys(&rt, "/environments/", &["running", "dot"]);
         assert_in_line(&environments, "Environments");
-        let route = ["address", "about", "responses", "summary", "tab-content"];
-        assert_in_line(&keys(&rt, "/route/", &route), "the Route");
+        let route = ["GET", "Responses", "200", "Body"];
+        assert_in_line(&texts(&rt, "/route/", &route), "the Route");
         view(&mut rt, "Data");
         let list = ["Data Buckets", "Things"];
         assert_in_line(&texts(&rt, "setup-list", &list), "Data Buckets");
@@ -1799,7 +1903,11 @@ fn assert_always_warned(rt: &mut Runtime<Window>, uuid: &str, narrow: bool) {
 #[test]
 fn the_ring_of_a_focused_row_is_whole_in_every_list() {
     let folder = Folder::new();
-    let mut rt = open(&folder);
+    let mut shop = with_rules();
+    // It would be in Logs as well.
+    shop["routes"][0]["responses"][0]["callbacks"] = json!([]);
+    let shop = folder.environment("shop.json", &shop);
+    let mut rt = open_files(&folder, &[&shop]);
     let listening = started(&mut rt);
     get(listening, "/hello").expect("an answer");
     get(listening, "/nope").expect("an answer");
@@ -1815,6 +1923,17 @@ fn the_ring_of_a_focused_row_is_whole_in_every_list() {
     // One of them is the one that is shown.
     for uuid in [HELLO, OTHER] {
         assert_ringed(&mut rt, "main", &item(uuid), "beside a Route");
+    }
+    let rows = rt.elements().into_iter().filter(|e| e.role == "option");
+    let rows: Vec<_> = rows.filter_map(|e| e.key).collect();
+    assert_eq!(rows.len(), 3);
+    // The one that is sent if no Rules match is last, and is the one that is shown.
+    for row in rows {
+        rt.pointer_move(1.0, 1.0);
+        assert_ringed(&mut rt, "main", &row, "in the Responses");
+        let [x, y, _, _] = keyed(&rt, &row).rect;
+        rt.pointer_move(x + 20.0, y + 10.0);
+        assert_ringed(&mut rt, "main", &row, "in the Responses, hovered");
     }
     assert_ringed(&mut rt, "environment-list", "trigger", "in the sidebar");
     view(&mut rt, "Data");

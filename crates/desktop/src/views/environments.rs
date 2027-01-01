@@ -201,6 +201,7 @@ fn buttons(environment: &OpenEnvironment, name: &str, look: Look<'_>, k: &Kit) -
     };
     let actions = more_in_row(format!("Actions for {name}"), look.menu, open, k).key(key);
     row()
+        .key("buttons")
         .w(BUTTONS)
         .gap(space::TIGHT)
         .child(on_hover(actions, look.selected || look.menu))
@@ -224,13 +225,18 @@ fn about(environment: &OpenEnvironment, k: &Kit) -> Vec<El> {
             .help_when_truncated(host)
     });
     let count = routes(environment).map(|(count, said)| {
-        row().min_w(size::SMALL).justify_center().child(
-            line(count.to_string(), c.text_muted, k)
-                .key("count")
-                .help(said),
-        )
+        row()
+            .key("routes")
+            .min_w(size::SMALL)
+            .justify_center()
+            .child(
+                line(count.to_string(), c.text_muted, k)
+                    .key("count")
+                    .help(said),
+            )
     });
     let state = row()
+        .key("where")
         .grow(1.0)
         .min_w(0.0)
         .gap(space::NEAR)
@@ -241,6 +247,7 @@ fn about(environment: &OpenEnvironment, k: &Kit) -> Vec<El> {
         )
         .children(host);
     let first = row()
+        .key("about")
         .w_full()
         .pl(INDENT)
         .gap(space::NEAR)
@@ -254,7 +261,7 @@ fn about(environment: &OpenEnvironment, k: &Kit) -> Vec<El> {
             .key("failure")
             .w_full()
             .help_when_truncated(troubles.join(" "));
-        col().w_full().pl(INDENT).child(words)
+        col().key("trouble").w_full().pl(INDENT).child(words)
     });
     std::iter::once(first).chain(trouble).collect()
 }
@@ -323,6 +330,7 @@ fn title(environment: &OpenEnvironment, name: &str, look: Look<'_>, k: &Kit) -> 
         .text_decorations(found(name, look.wanted).map(|found| found_line(found, k)))
         .help_when_truncated(name.to_owned());
     row()
+        .key("title")
         .w_full()
         .h(size::SMALL)
         .pr(BUTTONS + space::NEAR)
@@ -481,7 +489,7 @@ fn actions(window: &Window, id: EnvironmentId) -> Vec<Vec<MenuItem>> {
     let close = keys(close, Command::CloseEnvironment);
     let unread = (!loaded).then_some("The file is not open.");
     let end = |down, why| workspace.beside(id, down).is_none().then_some(why);
-    let copy = listed("Copy address", &lucide::COPY, Listed::CopyAddress);
+    let copy = listed("Copy the URL", &lucide::COPY, Listed::CopyAddress);
     vec![
         vec![off(copy, unread), off(duplicate, unread), show],
         openapi_actions(id).map(|item| off(item, unread)).into(),
@@ -526,6 +534,7 @@ fn all(workspace: &Workspace, k: &Kit) -> El {
         .build(k)
         .key("all");
     row()
+        .key("all-servers")
         .w_full()
         .pl(ROW_PADDING)
         .items_center()
@@ -716,6 +725,7 @@ pub(super) fn view(window: &Window, cx: &Cx<Window>, theme: &Theme, layer: &mut 
     let workspace = &window.workspace;
     let count = workspace.environments.len();
     let add = row()
+        .key("add-import")
         .w_full()
         .gap(space::NEAR)
         .child(opens("Add", &lucide::PLUS, library::ADD, k))
@@ -732,7 +742,7 @@ pub(super) fn view(window: &Window, cx: &Cx<Window>, theme: &Theme, layer: &mut 
     let rows = rows(window, k);
     let none = (count > 0 && rows.is_empty()).then(|| {
         let words = muted("No Mock Server matches.", theme);
-        words.px(space::EDGE).py(space::NEAR)
+        words.key("no-match").px(space::EDGE).py(space::NEAR)
     });
     let column = col()
         .key("environments")

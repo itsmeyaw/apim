@@ -252,13 +252,8 @@ fn another_route_response_or_environment_is_there_at_once() {
     let row = format!("route-list-item-{}", route(4));
     rt.click(&row);
     only(&film(&mut rt, LONG), &["open-routes/"]);
-    rt.click("response-trigger");
-    rest(&mut rt);
-    rt.click_by_role("option", "2. 404");
-    only(
-        &film(&mut rt, LONG),
-        &["response-content", "response-scrim"],
-    );
+    rt.click_by_role("option", "Response 404 Not Found");
+    only(&film(&mut rt, LONG), &[]);
     let item = rt.elements().into_iter().find(|e| {
         e.accessible_name
             .as_deref()
@@ -340,12 +335,13 @@ fn a_notice_comes_from_the_edge_it_is_at() {
     let [x, y, fade] = moved(&film, "/messages");
     assert!(x.abs() < 0.1 && (-6.0..-2.0).contains(&y) && fade < -0.5);
 
-    let delete = format!("delete-route-{}", route(1));
-    rt.click(&delete);
+    rt.click("route-more");
+    rest(&mut rt);
+    rt.click_by_role("menuitem", "Delete");
     only(&self::film(&mut rt, LONG), &[]);
-    rt.click(&delete);
+    rt.click_by_role("menuitem", "Confirm delete");
     let film = self::film(&mut rt, LONG);
-    only(&film, &["toast-region", "actions-"]);
+    only(&film, &["toast-region", "actions-", "route-menu"]);
     let [x, y, fade] = moved(&film, "toast-region/undo-1");
     assert!(x.abs() < 0.1 && (4.0..=12.0).contains(&y) && fade < -0.5);
 }
@@ -472,7 +468,9 @@ fn what_moves_is_at_its_end_once_less_motion_is_wanted() {
         ("a view", |rt| tab(rt, "views", "Logs")),
         ("a Response tab", |rt| tab(rt, "response-tabs", "Rules")),
         ("a switch", |rt| {
-            rt.click_by_role("switch", "Enabled");
+            tab(rt, "response-tabs", "Settings");
+            rest(rt);
+            rt.click_by_role("switch", "Disable templating");
         }),
         ("a notice", |rt| {
             show(rt, Action::Failed("Something went wrong".to_owned()));

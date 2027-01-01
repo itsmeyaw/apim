@@ -64,7 +64,16 @@ pub(crate) fn caret(open: bool, k: &Kit) -> El {
     icon(glyph, CARET).color(k.c.icon_muted).a11y_hidden()
 }
 
-/// The small button in a row that opens a menu, which `name` says. It is lit while that is `open`.
+/// The button that opens a menu, which `name` says.
+pub(crate) fn more(name: String, open: impl Fn(&mut Window, &mut Tx) + 'static, k: &Kit) -> El {
+    IconButton::new(&lucide::ELLIPSIS)
+        .variant(IconButtonVariant::GhostMuted)
+        .help(name)
+        .on_press(open)
+        .build(k)
+}
+
+/// The same in a row of a list: smaller, and lit while its menu is `open`.
 pub(crate) fn more_in_row(
     name: String,
     open: bool,
@@ -119,7 +128,7 @@ pub(crate) fn late(buttons: Vec<El>, under: Color, fades: bool, selected: bool) 
 
 /// A button that is `name`d by its tooltip and does `press`. With a reason why it is `off` it stays
 /// in place and in reach of the keyboard, does nothing and gives the reason in its tooltip.
-fn icon_button(
+pub(crate) fn icon_button(
     glyph: &'static Icon,
     name: &str,
     off: Option<&str>,

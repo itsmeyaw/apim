@@ -172,8 +172,15 @@ fn a_get_route_of_a_running_server_opens_in_the_browser() {
     let folder = Folder::new();
     let environment = shop(&[route(1, "get", "hello", 1), route(2, "post", "orders", 1)]);
     let (mut rt, _) = open(&folder, &environment);
-    let button = |rt: &Runtime<Window>| rt.find_by_role("button", "Open in browser").is_ok();
-    assert!(!button(&rt));
+    let off = |rt: &Runtime<Window>| {
+        let mut elements = rt.elements().into_iter();
+        let button = elements.find(|e| e.key.as_deref() == Some("open-in-browser"));
+        button.filter(|b| b.disabled).and_then(|b| b.help)
+    };
+    assert_eq!(
+        off(&rt).as_deref(),
+        Some("Open in browser. Start the Mock Server first.")
+    );
 
     server(&mut rt, "Start");
     wait(&mut rt, "the start", |w| w.workspace.route_url().is_some());
@@ -183,7 +190,8 @@ fn a_get_route_of_a_running_server_opens_in_the_browser() {
     assert_eq!(rt.take_url_requests(), [expected]);
 
     click(&mut rt, "treeitem", "POST /orders");
-    assert!(!button(&rt));
+    let why = "Open in browser. A browser opens only what answers GET.";
+    assert_eq!(off(&rt).as_deref(), Some(why));
 }
 
 fn names(rt: &Runtime<Window>) -> Vec<String> {
@@ -213,7 +221,7 @@ fn an_environments_menu_copies_shows_moves_and_closes_it() {
     wait(&mut rt, "the files", loaded);
     step(&mut rt);
 
-    choose_for(&mut rt, "Shop", "Copy address");
+    choose_for(&mut rt, "Shop", "Copy the URL");
     assert_eq!(
         rt.take_copy_request().as_deref(),
         Some("https://127.0.0.1:4001/")

@@ -13,8 +13,8 @@ use mockaw_desktop::state::{Action, Server, Settings, WatchMode};
 use rune::{Key, KeyEvent, Mods, QuitReason, QuitResponse, Runtime};
 use serde_json::{Value, json};
 use ui::{
-    choose, click, confirm, loaded, overview, press, retype, saved, search, server, step, tab, tap,
-    type_text, view,
+    choose, click, confirm, delete_from_menu, from_menu, loaded, overview, press, response_menu,
+    retype, saved, search, server, step, tab, tap, type_text, view,
 };
 
 const HELLO: &str = "11111111-1111-4111-8111-111111111111";
@@ -164,11 +164,11 @@ fn a_running_environment_serves_edits_and_shows_when_it_needs_a_restart() {
         get(first, "/hello").is_ok_and(|answer| answer.ends_with("fresh"))
     });
     // A disabled Route stops being served, without a restart.
-    tap(&mut rt, "enabled");
+    from_menu(&mut rt, "route-more", "Disable");
     wait(&mut rt, "the Route to go", |_| {
         get(first, "/hello").is_ok_and(|answer| answer.starts_with("HTTP/1.1 404"))
     });
-    tap(&mut rt, "enabled");
+    tap(&mut rt, "enable");
     assert!(!shown(&rt).contains("Needs restart"));
 
     view(&mut rt, "Settings");
@@ -201,7 +201,7 @@ fn routes_are_added_duplicated_and_deleted_on_the_second_press() {
     click(&mut rt, "menuitem", "WebSocket Route");
     retype(&mut rt, "path", "live");
     click(&mut rt, "treeitem", "GET /hello");
-    tap(&mut rt, "duplicate");
+    from_menu(&mut rt, "route-more", "Duplicate");
     let written = saved(&mut rt, &file, |f| routes(f).len() == 4);
     assert_eq!(
         routes(&written),
@@ -209,9 +209,9 @@ fn routes_are_added_duplicated_and_deleted_on_the_second_press() {
     );
 
     tap(&mut rt, "path");
-    click(&mut rt, "button", "Delete Route");
+    from_menu(&mut rt, "route-more", "Delete");
     assert_eq!(rt.state.workspace.undo.as_ref().map(|u| u.number), None);
-    click(&mut rt, "button", "Confirm: Delete Route");
+    click(&mut rt, "menuitem", "Confirm delete");
     saved(&mut rt, &file, |f| routes(f).len() == 3);
     assert!(shown(&rt).contains("Route /hello deleted"));
     click(&mut rt, "button", "Undo");
@@ -226,9 +226,14 @@ fn folders_group_routes_which_move_by_menu_and_keyboard() {
     click(&mut rt, "button", "Add a Route or Folder");
     click(&mut rt, "menuitem", "Folder");
     click(&mut rt, "button", "Actions for New folder");
-    click(&mut rt, "menuitem", "Rename");
+    rt.enable_key_warnings();
+    rt.click_by_role("menuitem", "Rename");
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.key_warnings(), Some(&[][..]), "the field comes");
     retype(&mut rt, "folder-name", "People");
-    press(&mut rt, Key::Enter, Mods::default());
+    rt.key(KeyEvent::from(Key::Enter));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.key_warnings(), Some(&[][..]), "the field goes");
     saved(&mut rt, &file, |f| f["folders"][0]["name"] == "People");
 
     // At the root there is nothing to move out of.
@@ -372,9 +377,10 @@ fn a_response_is_edited_in_every_field() {
     let (mut rt, file) = shop_window(&folder);
 
     search(&mut rt, "status", "418", "418 I'm A Teapot");
-    retype(&mut rt, "latency", "25");
     retype(&mut rt, "response-label", "Teapot");
     choose(&mut rt, "response-mode", "Sequential");
+    tab(&mut rt, "response-tabs", "Settings");
+    retype(&mut rt, "latency", "25");
     tab(&mut rt, "response-tabs", "Headers");
     tap(&mut rt, "add-header-Response");
     retype(&mut rt, "header-Response-0-Name", "Content-Type");
@@ -428,24 +434,28 @@ fn responses_are_added_duplicated_reordered_and_marked_default() {
 
     tap(&mut rt, "add-response");
     search(&mut rt, "status", "404", "404 Not Found");
-    tap(&mut rt, "set-default");
+    let second = response_menu(&rt);
+    from_menu(&mut rt, &second, "Set as default");
     saved(&mut rt, &file, |f| {
         statuses(f) == [(200, false), (404, true)]
     });
-    tap(&mut rt, "duplicate-response");
+    from_menu(&mut rt, &second, "Duplicate");
     saved(&mut rt, &file, |f| {
         statuses(f) == [(200, false), (404, true), (404, false)]
     });
 
-    search(&mut rt, "response", "default", "2. 404 (default)");
-    tap(&mut rt, "response-up");
+    // The default is shown last and not where it is in the file, so the copy goes past the 200.
+    let copy = response_menu(&rt);
+    assert_ne!(copy, second);
+    from_menu(&mut rt, &copy, "Move up");
     saved(&mut rt, &file, |f| {
-        statuses(f) == [(404, true), (200, false), (404, false)]
+        statuses(f) == [(404, false), (200, false), (404, true)]
     });
 
-    confirm(&mut rt, "Delete Response");
+    // The menu of a row that is not selected selects it.
+    delete_from_menu(&mut rt, &second);
     saved(&mut rt, &file, |f| {
-        statuses(f) == [(200, true), (404, false)]
+        statuses(f) == [(404, true), (200, false)]
     });
 }
 
@@ -514,6 +524,8 @@ fn all_repairs_can_be_read() {
 fn the_editor_has_no_unnamed_control_and_tab_leaves_the_body() {
     let folder = Folder::new();
     let (mut rt, file) = four_rows(&folder);
+    tab(&mut rt, "response-tabs", "Settings");
+    retype(&mut rt, "latency", "25");
     tab(&mut rt, "response-tabs", "Headers");
     tap(&mut rt, "add-header-Response");
     for dark in [true, false] {
@@ -630,6 +642,11 @@ fn format_json_lays_out_a_template_and_is_off_where_it_cannot() {
         .map(|response| response.body.clone())
         .expect("the body");
     assert_eq!(laid_out.lines().count(), 12, "{laid_out}");
+    let button = |rt: &Runtime<Window>| {
+        let mut elements = rt.elements().into_iter();
+        elements.find(|e| e.role == "button" && e.accessible_name.as_deref() == Some("Format JSON"))
+    };
+    assert!(button(&rt).is_none(), "there is nothing left to lay out");
 
     server(&mut rt, "Start");
     wait(&mut rt, "the start", |w| {
@@ -644,13 +661,11 @@ fn format_json_lays_out_a_template_and_is_off_where_it_cannot() {
         "{body}"
     );
 
-    retype(&mut rt, "body", "<a>\n{{x}}</a>");
-    let button = rt
-        .elements()
-        .into_iter()
-        .find(|e| e.role == "button" && e.accessible_name.as_deref() == Some("Format JSON"));
-    let off = button.filter(|b| b.disabled).and_then(|b| b.help);
-    assert_eq!(off.as_deref(), Some("`<a>` is not JSON at line 1"));
+    retype(&mut rt, "body", "[\n<a>{{x}}</a>");
+    let off = button(&rt).filter(|b| b.disabled).and_then(|b| b.help);
+    assert!(off.is_some_and(|why| why.contains("is not JSON at line 2")));
+    retype(&mut rt, "body", "<a>{{x}}</a>");
+    assert!(button(&rt).is_none(), "it is not meant to be JSON");
 }
 
 #[test]

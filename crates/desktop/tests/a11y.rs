@@ -175,6 +175,14 @@ fn the_dialogs_have_names_and_keep_the_keyboard() {
     close(&mut rt);
 }
 
+/// The buttons that open a menu.
+const MENUS: [&str; 4] = [
+    "Add",
+    "Import",
+    "Actions for Shop",
+    "Actions for GET /hello",
+];
+
 #[test]
 fn the_questions_menus_and_notices_have_names() {
     let folder = Folder::new();
@@ -204,23 +212,20 @@ fn the_questions_menus_and_notices_have_names() {
     walk(&mut rt, "all repairs");
     escape(&mut rt);
 
-    for button in ["Add", "Import"] {
+    for button in MENUS {
         click(&mut rt, "button", button);
         audit(&mut rt, button);
         escape(&mut rt);
     }
-    click(&mut rt, "button", "Actions for Shop");
-    audit(&mut rt, "Environment menu");
-    escape(&mut rt);
-    click(&mut rt, "button", "Actions for GET /hello");
-    audit(&mut rt, "Route menu");
+
+    let menu = ui::response_menu(&rt);
+    ui::tap(&mut rt, &menu);
+    audit(&mut rt, "Response menu");
     escape(&mut rt);
 
-    click(&mut rt, "button", "Delete Route");
+    ui::from_menu(&mut rt, "route-more", "Delete");
     audit(&mut rt, "delete question");
-    walk(&mut rt, "delete question");
-    press(&mut rt, Key::Enter, Mods::NONE);
-    escape(&mut rt);
+    click(&mut rt, "menuitem", "Confirm delete");
     audit(&mut rt, "after the delete question");
 
     // A folder in the file's place cannot be written over.
