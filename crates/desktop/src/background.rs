@@ -371,18 +371,18 @@ fn send_to_server(
 
 async fn serve(id: EnvironmentId, mut commands: UnboundedReceiver<Command>, deliver: Deliver) {
     let mut server: Option<MockServer> = None;
-    let problems = Problems::default();
+    // The list of the current run. Closed until there is one.
+    let mut problems = Problems::default();
     while let Some(command) = commands.recv().await {
         if let Command::Update(environment, disabled_routes) = command {
             update(id, server.as_ref(), *environment, disabled_routes, &deliver);
             continue;
         }
         if matches!(command, Command::Run(..)) {
-            // The window has emptied its list for the new run: what is not told yet is old.
-            problems
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clear();
+            // The window has emptied its list for the new run, so nothing more of the old one is
+            // told, also not what fails while its server stops.
+            *problems.lock().unwrap_or_else(PoisonError::into_inner) = None;
+            problems = Arc::new(Mutex::new(Some(Vec::new())));
         }
         if let Some(running) = server.take() {
             running.stop(STOP_LIMIT).await;
@@ -428,9 +428,9 @@ fn update(
     }
 }
 
-/// The different errors not told yet, up to as many as the window lists, as one can come with
-/// every request.
-type Problems = Arc<Mutex<Vec<String>>>;
+/// The different errors of one run not told yet, up to as many as the window lists, as one can come
+/// with every request. `None` once another run has taken its place.
+type Problems = Arc<Mutex<Option<Vec<String>>>>;
 
 /// What arrived at one Mock Server since the window was last told. It is told at most once in a
 /// while, however much arrives.
@@ -467,7 +467,7 @@ impl Arrivals {
             sleep(ARRIVALS).await;
             waiting.store(false, Ordering::Release);
             let mut gathered = problems.lock().unwrap_or_else(PoisonError::into_inner);
-            let problems = mem::take(&mut *gathered);
+            let problems = gathered.as_mut().map_or_else(Vec::new, mem::take);
             drop(gathered);
             for problem in problems {
                 deliver(Action::ServerProblem(id, problem));
@@ -497,7 +497,10 @@ impl Arrivals {
 
     fn problem(&self, problem: String) {
         let mut gathered = self.problems.lock().unwrap_or_else(PoisonError::into_inner);
-        if gathered.len() < MAX_PROBLEMS && !gathered.contains(&problem) {
+        if let Some(gathered) = gathered.as_mut()
+            && gathered.len() < MAX_PROBLEMS
+            && !gathered.contains(&problem)
+        {
             gathered.push(problem);
         }
         drop(gathered);

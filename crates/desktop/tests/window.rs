@@ -2,8 +2,10 @@
 
 mod common;
 
-use std::fs;
-use std::net::TcpListener;
+use std::io::{Read as _, Write as _};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::time::{Duration, Instant};
+use std::{fs, thread};
 
 use common::{Folder, get, launch, named, port, shop, shown, wait, window};
 use mockaw_desktop::state::{Content, MAX_PROBLEMS, Server};
@@ -247,12 +249,48 @@ fn many_requests_that_fail_the_same_way_are_listed_once() {
     assert_eq!(reported(&rt.state), ["/f0", "/f1"]);
 }
 
+/// A `GET /f{number}` that the server has taken and cannot answer before its body of one byte is
+/// sent.
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+fn held(port: u16, number: usize) -> TcpStream {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("a connection");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .expect("a time limit");
+    write!(
+        stream,
+        "GET /f{number} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\
+         Content-Length: 1\r\nExpect: 100-continue\r\n\r\n"
+    )
+    .expect("a request");
+    // The server asks for the body once it has the request.
+    let mut asked = [0; "HTTP/1.1 100 Continue\r\n\r\n".len()];
+    stream.read_exact(&mut asked).expect("an answer");
+    assert!(asked.starts_with(b"HTTP/1.1 100"), "{asked:?}");
+    stream
+}
+
 #[test]
 fn a_problem_from_before_a_restart_does_not_come_after_it() {
     let (_folder, mut rt, port) = failing();
-    fail(port, 0);
-    // At once, so that the window has most likely not been told yet.
+    let mut old = held(port, 0);
     click(&mut rt, "button", "Restart");
+    // The old Mock Server takes no more connections once it stops, and waits for the held one.
+    let clicked = Instant::now();
+    // With a limit, as Windows takes seconds to refuse a connection.
+    let address = SocketAddr::from(([127, 0, 0, 1], port));
+    while TcpStream::connect_timeout(&address, Duration::from_millis(100)).is_ok() {
+        assert!(clicked.elapsed() < Duration::from_secs(5), "no stop");
+        thread::yield_now();
+    }
+    old.write_all(b"x").expect("the body");
+    let mut answer = String::new();
+    old.read_to_string(&mut answer).expect("an answer");
+    assert!(
+        answer.contains("Error while serving the content"),
+        "{answer}"
+    );
+
     wait(&mut rt, "the restart", running("Shop"));
     let port = common::port(&rt.state, "Shop");
     fail(port, 1);
