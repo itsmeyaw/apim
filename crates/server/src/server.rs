@@ -352,7 +352,8 @@ pub struct MockServer {
 
 impl MockServer {
     /// Listens on the Environment's hostname and port (0 takes a free one) and serves it on the
-    /// current tokio runtime. Invalid Routes are reported to `events` and left out.
+    /// current tokio runtime. Invalid Routes are reported to `events` and left out. `events` must
+    /// not call [`MockServer::update`] or [`MockServer::reset`], which would wait for ever.
     pub async fn start(
         environment: Environment,
         options: Options,
