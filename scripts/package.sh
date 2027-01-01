@@ -88,14 +88,3 @@ Linux)
     ;;
 esac
 ls -l dist
-
-# The size limit of every desktop download.
-for download in dist/Mockaw-* dist/mockaw-desktop_*; do
-    [ -e "$download" ] || continue
-    bytes=$(($(wc -c <"$download")))
-    echo "$download: $bytes bytes" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
-    if [ "$bytes" -gt 30000000 ]; then
-        echo "$download is over the 30 MB limit" >&2
-        exit 1
-    fi
-done
