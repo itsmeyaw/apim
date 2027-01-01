@@ -212,11 +212,14 @@ fn the_questions_menus_and_notices_have_names() {
     audit(&mut rt, "Route menu");
     escape(&mut rt);
 
-    click(&mut rt, "button", "Delete Route");
-    audit(&mut rt, "delete question");
-    walk(&mut rt, "delete question");
-    press(&mut rt, Key::Enter, Mods::NONE);
+    let menu = ui::response_menu(&rt);
+    ui::tap(&mut rt, &menu);
+    audit(&mut rt, "Response menu");
     escape(&mut rt);
+
+    ui::from_menu(&mut rt, "route-more", "Delete");
+    audit(&mut rt, "delete question");
+    click(&mut rt, "menuitem", "Confirm delete");
     audit(&mut rt, "after the delete question");
 
     // A folder in the file's place cannot be written over.

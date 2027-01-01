@@ -44,7 +44,7 @@ use crate::theme::{Theme, size, space};
 use crate::{Place, Window};
 
 pub(crate) use library::ask_destination;
-pub(crate) use route::Tab;
+pub(crate) use route::{About, Tab, reveal as reveal_response};
 pub(crate) use strip::reveal as reveal_tab;
 
 /// The sizes of the last frame's editor box and Route editor.
@@ -311,8 +311,9 @@ fn content(
     let view = window.workspace.view;
     let page = match view {
         View::Routes => {
+            routes::row_menu(window, document, theme, layer);
             let list = (document.route.is_none() || widths.beside)
-                .then(|| routes::view(window, document, theme, layer));
+                .then(|| routes::view(window, document, theme));
             if document.route.is_none() {
                 return list.unwrap_or_else(col);
             }

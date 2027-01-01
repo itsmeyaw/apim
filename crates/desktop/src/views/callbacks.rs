@@ -1,7 +1,7 @@
 //! The Callbacks of the Environment: the list, and the request the selected one sends.
 
 use mockaw_core::{Callback, Method};
-use rune::{El, Tx, col, row};
+use rune::{El, Tx, col, el, row};
 use rune_kit::SelectOption;
 
 use super::body::{self, Body, Changes, Keys};
@@ -11,7 +11,7 @@ use crate::motion::{self, side};
 use crate::state::{Action, CallbackChange, Document, Edit, HeaderList};
 use crate::theme::{Theme, space};
 use crate::views::widgets::{Choice, headers, input, lens, parts, quiet, select};
-use crate::views::{muted, scrolling, scrolling_within};
+use crate::views::{muted, scrolling};
 
 /// The Environment and the size of the editor's box.
 type Shown<'a> = (&'a Document, Option<[f32; 2]>);
@@ -92,19 +92,18 @@ fn fields(window: &Window, theme: &Theme) -> (El, El, El) {
     (name, documentation, uri)
 }
 
-fn request_body(
-    window: &Window,
-    (document, room): Shown<'_>,
-    callback: &Callback,
-    theme: &Theme,
-    layer: &mut Vec<El>,
-) -> El {
-    if !matches!(callback.method, Method::Post | Method::Put | Method::Patch) {
-        let words = "Only POST, PUT and PATCH Callbacks are sent with a body.";
-        return muted(words, theme).key("no-body");
-    }
+/// Whether the Callback is sent with a body.
+fn has_body(callback: &Callback) -> bool {
+    matches!(callback.method, Method::Post | Method::Put | Method::Patch)
+}
+
+fn request_body<'a>(
+    window: &'a Window,
+    (document, room): Shown<'a>,
+    callback: &'a Callback,
+) -> Body<'a> {
     let content_type = body::content_type([&callback.headers, &[]]);
-    let shown = Body {
+    Body {
         keys: Keys {
             kind: "callback-body-type",
             text: "callback-body",
@@ -129,12 +128,7 @@ fn request_body(
         data_bucket_id: &callback.data_bucket_id,
         environment: &document.environment,
         room,
-    };
-    let lenses = (
-        lens(|window: &mut Window| Some(&mut window.form.callback.body)),
-        lens(|window: &mut Window| Some(&mut window.form.callback.file_path)),
-    );
-    body::view(window, &shown, lenses, theme, layer)
+    }
 }
 
 fn tabs(callback: &Callback, headers_shown: bool, theme: &Theme) -> El {
@@ -164,11 +158,19 @@ fn part(
     let column = col().grow(1.0);
     let (key, content) = if window.callback_headers {
         let headers = headers(window, HeaderList::Callback, &theme.kit);
-        let column = column.h(0.0).min_h(160.0).child(headers);
-        ("headers", scrolling_within(column, &theme.kit))
+        let column = column.h(0.0).min_h(128.0).px(space::EDGE).pb(space::EDGE);
+        ("headers", scrolling(column.child(headers), &theme.kit))
+    } else if has_body(callback) {
+        let lenses = (
+            lens(|window: &mut Window| Some(&mut window.form.callback.body)),
+            lens(|window: &mut Window| Some(&mut window.form.callback.file_path)),
+        );
+        let body = request_body(window, shown, callback);
+        ("body", body::content(window, &body, lenses, theme, layer))
     } else {
-        let body = request_body(window, shown, callback, theme, layer);
-        ("body", column.child(body))
+        let words = "Only POST, PUT and PATCH Callbacks are sent with a body.";
+        let words = muted(words, theme).key("no-body").px(space::EDGE);
+        ("body", column.child(words))
     };
     let frame = col().key("callback-content").w_full().grow(1.0);
     motion::tab(frame, window.callback_side, key, content)
@@ -198,12 +200,7 @@ fn detail(
             .key("open-destination")
             .color(theme.kit.c.warning.fg)
     });
-    let top = row()
-        .w_full()
-        .gap(space::TIGHT)
-        .items_center()
-        .child(col().grow(1.0).min_w(0.0).child(name))
-        .children(actions);
+    let top = master::named(name, actions);
     let request = row()
         .w_full()
         .gap(space::NEAR)
@@ -211,23 +208,22 @@ fn detail(
         .child(method_select(window, callback, theme, layer))
         .child(col().grow(1.0).min_w(0.0).child(uri));
     let shown = window.callback_headers;
+    let controls = (!shown && has_body(callback)).then(|| {
+        let text = lens(|window: &mut Window| Some(&mut window.form.callback.body));
+        let body = request_body(window, (document, room), callback);
+        body::controls(window, &body, text, theme, layer)
+    });
     let content = part(window, (document, room), callback, theme, layer);
-    scrolling(
-        col()
-            .key("callback")
-            .w_full()
-            .h_full()
-            .px(space::EDGE)
-            .py(space::FIELD)
-            .gap(space::NEAR)
-            .child(top)
-            .child(documentation)
-            .child(request)
-            .children(warning)
-            .child(row().child(tabs(callback, shown, theme)))
-            .child(content),
-        &theme.kit,
-    )
+    let parts = row()
+        .w_full()
+        .items_center()
+        .child(tabs(callback, shown, theme))
+        .child(el().grow(1.0))
+        .children(controls);
+    let mut lines = vec![top, documentation, request];
+    lines.extend(warning);
+    lines.push(parts);
+    scrolling(master::page("callback", lines, content), &theme.kit)
 }
 
 pub(super) fn view(

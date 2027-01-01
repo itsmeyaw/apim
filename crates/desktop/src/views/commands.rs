@@ -162,7 +162,7 @@ pub(crate) const COMMANDS: &[Entry] = {
             "Duplicate Route to Environment…",
             None,
         ),
-        entry("Routes", C::ToggleRoute, "Switch Route On or Off", None),
+        entry("Routes", C::ToggleRoute, "Enable or Disable Route", None),
         entry(
             "Routes",
             C::DeleteRoute,

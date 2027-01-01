@@ -39,8 +39,6 @@ pub(crate) mod space {
     pub(crate) const EDGE: f32 = 16.0;
     /// Groups without a line between them.
     pub(crate) const GROUP: f32 = 24.0;
-    /// The parts of a page.
-    pub(crate) const PART: f32 = 32.0;
 }
 
 /// Heights, in points. They are not distances: a control is as high as its line needs.

@@ -1,7 +1,7 @@
 //! A button that acts on its second press, as Mockoon asks before deleting.
 
-use rune::{El, Icon};
-use rune_kit::{Button, ButtonVariant, Kit};
+use rune::{El, Icon, Tx};
+use rune_kit::{Button, ButtonVariant, Kit, MenuItem};
 
 use super::{act, lucide, with_icon};
 use crate::Window;
@@ -45,4 +45,22 @@ pub(crate) fn confirm(
         act(&lucide::TRASH_2, name, None, arm, k)
     };
     button.key(key)
+}
+
+/// The deletion in a menu: the first choice arms it under `key`, and the second is `confirmed`.
+pub(crate) fn delete_choice(
+    window: &Window,
+    key: String,
+    confirmed: impl FnOnce(&str) -> MenuItem,
+) -> MenuItem {
+    let item = if window.workspace.armed(&key) {
+        confirmed("Confirm delete")
+    } else {
+        MenuItem::new("Delete").close_on_select(false).on_select_tx(
+            move |window: &mut Window, tx: &mut Tx| {
+                window.dispatch(Action::Arm(key.clone()), tx);
+            },
+        )
+    };
+    item.icon(&lucide::TRASH_2).danger(true)
 }
