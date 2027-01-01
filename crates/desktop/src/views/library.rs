@@ -274,7 +274,8 @@ pub(super) fn offer(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
         ),
         &theme.kit,
     );
-    let footer = offer_footer(chosen, theme);
+    let any = candidates.iter().any(|c| c.problem.is_none());
+    let footer = offer_footer(any.then_some(chosen), theme);
     let offer = Dialog::new("mockoon", "Copy from Mockoon")
         .description(words)
         .width(WIDER)
@@ -286,12 +287,9 @@ pub(super) fn offer(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
     dialog(offer, theme, layer);
 }
 
-fn offer_footer(chosen: usize, theme: &Theme) -> El {
+/// The buttons under the candidates, of which so many are `chosen`, if any can be.
+fn offer_footer(chosen: Option<usize>, theme: &Theme) -> El {
     let k = &theme.kit;
-    let copy = match chosen {
-        1 => "Copy 1 Environment".to_owned(),
-        count => format!("Copy {count} Environments"),
-    };
     row()
         .w_full()
         .gap(space::NEAR)
@@ -313,10 +311,15 @@ fn offer_footer(chosen: usize, theme: &Theme) -> El {
                 .autofocus()
                 .key("offer-dismiss"),
         )
-        .child(copy_button(copy, chosen, k))
+        .children(chosen.map(|chosen| copy_button(chosen, k)))
 }
 
-fn copy_button(words: String, chosen: usize, k: &Kit) -> El {
+fn copy_button(chosen: usize, k: &Kit) -> El {
+    let words = match chosen {
+        0 => "Copy".to_owned(),
+        1 => "Copy 1 Environment".to_owned(),
+        count => format!("Copy {count} Environments"),
+    };
     let button = Button::new(words)
         .variant(ButtonVariant::Submit)
         .aria_disabled(chosen == 0)

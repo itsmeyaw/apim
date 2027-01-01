@@ -2830,6 +2830,41 @@ fn the_title_of_a_request_is_on_the_line_of_the_filter_and_of_a_routes_title() {
     }
 }
 
+#[test]
+fn only_what_can_be_copied_from_mockoon_has_a_button() {
+    let folder = Folder::new();
+    let mut rt = open(&folder);
+    let mut copy = |found: &[(bool, bool)]| {
+        let candidates = found.iter().map(|&(chosen, sound)| Candidate {
+            source: "demo.json".into(),
+            file_name: "demo.json".to_owned(),
+            name: "Demo".to_owned(),
+            uuid: "demo".to_owned(),
+            problem: (!sound).then(|| "it is gone".to_owned()),
+            disabled_routes: Vec::new(),
+            collapsed_folders: Vec::new(),
+            chosen,
+        });
+        let offer = Offer {
+            searching: false,
+            candidates: candidates.collect(),
+        };
+        rt.update(|window, _| window.workspace.offer = Some(offer));
+        settle(&mut rt);
+        let mut all = rt.elements().into_iter().filter(|e| !e.exiting);
+        let button = all.find(|e| e.key.as_deref() == Some("offer-copy"));
+        button.map(|e| (e.accessible_name.unwrap_or_default(), e.help))
+    };
+    let named = |words: &str, why: Option<&str>| Some((words.to_owned(), why.map(str::to_owned)));
+    let none = Some("No Environment is chosen.");
+    assert_eq!(copy(&[]), None);
+    assert_eq!(copy(&[(false, false)]), None);
+    assert_eq!(copy(&[(false, true)]), named("Copy", none));
+    assert_eq!(copy(&[(true, true)]), named("Copy 1 Environment", None));
+    let two = copy(&[(true, true), (true, true)]);
+    assert_eq!(two, named("Copy 2 Environments", None));
+}
+
 /// Whether `element` holds one icon and no words.
 fn only_an_icon(elements: &[ElementInfo], element: &ElementInfo) -> bool {
     let within = format!("{}/", element.path);
