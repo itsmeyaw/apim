@@ -431,6 +431,57 @@ fn dragging_a_divider_is_followed_at_once() {
 }
 
 #[test]
+fn the_buttons_of_what_is_hovered_fade_in_and_are_gone_at_once() {
+    let folder = Folder::new();
+    let mut rt = open(&folder);
+    // A tab that is not the one shown.
+    rt.click(&format!("route-list-item-{}", route(2)));
+    rest(&mut rt);
+    let button = |rt: &Runtime<Window>, name: &str| {
+        let mut all = rt.elements().into_iter();
+        let button = all.find(|e| {
+            e.role == "button"
+                && e.accessible_name
+                    .as_deref()
+                    .is_some_and(|n| n.starts_with(name))
+        });
+        button.expect(name)
+    };
+    let names = [
+        "Actions for GET /path-4",
+        "Actions for the Response 404",
+        "Actions for Bank",
+        "Close GET /path-1",
+    ];
+    for less in [false, true] {
+        rt.set_system_reduced_motion(less);
+        for name in names {
+            rt.pointer_move(1.0, 1.0);
+            rest(&mut rt);
+            let there = button(&rt, name);
+            assert!(there.opacity < 0.01, "{name} shows");
+            let [x, y, width, height] = there.rect;
+            rt.pointer_move(x + width / 2.0, y + height / 2.0);
+            let mut seen = Vec::new();
+            for _ in 0..LONG {
+                rt.frame(FRAME);
+                let now = button(&rt, name);
+                assert_eq!(now.rect, there.rect, "{name} moves");
+                seen.push(now.opacity);
+            }
+            // A tenth of a second is six frames.
+            let fades = seen[0] < 0.5 && seen[3] < 0.95 && seen[5] > 0.99;
+            assert!(fades && seen.is_sorted(), "{name}, less {less}: {seen:?}");
+
+            rt.pointer_move(1.0, 1.0);
+            rt.frame(FRAME);
+            let left = button(&rt, name).opacity;
+            assert!(left < 0.01, "{name}, less {less}: still {left}");
+        }
+    }
+}
+
+#[test]
 fn nothing_moves_for_who_wants_less_motion() {
     let folder = Folder::new();
     let mut rt = open(&folder);

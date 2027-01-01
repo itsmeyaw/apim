@@ -1,6 +1,6 @@
 //! How things move. `docs/motion.md` has the rules: whatever is not named here stands still.
 
-use rune::{Cx, El, KeyEvent, Spring, SpringPair, Transition, Tx, el};
+use rune::{Curve, Cx, Easing, El, KeyEvent, Spring, SpringPair, Transition, Tx, el};
 use rune_kit::Kit;
 
 use crate::Window;
@@ -10,6 +10,9 @@ use crate::state::{Action, Edit};
 const COME: Spring = Spring::new(0.2, 0.0);
 /// How long what a tab shows takes to fade in.
 const SOON: Spring = Spring::new(0.1, 0.0);
+/// The same for the buttons of what is hovered. With less motion Rune gives a spring 0.18 s, and
+/// leaves this as short as it is.
+const HOVER: Curve = Curve::tween(0.1, Easing::EASE_OUT);
 /// How long what goes takes. It is soon out of the way of what comes.
 const GO: Spring = Spring::new(0.06, 0.0);
 /// The points between where something comes from and where it stays.
@@ -135,7 +138,7 @@ pub(crate) fn rows(dragged: bool) -> Spring {
 
 /// What comes when a row or a tab is hovered. It goes at once.
 pub(crate) fn on_hover(shown: El) -> El {
-    shown.group_motion(SOON, Spring::NONE)
+    shown.group_motion(HOVER, Spring::NONE)
 }
 
 /// What goes and comes back at once when a row or a tab is hovered.

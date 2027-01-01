@@ -24,7 +24,8 @@ Motion shows where something came from. If it does not show that, leave it out.
 | The rows around a dragged one | Their old place. The dragged row stays under the pointer. | 0.2 s |
 
 Every curve is a spring without a bounce, so a new change starts from where the last one is. The
-times are the ones given to the spring. What is left after them is too little to see.
+times are the ones given to the spring. What is left after them is too little to see. Only the
+buttons of what is hovered have a timed curve, which takes as long with less motion.
 
 ## What never moves
 
@@ -47,8 +48,8 @@ times are the ones given to the spring. What is left after them is too little to
 - Anything on both sides of a change. A field does not go to another place because one there has the
   same key.
 
-With the system's setting for less motion nothing changes its place. Fades stay. What moves when it
-is switched on is at its end in the next frame.
+With the system's setting for less motion nothing changes its place. Fades stay, and Rune gives those
+of a spring 0.18 s. What moves when it is switched on is at its end in the next frame.
 
 ## Adding motion
 
