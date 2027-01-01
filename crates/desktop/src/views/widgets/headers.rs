@@ -99,6 +99,7 @@ pub(crate) fn headers(window: &Window, list: HeaderList, k: &Kit) -> El {
                 .variant(ButtonVariant::Neutral)
                 .on_press(send(add))
                 .build(k)
-                .key(format!("add-header-{list:?}")),
+                .key(format!("add-header-{list:?}"))
+                .mt(space::TIGHT),
         )
 }

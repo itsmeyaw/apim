@@ -421,6 +421,8 @@ pub(super) fn view(
                     .key("parts-bar")
                     .w_full()
                     .mt(space::FIELD)
+                    // With what each part has above it, the same room under the tabs in all.
+                    .pb(space::TIGHT)
                     .pl(space::EDGE)
                     .pr(space::APART)
                     .items_center()

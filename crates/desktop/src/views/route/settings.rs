@@ -23,7 +23,7 @@ fn latency(window: &Window, route: &Route, theme: &Theme) -> El {
     };
     let lens = number_lens(|window: &mut Window| Some(&mut window.form.response.latency));
     let edit = |value| Edit::Response(ResponseField::Latency(value));
-    let field = number(&latency, lens, edit, k).key("latency");
+    let field = number(&latency, lens, edit, k).key("latency").w(160.0);
     // server/src/websocket/session.rs delays replies only, and a streaming Route sends none.
     let wait = match (route.kind, route.streaming_mode) {
         (RouteType::Ws, None) => "Delays the reply that this Response gives to a message.",

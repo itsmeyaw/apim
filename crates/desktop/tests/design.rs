@@ -280,10 +280,90 @@ fn the_route_its_responses_and_what_one_sends_are_three_groups() {
             if !route.starts_with("CRUD") {
                 let middle = |e: &ElementInfo| e.rect[1] + e.rect[3] / 2.0;
                 let kind = keyed(&rt, "body-type-trigger");
-                assert_eq!(middle(&kind), middle(&parts), "{what}");
+                let tabs = keyed(&rt, "response-tabs");
+                assert_eq!(middle(&kind), middle(&tabs), "{what}");
             }
         }
     }
+}
+
+/// An Environment whose first Route has Responses with and without Rules and names.
+fn with_rules() -> Value {
+    let mut shop = environment("Shop");
+    let rule = json!({ "target": "header", "modifier": "X-A", "operator": "equals", "value": "1" });
+    shop["routes"][0]["responses"] = json!([
+        { "body": "hi", "default": true, "label": "Usual", "callbacks": [{ "uuid": OTHER, "latency": 0 }] },
+        { "statusCode": 404, "label": "A name that is far too long for its column",
+          "rules": [rule, rule], "headers": [{ "key": "X-One", "value": "1" }] },
+        { "statusCode": 503, "label": "Down", "rules": vec![rule; 12], "rulesOperator": "AND" },
+    ]);
+    shop
+}
+
+#[test]
+fn the_columns_of_the_responses_stay_where_they_are() {
+    let folder = Folder::new();
+    let file = folder.environment("shop.json", &with_rules());
+    for size in [(1440.0, 900.0), (1100.0, 720.0), SMALLEST] {
+        let mut rt = sized(&folder, vec![file.clone()], size);
+        let mut rows = rt.elements();
+        rows.retain(|e| e.role == "option" && e.path.contains("/responses/"));
+        let mut lefts = Vec::new();
+        for selected in &rows {
+            rt.click(selected.key.as_deref().expect("a key"));
+            for name in ["Body", "Headers", "Rules", "Callbacks", "Settings"] {
+                tab(&mut rt, "response-tabs", name);
+                for row in &rows {
+                    let within = format!("{}/", row.path);
+                    // The left edges of the status, the name and the sentence.
+                    let mut words: Vec<f32> = rt
+                        .elements()
+                        .into_iter()
+                        .filter(|e| e.path.starts_with(&within))
+                        .filter(|e| e.text.as_ref().is_some_and(|t| !t.is_empty()))
+                        .map(|e| e.rect[0])
+                        .collect();
+                    words.sort_by(f32::total_cmp);
+                    words.dedup();
+                    lefts.push(words);
+                }
+            }
+        }
+        assert_eq!(lefts.len(), 45);
+        assert_eq!(lefts[0].len(), 3, "{lefts:?}");
+        assert!(lefts.iter().all(|l| *l == lefts[0]), "{size:?}: {lefts:?}");
+    }
+}
+
+#[test]
+fn every_part_of_a_response_starts_as_far_under_the_tabs() {
+    let folder = Folder::new();
+    let file = folder.environment("shop.json", &with_rules());
+    let mut rt = sized(&folder, vec![file], (1100.0, 720.0));
+    let under = |rt: &Runtime<Window>, first: &ElementInfo| gap(&keyed(rt, "response-tabs"), first);
+    let show = |rt: &mut Runtime<Window>, name: &str| {
+        tab(rt, "response-tabs", name);
+        settle(rt);
+    };
+    assert_eq!(under(&rt, &keyed(&rt, "gutter-numbers")), 12.0, "Body");
+    show(&mut rt, "Callbacks");
+    let send = keyed(&rt, "send-0-trigger");
+    assert_eq!(under(&rt, &send), 12.0, "Callbacks");
+    assert_eq!(gap(&send, &keyed(&rt, "add-send")), 12.0);
+    show(&mut rt, "Settings");
+    assert_eq!(under(&rt, &worded(&rt, "Latency")), 12.0, "Settings");
+    let name = "Response 404 A name that is far too long for its column";
+    click(&mut rt, "option", name);
+    show(&mut rt, "Headers");
+    let header = keyed(&rt, "header-Response-0-Name");
+    assert_eq!(under(&rt, &header), 12.0, "Headers");
+    show(&mut rt, "Rules");
+    let [combine, first, second, add] =
+        ["rules-operator-trigger", "rule-0", "rule-1", "add-rule"].map(|key| keyed(&rt, key));
+    assert_eq!(under(&rt, &combine), 12.0, "Rules");
+    assert_eq!(gap(&combine, &first), 12.0);
+    assert_eq!(gap(&first, &second), 8.0);
+    assert_eq!(gap(&second, &add), 12.0);
 }
 
 #[test]

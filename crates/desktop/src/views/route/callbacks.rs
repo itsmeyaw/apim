@@ -102,6 +102,7 @@ pub(super) fn view(
             .on_press(send(|| change(SendChange::Add)))
             .build(k)
             .key("add-send")
+            .mt(space::TIGHT)
     });
     col()
         .key("sends")

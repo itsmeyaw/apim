@@ -333,7 +333,8 @@ pub(super) fn view(
         .control_size(ControlSize::Small)
         .on_press(send(|| change(RuleChange::Add)))
         .build(k)
-        .key("add-rule");
+        .key("add-rule")
+        .mt(space::TIGHT);
     col()
         .key("rules")
         .w_full()
@@ -341,7 +342,7 @@ pub(super) fn view(
         .items_start()
         .children(ignored)
         .children(first)
-        .children(combine)
+        .children(combine.map(|combine| combine.mb(space::TIGHT)))
         .children(empty)
         .children(rules)
         .child(add)
