@@ -4,14 +4,16 @@
 use std::fs;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, mpsc};
 use std::time::Duration;
 
 use futures_util::{SinkExt as _, StreamExt as _};
-use mockaw_server::{Event, Options};
+use mockaw_server::{AdminApi, Event, MockServer, Options};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
-use tokio::task::yield_now;
+use tokio::task::{block_in_place, yield_now};
 use tokio::time::timeout;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
@@ -20,7 +22,8 @@ use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::{WebSocketStream, client_async};
 
 use crate::support::{
-    Server, environment, response, route, send, start, start_with, tasks, until_tasks, uuid,
+    Server, environment, is_first_again, positions, response, route, send, start, start_with,
+    tasks, until_tasks, uuid,
 };
 
 /// How long anything may take before the test fails.
@@ -437,6 +440,126 @@ async fn broadcast_sends_every_client_the_same_messages() {
         seen = hear(&mut first).await;
     }
     assert_eq!(hears(&mut first, 2).await, later[1..]);
+}
+
+/// A `BROADCAST` Route with the Responses of [`positions`].
+fn positioned(mode: Value, responses: &[Value]) -> Value {
+    let mut changes = streaming("BROADCAST");
+    changes["responseMode"] = mode;
+    socket("br", responses, changes)
+}
+
+#[tokio::test]
+async fn a_reset_restarts_a_broadcast_for_the_clients_that_stay() {
+    for (mode, responses) in positions() {
+        let server = start(&[positioned(mode, &responses)], json!({})).await;
+        let mut client = connect(server.address(), "/br").await;
+        assert_eq!(
+            hears(&mut client, 3).await,
+            ["first 1", "second 2", "later 3"]
+        );
+
+        server.server.reset().expect("resets");
+
+        while !is_first_again(&hear(&mut client).await) {}
+        let next = hear(&mut client).await;
+        assert!(next.starts_with("second "), "{next}");
+    }
+}
+
+#[tokio::test]
+async fn a_reset_restarts_a_broadcast_that_nobody_hears() {
+    for (mode, responses) in positions() {
+        let server = start(&[positioned(mode, &responses)], json!({})).await;
+        let idle = tasks();
+        let mut first = connect(server.address(), "/br").await;
+        hears(&mut first, 2).await;
+        drop(first);
+        until_tasks(idle).await;
+
+        server.server.reset().expect("resets");
+
+        let mut second = connect(server.address(), "/br").await;
+        assert_eq!(
+            hears(&mut second, 3).await,
+            ["first 1", "second 2", "later 3"]
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_message_under_way_during_a_reset_is_not_sent() {
+    let [_, (mode, mut responses)] = positions();
+    // A Rule that is given up on, so that each choice of a Response is reported from inside it.
+    let mut unchecked = response("never");
+    unchecked["default"] = json!(false);
+    unchecked["rules"] = json!([{
+        "target": "templating", "modifier": "a".repeat(70_000), "value": "(a)\\1",
+        "operator": "regex",
+    }]);
+    responses.insert(1, unchecked);
+    let (under_way, mut waiting) = tokio::sync::mpsc::unbounded_channel();
+    let (release, released) = mpsc::channel::<()>();
+    let released = Mutex::new(released);
+    let choices = AtomicUsize::new(0);
+    let events = move |event| {
+        // The third message waits while it is made.
+        if matches!(event, Event::Error { .. }) && choices.fetch_add(1, Ordering::Relaxed) == 2 {
+            under_way.send(()).expect("the test waits");
+            let released = released.lock().expect("lock");
+            // Over too when the test fails and drops `release`.
+            block_in_place(|| released.recv_timeout(PATIENCE).unwrap_or_else(drop));
+        }
+    };
+    let environment = environment(&[positioned(mode, &responses)], json!({}));
+    let server = MockServer::start(environment, Options::default(), events)
+        .await
+        .expect("starts");
+    let mut first = connect(server.address(), "/br").await;
+    assert_eq!(hears(&mut first, 2).await, ["first 1", "second 2"]);
+    let held = timeout(PATIENCE, waiting.recv()).await;
+    held.expect("in time").expect("is held");
+
+    server.reset().expect("resets");
+    let mut second = connect(server.address(), "/br").await;
+    // The pong shows that its task reads, so it has joined the Route.
+    let sent = second.send(Message::Ping(Vec::new().into())).await;
+    sent.expect("sends");
+    let pong = timeout(PATIENCE, second.next()).await.expect("in time");
+    assert!(matches!(pong, Some(Ok(Message::Pong(_)))), "{pong:?}");
+    release.send(()).expect("is held");
+
+    let next = [hear(&mut first).await, hear(&mut second).await];
+    assert_eq!(next, ["first 1", "first 1"]);
+}
+
+#[tokio::test]
+async fn a_state_purge_keeps_the_position_of_a_broadcast() {
+    let options = Options {
+        admin_api: Some(AdminApi {
+            token: Some("test-token".to_owned()),
+            cors_origins: Vec::new(),
+        }),
+        ..Options::default()
+    };
+    let purge = "POST /mockoon-admin/state/purge HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\
+        Authorization: Bearer test-token\r\nContent-Length: 0\r\n\r\n";
+    for (mode, responses) in positions() {
+        let routes = [positioned(mode, &responses)];
+        let server = start_with(environment(&routes, json!({})), options.clone()).await;
+        let idle = tasks();
+        let mut first = connect(server.address(), "/br").await;
+        hears(&mut first, 2).await;
+        drop(first);
+        until_tasks(idle).await;
+
+        assert_eq!(send(server.address(), purge).await.status, 200);
+
+        let mut second = connect(server.address(), "/br").await;
+        let message = hear(&mut second).await;
+        // The global variables are gone, so the count starts again; the position does not.
+        assert_eq!(message, "later 1");
+    }
 }
 
 #[tokio::test]

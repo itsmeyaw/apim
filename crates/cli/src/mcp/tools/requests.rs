@@ -95,7 +95,8 @@ impl Mocks {
         Ok(Done::new(
             format!(
                 "Mock server '{name}' was reset: Data Buckets, sequences and global variables are \
-                 as after a start. Its requests were cleared too."
+                 as after a start. A connection that stays open keeps its own count (UNICAST, \
+                 replies). Its requests were cleared too."
             ),
             json!({ "uuid": uuid, "name": name, "requestsCleared": true }),
         ))

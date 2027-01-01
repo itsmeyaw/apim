@@ -272,7 +272,8 @@ fn reset_mock() -> Tool {
     Tool {
         name: "reset_mock",
         description: "Puts a mock started in this session back to how it was at its start: \
-                      Data Buckets, sequences and global variables. Its requests are cleared \
+                      Data Buckets, sequences and global variables. A connection that stays \
+                      open keeps its own count (UNICAST, replies). Its requests are cleared \
                       too, and requests still being answered are not added. Its file is not \
                       changed.",
         input: object(json!({ "uuid": uuid() }), &["uuid"]),

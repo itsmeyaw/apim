@@ -2,8 +2,7 @@
 //! of it gets.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use mockaw_core::Route;
 use tokio::sync::broadcast::{Receiver, Sender};
@@ -12,14 +11,25 @@ use super::push::{self, Push};
 use super::session::ticks;
 use crate::request_data::RequestData;
 use crate::server::Live;
+use crate::template::Globals;
 
 /// Messages a slow client may fall behind before it misses some.
 const BACKLOG: usize = 16;
 
+/// Where a Route is in its Responses.
+#[derive(Clone)]
+struct Position {
+    /// The global variables it counts under. A reset, and only a reset, makes new ones. Weak, so
+    /// that an idle channel does not keep the old ones.
+    globals: Weak<Globals>,
+    /// The number of the next message, as Rules count them.
+    number: u64,
+}
+
 struct Channel {
     route: Arc<Route>,
-    /// The number of the next message, as Rules count them. Kept while no client listens.
-    number: Arc<AtomicU64>,
+    /// Where the last ticker left off. A running one has its own.
+    position: Position,
     sender: Sender<Push>,
     /// Whether a ticker feeds `sender`.
     running: bool,
@@ -46,7 +56,10 @@ impl Broadcasts {
         let mut channels = self.lock();
         let new = || Channel {
             route: Arc::clone(route),
-            number: Arc::new(AtomicU64::new(1)),
+            position: Position {
+                globals: Weak::new(),
+                number: 1,
+            },
             sender: Sender::new(BACKLOG),
             running: false,
         };
@@ -64,7 +77,7 @@ impl Broadcasts {
         let ticker = Ticker {
             live: Arc::clone(live),
             route: Arc::clone(route),
-            number: Arc::clone(&channel.number),
+            position: channel.position.clone(),
             sender: channel.sender.clone(),
             request: request(),
         };
@@ -76,14 +89,14 @@ impl Broadcasts {
 struct Ticker {
     live: Arc<Live>,
     route: Arc<Route>,
-    number: Arc<AtomicU64>,
+    position: Position,
     sender: Sender<Push>,
     request: RequestData,
 }
 
 impl Ticker {
     /// Until no client listens, or the Route changes.
-    async fn run(self) {
+    async fn run(mut self) {
         let mut ticks = ticks(&self.route);
         loop {
             tokio::select! {
@@ -95,19 +108,15 @@ impl Ticker {
                     continue;
                 }
             }
-            match self.message().await {
-                // An error means that all have just left.
-                Ok(Some(push)) => drop(self.sender.send(push)),
-                Ok(None) => {}
-                Err(RouteChanged) => {
-                    self.stop(true);
-                    return;
-                }
+            if let Err(RouteChanged) = self.send_next().await {
+                self.stop(true);
+                return;
             }
         }
     }
 
-    /// Marks the channel as without a ticker, unless a client has just joined it.
+    /// Marks the channel as without a ticker, unless a client has just joined it, and leaves the
+    /// position there for the next one.
     fn stop(&self, anyway: bool) -> bool {
         let mut channels = self.live.sockets.broadcasts.lock();
         if !anyway && self.sender.receiver_count() > 0 {
@@ -116,18 +125,28 @@ impl Ticker {
         let channel = channels.get_mut(&self.route.uuid);
         if let Some(channel) = channel.filter(|c| c.sender.same_channel(&self.sender)) {
             channel.running = false;
+            channel.position = self.position.clone();
         }
         true
     }
 
     /// Rendered once, for all clients.
-    async fn message(&self) -> Result<Option<Push>, RouteChanged> {
+    async fn send_next(&mut self) -> Result<(), RouteChanged> {
         let shared = self.live.current();
         let route = shared.routes.unchanged(&self.route).ok_or(RouteChanged)?;
-        let mut number = self.number.load(Ordering::Relaxed);
-        let push = push::next(&shared, route, &self.request, &mut number).await;
-        self.number.store(number, Ordering::Relaxed);
-        Ok(push)
+        // Other global variables than those counted under mean that there was a reset.
+        let globals = Arc::downgrade(&shared.templates.globals);
+        if !self.position.globals.ptr_eq(&globals) {
+            self.position = Position { globals, number: 1 };
+        }
+        let number = &mut self.position.number;
+        if let Some(push) = push::next(&shared, route, &self.request, number).await {
+            // Making it can take long (a file, a Template). What a reset has overtaken is not
+            // sent. An error means that all have just left.
+            let send = || drop(self.sender.send(push));
+            self.live.unless_reset(&shared.templates.globals, send);
+        }
+        Ok(())
     }
 }
 

@@ -340,6 +340,15 @@ impl Live {
         self.transactions.clear();
         self.current().report(Event::Cleared);
     }
+
+    /// Runs `then` unless a reset has replaced `globals`, and lets no reset happen meanwhile.
+    /// `then` must not read `current`: a second read deadlocks if a writer waits in between.
+    pub(crate) fn unless_reset(&self, globals: &Arc<Globals>, then: impl FnOnce()) {
+        let current = self.current.read().unwrap_or_else(PoisonError::into_inner);
+        if Arc::ptr_eq(globals, &current.templates.globals) {
+            then();
+        }
+    }
 }
 
 /// A running Mock Server. Dropping it closes every connection at once.
@@ -462,7 +471,8 @@ impl MockServer {
 
     /// Puts everything back to how it was at the start: no Transactions or global variables, new
     /// Data Buckets and Routes that count from the start. The Environment stays as it was last
-    /// given.
+    /// given. Clients stay connected: a `BROADCAST` Route counts from the start again, while the
+    /// count of the messages of one connection (`UNICAST`, replies) stays.
     pub fn reset(&self) -> io::Result<()> {
         self.live.start_over()
     }
