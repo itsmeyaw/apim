@@ -97,6 +97,8 @@ pub struct Window {
     menu: Option<RowMenu>,
     /// The menu of a part of the Route editor, while it is open.
     part_menu: Option<(About, MenuAt)>,
+    /// What is being typed to find a Response, and when the last of it was.
+    typed: Option<(String, f64)>,
     renaming: Option<Renaming>,
     /// Which lists of choices are open.
     selects: HashMap<String, SelectState>,
@@ -151,6 +153,7 @@ impl Window {
             background: None,
             menu: None,
             part_menu: None,
+            typed: None,
             renaming: None,
             selects: HashMap::new(),
             comboboxes: HashMap::new(),
@@ -225,10 +228,10 @@ impl Window {
         {
             views::reveal_tab(route, tx);
         }
-        if let Some(shown) = self
-            .response()
-            .filter(|&shown| Some(shown) != response.as_ref())
-        {
+        // Its list starts at the top whenever it comes into view.
+        let now = (place, self.workspace.view, self.route().cloned());
+        let moved = self.response() != response.as_ref() || now != before;
+        if let Some(shown) = self.response().filter(|_| moved) {
             views::reveal_response(shown, tx);
         }
         self.form.sync(&self.workspace);

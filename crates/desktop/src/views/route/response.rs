@@ -1,7 +1,7 @@
 //! The list of Responses with when each is sent, and the parts of the selected one.
 
 use mockaw_core::{Method, Route, RouteResponse, RouteType};
-use rune::{El, PointerPress, Tx, col, row, text};
+use rune::{El, Key, KeyEvent, PointerPress, Tx, col, row, text};
 use rune_kit::headless::filter_combobox_options;
 use rune_kit::{ComboboxOption, Kit, Select};
 
@@ -26,6 +26,13 @@ const MOST: f32 = 204.0;
 const LESS: f32 = 172.0;
 /// The column of the status, with room for the mark that it can be changed.
 const STATUS_WIDTH: f32 = 40.0;
+/// The column of the name, in a narrow editor, a usual one and a wide one. What is in a row does
+/// not change it, so that the sentences start in one line.
+const NAME_WIDTHS: [f32; 3] = [128.0, 152.0, 192.0];
+/// From this height of the editor on, the list shows a few more Responses.
+const TALL: f32 = 520.0;
+/// What is typed after a pause of so many seconds begins another search.
+const PAUSE: f64 = 1.0;
 /// The key of the list.
 const LIST: &str = "responses";
 
@@ -124,7 +131,7 @@ fn in_line(control: El, k: &Kit) -> El {
 fn cells(
     window: &Window,
     (route, response): (&Route, &RouteResponse),
-    selected: bool,
+    (selected, name_width): (bool, f32),
     theme: &Theme,
     layer: &mut Vec<El>,
 ) -> [Option<El>; 2] {
@@ -147,7 +154,7 @@ fn cells(
         let words = text(name.to_owned()).font(k.ty.ui).color(k.c.text_base);
         words.truncate().help_when_truncated(name.to_owned())
     };
-    [code, Some(col().w(0.0).grow(1.0).min_w(0.0).child(name))]
+    [code, Some(col().w(name_width).child(name))]
 }
 
 /// When a Response is sent, in two lines at most.
@@ -162,7 +169,7 @@ fn sentence(when: &str, selected: bool, k: &Kit) -> El {
     // The room of the menu's button. It is inside the share, which it must not make wider.
     let room = if selected { space::GROUP } else { 0.0 };
     let words = col().w_full().pr(room).child(words);
-    col().w(0.0).grow(2.0).min_w(0.0).child(words)
+    col().w(0.0).grow(1.0).min_w(0.0).child(words)
 }
 
 /// The button for the menu of the Response that is `said` so. It is over the end of the sentence,
@@ -185,16 +192,14 @@ fn menu_button(response: &RouteResponse, said: &str, selected: bool, k: &Kit) ->
 fn line(
     window: &Window,
     (document, route): (&Document, &Route),
-    (index, when): (usize, &str),
+    (index, when, name_width): (usize, &str, f32),
     theme: &Theme,
     layer: &mut Vec<El>,
 ) -> Option<El> {
     let k = &theme.kit;
     let response = route.responses.get(index)?;
     let selected = document.response.as_ref() == Some(&response.uuid);
-    let name = name_of(route, response);
-    let said = status_of(route, response)
-        .map_or_else(|| name.to_owned(), |status| format!("{status} {name}"));
+    let said = said(route, response);
     let (shown, secondary) = (response.uuid.clone(), response.uuid.clone());
     let row = row()
         .key(key(&response.uuid))
@@ -216,29 +221,81 @@ fn line(
         .on_secondary_press(move |window: &mut Window, at: PointerPress, tx: &mut Tx| {
             open_menu(window, &secondary, MenuAt::Pointer(at), tx);
         })
-        // Shares of the width, whatever is in them, so that the columns line up.
         .children(
-            cells(window, (route, response), selected, theme, layer)
-                .into_iter()
-                .flatten(),
+            cells(
+                window,
+                (route, response),
+                (selected, name_width),
+                theme,
+                layer,
+            )
+            .into_iter()
+            .flatten(),
         )
         .child(sentence(when, selected, k))
         .child(menu_button(response, &said, selected, k));
     Some(marked(row, selected, theme))
 }
 
-/// The Responses in the order they are tried. In a `tall` window more of them are in sight.
+/// What is said of a Response to tell it from the others.
+fn said(route: &Route, response: &RouteResponse) -> String {
+    let name = name_of(route, response);
+    status_of(route, response).map_or_else(|| name.to_owned(), |status| format!("{status} {name}"))
+}
+
+/// Goes to the first Response whose status or name begins with what is typed.
+fn find(window: &mut Window, event: &KeyEvent, tx: &mut Tx) -> bool {
+    let Key::Text(text) = &event.key else {
+        return false;
+    };
+    let now = tx.clock();
+    let before = window.typed.take().filter(|(_, at)| now - at < PAUSE);
+    let mut typed = before.map_or_else(String::new, |(typed, _)| typed);
+    if typed.is_empty() && text.trim().is_empty() {
+        // A space presses the row.
+        return false;
+    }
+    typed.push_str(&text.to_lowercase());
+    let route = (window.workspace.document()).and_then(Document::selected_route);
+    let found = route.and_then(|route| {
+        let begins = |words: &str| words.to_lowercase().starts_with(&typed);
+        let mut shown = when::lines(route)
+            .into_iter()
+            .filter_map(|(index, _)| route.responses.get(index?));
+        shown.find(|r| begins(&said(route, r)) || begins(name_of(route, r)))
+    });
+    if let Some(response) = found {
+        tx.focus_when_shown_and_reveal(key(&response.uuid), true);
+    }
+    window.typed = Some((typed, now));
+    true
+}
+
+/// The Responses in the order they are tried, in an editor of this `size`, once it is known.
 pub(super) fn list(
     window: &Window,
     (document, route): (&Document, &Route),
-    tall: bool,
+    size: Option<[f32; 2]>,
     theme: &Theme,
     layer: &mut Vec<El>,
 ) -> El {
+    let tall = size.is_none_or(|[_, height]| height >= TALL);
+    let [narrow, usual, wide] = NAME_WIDTHS;
+    let name_width = match size {
+        Some([width, _]) if width <= 480.0 => narrow,
+        Some([width, _]) if width >= rules::WIDE => wide,
+        _ => usual,
+    };
     let mut lines = Vec::new();
     for (index, when) in when::lines(route) {
         lines.extend(match index {
-            Some(index) => line(window, (document, route), (index, &when), theme, layer),
+            Some(index) => line(
+                window,
+                (document, route),
+                (index, &when, name_width),
+                theme,
+                layer,
+            ),
             None => Some(
                 muted(when, theme)
                     .key("past")
@@ -252,6 +309,8 @@ pub(super) fn list(
         .role("listbox")
         .label("Responses")
         .focus_group()
+        .focus_group_wrap(false)
+        .on_key(find)
         .w_full()
         .max_h(if tall { MOST } else { LESS })
         .px(space::NEAR)

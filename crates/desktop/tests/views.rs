@@ -10,9 +10,11 @@ use std::path::PathBuf;
 
 use common::{Folder, shown, wait, window};
 use mockaw_desktop::Window;
-use rune::{Key, Mods, Runtime};
+use rune::{ElementInfo, Key, Mods, Runtime};
 use serde_json::{Value, json};
-use ui::{choose, click, confirm, loaded, press, retype, saved, search, step, tab, tap, view};
+use ui::{
+    choose, click, confirm, loaded, press, retype, saved, search, step, tab, tap, type_text, view,
+};
 
 const FIRST: &str = "22222222-2222-4222-8222-222222222222";
 const SECOND: &str = "33333333-3333-4333-8333-333333333333";
@@ -506,34 +508,47 @@ fn a_path_that_cannot_be_served_is_pointed_out() {
     assert!(shown(&rt).contains("An earlier Route has the same method and path"));
 }
 
-#[test]
-fn one_of_fifty_responses_is_edited_in_its_row() {
-    let folder = Folder::new();
+/// A window with a Route of fifty Responses, and its file.
+fn fifty(folder: &Folder) -> (Runtime<Window>, PathBuf) {
     let mut environment = everything();
     let responses: Vec<Value> = (0..50)
         .map(|n| json!({ "label": format!("case {n}"), "statusCode": 200 + n % 5 }))
         .collect();
     environment["routes"][0]["responses"] = responses.into();
-    let (mut rt, file) = open(&folder, &environment);
-    let place = |rt: &Runtime<Window>, name: &str| {
-        let mut elements = rt.elements().into_iter();
-        let row = elements.find(|e| e.accessible_name.as_deref() == Some(name));
-        row.expect("the row")
-    };
-    let list = |rt: &Runtime<Window>| {
-        let mut elements = rt.elements().into_iter();
-        let list = elements.find(|e| e.key.as_deref() == Some("responses-scroll-area"));
-        list.expect("the list").rect
-    };
-    assert!(list(&rt)[3] <= 204.0, "the list leaves room for the body");
+    open(folder, &environment)
+}
 
-    let row = place(&rt, "Response 202 case 47");
+/// The row of the Response that is called `name`.
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+fn response_row(rt: &Runtime<Window>, name: &str) -> ElementInfo {
+    let mut elements = rt.elements().into_iter();
+    let row = elements.find(|e| e.accessible_name.as_deref() == Some(name));
+    row.expect("the row")
+}
+
+/// Fails unless `row` is in sight in the list of Responses, which leaves room for the body.
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+fn in_sight(rt: &Runtime<Window>, row: &ElementInfo) {
+    let mut elements = rt.elements().into_iter();
+    let list = elements.find(|e| e.key.as_deref() == Some("responses-scroll-area"));
+    let [_, top, _, height] = list.expect("the list").rect;
+    assert!(height <= 204.0, "{height}");
+    assert!(row.rect[1] >= top && row.rect[1] + row.rect[3] <= top + height);
+}
+
+#[test]
+fn one_of_fifty_responses_is_edited_in_its_row() {
+    let folder = Folder::new();
+    let (mut rt, file) = fifty(&folder);
+    let row = response_row(&rt, "Response 202 case 47");
     tap(&mut rt, row.key.as_deref().expect("a key"));
     // What is added is shown, wherever the list was.
     tap(&mut rt, "add-response");
-    let [_, top, _, height] = list(&rt);
-    let added = place(&rt, "Response 200 OK").rect;
-    assert!(added[1] >= top && added[1] + added[3] <= top + height);
+    in_sight(&rt, &response_row(&rt, "Response 200 OK"));
+    // Another page starts the list at the top again.
+    view(&mut rt, "Data");
+    view(&mut rt, "Routes");
+    in_sight(&rt, &response_row(&rt, "Response 200 OK"));
     tap(&mut rt, row.key.as_deref().expect("a key"));
     retype(&mut rt, "response-label", "found");
     saved(&mut rt, &file, |f| {
@@ -545,6 +560,45 @@ fn one_of_fifty_responses_is_edited_in_its_row() {
     saved(&mut rt, &file, |f| {
         f["routes"][0]["responses"][47]["statusCode"] == 299
     });
+}
+
+#[test]
+fn the_keyboard_goes_through_the_responses_and_typing_finds_one() {
+    let folder = Folder::new();
+    let (mut rt, _) = fifty(&folder);
+    let focused = |rt: &Runtime<Window>| {
+        let mut elements = rt.elements().into_iter();
+        let row = elements.find(|e| e.focused).expect("the focus");
+        in_sight(rt, &row);
+        row.accessible_name.expect("a name")
+    };
+    let first = response_row(&rt, "Response 201 case 1");
+    tap(&mut rt, first.key.as_deref().expect("a key"));
+    for (key, name) in [
+        (Key::End, "Response 200 case 0"),
+        (Key::Down, "Response 200 case 0"),
+        (Key::Home, "Response 201 case 1"),
+        (Key::Up, "Response 201 case 1"),
+        (Key::Down, "Response 202 case 2"),
+    ] {
+        press(&mut rt, key, Mods::default());
+        assert_eq!(focused(&rt), name);
+    }
+    type_text(&mut rt, "204");
+    assert_eq!(focused(&rt), "Response 204 case 4");
+    for _ in 0..90 {
+        rt.frame(1.0 / 60.0);
+    }
+    type_text(&mut rt, "case 47");
+    assert_eq!(focused(&rt), "Response 202 case 47");
+    press(&mut rt, Key::Enter, Mods::default());
+    let row = response_row(&rt, "Response 202 case 47");
+    let response = rt
+        .state
+        .workspace
+        .document()
+        .and_then(|d| d.response.clone());
+    assert_eq!(row.key, response.map(|uuid| format!("response-{uuid}")));
 }
 
 #[test]

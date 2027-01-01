@@ -26,9 +26,6 @@ use crate::{MenuTarget, Window};
 pub(crate) use more::About;
 pub(crate) use response::{Tab, reveal};
 
-/// From this height on, the list of Responses shows a few more of them.
-const TALL: f32 = 520.0;
-
 /// The gap that a field of the kit has between what leads and its text.
 const AFTER_LEAD: f32 = 6.0;
 
@@ -397,7 +394,6 @@ pub(super) fn view(
     let Some(route) = document.selected_route() else {
         return centered().child(muted("No Route is selected.", theme));
     };
-    let tall = size.is_none_or(|[_, height]| height >= TALL);
     let mut column = col()
         .key("route")
         .w_full()
@@ -407,7 +403,7 @@ pub(super) fn view(
         .children(path_note(document, route, theme))
         .child(about(window, route, theme, layer))
         .child(responses_bar(window, route, theme, layer).mt(space::FIELD))
-        .child(response::list(window, (document, route), tall, theme, layer).mt(space::TIGHT));
+        .child(response::list(window, (document, route), size, theme, layer).mt(space::TIGHT));
     if let Some(response) = document.selected_response() {
         let shown = response::tabs_of(document, route, response);
         let tab = window.response_tab;
