@@ -37,10 +37,14 @@ Darwin)
         "$app/Contents/Info.plist"
     # The ad-hoc signature Apple Silicon needs. It covers Info.plist, so it comes last.
     codesign --force --deep --sign - "$app"
-    mkdir "$out/dmg"
+    mkdir -p "$out/dmg/.background"
     cp -R "$app" "$out/dmg/"
     ln -s /Applications "$out/dmg/Applications"
-    hdiutil create -quiet -volname Mockaw -srcfolder "$out/dmg" -format ULMO \
+    # The window Finder opens (docs/dmg-window.md). Its layout finds the picture by the volume and
+    # file names, on HFS+.
+    cp packaging/dmg/background.jpg "$out/dmg/.background/"
+    cp packaging/dmg/DS_Store "$out/dmg/.DS_Store"
+    hdiutil create -quiet -volname Mockaw -fs HFS+ -srcfolder "$out/dmg" -format ULMO \
         "dist/Mockaw-$version-macos-arm64.dmg"
     update_payload "$app" macos-arm64 aarch64-apple-darwin Mockaw.app
 
