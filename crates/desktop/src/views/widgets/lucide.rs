@@ -55,6 +55,7 @@ lucide! {
     CHEVRON_DOWN = "chevron-down", r#"<path d="m6 9 6 6 6-6" />"#;
     CHEVRON_RIGHT = "chevron-right", r#"<path d="m9 18 6-6-6-6" />"#;
     CHEVRON_UP = "chevron-up", r#"<path d="m18 15-6-6-6 6" />"#;
+    CIRCLE_DOT = "circle-dot", r#"<circle cx="12" cy="12" r="1" /><circle cx="12" cy="12" r="10" />"#;
     CIRCLE_X = "circle-x", r#"<circle cx="12" cy="12" r="10" /> <path d="m15 9-6 6" /> <path d="m9 9 6 6" />"#;
     COPY = "copy", r#"<rect width="14" height="14" x="8" y="8" rx="2" ry="2" /> <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />"#;
     COPY_PLUS = "copy-plus", r#"<line x1="15" x2="15" y1="12" y2="18" /><line x1="12" x2="18" y1="15" y2="15" /><rect width="14" height="14" x="8" y="8" rx="2" ry="2" /><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />"#;

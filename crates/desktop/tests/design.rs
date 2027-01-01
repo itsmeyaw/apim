@@ -1205,6 +1205,28 @@ fn trigger(rt: &Runtime<Window>, name: &str) -> ElementInfo {
     })
 }
 
+const TLS: &str = "TLS";
+const PROXY: &str = "Proxy Mode";
+const RECORDING: &str = "Recording requests as Routes";
+
+/// The icons of what is `on` are right after the words `before` them, whole and in this order, and
+/// each says what it is.
+fn assert_marked(rt: &Runtime<Window>, row: &str, before: &ElementInfo, on: &[&str]) {
+    let middle = |e: &ElementInfo| e.rect[1] + e.rect[3] / 2.0;
+    let mut end = before.rect[0] + before.rect[2] + 8.0;
+    for name in [TLS, PROXY, RECORDING] {
+        let is = |e: &ElementInfo| e.path.contains(row) && e.key.as_deref() == Some(name);
+        let mark = rt.elements().into_iter().find(is);
+        assert_eq!(mark.is_some(), on.contains(&name), "{name}");
+        let Some(mark) = mark else { continue };
+        assert!(is_icon(&mark), "{mark:?}");
+        assert!((mark.rect[0] - end).abs() < 0.6, "{name} is not at {end}");
+        assert!((middle(&mark) - middle(before)).abs() <= 1.0, "{name}");
+        assert_eq!(mark.help.as_deref(), Some(name));
+        end = mark.rect[0] + mark.rect[2] + 4.0;
+    }
+}
+
 #[test]
 fn an_environments_row_says_its_state_its_address_and_what_is_on() {
     let folder = Folder::new();
@@ -1230,7 +1252,7 @@ fn an_environments_row_says_its_state_its_address_and_what_is_on() {
             element
         };
         let name = says(&rt, "server-name", "Shop");
-        assert_on_one_line(&[name, says(&rt, "marks", "TLS, Proxy")], "the name");
+        assert_marked(&rt, &row, &name, &[TLS, PROXY]);
         let count = says(&rt, "count", "3");
         assert_eq!(count.help.as_deref(), Some("3 Routes"));
         let line = [
@@ -1241,15 +1263,16 @@ fn an_environments_row_says_its_state_its_address_and_what_is_on() {
         assert_on_one_line(&line, "the row");
         assert_eq!(
             trigger(&rt, "Shop").description.as_deref(),
-            Some("Stopped · localhost:3000 · 3 Routes · TLS · Proxy")
+            Some("Stopped · localhost:3000 · 3 Routes · TLS · Proxy Mode")
         );
 
         view(&mut rt, "Logs");
         tap(&mut rt, "record");
         settle(&mut rt);
-        let marks = keyed_in(&rt, &row, "marks").text;
-        assert_eq!(marks.as_deref(), Some("Recording, TLS, Proxy"));
-        says(&rt, "server-name", "Shop");
+        let name = says(&rt, "server-name", "Shop");
+        assert_marked(&rt, &row, &name, &[TLS, PROXY, RECORDING]);
+        let said = trigger(&rt, "Shop").description.expect("a description");
+        assert!(said.ends_with("· TLS · Proxy Mode · Recording requests as Routes"));
         // Bank has nothing on, and no Routes.
         let bank = trigger(&rt, "Bank").description;
         assert_eq!(bank.as_deref(), Some("Stopped · 127.0.0.1:0"));
@@ -1257,41 +1280,80 @@ fn an_environments_row_says_its_state_its_address_and_what_is_on() {
 }
 
 #[test]
-fn a_name_is_whole_before_all_that_is_on_is() {
+fn a_long_name_and_a_long_host_are_cut_before_what_is_on() {
     let folder = Folder::new();
-    let mut shop = environment("Bookshop API");
-    shop["proxyMode"] = true.into();
-    shop["tlsOptions"] = json!({ "enabled": true });
-    let file = folder.environment("shop.json", &shop);
-    let mut rt = sized(&folder, vec![file], SMALLEST);
-    rt.update(|window, _| window.workspace.environments[0].logs.recording = true);
+    let file = |number: u16| {
+        let mut shop = environment("The shop of the second warehouse in the north");
+        shop["hostname"] = "a-long-name.of-a-machine.in-the-warehouse.example.test".into();
+        shop["port"] = (40000 + number).into();
+        shop["proxyMode"] = true.into();
+        shop["tlsOptions"] = json!({ "enabled": true });
+        folder.environment(&format!("shop-{number}.json"), &shop)
+    };
+    // The last one is listed as stopped, in a single line.
+    let mut rt = sized(&folder, (1..=9).map(file).collect(), SMALLEST);
+    rt.update(|window, _| {
+        window.workspace.columns.environments = 232.0;
+        for environment in window.workspace.environments.iter_mut().take(8) {
+            environment.server = Server::Running { port: 1 };
+            environment.logs.recording = true;
+        }
+    });
     settle(&mut rt);
-    let (name, marks) = (keyed(&rt, "server-name"), keyed(&rt, "marks"));
-    assert!(!name.text_cut, "{name:?}");
-    assert!(marks.text_cut && marks.rect[2] >= 64.0, "{marks:?}");
-    assert_eq!(marks.help.as_deref(), Some("Recording, TLS, Proxy"));
+    let id = |at: usize| format!("{:?}", rt.state.workspace.environments[at].id);
+    let (first, low) = (id(0), id(8));
+    for key in ["server-name", "host"] {
+        let words = keyed_in(&rt, &first, key);
+        assert!(words.text_cut && words.help.is_some(), "{key}");
+    }
+    assert!(!keyed_in(&rt, &first, "count").text_cut);
+    let port = keyed_in(&rt, &low, "port");
+    assert!(!port.text_cut && port.text.as_deref() == Some("40009"));
+    let name = keyed_in(&rt, &first, "server-name");
+    for (row, before, on) in [
+        (&first, name, &[TLS, PROXY, RECORDING][..]),
+        (&low, port, &[TLS, PROXY]),
+    ] {
+        assert_marked(&rt, row, &before, on);
+        let last = keyed_in(&rt, row, on[on.len() - 1]);
+        let menu = found(&rt, "the button of the menu", |e| {
+            e.path.contains(row) && e.key.as_ref().is_some_and(|k| k.starts_with("actions-"))
+        });
+        assert!(last.rect[0] + last.rect[2] <= menu.rect[0]);
+    }
 }
 
 #[test]
-fn a_long_name_and_a_long_host_are_cut_and_nothing_lies_over_them() {
+fn the_mark_of_recording_fades_in_its_place_and_moves_nothing() {
     let folder = Folder::new();
-    let mut shop = environment("The shop of the second warehouse in the north");
-    shop["hostname"] = "a-long-name.of-a-machine.in-the-warehouse.example.test".into();
+    let mut shop = environment("Shop");
     shop["tlsOptions"] = json!({ "enabled": true });
     let file = folder.environment("shop.json", &shop);
-    let rt = sized(&folder, vec![file], SMALLEST);
-    let column = keyed(&rt, "environment-list").rect;
-    for key in ["server-name", "host"] {
-        let words = keyed(&rt, key);
-        assert!(words.text_cut && words.help.is_some(), "{key}");
-        assert!(words.rect[0] + words.rect[2] <= column[0] + column[2]);
+    let mut rt = sized(&folder, vec![file], SMALLEST);
+    settle(&mut rt);
+    let still = |rt: &Runtime<Window>| {
+        ["server-name", TLS].map(|key| keyed_in(rt, "environment-list", key).rect)
+    };
+    let before = still(&rt);
+    for on in [true, false] {
+        rt.update(move |window, tx| {
+            tx.animated();
+            window.workspace.environments[0].logs.recording = on;
+        });
+        let mut seen = Vec::new();
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+            assert_eq!(still(&rt), before);
+            let mark = rt.elements().into_iter().find(|e| {
+                e.path.contains("environment-list") && e.key.as_deref() == Some(RECORDING)
+            });
+            seen.push(mark.map_or(0.0, |e| e.opacity));
+        }
+        let partly = seen.iter().any(|opacity| (0.05..0.95).contains(opacity));
+        assert!(partly, "recording: {on}, {seen:?}");
+        let last = seen.last().copied().unwrap_or_default();
+        assert!(if on { last > 0.95 } else { last < 0.05 }, "{seen:?}");
     }
-    let (marks, count) = (keyed(&rt, "marks"), keyed(&rt, "count"));
-    assert!(!marks.text_cut && !count.text_cut);
-    let menu = found(&rt, "the button of the menu", |e| {
-        e.path.contains("environment-list") && e.path.contains("/actions-")
-    });
-    assert!(marks.rect[0] + marks.rect[2] <= menu.rect[0], "{marks:?}");
 }
 
 #[test]
@@ -1470,7 +1532,7 @@ fn of_many_environments_the_stopped_ones_are_last_in_one_line_each() {
     assert!(gap(&last, &title) >= 0.0 && gap(&title, &first) >= 0.0);
     assert_eq!(first.rect[3], 28.0);
     let row = format!("{:?}", named(&rt.state, "Shop 1").id);
-    assert_eq!(keyed_in(&rt, &row, "marks").text.as_deref(), Some("4001"));
+    assert_eq!(keyed_in(&rt, &row, "port").text.as_deref(), Some("4001"));
 
     // Each moves to the place of the next one in its group, past those between them in the file.
     for (name, choice, order) in [
@@ -1531,8 +1593,8 @@ fn a_second_press_at_the_same_place_is_for_the_same_server() {
         }
         if runs {
             // Its group does not say it, so the row does.
-            let marks = keyed_in(&rt, &row, "marks").text;
-            assert_eq!(marks.as_deref(), Some("Running"));
+            let state = keyed_in(&rt, &row, "port").text;
+            assert_eq!(state.as_deref(), Some("Running"));
         }
         rt.pointer_move(700.0, 500.0);
         settle(&mut rt);

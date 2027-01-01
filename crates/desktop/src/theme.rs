@@ -572,13 +572,14 @@ mod tests {
     }
 
     /// The surfaces text is drawn on.
-    fn surfaces(theme: &Theme) -> [Color; 5] {
+    fn surfaces(theme: &Theme) -> [Color; 6] {
         let c = &theme.kit.c;
         [
             c.bg_base,
             c.bg_deep,
             c.layer_01,
             c.layer_02,
+            c.surface_raised,
             c.surface_raised_hover,
         ]
     }

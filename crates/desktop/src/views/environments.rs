@@ -10,13 +10,14 @@ use rune::{
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, MenuItem};
 
 use crate::Window;
+use crate::motion;
 use crate::state::{
     Action, Content, Disk, EnvironmentId, FEW, Listed, OpenEnvironment, Server, Workspace,
 };
 use crate::theme::{Theme, size, space};
 use crate::views::commands::{self, Command};
 use crate::views::widgets::{
-    CARET, MenuAt, OpenMenu, input, lucide, menu, more_in_row, on_hover, with_keys, working,
+    CARET, MenuAt, OpenMenu, input, lucide, mark, menu, more_in_row, on_hover, with_keys, working,
 };
 use crate::views::{
     RING, ROW_PADDING, found_line, library, muted, openapi, preferences, reveal, scrolling, send,
@@ -68,8 +69,6 @@ const DOT: f32 = 8.0;
 const INDENT: f32 = DOT + space::NEAR;
 /// The two buttons at the end of a row, which never lie over its words.
 const BUTTONS: f32 = 2.0 * size::SMALL + space::TIGHT;
-/// What is left of several words beside a name that needs the room: the first of them.
-const MARK: f32 = 64.0;
 /// The square is heavier than the other icons of its button.
 const SQUARE: f32 = 12.0;
 
@@ -98,14 +97,25 @@ fn dot(color: Option<Color>, k: &Kit) -> El {
     }
 }
 
-/// What is on for an Environment.
-fn marks(environment: &OpenEnvironment) -> Vec<&'static str> {
+/// What is on for an Environment, each with the icon and colour that stand for it. Recording is
+/// last, so that nothing moves when it comes and goes.
+fn marks(environment: &OpenEnvironment, k: &Kit) -> Vec<(&'static str, &'static Icon, Color)> {
+    let c = &k.c;
     let on = environment.document().map(|d| &d.environment);
+    let recording = "Recording requests as Routes";
     let marks = [
-        // First, as it is what changes.
-        (environment.logs.recording, "Recording"),
-        (on.is_some_and(|e| e.tls_options.enabled), "TLS"),
-        (on.is_some_and(|e| e.proxy_mode), "Proxy"),
+        (
+            on.is_some_and(|e| e.tls_options.enabled),
+            ("TLS", &lucide::LOCK, c.warning.fg),
+        ),
+        (
+            on.is_some_and(|e| e.proxy_mode),
+            ("Proxy Mode", &lucide::SHIELD, c.info.fg),
+        ),
+        (
+            environment.logs.recording,
+            (recording, &lucide::CIRCLE_DOT, c.danger.fg),
+        ),
     ];
     let marks = marks.into_iter();
     marks.filter_map(|(on, mark)| on.then_some(mark)).collect()
@@ -284,7 +294,8 @@ fn host(environment: &OpenEnvironment) -> Option<String> {
 
 /// What the line under a name and the marks beside it say, for screen readers.
 fn said(environment: &OpenEnvironment, k: &Kit) -> String {
-    let marks = marks(environment).into_iter().map(str::to_owned);
+    let marks = marks(environment, k).into_iter();
+    let marks = marks.map(|(words, ..)| words.to_owned());
     let (state, _) = status(environment, k);
     let said: Vec<String> = std::iter::once(state.to_owned())
         .chain(host(environment))
@@ -301,24 +312,23 @@ fn title(environment: &OpenEnvironment, name: &str, look: Look<'_>, k: &Kit) -> 
     let port = environment.document().filter(|_| look.low).map(|d| {
         // One that was started stays here while the list is in use, and nothing else says so.
         if environment.server == Server::Stopped {
-            d.environment.port.to_string()
+            let port = d.environment.port.to_string();
+            line(port, k.c.text_muted, k).shrink_by(0.0)
         } else {
-            state.to_owned()
+            line(state.to_owned(), k.c.text_muted, k)
+                .min_w(0.0)
+                .shrink()
+                .help_when_truncated(state)
         }
     });
-    let marks = marks(environment).into_iter().map(str::to_owned);
-    let beside: Vec<String> = port.into_iter().chain(marks).collect();
-    let beside = (!beside.is_empty()).then(|| {
-        let words = beside.join(", ");
-        let marks = line(words.clone(), k.c.text_muted, k)
-            .key("marks")
-            .help_when_truncated(words);
-        // Several give way before the name does, a single one never.
-        if beside.len() > 1 {
-            marks.min_w(MARK).shrink_by(1e6)
-        } else {
-            marks.shrink_by(0.0)
-        }
+    let marks = marks(environment, k).into_iter().enumerate();
+    let marks = marks.map(|(at, (words, glyph, color))| {
+        // Nearer to each other than to the words before them.
+        let nearer = if at > 0 { -space::TIGHT } else { 0.0 };
+        mark(glyph, words, color)
+            .shrink_by(0.0)
+            .ml(nearer)
+            .transition(motion::fades())
     });
     let words = text(name.to_owned())
         .key("server-name")
@@ -338,7 +348,8 @@ fn title(environment: &OpenEnvironment, name: &str, look: Look<'_>, k: &Kit) -> 
         .items_center()
         .child(dot(color, k))
         .child(words)
-        .children(beside)
+        .children(port.map(|port| port.key("port")))
+        .children(marks)
 }
 
 fn entry(environment: &OpenEnvironment, look: Look<'_>, k: &Kit) -> El {
