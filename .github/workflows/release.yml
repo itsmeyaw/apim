@@ -56,13 +56,25 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: The tag matches Cargo.toml
+      - name: The tag matches Cargo.toml and is new
         id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
           if [[ $GITHUB_REF_TYPE == tag && $GITHUB_REF_NAME != "v$version" ]]; then
             echo "::error::Tag $GITHUB_REF_NAME does not match version $version in Cargo.toml"
             exit 1
+          fi
+          # An old tag started again would move `latest` back.
+          if [[ $GITHUB_REF_TYPE == tag ]]; then
+            released=$(gh release list -R "$GITHUB_REPOSITORY" --exclude-drafts -L 100 --json tagName --jq '.[].tagName | ltrimstr("v")')
+            if [[ $version != *-* ]]; then released=$(grep -v -e - <<<"$released" || true); fi
+            newest=$(printf '%s\n' "$released" "$version" | sort -V | tail -n 1)
+            if [[ $newest != "$version" ]] || grep -qxF "$version" <<<"$released"; then
+              echo "::error::$version is not newer than the published ${newest}"
+              exit 1
+            fi
           fi
           echo "version=$version" >>"$GITHUB_OUTPUT"
       - name: Say whether the app can update itself
