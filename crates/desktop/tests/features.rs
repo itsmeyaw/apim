@@ -110,6 +110,17 @@ fn the_address_of_a_route_is_one_that_a_client_can_ask() {
 }
 
 #[test]
+fn an_environment_without_routes_lists_what_can_be_added() {
+    let folder = Folder::new();
+    let (mut rt, file) = open(&folder, &shop(&[]));
+    assert!(shown(&rt).contains("No Routes yet"));
+    assert!(rt.find_by_role("button", "Add a Route or Folder").is_err());
+    click(&mut rt, "button", "WebSocket Route");
+    saved(&mut rt, &file, |f| f["routes"][0]["type"] == "ws");
+    assert!(!shown(&rt).contains("No Routes yet"));
+}
+
+#[test]
 fn a_filter_keeps_the_folders_around_what_it_finds_and_says_how_much_is_left() {
     const OUTER: &str = "a1111111-1111-4111-8111-111111111111";
     const INNER: &str = "b1111111-1111-4111-8111-111111111111";
@@ -152,7 +163,7 @@ fn a_filter_keeps_the_folders_around_what_it_finds_and_says_how_much_is_left() {
     assert!(!shown(&rt).contains("of 3 Routes"));
 
     retype(&mut rt, "filter", "nothing");
-    assert!(rows(&rt).is_empty());
+    assert_eq!(rows(&rt).len(), 0);
     assert!(shown(&rt).contains("No Route matches."));
 }
 

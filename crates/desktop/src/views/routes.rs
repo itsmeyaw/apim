@@ -18,8 +18,8 @@ use crate::state::{Action, Document, Edit, Row, RowItem};
 use crate::theme::{Theme, naming, size, space};
 use crate::views::commands::{self, Command};
 use crate::views::widgets::{
-    INSET, MenuAt, OpenMenu, at, at_end, beside, caret, copy_icon, input, late, lens, lucide, menu,
-    more_in_row, with_keys,
+    INSET, MenuAt, OpenMenu, Way, at, at_end, beside, blank, caret, copy_icon, input, late, lens,
+    lucide, menu, more_in_row, says, ways, with_keys,
 };
 use crate::views::{ROW_PADDING, muted, scrolling, send};
 use crate::{MenuTarget, Renaming, RowMenu, Window};
@@ -485,7 +485,7 @@ fn list(window: &Window, document: &Document, above: f32, theme: &Theme) -> El {
         .child(list);
     let list = watch_scroll_viewport(list, LIST);
     col()
-        // Keeps the list's state when the "No Routes" line comes and goes above it.
+        // Keeps the list's state when the "No Route matches." line comes and goes above it.
         .key("list")
         .w_full()
         .grow(1.0)
@@ -627,20 +627,24 @@ fn entries(window: &Window, document: &Document, target: &MenuTarget) -> Vec<Vec
             vec![delete],
         ];
     }
+    route_choices(window, document, uuid)
+}
+
+fn route_choices(window: &Window, document: &Document, uuid: &str) -> Vec<Vec<MenuItem>> {
     let (toggle, icon) = if document.disabled.contains(uuid) {
         ("Enable", &lucide::POWER)
     } else {
         ("Disable", &lucide::POWER_OFF)
     };
-    let copy = Edit::Duplicate(uuid.clone());
+    let copy = Edit::Duplicate(uuid.to_owned());
     // The keys are for the Route that is shown.
-    let copy = if document.route.as_ref() == Some(uuid) {
+    let copy = if document.route.as_deref() == Some(uuid) {
         command_choice("Duplicate", Command::DuplicateRoute, copy)
     } else {
         edit_choice("Duplicate", copy)
     };
     let elsewhere = {
-        let uuid = uuid.clone();
+        let uuid = uuid.to_owned();
         MenuItem::new("Duplicate to Environment…")
             .icon(&lucide::FILE_OUTPUT)
             .on_select_tx(move |window: &mut Window, tx: &mut Tx| {
@@ -660,9 +664,9 @@ fn entries(window: &Window, document: &Document, target: &MenuTarget) -> Vec<Vec
         vec![
             copy.icon(&lucide::COPY_PLUS),
             elsewhere,
-            edit_choice(toggle, Edit::ToggleRoute(uuid.clone())).icon(icon),
+            edit_choice(toggle, Edit::ToggleRoute(uuid.to_owned())).icon(icon),
         ],
-        move_choices(environment, uuid),
+        move_choices(&document.environment, uuid),
         vec![delete_choice(window, uuid)],
     ]
 }
@@ -762,30 +766,72 @@ fn left(document: &Document, overview: bool, k: &Kit) -> El {
     }
 }
 
+/// What can be added to an Environment without Routes.
+const WAYS: [Way; 5] = [
+    Way {
+        key: "first-http",
+        icon: &lucide::ZAP,
+        name: "HTTP Route",
+        about: "One method and path, with one or more Responses",
+        command: Command::AddHttpRoute,
+    },
+    Way {
+        key: "first-crud",
+        icon: &lucide::DATABASE,
+        name: "CRUD Route",
+        about: "Create, read, update and delete over a Data Bucket",
+        command: Command::AddCrudRoute,
+    },
+    Way {
+        key: "first-socket",
+        icon: &lucide::RADIO,
+        name: "WebSocket Route",
+        about: "Accepts connections, and answers or streams messages",
+        command: Command::AddWebSocketRoute,
+    },
+    Way {
+        key: "first-folder",
+        icon: &lucide::FOLDER,
+        name: "Folder",
+        about: "Groups Routes in the list and changes no path",
+        command: Command::AddFolder,
+    },
+    Way {
+        key: "first-import",
+        icon: &lucide::FILE_INPUT,
+        name: "Import OpenAPI…",
+        about: "Adds the Routes of a specification",
+        command: Command::ReimportOpenApi,
+    },
+];
+
+fn no_routes(theme: &Theme) -> El {
+    let about = "A Route is a method and a path, and what is sent back.";
+    let about = muted(about, theme);
+    blank([says("No Routes yet", [about], theme), ways(&WAYS, theme)]).key("no-routes")
+}
+
 pub(super) fn view(window: &Window, document: &Document, theme: &Theme, layer: &mut Vec<El>) -> El {
     let k = &theme.kit;
     let overview = document.route.is_none();
+    if overview && document.environment.root_children.is_empty() {
+        return no_routes(theme);
+    }
     let filtered = !document.filter.trim().is_empty();
     let above = if overview || filtered {
         space::NEAR
     } else {
         space::TIGHT
     };
-    let empty = document.rows.is_empty().then(|| {
-        let words = if filtered {
-            "No Route matches."
-        } else {
-            "No Routes"
-        };
-        muted(words, theme).px(space::EDGE).pt(above)
-    });
+    let nothing = filtered && document.rows.is_empty();
+    let nothing = nothing.then(|| muted("No Route matches.", theme).px(space::EDGE).pt(above));
     let column = col()
         .key("routes")
         .w_full()
         .h_full()
         .child(tools(window, overview, k))
         .children(filtered.then(|| left(document, overview, k)))
-        .children(empty)
+        .children(nothing)
         .child(list(window, document, above, theme));
     if let Some(RowMenu { target, at }) = &window.menu {
         let open = OpenMenu {

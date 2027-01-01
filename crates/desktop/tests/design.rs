@@ -1314,6 +1314,31 @@ fn assert_warned(rt: &Runtime<Window>, uuid: &str, when: &str) -> bool {
     late.opacity > 0.9
 }
 
+/// Checks the warning of the Route `uuid` at rest, under the pointer, with the focus and, in the
+/// narrow list, while it is shown.
+fn assert_always_warned(rt: &mut Runtime<Window>, uuid: &str, narrow: bool) {
+    let item = format!("route-list-item-{uuid}");
+    let what = |state: &str| format!("{uuid} {state}, narrow: {narrow}");
+    rt.pointer_move(1.0, 1.0);
+    settle(rt);
+    assert!(!assert_warned(rt, uuid, &what("at rest")));
+    let [x, y, _, height] = keyed(rt, &item).rect;
+    rt.pointer_move(x + 20.0, y + height / 2.0);
+    settle(rt);
+    assert!(assert_warned(rt, uuid, &what("hovered")));
+    rt.pointer_move(1.0, 1.0);
+    settle(rt);
+    rt.update(move |_, tx| tx.focus(item, true));
+    settle(rt);
+    assert!(assert_warned(rt, uuid, &what("focused")));
+    if narrow {
+        let select = Action::SelectRoute(uuid.to_owned());
+        rt.update(move |window, tx| window.dispatch(select, tx));
+        settle(rt);
+        assert!(assert_warned(rt, uuid, &what("selected")));
+    }
+}
+
 #[test]
 fn nothing_covers_the_warning_that_a_route_is_a_duplicate() {
     let folder = Folder::new();
@@ -1342,44 +1367,20 @@ fn nothing_covers_the_warning_that_a_route_is_a_duplicate() {
 
     for size in [(1400.0, 900.0), SMALLEST] {
         let mut rt = sized(&folder, Vec::new(), size);
+        overview(&mut rt);
+        settle(&mut rt);
+        for uuid in [ROWS[1], ROWS[3]] {
+            assert_always_warned(&mut rt, uuid, false);
+            let about = found(&rt, "the documentation", |e| {
+                e.path.contains(uuid) && e.text.as_deref() == Some("What it is for")
+            });
+            assert!(about.rect[2] > 50.0, "{:?}", about.rect);
+        }
         // The smallest window has no room for the list beside a Route.
-        for narrow in [false, true]
-            .into_iter()
-            .take(if size == SMALLEST { 1 } else { 2 })
-        {
+        if size != SMALLEST {
+            ui::show_route(&mut rt);
             for uuid in [ROWS[1], ROWS[3]] {
-                let what = |state: &str| format!("{uuid} {state}, narrow: {narrow}, {size:?}");
-                if narrow {
-                    // Another Route is shown first.
-                    ui::show_route(&mut rt);
-                } else {
-                    overview(&mut rt);
-                }
-                rt.pointer_move(1.0, 1.0);
-                settle(&mut rt);
-                assert!(!assert_warned(&rt, uuid, &what("at rest")));
-                if !narrow {
-                    let about = found(&rt, "the documentation", |e| {
-                        e.path.contains(uuid) && e.text.as_deref() == Some("What it is for")
-                    });
-                    assert!(about.rect[2] > 50.0, "{:?}", about.rect);
-                }
-                let [x, y, _, height] = keyed(&rt, &format!("route-list-item-{uuid}")).rect;
-                rt.pointer_move(x + 20.0, y + height / 2.0);
-                settle(&mut rt);
-                assert!(assert_warned(&rt, uuid, &what("hovered")));
-                rt.pointer_move(1.0, 1.0);
-                settle(&mut rt);
-                let item = format!("route-list-item-{uuid}");
-                rt.update(move |_, tx| tx.focus(item, true));
-                settle(&mut rt);
-                assert!(assert_warned(&rt, uuid, &what("focused")));
-                if narrow {
-                    let shown = Action::SelectRoute(uuid.to_owned());
-                    rt.update(move |window, tx| window.dispatch(shown, tx));
-                    settle(&mut rt);
-                    assert!(assert_warned(&rt, uuid, &what("selected")));
-                }
+                assert_always_warned(&mut rt, uuid, true);
             }
         }
     }
