@@ -17,7 +17,8 @@ use crate::state::{
 use crate::theme::{Theme, size, space};
 use crate::views::commands::{self, Command};
 use crate::views::widgets::{
-    CARET, MenuAt, OpenMenu, input, lucide, mark, menu, more_in_row, on_hover, with_keys, working,
+    CARET, MenuAt, OpenMenu, input, late, lucide, mark, menu, more_in_row, on_hover, with_keys,
+    working,
 };
 use crate::views::{
     RING, ROW_PADDING, found_line, library, muted, openapi, preferences, reveal, scrolling, send,
@@ -198,6 +199,26 @@ struct Look<'a> {
     menu: bool,
     /// What is looked for, in lower case.
     wanted: &'a str,
+    /// The colour of a row under the pointer.
+    hovered: Color,
+}
+
+impl Look<'_> {
+    /// Whether the button of the menu lies over the end of the words when it shows. Elsewhere it
+    /// has room of its own.
+    fn covers(self) -> bool {
+        self.low && !self.selected
+    }
+
+    /// The `row` with the colour that the ground of a button over it has, also when the focus
+    /// brings that.
+    fn lit(self, row: El) -> El {
+        match (self.covers(), self.menu) {
+            (true, true) => row.fill(self.hovered),
+            (true, false) => row.group_fill(self.hovered),
+            (false, _) => row,
+        }
+    }
 }
 
 /// The buttons at the end of a row. That of the menu shows on hover and on focus away from the
@@ -210,11 +231,19 @@ fn buttons(environment: &OpenEnvironment, name: &str, look: Look<'_>, k: &Kit) -
         window.environment_menu = Some((id, at.clone()));
     };
     let actions = more_in_row(format!("Actions for {name}"), look.menu, open, k).key(key);
+    let actions = if look.covers() {
+        late(vec![actions], look.hovered, true, look.menu)
+            .pin(Some(0.0), Some(0.0), None, None)
+            .key("late")
+    } else {
+        on_hover(actions, look.selected || look.menu)
+    };
     row()
         .key("buttons")
         .w(BUTTONS)
         .gap(space::TIGHT)
-        .child(on_hover(actions, look.selected || look.menu))
+        .justify_end()
+        .child(actions)
         .children(run_button(environment, name, look.selected, k))
 }
 
@@ -321,7 +350,18 @@ fn title(environment: &OpenEnvironment, name: &str, look: Look<'_>, k: &Kit) -> 
                 .help_when_truncated(state)
         }
     });
-    let marks = marks(environment, k).into_iter().enumerate();
+    let marks = marks(environment, k);
+    // The words of what the button covers are still there to read.
+    let whole = if look.covers() {
+        let marks = marks.iter().map(|(words, ..)| *words);
+        std::iter::once(name)
+            .chain(marks)
+            .collect::<Vec<_>>()
+            .join(" · ")
+    } else {
+        name.to_owned()
+    };
+    let marks = marks.into_iter().enumerate();
     let marks = marks.map(|(at, (words, glyph, color))| {
         // Nearer to each other than to the words before them.
         let nearer = if at > 0 { -space::TIGHT } else { 0.0 };
@@ -338,12 +378,13 @@ fn title(environment: &OpenEnvironment, name: &str, look: Look<'_>, k: &Kit) -> 
         .min_w(0.0)
         .shrink()
         .text_decorations(found(name, look.wanted).map(|found| found_line(found, k)))
-        .help_when_truncated(name.to_owned());
+        .help_when_truncated(whole);
+    let buttons = if look.covers() { size::SMALL } else { BUTTONS };
     row()
         .key("title")
         .w_full()
         .h(size::SMALL)
-        .pr(BUTTONS + space::NEAR)
+        .pr(buttons + space::NEAR)
         .gap(space::NEAR)
         .items_center()
         .child(dot(color, k))
@@ -396,7 +437,7 @@ fn entry(environment: &OpenEnvironment, look: Look<'_>, k: &Kit) -> El {
         .w_full()
         .radius(k.radius.md)
         .focus_selected(selected)
-        .child(trigger)
+        .child(look.lit(trigger))
         .child(buttons)
         .on_secondary_press(move |window: &mut Window, at, _| {
             window.environment_menu = Some((id, MenuAt::Pointer(at)));
@@ -409,6 +450,8 @@ fn entry(environment: &OpenEnvironment, look: Look<'_>, k: &Kit) -> El {
     };
     if selected {
         entry.fill(k.c.surface_raised)
+    } else if look.covers() {
+        entry
     } else {
         entry.hover(k.c.hover)
     }
@@ -659,7 +702,8 @@ fn found(name: &str, wanted: &str) -> Option<Range<usize>> {
 }
 
 /// The rows, or that none of them matches.
-fn rows(window: &Window, k: &Kit) -> Vec<El> {
+fn rows(window: &Window, theme: &Theme) -> Vec<El> {
+    let k = &theme.kit;
     let workspace = &window.workspace;
     let many = workspace.environments.len() > FEW;
     let words = window.find.text.trim().to_lowercase();
@@ -675,6 +719,7 @@ fn rows(window: &Window, k: &Kit) -> Vec<El> {
             low,
             menu: menu == Some(e.id),
             wanted: if many { &words } else { "" },
+            hovered: theme.hovered(k.c.bg_deep),
         };
         entry(e, look, k)
     };
@@ -750,7 +795,7 @@ pub(super) fn view(window: &Window, cx: &Cx<Window>, theme: &Theme, layer: &mut 
         .child(add)
         .children((count > FEW).then(|| find_field(window, k)))
         .children((count > 0).then(|| all(workspace, k)));
-    let rows = rows(window, k);
+    let rows = rows(window, theme);
     let none = (count > 0 && rows.is_empty()).then(|| {
         let words = muted("No Mock Server matches.", theme);
         words.key("no-match").px(space::EDGE).py(space::NEAR)

@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use common::{Folder, get, named, port, shown, wait, window};
 use mockaw_desktop::state::{Action, Install, Release, Server, Step, View};
 use mockaw_desktop::{Launch, Places, Window};
-use rune::{ElementInfo, Env, Key, Mods, Runtime};
+use rune::{Color, ElementInfo, Env, Key, Mods, Runtime};
 use serde_json::{Value, json};
 use ui::{click, loaded, overview, press, step, tab, tap, type_text, view};
 
@@ -1316,11 +1316,90 @@ fn a_long_name_and_a_long_host_are_cut_before_what_is_on() {
     ] {
         assert_marked(&rt, row, &before, on);
         let last = keyed_in(&rt, row, on[on.len() - 1]);
-        let menu = found(&rt, "the button of the menu", |e| {
-            e.path.contains(row) && e.key.as_ref().is_some_and(|k| k.starts_with("actions-"))
-        });
-        assert!(last.rect[0] + last.rect[2] <= menu.rect[0]);
+        // The button of the menu lies over the end of a single line, but that of Start never does.
+        let button = if row == &low { "run" } else { "buttons" };
+        assert!(last.rect[0] + last.rect[2] <= keyed_in(&rt, row, button).rect[0]);
     }
+}
+
+/// The button of the menu shows on a ground in the colour of its `row`, and ends before Start.
+fn assert_covers(rt: &Runtime<Window>, row: &str) {
+    let [late, trigger, run] = ["late", "trigger", "run"].map(|key| keyed_in(rt, row, key));
+    assert!(late.opacity > 0.99);
+    let fills = late.effective_fill.zip(trigger.effective_fill);
+    let same = |(a, b): (Color, Color)| {
+        let apart = [a.r - b.r, a.g - b.g, a.b - b.b];
+        apart.iter().all(|apart| apart.abs() < 1e-4)
+    };
+    assert!(fills.is_some_and(same), "{fills:?}");
+    assert!(late.rect[0] + late.rect[2] <= run.rect[0]);
+}
+
+#[test]
+fn the_menu_of_a_stopped_row_lies_over_its_end_and_moves_nothing() {
+    let folder = Folder::new();
+    let mut files = many(&folder, 9);
+    let mut warehouse = environment("Warehouse");
+    warehouse["port"] = 3040.into();
+    warehouse["proxyMode"] = true.into();
+    warehouse["tlsOptions"] = json!({ "enabled": true });
+    files.push(folder.environment("warehouse.json", &warehouse));
+    warehouse["name"] = "The warehouse in the north".into();
+    files.push(folder.environment("north.json", &warehouse));
+    let mut rt = sized(&folder, files, (1100.0, 900.0));
+    let id = |rt: &Runtime<Window>, name: &str| format!("{:?}", named(&rt.state, name).id);
+    let (short, long) = (id(&rt, "Warehouse"), id(&rt, "The warehouse in the north"));
+    let words = |rt: &Runtime<Window>, row: &str| {
+        ["server-name", "port", TLS, PROXY, "run"].map(|key| {
+            let element = keyed_in(rt, row, key);
+            (element.rect, element.text_cut)
+        })
+    };
+    let end = |e: &ElementInfo| e.rect[0] + e.rect[2];
+    let menu = |rt: &Runtime<Window>, row: &str| keyed_in(rt, row, &format!("actions-{row}"));
+
+    // All the room up to Start is for the words.
+    assert!(!keyed_in(&rt, &short, "server-name").text_cut);
+    let name = keyed_in(&rt, &long, "server-name");
+    assert!(name.text_cut);
+    let whole = "The warehouse in the north · TLS · Proxy Mode";
+    assert_eq!(name.help.as_deref(), Some(whole));
+    let (last, run) = (keyed_in(&rt, &long, PROXY), keyed_in(&rt, &long, "run"));
+    assert!(
+        (run.rect[0] - end(&last) - 8.0).abs() < 1.0,
+        "{last:?} {run:?}"
+    );
+
+    for row in [&short, &long] {
+        let before = words(&rt, row);
+        assert!(keyed_in(&rt, row, "late").opacity < 0.01);
+        let [x, y, _, height] = keyed_in(&rt, row, "trigger").rect;
+        rt.pointer_move(x + 40.0, y + height / 2.0);
+        settle(&mut rt);
+        assert_covers(&rt, row);
+        assert_eq!(words(&rt, row), before);
+        rt.pointer_move(700.0, 500.0);
+        settle(&mut rt);
+        assert!(keyed_in(&rt, row, "late").opacity < 0.01);
+    }
+    // The keyboard brings it too, and it stays while its menu is open.
+    let (scope, before) = (short.clone(), words(&rt, &short));
+    rt.update(move |_, tx| tx.focus_when_shown_in_and_reveal(scope, "trigger", true));
+    settle(&mut rt);
+    assert_covers(&rt, &short);
+    click(&mut rt, "button", "Actions for The warehouse in the north");
+    settle(&mut rt);
+    assert_covers(&rt, &long);
+    press(&mut rt, Key::Escape, Mods::NONE);
+    settle(&mut rt);
+    assert_eq!(words(&rt, &short), before);
+
+    // The selected one always shows it, beside its words.
+    click(&mut rt, "button", "Warehouse");
+    rt.pointer_move(700.0, 500.0);
+    settle(&mut rt);
+    let (last, menu) = (keyed_in(&rt, &short, PROXY), menu(&rt, &short));
+    assert!(menu.opacity > 0.99 && end(&last) <= menu.rect[0]);
 }
 
 #[test]
