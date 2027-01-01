@@ -32,7 +32,9 @@ pub use document::{Document, Row, RowItem};
 pub use edit::{Edit, HeaderChange, HeaderList, ResponseField, RouteField, Setting, clean_path};
 pub use environment::{Content, OpenEnvironment, Server, View};
 pub use imports::ImportStep;
-pub use library::{Candidate, Found, Job, LibraryAction, Note, Offer, Reimporting, Report};
+pub use library::{
+    Addition, Candidate, Found, Job, LibraryAction, Note, Offer, Reimporting, Report,
+};
 pub use logs::{Entry, HarExport, LogRow, Logs, LogsAction, Notice, local_time};
 pub use mockaw_server::readable;
 pub use parts::{BucketChange, CallbackChange, RuleChange, SendChange, TlsChange};

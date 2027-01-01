@@ -5,9 +5,10 @@ use rune::{El, FileDialogOptions, TextEdit, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Dialog};
 
 use crate::Window;
-use crate::state::{Action, EnvironmentId, LibraryAction, OpenEnvironment, Reimporting};
+use crate::state::{Action, Addition, EnvironmentId, LibraryAction, OpenEnvironment, Reimporting};
 use crate::theme::{Theme, space};
-use crate::views::widgets::{input, labelled};
+use crate::views::status::CODES;
+use crate::views::widgets::{WIDE, dialog, input, labelled, route_words};
 use crate::views::{library, scrolling_within};
 
 /// The question where to read a specification from.
@@ -146,21 +147,22 @@ fn source_dialog(window: &Window, source: &Source, theme: &Theme, layer: &mut Ve
         |_, _, _| {},
     )
     .label(label)
+    .placeholder("https://example.com/openapi.yaml")
+    .text_style(k.ty.mono.lh(k.ty.ui_compact.line_height))
     .width(None)
     .on_submit(submit)
     .build(k)
     .key("specification");
     let footer = source_footer(source, go, theme);
-    Dialog::new("openapi-source", title)
+    let source = Dialog::new("openapi-source", title)
         .description(words)
-        .width(520.0)
-        .fit()
+        .width(WIDE)
         .body_padded(true)
         .open(true)
         .on_close(|window: &mut Window| window.specification = None)
         .child(labelled(label, field, k))
-        .footer(footer)
-        .build(&theme.dialog(), layer);
+        .footer(footer);
+    dialog(source, theme, layer);
 }
 
 fn dismiss(window: &mut Window, tx: &mut Tx) {
@@ -199,6 +201,31 @@ fn preview_footer(found: bool, theme: &Theme) -> El {
         .child(add)
 }
 
+/// A Route or a Response that will be added.
+fn added(index: usize, new: &Addition, theme: &Theme) -> El {
+    let k = &theme.kit;
+    let what = new.response.map_or_else(
+        || "New Route".to_owned(),
+        |code| {
+            let name = CODES.iter().find(|(known, _)| *known == code);
+            let name = name.map_or("", |(_, name)| name);
+            format!("Response {code} {name}").trim_end().to_owned()
+        },
+    );
+    let (method, path) = &new.route;
+    let path = text(path.clone())
+        .help_when_truncated(path.clone())
+        .grow(1.0)
+        .min_w(0.0);
+    row()
+        .w_full()
+        .gap(space::NEAR)
+        .items_center()
+        .children(route_words(method, theme.method(new.method), path, k))
+        .child(text(what).font(k.ty.ui).color(k.c.text_muted))
+        .key(format!("new-{index}"))
+}
+
 fn preview(window: &Window, reimporting: &Reimporting, theme: &Theme, layer: &mut Vec<El>) {
     let k = &theme.kit;
     let name = window.workspace.environment(reimporting.id);
@@ -208,33 +235,31 @@ fn preview(window: &Window, reimporting: &Reimporting, theme: &Theme, layer: &mu
         None => "Reading the specification…".to_owned(),
         Some(_) => format!("This will be added to {name}. What it has stays as it is."),
     };
-    let lines = found.into_iter().flat_map(|found| &found.lines);
-    let lines = lines.enumerate().map(|(index, line)| {
-        text(line.clone())
-            .font(k.ty.mono)
-            .color(k.c.text_base)
-            .w_full()
-            .key(format!("new-{index}"))
-    });
+    let lines = found.into_iter().flat_map(|found| &found.new);
+    let lines = lines
+        .enumerate()
+        .map(|(index, new)| added(index, new, theme));
     let list = scrolling_within(
         col()
             .key("reimport-list")
             .max_h(320.0)
-            .gap(space::TIGHT)
+            .gap(space::NEAR)
             .children(lines),
         k,
     );
     let footer = preview_footer(found.is_some(), theme);
-    Dialog::new("openapi-reimport", "Reimport OpenAPI")
+    let preview = Dialog::new("openapi-reimport", "Reimport OpenAPI")
         .description(words)
-        .width(520.0)
-        .fit()
-        .body_padded(true)
+        .width(WIDE)
+        .body_padded(found.is_some())
         .open(true)
         .on_close_tx(dismiss)
-        .child(list)
-        .footer(footer)
-        .build(&theme.dialog(), layer);
+        .footer(footer);
+    let preview = match found {
+        Some(_) => preview.child(list),
+        None => preview,
+    };
+    dialog(preview, theme, layer);
 }
 
 pub(super) fn view(window: &Window, theme: &Theme, layer: &mut Vec<El>) {

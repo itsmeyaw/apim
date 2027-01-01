@@ -380,7 +380,7 @@ fn shaped(kit: &mut Kit) {
     });
 }
 
-/// The same for what picks one of several, menus and notices.
+/// The same for what picks one of several and menus.
 fn picking(kit: &mut Kit) {
     let selected = Some(kit.c.surface_raised_hover);
     kit.metrics.switch_look = Some(SwitchLook {
@@ -411,16 +411,16 @@ fn picking(kit: &mut Kit) {
         selected_fill: selected,
         ..PopupRowMetrics::kit(kit)
     });
-    kit.metrics.menu = Some(MenuMetrics {
-        selected_fill: selected,
-        ..MenuMetrics::kit(kit)
-    });
     kit.metrics.callout = Some(CalloutMetrics {
         padding_x: space::APART,
         padding_y: space::NEAR,
         gap: space::NEAR,
         border_width: 0.0,
         ..CalloutMetrics::kit(kit)
+    });
+    kit.metrics.menu = Some(MenuMetrics {
+        selected_fill: selected,
+        ..MenuMetrics::kit(kit)
     });
 }
 
@@ -484,6 +484,11 @@ pub(crate) fn heading() -> TextStyle {
     }
 }
 
+/// What is typed into the command palette.
+pub(crate) fn asked() -> TextStyle {
+    TextStyle::new(15.0, 440.0).lh(20.0)
+}
+
 /// The keys of a command, at the end of its row.
 pub(crate) fn keys() -> TextStyle {
     TextStyle::new(11.0, 440.0).lh(16.0)
@@ -522,11 +527,10 @@ impl Theme {
         Self { kit, colors }
     }
 
-    /// The kit dialogs are built with. The line above their buttons only divides, so it is a
-    /// quiet one.
+    /// The kit dialogs are built with. They have no line above their buttons.
     pub(crate) fn dialog(&self) -> Kit {
         let mut kit = self.kit.clone();
-        kit.c.border_base = kit.c.border_muted;
+        kit.c.border_base = Color::TRANSPARENT;
         kit.metrics.dialog = Some(DialogMetrics {
             radius: kit.radius.xl,
             title: Some(leading()),
@@ -632,15 +636,6 @@ mod tests {
     }
 
     #[test]
-    fn the_line_above_the_buttons_of_a_dialog_is_quiet_in_both_themes() {
-        for dark in [true, false] {
-            let kit = Theme::new(dark, false).dialog();
-            let ratio = contrast(kit.c.border_base, kit.c.layer_01);
-            assert!(ratio < 1.5, "{ratio:.2}, dark: {dark}");
-        }
-    }
-
-    #[test]
     fn the_edges_of_controls_can_be_seen_in_both_themes() {
         for dark in [true, false] {
             let theme = Theme::new(dark, false);
@@ -660,7 +655,7 @@ mod tests {
     }
 
     /// Views that still have distances of their own. Whoever works on one takes it off.
-    const NOT_YET: [&str; 3] = ["library.rs", "logs.rs", "routes.rs"];
+    const NOT_YET: [&str; 2] = ["logs.rs", "routes.rs"];
 
     /// The calls in `source` that set a distance to a number other than 0.
     fn literal_distances(source: &str) -> Vec<String> {

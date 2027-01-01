@@ -2,18 +2,24 @@
 //! Bucket and Callback to go to.
 
 use std::cmp::Reverse;
+use std::ops::Range;
 
-use rune::{AutoComplete, El, Key, KeyEvent, TextEdit, Tx, col, text};
-use rune_kit::{Dialog, PopupItem, PopupList, TextInput};
+use mockaw_core::Method;
+use rune::{AutoComplete, El, Key, KeyEvent, Span, TextEdit, Tx, col, el, row, text};
+use rune_kit::{Dialog, Kit, PopupItem, PopupList, TextInput};
 
 use super::commands::{self, COMMANDS, Command};
 use super::fuzzy;
 use super::routes::method_label;
 use crate::Window;
 use crate::state::{Action, EnvironmentId};
-use crate::theme::{Theme, space};
+use crate::theme::{self, Theme, size, space};
 use crate::views::muted;
+use crate::views::widgets::{dialog, lucide, route_words};
 
+const WIDTH: f32 = 600.0;
+/// The space above it.
+const TOP: f32 = 64.0;
 /// More than this are not listed; typing narrows the list.
 const SHOWN: usize = 100;
 
@@ -33,15 +39,24 @@ enum Target {
 }
 
 struct Hit {
+    /// What is searched, and read out.
     label: String,
+    /// The method of a Route and its colour.
+    method: Option<(String, Method)>,
+    /// What the row shows, and at its end what that is and where.
+    name: String,
+    kind: String,
     /// The shortcut, as the menus show it.
     keys: Option<String>,
     target: Target,
 }
 
-fn plain(label: String, target: Target) -> Hit {
+fn plain(label: String, (name, kind): (&str, String), target: Target) -> Hit {
     Hit {
         label,
+        method: None,
+        name: name.to_owned(),
+        kind,
         keys: None,
         target,
     }
@@ -55,15 +70,19 @@ fn everything(window: &Window) -> Vec<Hit> {
         .filter(|e| e.command != Command::Palette)
         .filter(|e| commands::available(workspace, e.command))
         .map(|entry| Hit {
-            label: entry.title.to_owned(),
             keys: commands::menu_keys(entry.command),
-            target: Target::Command(entry.command),
+            ..plain(
+                entry.title.to_owned(),
+                (entry.title, "Command".to_owned()),
+                Target::Command(entry.command),
+            )
         })
         .collect();
     for environment in &workspace.environments {
         let name = environment.name();
         all.push(plain(
             format!("Environment: {name}"),
+            (&name, "Environment".to_owned()),
             Target::Environment(environment.id),
         ));
     }
@@ -73,23 +92,28 @@ fn everything(window: &Window) -> Vec<Hit> {
         };
         let name = environment.name();
         all.extend(document.environment.routes.iter().map(|route| {
-            let label = format!(
-                "Route: {} /{} ({name})",
-                method_label(route),
-                route.endpoint
-            );
-            plain(label, Target::Route(environment.id, route.uuid.clone()))
+            let method = method_label(route);
+            let path = format!("/{}", route.endpoint);
+            let label = format!("Route: {method} {path} ({name})");
+            let target = Target::Route(environment.id, route.uuid.clone());
+            Hit {
+                method: Some((method, route.method)),
+                ..plain(label, (&path, name.clone()), target)
+            }
         }));
     }
     if let Some(document) = workspace.document() {
         let environment = &document.environment;
+        let kind = |kind: &str| format!("{kind} in {}", environment.name);
         all.extend(environment.data.iter().map(|bucket| {
             let label = format!("Data Bucket: {}", bucket.name);
-            plain(label, Target::Bucket(bucket.uuid.clone()))
+            let about = (&*bucket.name, kind("Data Bucket"));
+            plain(label, about, Target::Bucket(bucket.uuid.clone()))
         }));
         all.extend(environment.callbacks.iter().map(|callback| {
             let label = format!("Callback: {}", callback.name);
-            plain(label, Target::Callback(callback.uuid.clone()))
+            let about = (&*callback.name, kind("Callback"));
+            plain(label, about, Target::Callback(callback.uuid.clone()))
         }));
     }
     all
@@ -154,23 +178,46 @@ fn keys(window: &mut Window, event: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
-fn row(index: usize, hit: &Hit, theme: &Theme) -> PopupItem {
-    let item = PopupItem::new(index.to_string(), hit.label.clone());
-    let k = &theme.kit;
-    match &hit.keys {
-        // Not part of the name; the menus tell screen readers the shortcuts.
-        Some(keys) => item.trailing(
-            text(keys.clone())
-                .font(k.ty.small)
-                .color(k.c.text_muted)
-                .a11y_hidden(),
-        ),
-        None => item,
+/// Where `name` has what was `typed`, in one piece.
+fn found(name: &str, typed: &str) -> Option<Range<usize>> {
+    // Only what has one byte for each letter keeps its places in small letters.
+    if typed.is_empty() || !name.is_ascii() {
+        return None;
     }
+    let start = name
+        .to_ascii_lowercase()
+        .find(&typed.to_ascii_lowercase())?;
+    Some(start..start + typed.len())
+}
+
+fn item(index: usize, hit: &Hit, typed: &str, theme: &Theme) -> PopupItem {
+    let k = &theme.kit;
+    let marks = found(&hit.name, typed);
+    let marks = marks.map(|at| Span::new(at.start, at.end).underline(k.c.border_focus));
+    let name = text(hit.name.clone()).spans(marks.into_iter().collect::<Vec<_>>());
+    let shown = match &hit.method {
+        Some((method, color)) => {
+            row().children(route_words(method, theme.method(*color), name.shrink(), k))
+        }
+        None => name.font(k.ty.ui).color(k.c.text_base).truncate(),
+    };
+    // Neither is part of the name; the menus tell screen readers the shortcuts.
+    let end = match &hit.keys {
+        Some(keys) => text(keys.clone()).font(theme::keys()).color(k.c.text_faint),
+        None => text(hit.kind.clone())
+            .font(k.ty.caption())
+            .color(k.c.text_muted),
+    };
+    PopupItem::new(index.to_string(), hit.label.clone())
+        .label_with(shown.min_w(0.0))
+        .trailing(end.nowrap().a11y_hidden())
 }
 
 /// The rows that fit, with one of them marked.
-fn list(hits: &[Hit], active: usize, theme: &Theme) -> El {
+fn list(hits: &[Hit], active: usize, typed: &str, theme: &Theme) -> El {
+    // What the arrows mark looks like what is selected in any other list.
+    let mut kit = theme.kit.clone();
+    kit.c.hover = kit.c.surface_raised_hover;
     PopupList::new("palette-list", "palette-input")
         .label("Commands")
         .max_height(360.0)
@@ -179,7 +226,7 @@ fn list(hits: &[Hit], active: usize, theme: &Theme) -> El {
             hits.iter()
                 .take(SHOWN)
                 .enumerate()
-                .map(|(index, hit)| row(index, hit, theme)),
+                .map(|(index, hit)| item(index, hit, typed, theme)),
         )
         .active((!hits.is_empty()).then_some(active))
         .on_active(|window: &mut Window, index| {
@@ -192,19 +239,23 @@ fn list(hits: &[Hit], active: usize, theme: &Theme) -> El {
                 choose(window, index, tx);
             }
         })
-        .build_list(&theme.kit)
+        .build_list(&kit)
 }
 
-pub(super) fn view(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
-    let Some(palette) = &window.palette else {
-        return;
-    };
-    let k = &theme.kit;
-    let hits = hits(window, palette);
-    let active = palette.active.min(hits.len().min(SHOWN).saturating_sub(1));
-    let input = TextInput::new(&palette.query)
+/// What is typed into, with the `active` row of the list, if there is one.
+fn field(palette: &Palette, active: Option<usize>, k: &Kit) -> El {
+    let close = text("esc")
+        .font(theme::keys())
+        .color(k.c.text_faint)
+        .a11y_hidden();
+    TextInput::new(&palette.query)
         .label("Search commands")
         .placeholder("A command, Environment, Route, Data Bucket or Callback")
+        .plain()
+        .text_style(theme::asked())
+        .leading_icon(&lucide::SEARCH)
+        .trailing(close)
+        .height(size::HEADER)
         .on_edit_opt(|window: &mut Window| window.palette.as_mut().map(|p| &mut p.query))
         .on_change(|window: &mut Window, _: &mut Tx| {
             if let Some(palette) = &mut window.palette {
@@ -214,29 +265,63 @@ pub(super) fn view(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
         .on_key(keys)
         // The keyboard stays here while the arrows mark a row, so screen readers are told which.
         .auto_complete(AutoComplete::List)
-        .active_descendant((!hits.is_empty()).then(|| format!("palette-list-option-{active}")))
+        .active_descendant(active.map(|active| format!("palette-list-option-{active}")))
         .width(None)
         .autofocus()
         .build(k)
-        .key("palette-input");
-    let list = list(&hits, active, theme);
+        .key("palette-input")
+}
+
+pub(super) fn view(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
+    let Some(palette) = &window.palette else {
+        return;
+    };
+    let k = &theme.kit;
+    let hits = hits(window, palette);
+    let active = palette.active.min(hits.len().min(SHOWN).saturating_sub(1));
+    let input = field(palette, (!hits.is_empty()).then_some(active), k);
+    let list = list(&hits, active, palette.query.text.trim(), theme);
     let more = (hits.len() > SHOWN).then(|| {
         let words = format!("{} more. Type to narrow the list.", hits.len() - SHOWN);
-        muted(words, theme).font(k.ty.small)
+        muted(words, theme)
+            .font(k.ty.caption())
+            .px(space::NEAR)
+            .pt(space::NEAR)
     });
+    let line = el().w_full().h(1.0).fill(k.c.border_muted);
+    let found = col()
+        .w_full()
+        .padding(space::NEAR)
+        .child(list)
+        .children(more);
     let body = col()
         .key("palette-body")
         .w_full()
-        .gap(space::NEAR)
-        .child(input)
-        .child(list)
-        .children(more);
-    Dialog::new("palette", "Command Palette")
-        .width(600.0)
-        .fit()
-        .body_padded(true)
+        .child(row().w_full().px(space::NEAR).child(input))
+        .child(line)
+        .child(found);
+    let palette = Dialog::new("palette", "Command Palette")
+        .width(WIDTH)
+        .header(false)
         .open(true)
         .on_close(|window: &mut Window| window.palette = None)
-        .child(body)
-        .build(&theme.dialog(), layer);
+        .child(body);
+    dialog(palette, theme, layer);
+    // Its field stays in place while the list under it gets shorter.
+    if let Some(over) = layer.pop() {
+        layer.push(over.justify_start().pt(TOP));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::found;
+
+    #[test]
+    fn what_was_typed_is_marked_where_it_stands_in_one_piece() {
+        assert_eq!(found("Legacy Orders", "ord"), Some(7..10));
+        assert_eq!(found("/orders", "odr"), None);
+        assert_eq!(found("/orders", ""), None);
+        assert_eq!(found("Bücher", "cher"), None);
+    }
 }

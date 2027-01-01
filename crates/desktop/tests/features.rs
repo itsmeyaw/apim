@@ -209,8 +209,9 @@ fn a_specification_from_a_url_is_previewed_and_added_to_an_environment() {
     // Looked at and given up: nothing changes.
     reimport(&mut rt, &serve(PETS));
     let text = shown(&rt);
-    assert!(text.contains("New Route GET /pets"), "{text}");
-    assert!(text.contains("New Response 404 for GET /hello"), "{text}");
+    for words in ["/pets", "New Route", "Response 404 Not Found"] {
+        assert!(text.contains(words), "{words} in {text}");
+    }
     click(&mut rt, "button", "Cancel");
     assert_eq!(rt.state.workspace.document().map(|d| d.rows.len()), Some(1));
 

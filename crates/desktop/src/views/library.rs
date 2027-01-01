@@ -14,8 +14,8 @@ use crate::state::{
 };
 use crate::theme::{Theme, space};
 use crate::views::commands::{self, Command};
-use crate::views::widgets::{self, OpenMenu, Way, blank, logo, lucide, says, ways};
-use crate::views::{hint, muted, openapi, scrolling_within, send};
+use crate::views::widgets::{self, OpenMenu, WIDER, Way, blank, dialog, logo, lucide, says, ways};
+use crate::views::{hint, muted, openapi, scrolling_rows, send};
 
 fn library(
     action: impl Fn() -> LibraryAction + 'static,
@@ -236,12 +236,13 @@ fn candidate(index: usize, candidate: &Candidate, theme: &Theme) -> El {
         .wrap();
     // Centres the box on the name, as switches are on theirs.
     let above = (k.ty.ui.line_height - CheckboxColors::kit(k).size) / 2.0;
-    let words = col()
-        .mt(-above)
-        .gap(2.0)
-        .child(name)
-        .child(hint(&detail, theme));
-    Checkbox::new(candidate.chosen)
+    let about = hint(&detail, theme);
+    let about = match candidate.problem {
+        Some(_) => about.color(k.c.danger.fg),
+        None => about,
+    };
+    let words = col().mt(-above).child(name).child(about);
+    let box_ = Checkbox::new(candidate.chosen)
         .label(candidate.name.clone())
         .description(detail)
         .content(words)
@@ -250,8 +251,16 @@ fn candidate(index: usize, candidate: &Candidate, theme: &Theme) -> El {
         .on_toggle_tx(library(move || LibraryAction::Choose(index)))
         .build(k)
         .items_start()
-        .pt(above)
-        .key(format!("candidate-{index}"))
+        .w_full()
+        .padding(space::NEAR)
+        .pt(space::NEAR + above)
+        .radius(k.radius.md)
+        .key(format!("candidate-{index}"));
+    if candidate.problem.is_some() {
+        box_
+    } else {
+        k.interactive(box_)
+    }
 }
 
 /// The question whether to copy Mockoon's Environments.
@@ -272,30 +281,25 @@ pub(super) fn offer(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
     } else {
         "Copies them into Mockaw. Mockoon's files stay unchanged."
     };
-    let list = scrolling_within(
-        col()
-            .key("candidates")
-            .max_h(280.0)
-            .gap(space::FIELD)
-            .children(
-                candidates
-                    .iter()
-                    .enumerate()
-                    .map(|(index, c)| candidate(index, c, theme)),
-            ),
+    let list = scrolling_rows(
+        col().key("candidates").max_h(320.0).children(
+            candidates
+                .iter()
+                .enumerate()
+                .map(|(index, c)| candidate(index, c, theme)),
+        ),
         &theme.kit,
     );
     let footer = offer_footer(chosen, theme);
-    Dialog::new("mockoon", "Copy from Mockoon")
+    let offer = Dialog::new("mockoon", "Copy from Mockoon")
         .description(words)
-        .width(560.0)
-        .fit()
+        .width(WIDER)
         .body_padded(true)
         .open(true)
         .on_close_tx(library(|| LibraryAction::DismissOffer))
         .child(list)
-        .footer(footer)
-        .build(&theme.dialog(), layer);
+        .footer(footer);
+    dialog(offer, theme, layer);
 }
 
 fn offer_footer(chosen: usize, theme: &Theme) -> El {

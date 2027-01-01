@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 use mockaw_core::openapi::Format;
-use mockaw_core::{Environment, Opened, Route, RouteType};
+use mockaw_core::{Environment, Method, Opened, Route, RouteType};
 
 use super::{Content, Document, Effect, EnvironmentId, HarExport, ImportStep, View, Workspace};
 
@@ -143,21 +143,36 @@ pub struct Reimporting {
 }
 
 /// What a specification has that an Environment does not.
+/// A Route, or a Response of one, that an Environment does not have yet.
+#[derive(Debug)]
+pub struct Addition {
+    pub method: Method,
+    /// The method and the path of the Route.
+    pub route: (String, String),
+    /// The status code of a new Response of a Route that is there already.
+    pub response: Option<u16>,
+}
+
 #[derive(Debug)]
 pub struct Found {
-    /// What is new, one line for each Route or Response.
-    pub lines: Vec<String>,
+    pub new: Vec<Addition>,
     /// All the specification describes.
     imported: Box<Environment>,
 }
 
-fn route_name(route: &Route) -> String {
-    let method = match route.kind {
-        RouteType::Http => route.method.as_str().to_uppercase(),
-        RouteType::Crud => "CRUD".to_owned(),
-        RouteType::Ws => "WS".to_owned(),
-    };
-    format!("{method} /{}", route.endpoint)
+impl Addition {
+    fn new(route: &Route, response: Option<u16>) -> Self {
+        let label = match route.kind {
+            RouteType::Http => route.method.as_str().to_uppercase(),
+            RouteType::Crud => "CRUD".to_owned(),
+            RouteType::Ws => "WS".to_owned(),
+        };
+        Self {
+            method: route.method,
+            route: (label, format!("/{}", route.endpoint)),
+            response,
+        }
+    }
 }
 
 fn plural(count: usize) -> &'static str {
@@ -275,15 +290,14 @@ impl Workspace {
             return self.tell("The specification has nothing new".to_owned());
         }
         let routes = plan.routes.iter();
-        let routes = routes.map(|route| format!("New Route {}", route_name(route)));
+        let routes = routes.map(|route| Addition::new(route, None));
         let responses = plan.responses.iter().filter_map(|(uuid, response)| {
             let route = environment.routes.iter().find(|r| &r.uuid == uuid)?;
-            let status = response.status_code;
-            Some(format!("New Response {status} for {}", route_name(route)))
+            Some(Addition::new(route, Some(response.status_code)))
         });
-        let lines = routes.chain(responses).collect();
+        let new = routes.chain(responses).collect();
         if let Some(reimport) = &mut self.reimport {
-            reimport.found = Some(Found { lines, imported });
+            reimport.found = Some(Found { new, imported });
         }
         Vec::new()
     }

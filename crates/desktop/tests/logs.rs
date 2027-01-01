@@ -954,7 +954,7 @@ fn all_requests_and_one_are_exported_without_secrets() {
     );
     rt.update(|_, _| {});
     rt.frame(1.0 / 60.0);
-    rt.click_by_role_in("toast-region", "button", "Close");
+    rt.click_by_role_in("toast-region", "button", "Dismiss");
     rt.frame(1.0 / 60.0);
     assert!(rt.state.workspace.note.is_none());
 

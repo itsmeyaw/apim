@@ -457,6 +457,12 @@ fn scrolling_within(column: El, k: &Kit) -> El {
     scrolling(column.mx(out).mr(-space::NEAR).mt(out), k)
 }
 
+/// [`scrolling`] for rows in a padded box: their words are in line with those above them, and what
+/// marks a row is in the padding of the box.
+fn scrolling_rows(column: El, k: &Kit) -> El {
+    scrolling(column.mx(-space::NEAR), k)
+}
+
 /// The space inside a row of a list. The list is that much nearer to the edge of its column, which
 /// keeps its words in line with everything above it.
 const ROW_PADDING: f32 = space::NEAR;

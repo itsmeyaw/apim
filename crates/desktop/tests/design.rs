@@ -199,7 +199,13 @@ fn settings_titles_stand_out_and_groups_are_apart() {
     let folder = Folder::new();
     let mut rt = open(&folder);
     open_settings(&mut rt);
-    for title in ["Appearance", "Updates", "Files", "Mock Servers"] {
+    for title in [
+        "Appearance",
+        "Updates",
+        "Files",
+        "Mock Servers",
+        "Admin API",
+    ] {
         assert_eq!(font(&worded(&rt, title)), (13.0, 600.0, 20.0), "{title}");
     }
     let hint = worded(&rt, "Templates can read only");
@@ -223,7 +229,8 @@ fn settings_titles_stand_out_and_groups_are_apart() {
     assert_eq!(keyed(&rt, "limit").rect[1], keyed(&rt, "seed").rect[1]);
     // What explains a switch is in line with its name.
     let explained = worded(&rt, "Clients with the token can read");
-    assert_eq!(explained.rect[0], worded(&rt, "Admin API").rect[0]);
+    let switch = keyed(&rt, "admin-api").rect;
+    assert_eq!(explained.rect[0], switch[0] + switch[2] + 8.0);
     let folder_path = keyed(&rt, "storage-folder");
     assert!(folder_path.rect[3] < 24.0, "the path wraps");
     let heading = found(&rt, "the title of the dialog", |e| {
@@ -1036,37 +1043,56 @@ fn what_stands_in_a_column_shares_one_left_edge() {
 }
 
 #[test]
-fn the_settings_share_one_left_edge() {
+fn the_settings_are_in_two_columns_with_one_left_edge_each() {
     let folder = Folder::new();
     let file = folder.environment("shop.json", &environment("Shop"));
     for size in [(1400.0, 900.0), SMALLEST] {
         let mut rt = sized(&folder, vec![file.clone()], size);
         open_settings(&mut rt);
-        let words = [
-            "Settings",
-            "Appearance",
-            "Updates",
-            "Files",
-            "When another program changes a file",
-            "Folder for new Environments",
-            "Mock Servers",
-            "Transactions per Environment",
-            "Environment variable prefix",
-        ];
-        let mut settings = texts(&rt, "preferences-dialog", &words);
-        let fields = [
-            "theme",
-            "watch-trigger",
-            "storage-folder",
-            "storage-choose",
-            "limit",
-            "prefix",
-            "proxy-verify",
-            "admin-api",
-        ];
-        settings.extend(keys(&rt, "preferences-dialog", &fields));
-        assert_in_line(&settings, "the settings");
+        let column = |words: &[&'static str], fields: &[&'static str]| {
+            let mut all = texts(&rt, "preferences-dialog", words);
+            all.extend(keys(&rt, "preferences-dialog", fields));
+            assert_in_line(&all, "the settings");
+            all[0].1.rect[0]
+        };
+        let app = column(
+            &[
+                "Settings",
+                "Appearance",
+                "Updates",
+                "Files",
+                "When another program changes a file",
+                "Folder for new Environments",
+            ],
+            &["theme", "watch-trigger", "storage-folder"],
+        );
+        let servers = column(
+            &[
+                "Mock Servers",
+                "Transactions kept",
+                "Environment variable prefix",
+            ],
+            &["limit", "prefix", "proxy-verify", "admin-api"],
+        );
+        let field = keyed(&rt, "watch-trigger").rect;
+        assert_eq!(servers - app - field[2], 32.0);
     }
+}
+
+#[test]
+fn the_field_of_the_palette_stays_where_it_is_while_the_list_gets_shorter() {
+    let folder = Folder::new();
+    let mut rt = open(&folder);
+    let cmd = Mods {
+        cmd: true,
+        ..Mods::NONE
+    };
+    press(&mut rt, Key::Command('p'), cmd);
+    settle(&mut rt);
+    let all = keyed(&rt, "palette-input").rect;
+    type_text(&mut rt, "hello");
+    settle(&mut rt);
+    assert_eq!(keyed(&rt, "palette-input").rect, all);
 }
 
 /// The middle of `element`, from the top.
@@ -1626,7 +1652,10 @@ fn what_does_not_fit_has_a_scroll_bar_that_stays() {
     let lower = thumb(&rt, routes).expect("a bar after scrolling");
     assert!(lower.rect[1] > top.rect[1] + 20.0, "{top:?} {lower:?}");
 
+    // Only with the token is there more than fits.
     open_settings(&mut rt);
+    tap(&mut rt, "admin-api");
+    settle(&mut rt);
     assert!(thumb(&rt, "preferences-dialog").is_some());
 
     // What fits has none.
