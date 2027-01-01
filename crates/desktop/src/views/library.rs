@@ -154,7 +154,7 @@ const ADD_MENU: [Way; 3] = {
 const IMPORT_MENU: [Way; 3] = {
     use Command as C;
     [
-        ("OpenAPI…", &lucide::FILE_INPUT, C::ImportOpenApi),
+        ("OpenAPI…", &lucide::FILE_CODE, C::ImportOpenApi),
         ("OpenAPI from a URL…", &lucide::LINK, C::ImportOpenApiUrl),
         (
             "Copy from Mockoon…",
