@@ -332,13 +332,14 @@ fn scrolling(column: El, k: &Kit) -> El {
 /// the box. A field's edge is drawn just outside it and the column clips at its own, so that is a
 /// little further out.
 fn scrolling_within(column: El, k: &Kit) -> El {
-    let column = column.padding(2.0).pr(space::NEAR);
-    scrolling(column.mx(-2.0).mr(-space::NEAR).mt(-2.0), k)
+    let column = column.padding(space::TIGHT).pr(space::NEAR);
+    let out = -space::TIGHT;
+    scrolling(column.mx(out).mr(-space::NEAR).mt(out), k)
 }
 
 /// The space inside a row of a list. The list is that much nearer to the edge of its column, which
 /// keeps its words in line with everything above it.
-const ROW_PADDING: f32 = 10.0;
+const ROW_PADDING: f32 = space::NEAR;
 
 /// What stands in a row for a named thing: its `name`, with `lines` about it under it, which are
 /// read out as its description, `said`. None of them wraps.
@@ -363,7 +364,7 @@ fn entry(
         .w_full()
         .px(ROW_PADDING)
         .py(space::NEAR)
-        .gap(2.0)
+        .gap(space::TIGHT)
         .radius(k.radius.md)
         .focusable(true)
         .press_on_return()

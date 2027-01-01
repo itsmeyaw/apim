@@ -252,7 +252,7 @@ pub(super) fn view(
     let title = col()
         .grow(1.0)
         .min_w(0.0)
-        .gap(2.0)
+        .gap(space::TIGHT)
         .child(
             text(environment.name())
                 .key("environment-name")

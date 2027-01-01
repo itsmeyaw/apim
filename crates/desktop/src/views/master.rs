@@ -79,7 +79,7 @@ fn list(master: &Master<'_>, theme: &Theme) -> El {
                 .grow(1.0)
                 .min_h(0.0)
                 .px(space::EDGE - ROW_PADDING)
-                .gap(2.0)
+                .gap(space::TIGHT)
                 .children(rows),
             &theme.kit,
         ))
