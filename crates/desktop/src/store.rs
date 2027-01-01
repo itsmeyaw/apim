@@ -104,23 +104,39 @@ pub(crate) fn read(folder: Option<&Path>) -> Action {
     }
 }
 
+/// Writes `object` with the `known` keys set. The others stay as they are.
+fn write_object<const N: usize>(
+    path: &Path,
+    mut object: Map<String, Value>,
+    known: [(&str, Value); N],
+) -> io::Result<()> {
+    object.extend(known.map(|(key, value)| (key.to_owned(), value)));
+    let text = serde_json::to_string_pretty(&object)?;
+    if let Some(folder) = path.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    replace_file(path, text.as_bytes())
+}
+
+/// Keys this version does not know stay in the file.
 pub(crate) fn write(folder: &Path, remembered: &Remembered) -> Result<(), String> {
     let failed =
         |error: &dyn std::fmt::Display| format!("Cannot save the list of Environments: {error}");
-    let text = serde_json::to_string_pretty(&json!({
-        "environments": remembered.paths,
-        "disabledRoutes": remembered.disabled_routes,
-        "collapsedFolders": remembered.collapsed_folders,
-        "selected": remembered.selected,
-        "view": remembered.view.title(),
-        "selectedRoutes": remembered.selected_routes,
-        "openRoutes": remembered.open_routes,
-        "columns": [remembered.columns.environments, remembered.columns.list],
-    }));
-    let text = text.map_err(|error| failed(&error))?;
-    fs::create_dir_all(folder)
-        .and_then(|()| replace_file(&folder.join(FILE), text.as_bytes()))
-        .map_err(|error| failed(&error))
+    let path = folder.join(FILE);
+    // One that was damaged since the start holds nothing to keep.
+    let object = object_in(&path).unwrap_or_else(|_| Map::new());
+    let columns = [remembered.columns.environments, remembered.columns.list];
+    let known = [
+        ("environments", json!(remembered.paths)),
+        ("disabledRoutes", json!(remembered.disabled_routes)),
+        ("collapsedFolders", json!(remembered.collapsed_folders)),
+        ("selected", json!(remembered.selected)),
+        ("view", json!(remembered.view.title())),
+        ("selectedRoutes", json!(remembered.selected_routes)),
+        ("openRoutes", json!(remembered.open_routes)),
+        ("columns", json!(columns)),
+    ];
+    write_object(&path, object, known).map_err(|error| failed(&error))
 }
 
 /// The settings in `object`. A missing or unusable value gets its default.
@@ -186,7 +202,7 @@ pub(crate) fn write_settings(folder: &Path, settings: &Settings) -> Result<(), S
     let failed = |error: &dyn std::fmt::Display| format!("Cannot save the settings: {error}");
     let path = folder.join(SETTINGS);
     // A file that cannot be read now may hold what the user wrote by hand: it is left as it is.
-    let mut object = object_in(&path).map_err(|reason| failed(&reason))?;
+    let object = object_in(&path).map_err(|reason| failed(&reason))?;
     let known = [
         ("theme", json!(settings.theme.name())),
         ("fileWatching", json!(settings.watch.name())),
@@ -200,9 +216,5 @@ pub(crate) fn write_settings(folder: &Path, settings: &Settings) -> Result<(), S
         ("checkForUpdates", json!(settings.check_for_updates)),
         ("mockoonOffered", json!(settings.mockoon_offered)),
     ];
-    object.extend(known.map(|(key, value)| (key.to_owned(), value)));
-    let text = serde_json::to_string_pretty(&object).map_err(|error| failed(&error))?;
-    fs::create_dir_all(folder)
-        .and_then(|()| replace_file(&path, text.as_bytes()))
-        .map_err(|error| failed(&error))
+    write_object(&path, object, known).map_err(|error| failed(&error))
 }

@@ -904,6 +904,27 @@ fn a_specification_is_not_written_over_by_its_own_import() {
 }
 
 #[test]
+fn what_a_newer_version_remembers_stays_in_the_list() {
+    let folder = Folder::new();
+    let (mut rt, _) = shop_window(&folder);
+    let list = folder.0.join("environments.json");
+    let read = || serde_json::from_str::<Value>(&fs::read_to_string(&list).ok()?).ok();
+    wait(&mut rt, "the list", |_| read().is_some());
+    drop(rt);
+    let mut newer = read().expect("the list");
+    newer["pinned"] = json!({ "first": [1, 2] });
+    fs::write(&list, newer.to_string()).expect("written");
+
+    let mut rt = window(&folder, &[]);
+    wait(&mut rt, "the file", loaded);
+    send(&mut rt, Action::Show(View::Data));
+    wait(&mut rt, "the save", |_| {
+        read().is_some_and(|list| list["view"] == "Data")
+    });
+    assert_eq!(read().expect("the list")["pinned"], newer["pinned"]);
+}
+
+#[test]
 fn the_selection_the_view_and_the_column_widths_are_remembered() {
     let folder = Folder::new();
     let shop_file = folder.environment("shop.json", &shop("Shop", 0));
