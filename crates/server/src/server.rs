@@ -352,8 +352,13 @@ pub struct MockServer {
 
 impl MockServer {
     /// Listens on the Environment's hostname and port (0 takes a free one) and serves it on the
-    /// current tokio runtime. Invalid Routes are reported to `events` and left out. `events` must
-    /// not call [`MockServer::update`] or [`MockServer::reset`], which would wait for ever.
+    /// current tokio runtime. Invalid Routes are reported to `events` and left out.
+    ///
+    /// `events` must not change this Mock Server or wait for something that does, be it
+    /// [`MockServer::update`], [`MockServer::reset`] or a request to its Admin API: it may be
+    /// called during such a change, and the next one waits for that to end.
+    ///
+    /// Use a runtime of several threads. On one thread, a slow change holds up every request.
     pub async fn start(
         environment: Environment,
         options: Options,
@@ -482,6 +487,7 @@ impl MockServer {
     }
 
     /// Stops, then starts `environment` with the same options, events, token and Transactions.
+    /// What [`MockServer::start`] says of `events` still holds.
     pub async fn restart(
         self,
         environment: Environment,
