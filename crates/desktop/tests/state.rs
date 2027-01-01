@@ -155,6 +155,33 @@ fn server_problems_are_kept_up_to_a_limit_and_cleared_by_a_new_start() {
     assert_eq!(workspace.environments[0].problems, [] as [String; 0]);
 }
 
+#[test]
+fn a_problem_is_listed_once_and_the_limit_counts_those_listed_now() {
+    let mut workspace = workspace(&["/a"]);
+    let id = workspace.environments[0].id;
+    workspace.apply(Action::Start(id));
+    let report = |text: &str| Action::ServerProblem(id, text.to_owned());
+    assert!(workspace.changes_the_window(&report("a")));
+    workspace.apply(report("a"));
+    // The same again is nothing new, so nothing is drawn for it.
+    assert!(!workspace.changes_the_window(&report("a")));
+    workspace.apply(report("a"));
+    assert_eq!(workspace.environments[0].problems, ["a"]);
+
+    for number in 1..MAX_PROBLEMS {
+        workspace.apply(report(&number.to_string()));
+    }
+    assert!(!workspace.changes_the_window(&report("b")));
+    workspace.apply(report("b"));
+    assert_eq!(workspace.environments[0].problems.len(), MAX_PROBLEMS);
+
+    workspace.apply(Action::DismissProblems(id));
+    assert!(workspace.changes_the_window(&report("a")));
+    workspace.apply(report("a"));
+    workspace.apply(report("b"));
+    assert_eq!(workspace.environments[0].problems, ["a", "b"]);
+}
+
 fn hands_off(effects: &[Effect]) -> bool {
     let hand_off = |e: &Effect| matches!(e, Effect::AppUpdate(UpdateEffect::HandOff));
     effects.iter().any(hand_off)

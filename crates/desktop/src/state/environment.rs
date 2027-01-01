@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use mockaw_core::{RouteType, TlsOptions};
 
 use super::preferences::Served;
-use super::{Disk, Document, EnvironmentId, Logs, Save, curl};
+use super::{Disk, Document, EnvironmentId, Logs, MAX_PROBLEMS, Save, curl};
 
 #[derive(Debug)]
 pub struct OpenEnvironment {
@@ -134,6 +134,17 @@ impl OpenEnvironment {
             repairs: Vec::new(),
             problems: Vec::new(),
             logs: Logs::default(),
+        }
+    }
+
+    /// Whether `problem` would be listed: it is not yet, and there is room.
+    pub(super) fn takes_problem(&self, problem: &str) -> bool {
+        self.problems.len() < MAX_PROBLEMS && !self.problems.iter().any(|listed| listed == problem)
+    }
+
+    pub(super) fn add_problem(&mut self, problem: String) {
+        if self.takes_problem(&problem) {
+            self.problems.push(problem);
         }
     }
 

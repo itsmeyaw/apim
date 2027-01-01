@@ -1,7 +1,7 @@
 //! Everything that blocks or needs tokio: files and Mock Servers. One thread owns one runtime, and
 //! results go back as [`Action`]s.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -30,7 +30,7 @@ use crate::{jobs, store};
 /// How long requests in progress get when a Mock Server stops.
 const STOP_LIMIT: Duration = Duration::from_secs(1);
 
-/// New Transactions are told of at most this often, so that many requests do not flood the window.
+/// What arrived is told of at most this often, so that many requests do not flood the window.
 const ARRIVALS: Duration = Duration::from_millis(50);
 
 /// Where the app finds what is on this computer.
@@ -371,17 +371,25 @@ fn send_to_server(
 
 async fn serve(id: EnvironmentId, mut commands: UnboundedReceiver<Command>, deliver: Deliver) {
     let mut server: Option<MockServer> = None;
+    let problems = Problems::default();
     while let Some(command) = commands.recv().await {
         if let Command::Update(environment, disabled_routes) = command {
             update(id, server.as_ref(), *environment, disabled_routes, &deliver);
             continue;
+        }
+        if matches!(command, Command::Run(..)) {
+            // The window has emptied its list for the new run: what is not told yet is old.
+            problems
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clear();
         }
         if let Some(running) = server.take() {
             running.stop(STOP_LIMIT).await;
         }
         match command {
             Command::Run(environment, options, transactions) => {
-                let events = events(id, Arc::clone(&deliver));
+                let events = events(id, Arc::clone(&deliver), Arc::clone(&problems));
                 // In a task of its own, so that a panic becomes an error on this Environment.
                 let start = MockServer::start_with(*environment, *options, events, transactions);
                 let started = spawn(start).await;
@@ -420,6 +428,10 @@ fn update(
     }
 }
 
+/// The different errors not told yet, up to as many as the window lists, as one can come with
+/// every request.
+type Problems = Arc<Mutex<Vec<String>>>;
+
 /// What arrived at one Mock Server since the window was last told. It is told at most once in a
 /// while, however much arrives.
 struct Arrivals {
@@ -428,16 +440,18 @@ struct Arrivals {
     waiting: Arc<AtomicBool>,
     /// The server keeps none of what WebSocket Routes tell of, so it is gathered here.
     sockets: Arc<Mutex<VecDeque<SocketEntry>>>,
+    problems: Problems,
     runtime: Handle,
 }
 
 impl Arrivals {
-    fn new(id: EnvironmentId, deliver: Deliver) -> Self {
+    fn new(id: EnvironmentId, deliver: Deliver, problems: Problems) -> Self {
         Self {
             id,
             deliver,
             waiting: Arc::default(),
             sockets: Arc::default(),
+            problems,
             runtime: Handle::current(),
         }
     }
@@ -448,9 +462,16 @@ impl Arrivals {
         }
         let (id, deliver) = (self.id, Arc::clone(&self.deliver));
         let (waiting, sockets) = (Arc::clone(&self.waiting), Arc::clone(&self.sockets));
+        let problems = Arc::clone(&self.problems);
         self.runtime.spawn(async move {
             sleep(ARRIVALS).await;
             waiting.store(false, Ordering::Release);
+            let mut gathered = problems.lock().unwrap_or_else(PoisonError::into_inner);
+            let problems = mem::take(&mut *gathered);
+            drop(gathered);
+            for problem in problems {
+                deliver(Action::ServerProblem(id, problem));
+            }
             let mut gathered = sockets.lock().unwrap_or_else(PoisonError::into_inner);
             let sockets = gathered.drain(..).collect();
             drop(gathered);
@@ -474,6 +495,15 @@ impl Arrivals {
         self.tell();
     }
 
+    fn problem(&self, problem: String) {
+        let mut gathered = self.problems.lock().unwrap_or_else(PoisonError::into_inner);
+        if gathered.len() < MAX_PROBLEMS && !gathered.contains(&problem) {
+            gathered.push(problem);
+        }
+        drop(gathered);
+        self.tell();
+    }
+
     fn purged(&self) {
         let mut gathered = self.sockets.lock().unwrap_or_else(PoisonError::into_inner);
         gathered.clear();
@@ -482,11 +512,13 @@ impl Arrivals {
     }
 }
 
-/// What one Mock Server reports: what arrived, and each different error once, up to a limit, as one
-/// can come with every request.
-fn events(id: EnvironmentId, deliver: Deliver) -> impl Fn(Event) + Send + Sync + 'static {
-    let seen = Mutex::new(HashSet::new());
-    let arrivals = Arrivals::new(id, Arc::clone(&deliver));
+/// What one Mock Server reports: what arrived, and its errors.
+fn events(
+    id: EnvironmentId,
+    deliver: Deliver,
+    problems: Problems,
+) -> impl Fn(Event) + Send + Sync + 'static {
+    let arrivals = Arrivals::new(id, deliver, problems);
     move |event| {
         let (message, route) = match event {
             Event::Transaction(_) => return arrivals.tell(),
@@ -512,15 +544,9 @@ fn events(id: EnvironmentId, deliver: Deliver) -> impl Fn(Event) + Send + Sync +
                 reason,
             } => return arrivals.socket(connection, SocketEvent::Closed { code, reason }),
         };
-        let problem = match route {
+        arrivals.problem(match route {
             Some(route) => format!("{}: {message}", route.path),
             None => message,
-        };
-        let new = seen
-            .lock()
-            .is_ok_and(|mut seen| seen.len() < MAX_PROBLEMS && seen.insert(problem.clone()));
-        if new {
-            deliver(Action::ServerProblem(id, problem));
-        }
+        });
     }
 }
