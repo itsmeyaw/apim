@@ -147,7 +147,7 @@ fn test(rule: &Rule) -> String {
         RuleOperator::Equals => does("equals", "does not equal"),
         RuleOperator::Regex => does("matches", "does not match"),
         RuleOperator::RegexCaseInsensitive => {
-            format!("{} in any case", does("matches", "does not match"))
+            format!("{}, ignoring case", does("matches", "does not match"))
         }
         RuleOperator::Null => is("null"),
         RuleOperator::EmptyArray => is("an empty array"),
@@ -242,8 +242,8 @@ mod tests {
             ("regex", "matches a", "does not match a"),
             (
                 "regex_i",
-                "matches a in any case",
-                "does not match a in any case",
+                "matches a, ignoring case",
+                "does not match a, ignoring case",
             ),
             ("null", "is null", "is not null"),
             ("empty_array", "is an empty array", "is not an empty array"),
