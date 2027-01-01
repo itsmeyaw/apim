@@ -10,7 +10,10 @@ use tokio::net::TcpStream;
 use tokio::task::yield_now;
 use tokio::time::timeout;
 
-use crate::support::{Server, environment, response, route, start, start_with, tasks, until_tasks};
+use crate::support::{
+    Server, environment, is_first_again, positions, response, route, start, start_with, tasks,
+    until_tasks,
+};
 
 const PATIENCE: Duration = Duration::from_secs(10);
 
@@ -147,6 +150,52 @@ async fn broadcast_renders_once_for_all_clients() {
     while !seen.ends_with(&later) {
         let count = seen.len() + 1;
         seen = first.chunks(count).await;
+    }
+}
+
+/// A `BROADCAST` Route with the Responses of [`positions`].
+fn positioned(mode: Value, responses: &[Value]) -> Value {
+    let mut route = stream("br", "BROADCAST", &[]);
+    route["responses"] = json!(responses);
+    route["responseMode"] = mode;
+    route
+}
+
+#[tokio::test]
+async fn a_reset_restarts_a_broadcast_for_the_clients_that_stay() {
+    for (mode, responses) in positions() {
+        let server = start(&[positioned(mode, &responses)], json!({})).await;
+        let mut client = Client::get(server.address(), "/br").await;
+        assert_eq!(client.chunks(3).await, ["first 1", "second 2", "later 3"]);
+        let mut count = client.parts().1.len();
+
+        server.server.reset().expect("resets");
+
+        loop {
+            count += 1;
+            if is_first_again(&client.chunks(count).await[count - 1]) {
+                break;
+            }
+        }
+        let next = client.chunks(count + 1).await.remove(count);
+        assert!(next.starts_with("second "), "{next}");
+    }
+}
+
+#[tokio::test]
+async fn a_reset_restarts_a_broadcast_that_nobody_hears() {
+    for (mode, responses) in positions() {
+        let server = start(&[positioned(mode, &responses)], json!({})).await;
+        let idle = tasks();
+        let mut first = Client::get(server.address(), "/br").await;
+        first.chunks(2).await;
+        drop(first);
+        until_tasks(idle).await;
+
+        server.server.reset().expect("resets");
+
+        let mut second = Client::get(server.address(), "/br").await;
+        assert_eq!(second.chunks(3).await, ["first 1", "second 2", "later 3"]);
     }
 }
 

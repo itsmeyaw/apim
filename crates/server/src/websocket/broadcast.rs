@@ -2,7 +2,6 @@
 //! of it gets.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use mockaw_core::Route;
@@ -10,6 +9,7 @@ use tokio::sync::broadcast::{Receiver, Sender};
 
 use super::push::{self, Push};
 use super::session::ticks;
+use crate::handler::Shared;
 use crate::request_data::RequestData;
 use crate::server::Live;
 
@@ -18,8 +18,9 @@ const BACKLOG: usize = 16;
 
 struct Channel {
     route: Arc<Route>,
-    /// The number of the next message, as Rules count them. Kept while no client listens.
-    number: Arc<AtomicU64>,
+    /// The number of the next message, as Rules count them. Kept while no client listens, until
+    /// a reset.
+    number: Arc<Mutex<u64>>,
     sender: Sender<Push>,
     /// Whether a ticker feeds `sender`.
     running: bool,
@@ -35,6 +36,16 @@ impl Broadcasts {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Every Route sends its first Response next. Clients and tickers stay.
+    pub(super) fn start_over(&self) {
+        for channel in self.lock().values() {
+            *channel
+                .number
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = 1;
+        }
+    }
+
     /// Listens to a Route, starting its ticker if this is its only client. Mockoon makes every
     /// message for the request of the first client; so does the ticker, until all have left.
     pub(super) fn join(
@@ -46,7 +57,7 @@ impl Broadcasts {
         let mut channels = self.lock();
         let new = || Channel {
             route: Arc::clone(route),
-            number: Arc::new(AtomicU64::new(1)),
+            number: Arc::new(Mutex::new(1)),
             sender: Sender::new(BACKLOG),
             running: false,
         };
@@ -76,7 +87,7 @@ impl Broadcasts {
 struct Ticker {
     live: Arc<Live>,
     route: Arc<Route>,
-    number: Arc<AtomicU64>,
+    number: Arc<Mutex<u64>>,
     sender: Sender<Push>,
     request: RequestData,
 }
@@ -122,12 +133,24 @@ impl Ticker {
 
     /// Rendered once, for all clients.
     async fn message(&self) -> Result<Option<Push>, RouteChanged> {
+        let (shared, chosen) = self.choose()?;
+        let route = shared.routes.unchanged(&self.route).ok_or(RouteChanged)?;
+        let Some(response) = chosen.and_then(|chosen| route.response(chosen)) else {
+            return Ok(None);
+        };
+        Ok(push::render(&shared, route, response, &self.request).await)
+    }
+
+    /// The Response of the next message, counting it, and the state it is made with.
+    fn choose(&self) -> Result<(Arc<Shared>, Option<usize>), RouteChanged> {
+        // Locked while the Response is chosen, so that a reset is not overwritten. The state is
+        // read under the lock, so that no number from after a reset meets the state before it.
+        let mut number = self.number.lock().unwrap_or_else(PoisonError::into_inner);
         let shared = self.live.current();
         let route = shared.routes.unchanged(&self.route).ok_or(RouteChanged)?;
-        let mut number = self.number.load(Ordering::Relaxed);
-        let push = push::next(&shared, route, &self.request, &mut number).await;
-        self.number.store(number, Ordering::Relaxed);
-        Ok(push)
+        let chosen = push::choose(&shared, route, &self.request, *number);
+        *number += u64::from(chosen.is_some());
+        Ok((shared, chosen))
     }
 }
 

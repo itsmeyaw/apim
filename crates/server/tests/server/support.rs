@@ -37,6 +37,44 @@ pub(crate) fn response(body: &str) -> Value {
     json!({ "uuid": uuid(body), "body": body, "statusCode": 200, "default": true })
 }
 
+/// The count of the messages made since the global variables were last removed.
+const COUNT: &str = "{{setGlobalVar 'n' (add (getGlobalVar 'n') 1)}}{{getGlobalVar 'n'}}";
+
+/// Two kinds of Responses that send `first`, `second` and then `later` for a long time, each with
+/// the count: by `responseMode` in sequence, and by Rules on `request_number`.
+pub(crate) fn positions() -> [(Value, Vec<Value>); 2] {
+    let counted = |place: &str| response(&format!("{place} {COUNT}"));
+    let numbered = |place: &str, number: u32| {
+        let mut response = counted(place);
+        response["default"] = json!(false);
+        response["rules"] = json!([{
+            "target": "request_number", "modifier": "", "value": number.to_string(),
+            "operator": "equals",
+        }]);
+        response
+    };
+    let mut sequence = vec![counted("first"), counted("second")];
+    sequence.resize(100, counted("later"));
+    let ruled = vec![
+        counted("later"),
+        numbered("first", 1),
+        numbered("second", 2),
+    ];
+    [(json!("SEQUENTIAL"), sequence), (Value::Null, ruled)]
+}
+
+/// Whether `message` is the one of the first Response after a reset. Its count is then 1, or 2 if
+/// a message was being made during the reset; without a reset it would be far higher.
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+pub(crate) fn is_first_again(message: &str) -> bool {
+    let (place, count) = message.split_once(' ').expect("two words");
+    let count: u32 = count.parse().expect("a count");
+    assert!(count < 200, "no first Response: {message}");
+    let first = place == "first";
+    assert!(!first || count <= 2, "not after a reset: {message}");
+    first
+}
+
 /// An Environment on a free loopback port, listing `routes` in order. `changes` replaces
 /// properties.
 #[expect(clippy::expect_used, reason = "a test helper fails the test")]

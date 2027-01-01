@@ -38,6 +38,13 @@ pub(crate) struct Sockets {
     pub(crate) changed: watch::Sender<()>,
 }
 
+impl Sockets {
+    /// `BROADCAST` Routes send their first Response next.
+    pub(crate) fn start_over(&self) {
+        self.broadcasts.start_over();
+    }
+}
+
 /// Where the handler leaves the connection it has accepted, for the task that serves it.
 pub(crate) type Slot = Arc<Mutex<Option<Session>>>;
 
