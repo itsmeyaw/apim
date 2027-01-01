@@ -4,7 +4,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime};
 use std::{io, mem};
@@ -371,8 +371,8 @@ fn send_to_server(
 
 async fn serve(id: EnvironmentId, mut commands: UnboundedReceiver<Command>, deliver: Deliver) {
     let mut server: Option<MockServer> = None;
-    // The list of the current run. Closed until there is one.
-    let mut problems = Problems::default();
+    // The only lasting hold on the list of the current run: dropping it closes the list.
+    let mut problems = Arc::<Problems>::default();
     while let Some(command) = commands.recv().await {
         if let Command::Update(environment, disabled_routes) = command {
             update(id, server.as_ref(), *environment, disabled_routes, &deliver);
@@ -381,15 +381,14 @@ async fn serve(id: EnvironmentId, mut commands: UnboundedReceiver<Command>, deli
         if matches!(command, Command::Run(..)) {
             // The window has emptied its list for the new run, so nothing more of the old one is
             // told, also not what fails while its server stops.
-            *problems.lock().unwrap_or_else(PoisonError::into_inner) = None;
-            problems = Arc::new(Mutex::new(Some(Vec::new())));
+            drop(mem::take(&mut problems));
         }
         if let Some(running) = server.take() {
             running.stop(STOP_LIMIT).await;
         }
         match command {
             Command::Run(environment, options, transactions) => {
-                let events = events(id, Arc::clone(&deliver), Arc::clone(&problems));
+                let events = events(id, Arc::clone(&deliver), Arc::downgrade(&problems));
                 // In a task of its own, so that a panic becomes an error on this Environment.
                 let start = MockServer::start_with(*environment, *options, events, transactions);
                 let started = spawn(start).await;
@@ -429,8 +428,8 @@ fn update(
 }
 
 /// The different errors of one run not told yet, up to as many as the window lists, as one can come
-/// with every request. `None` once another run has taken its place.
-type Problems = Arc<Mutex<Option<Vec<String>>>>;
+/// with every request.
+type Problems = Mutex<Vec<String>>;
 
 /// What arrived at one Mock Server since the window was last told. It is told at most once in a
 /// while, however much arrives.
@@ -440,12 +439,13 @@ struct Arrivals {
     waiting: Arc<AtomicBool>,
     /// The server keeps none of what WebSocket Routes tell of, so it is gathered here.
     sockets: Arc<Mutex<VecDeque<SocketEntry>>>,
-    problems: Problems,
+    /// Gone once another run has taken this one's place.
+    problems: Weak<Problems>,
     runtime: Handle,
 }
 
 impl Arrivals {
-    fn new(id: EnvironmentId, deliver: Deliver, problems: Problems) -> Self {
+    fn new(id: EnvironmentId, deliver: Deliver, problems: Weak<Problems>) -> Self {
         Self {
             id,
             deliver,
@@ -462,13 +462,13 @@ impl Arrivals {
         }
         let (id, deliver) = (self.id, Arc::clone(&self.deliver));
         let (waiting, sockets) = (Arc::clone(&self.waiting), Arc::clone(&self.sockets));
-        let problems = Arc::clone(&self.problems);
+        let problems = Weak::clone(&self.problems);
         self.runtime.spawn(async move {
             sleep(ARRIVALS).await;
             waiting.store(false, Ordering::Release);
-            let mut gathered = problems.lock().unwrap_or_else(PoisonError::into_inner);
-            let problems = gathered.as_mut().map_or_else(Vec::new, mem::take);
-            drop(gathered);
+            let problems = problems.upgrade().map_or_else(Vec::new, |list| {
+                mem::take(&mut *list.lock().unwrap_or_else(PoisonError::into_inner))
+            });
             for problem in problems {
                 deliver(Action::ServerProblem(id, problem));
             }
@@ -496,14 +496,12 @@ impl Arrivals {
     }
 
     fn problem(&self, problem: String) {
-        let mut gathered = self.problems.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(gathered) = gathered.as_mut()
-            && gathered.len() < MAX_PROBLEMS
-            && !gathered.contains(&problem)
-        {
-            gathered.push(problem);
+        if let Some(list) = self.problems.upgrade() {
+            let mut gathered = list.lock().unwrap_or_else(PoisonError::into_inner);
+            if gathered.len() < MAX_PROBLEMS && !gathered.contains(&problem) {
+                gathered.push(problem);
+            }
         }
-        drop(gathered);
         self.tell();
     }
 
@@ -519,7 +517,7 @@ impl Arrivals {
 fn events(
     id: EnvironmentId,
     deliver: Deliver,
-    problems: Problems,
+    problems: Weak<Problems>,
 ) -> impl Fn(Event) + Send + Sync + 'static {
     let arrivals = Arrivals::new(id, deliver, problems);
     move |event| {

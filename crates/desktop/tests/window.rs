@@ -277,7 +277,7 @@ fn a_problem_from_before_a_restart_does_not_come_after_it() {
     click(&mut rt, "button", "Restart");
     // The old Mock Server takes no more connections once it stops, and waits for the held one.
     let clicked = Instant::now();
-    // With a limit, as Windows takes seconds to refuse a connection.
+    // A refusal ends this, and so does 100 ms without an answer: Windows is slow to refuse.
     let address = SocketAddr::from(([127, 0, 0, 1], port));
     while TcpStream::connect_timeout(&address, Duration::from_millis(100)).is_ok() {
         assert!(clicked.elapsed() < Duration::from_secs(5), "no stop");
