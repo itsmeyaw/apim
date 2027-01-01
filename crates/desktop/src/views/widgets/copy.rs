@@ -59,8 +59,23 @@ pub(crate) fn copy(
 /// A small button that is only an icon and copies `text`, which is in sight beside it. Its tick
 /// takes the place of the icon for a moment.
 pub(crate) fn copy_icon(window: &Window, name: &str, text: String, k: &Kit) -> El {
-    let copied = window.workspace.copied(&text);
-    let glyph = if copied {
+    let from = text.clone();
+    let press = send(move || Action::Copy {
+        from: text.clone(),
+        text: text.clone(),
+    });
+    copy_icon_of(window, name, &from, press, k)
+}
+
+/// A [`copy_icon`] that does `press` to copy what is `from` there, as in [`Action::Copy`].
+pub(crate) fn copy_icon_of(
+    window: &Window,
+    name: &str,
+    from: &str,
+    press: impl Fn(&mut Window, &mut Tx) + 'static,
+    k: &Kit,
+) -> El {
+    let glyph = if window.workspace.copied(from) {
         &lucide::CHECK
     } else {
         &lucide::COPY
@@ -69,10 +84,7 @@ pub(crate) fn copy_icon(window: &Window, name: &str, text: String, k: &Kit) -> E
         .control_size(ControlSize::Small)
         .variant(IconButtonVariant::GhostMuted)
         .help(name)
-        .on_press(send(move || Action::Copy {
-            from: text.clone(),
-            text: text.clone(),
-        }))
+        .on_press(press)
         .build(k)
 }
 

@@ -22,10 +22,10 @@ mod text;
 mod toggle;
 
 pub(super) use blank::{Way, blank, says, ways};
-pub(super) use code::{BOX, Code, editor, format_json, framed};
+pub(super) use code::{BOX, Code, editor, format_json};
 pub(super) use combo::{Combo, combo, query};
 pub(super) use confirm::{Confirm, confirm, delete_choice};
-pub(super) use copy::{Copy, copy, copy_icon, copy_line};
+pub(super) use copy::{Copy, copy, copy_icon, copy_icon_of, copy_line};
 pub(super) use file::{PathField, path_field};
 pub(super) use headers::headers;
 pub(super) use help::{at, explain, with_keys};
@@ -41,7 +41,7 @@ pub(super) use number::{Number, number, number_lens};
 pub(super) use parts::{Part, parts};
 pub(super) use quiet::{quiet, quiet_select};
 pub(super) use select::{Choice, options, select};
-pub(super) use text::{halves, input, labelled};
+pub(super) use text::{halves, input, labelled, named};
 pub(super) use toggle::{explained, toggle};
 
 use rune::TextEdit;

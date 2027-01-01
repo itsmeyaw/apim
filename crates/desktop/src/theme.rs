@@ -39,6 +39,8 @@ pub(crate) mod space {
     pub(crate) const EDGE: f32 = 16.0;
     /// Groups without a line between them.
     pub(crate) const GROUP: f32 = 24.0;
+    /// The parts of a page.
+    pub(crate) const PART: f32 = 32.0;
 }
 
 /// Heights, in points. They are not distances: a control is as high as its line needs.
@@ -453,6 +455,11 @@ pub(crate) fn naming(k: &Kit) -> TextStyle {
     }
 }
 
+/// An address, a path or a header that is typed into a field of one line.
+pub(crate) fn in_field(k: &Kit) -> TextStyle {
+    k.ty.mono.lh(k.ty.ui_compact.line_height)
+}
+
 /// The text of an editor.
 pub(crate) fn code() -> TextStyle {
     TextStyle::new(13.0, 400.0).mono().lh(20.0)
@@ -669,7 +676,7 @@ mod tests {
     }
 
     /// Views that still have distances of their own. Whoever works on one takes it off.
-    const NOT_YET: [&str; 2] = ["library.rs", "logs.rs"];
+    const NOT_YET: [&str; 1] = ["library.rs"];
 
     /// The calls in `source` that set a distance to a number other than 0.
     fn literal_distances(source: &str) -> Vec<String> {

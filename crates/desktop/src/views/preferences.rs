@@ -12,7 +12,7 @@ use crate::motion::sliding;
 use crate::state::{Action, Settings, ThemeChoice, WatchMode};
 use crate::theme::{Theme, space};
 use crate::views::widgets::{
-    Choice, copy_line, explain, explained, halves, labelled, select, toggle,
+    Choice, copy_line, explain, explained, halves, labelled, named, select, toggle,
 };
 use crate::views::{hint, scrolling_within, section, update};
 
@@ -195,7 +195,7 @@ fn seed_field(fields: &PreferenceFields, k: &Kit) -> El {
     if fields.seed_invalid {
         field = field.error("Enter a whole number or leave it empty");
     }
-    field.build(k).gap(space::TIGHT)
+    named(field, k)
 }
 
 fn prefix_field(fields: &PreferenceFields, k: &Kit) -> El {
