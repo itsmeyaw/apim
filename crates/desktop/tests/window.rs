@@ -50,7 +50,7 @@ fn an_environment_starts_answers_restarts_and_stops_from_the_header() {
     assert!(answer.ends_with("Shop"), "{answer}");
     assert!(shown(&rt).contains("Running"));
     assert!(shown(&rt).contains(&format!("http://127.0.0.1:{first}/")));
-    assert!(shown(&rt).contains("1 Mock Server running"));
+    assert!(shown(&rt).contains("1 of 1 running"));
 
     click(&mut rt, "button", "Restart");
     wait(&mut rt, "the restart", running("Shop"));
@@ -60,7 +60,7 @@ fn an_environment_starts_answers_restarts_and_stops_from_the_header() {
     click(&mut rt, "button", "Stop");
     wait(&mut rt, "the stop", stopped("Shop"));
     assert!(get(second, "/hello").is_err());
-    assert!(shown(&rt).contains("0 Mock Servers running"));
+    assert!(shown(&rt).contains("0 of 1 running"));
     assert_eq!(fs::read_to_string(&file).expect("the file"), before);
 }
 
@@ -105,7 +105,7 @@ fn several_environments_run_at_once() {
         let answer = get(port(&rt.state, name), "/hello").expect("an answer");
         assert!(answer.ends_with(name), "{answer}");
     }
-    assert!(shown(&rt).contains("2 Mock Servers running"));
+    assert!(shown(&rt).contains("2 of 2 running"));
 
     click(&mut rt, "button", "Close Bank");
     wait(&mut rt, "the close", |w| {
@@ -413,28 +413,19 @@ fn routes_folders_responses_and_views_can_be_browsed() {
     let mut rt = window(&folder, &[&file]);
     wait(&mut rt, "the file", loaded);
 
-    // The window is named after the Environment, and the views count what they hold.
+    // The window is named after the Environment, and no Route is open yet.
     assert_eq!(rt.window_title(), Some("Mockaw - Shop"));
-    assert_eq!(
-        view_tabs(&rt),
-        [
-            "Routes (1)",
-            "Data",
-            "Headers (2)",
-            "Callbacks",
-            "Logs",
-            "Proxy",
-            "Settings"
-        ]
-    );
+    assert_eq!(view_tabs(&rt), ["Routes", "Logs", "Setup"]);
 
     assert!(shown(&rt).contains("Lists users"));
+    click(&mut rt, "treeitem", "GET /users");
+    assert_eq!(view_tabs(&rt), ["Routes", "Logs", "Setup", "GET /users"]);
     assert!(shown(&rt).contains("everyone"));
     rt.click("response-trigger");
     rt.frame(1.0 / 60.0);
     click(&mut rt, "option", "2. 404 None");
     assert!(shown(&rt).contains("nobody"));
-    rt.click_by_role_in("response-tabs", "tab", "Headers (1)");
+    rt.click_by_role_in("response-tabs", "tab", "Headers");
     rt.frame(1.0 / 60.0);
     assert!(shown(&rt).contains("X-Why"));
 
@@ -480,10 +471,9 @@ fn every_control_has_a_name_and_the_keyboard_reaches_it() {
         "Shop",
         "Close Shop",
         "Start",
-        "Routes (1)",
+        "Routes",
         "GET /hello",
-        "Resize the Environment column",
-        "Resize the Route column",
+        "Resize the sidebar",
     ] {
         assert!(reached.iter().any(|r| r == name), "{name}: {reached:?}");
     }

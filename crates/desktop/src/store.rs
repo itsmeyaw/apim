@@ -2,7 +2,8 @@
 //! files do not hold and what was shown: `{"environments": ["/path/to/file.json"],
 //! "disabledRoutes": {"/path/to/file.json": ["<route>"]}, "collapsedFolders": {..},
 //! "selected": "/path/to/file.json", "view": "Routes", "selectedRoutes": {..},
-//! "columns": [0.22, 0.32]}`. `settings.json` holds the settings. Everything here blocks.
+//! "openRoutes": {"/path/to/file.json": ["<route>"]}, "columns": [264, 248]}`. `settings.json`
+//! holds the settings. Everything here blocks.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -44,18 +45,19 @@ fn parse(text: &str) -> Option<Remembered> {
             .map(PathBuf::from),
         view: view.unwrap_or_default(),
         selected_routes: serde_json::from_value(routes).unwrap_or_else(|_| BTreeMap::new()),
+        // Older lists have no tabs.
+        open_routes: by_environment("openRoutes").unwrap_or_default(),
         columns: columns(&value).unwrap_or_default(),
     })
 }
 
 fn columns(value: &Value) -> Option<Columns> {
     let value = value.get("columns")?.clone();
-    let [environments, routes] = serde_json::from_value::<[f32; 2]>(value).ok()?;
-    let usable = |share: f32| share > 0.0 && share < 1.0;
-    (usable(environments) && usable(routes)).then_some(Columns {
-        environments,
-        routes,
-    })
+    let [environments, list] = serde_json::from_value::<[f32; 2]>(value).ok()?;
+    let usable = |width: f32, (least, most)| (least..=most).contains(&width);
+    // Older versions kept shares of the window, which no width is as small as.
+    (usable(environments, Columns::ENVIRONMENTS) && usable(list, Columns::LIST))
+        .then_some(Columns { environments, list })
 }
 
 /// Moves a list that cannot be used out of the way, so that the next save does not destroy it.
@@ -112,7 +114,8 @@ pub(crate) fn write(folder: &Path, remembered: &Remembered) -> Result<(), String
         "selected": remembered.selected,
         "view": remembered.view.title(),
         "selectedRoutes": remembered.selected_routes,
-        "columns": [remembered.columns.environments, remembered.columns.routes],
+        "openRoutes": remembered.open_routes,
+        "columns": [remembered.columns.environments, remembered.columns.list],
     }));
     let text = text.map_err(|error| failed(&error))?;
     fs::create_dir_all(folder)

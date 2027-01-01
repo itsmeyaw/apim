@@ -25,6 +25,9 @@ pub(crate) fn options(choices: &[(&str, &str)]) -> Vec<SelectOption> {
         .collect()
 }
 
+/// The kit, and the layer that the open list goes into.
+pub(super) type OpensIn<'a> = (&'a Kit, &'a mut Vec<El>);
+
 /// A boxed field as wide as what holds it. The open list goes into `layer`.
 pub(crate) fn select(
     window: &Window,
@@ -33,14 +36,26 @@ pub(crate) fn select(
     k: &Kit,
     layer: &mut Vec<El>,
 ) -> El {
+    let select = Select::options(choice.key, choice.options)
+        .appearance(SelectAppearance::Field)
+        .fill();
+    built(window, select, choice, change, (k, layer))
+}
+
+/// `select` with what every list of choices has.
+pub(super) fn built(
+    window: &Window,
+    select: Select,
+    choice: &Choice<'_>,
+    change: impl Fn(&str) -> Action + Clone + 'static,
+    (k, layer): OpensIn<'_>,
+) -> El {
     let key = choice.key.to_owned();
     let open = window.selects.get(&key).copied().unwrap_or_default();
     let below = layer.len();
-    let built = Select::options(choice.key, choice.options)
+    let built = select
         .current(Some(choice.current))
         .label(choice.label)
-        .appearance(SelectAppearance::Field)
-        .fill()
         .open_state(&open, move |window: &mut Window| -> &mut SelectState {
             window.selects.entry(key.clone()).or_default()
         })

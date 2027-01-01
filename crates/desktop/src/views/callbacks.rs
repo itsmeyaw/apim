@@ -1,17 +1,17 @@
 //! The Callbacks of the Environment: the list, and the request the selected one sends.
 
 use mockaw_core::{Callback, Method};
-use rune::{El, col, row};
-use rune_kit::{SegmentedControl, SelectOption};
+use rune::{El, Tx, col, row};
+use rune_kit::SelectOption;
 
 use super::body::{self, Body, Changes, Keys};
-use super::master::{self, Item, Master};
+use super::master;
 use crate::Window;
 use crate::motion::{self, side};
 use crate::state::{Action, CallbackChange, Document, Edit, HeaderList};
 use crate::theme::{Theme, space};
-use crate::views::widgets::{Choice, headers, input, lens, select};
-use crate::views::{counted, muted, scrolling, scrolling_within};
+use crate::views::widgets::{Choice, headers, input, lens, parts, quiet, select};
+use crate::views::{muted, scrolling, scrolling_within};
 
 /// The Environment and the size of the editor's box.
 type Shown<'a> = (&'a Document, Option<[f32; 2]>);
@@ -65,9 +65,8 @@ fn fields(window: &Window, theme: &Theme) -> (El, El, El) {
     )
     .label("Callback name")
     .placeholder("Name")
-    .width(None)
-    .build(k)
-    .key("callback-name");
+    .width(None);
+    let name = quiet(name, window.form.callback.name.text.is_empty(), k).key("callback-name");
     let documentation = input(
         &window.form.callback.documentation,
         |window: &mut Window| Some(&mut window.form.callback.documentation),
@@ -139,21 +138,19 @@ fn request_body(
 }
 
 fn tabs(callback: &Callback, headers_shown: bool, theme: &Theme) -> El {
-    let headers = counted("Headers", callback.headers.len());
-    SegmentedControl::new(
-        &["Body", headers.as_str()],
-        Some(usize::from(headers_shown)),
-    )
-    .as_tabs()
-    .fit()
-    .label("Callback")
-    .on_pick(|window: &mut Window, index, _| {
+    let names = [("Body", None), ("Headers", Some(callback.headers.len()))];
+    let pick = |window: &mut Window, index: usize, _: &mut Tx| {
         let headers = index == 1;
         window.callback_side = side(window.callback_headers, headers);
         window.callback_headers = headers;
-    })
-    .build(&motion::sliding(&theme.kit))
-    .key("callback-tabs")
+    };
+    parts(
+        ("callback-tabs", "Callback"),
+        &names,
+        Some(usize::from(headers_shown)),
+        pick,
+        &theme.kit,
+    )
 }
 
 /// The headers or the body, whichever tab is shown.
@@ -240,30 +237,12 @@ pub(super) fn view(
     theme: &Theme,
     layer: &mut Vec<El>,
 ) -> El {
-    let items = document.environment.callbacks.iter().map(|callback| Item {
-        uuid: &callback.uuid,
-        name: &callback.name,
-        detail: format!(
-            "{} {}",
-            callback.method.as_str().to_uppercase(),
-            callback.uri
-        ),
-    });
-    let master = Master {
-        key: "callbacks",
-        title: "Callbacks",
-        one: "Callback",
-        items: items.collect(),
-        selected: document.callback.as_deref(),
-        select: Action::SelectCallback,
-        add: || change(CallbackChange::Add),
-    };
     let detail = document
         .selected_callback()
         .map(|callback| detail(window, (document, room), callback, theme, layer));
     let empty = "A Callback is a request sent after a Response. Add one, then choose it in the \
                  Callbacks tab of a Response.";
-    master::view(&master, detail, empty, theme)
+    master::view(detail, empty, theme)
 }
 
 #[cfg(test)]

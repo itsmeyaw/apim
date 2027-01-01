@@ -554,6 +554,7 @@ impl Workspace {
         entry.logs.notice = Some(notice);
         let mut effects: Vec<Effect> = write_file(&folder, file).into_iter().collect();
         if added {
+            effects.extend(self.remember());
             effects.extend(self.edited(id));
         }
         effects.push(Effect::Announce(said));

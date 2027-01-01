@@ -2,6 +2,7 @@
 
 #[expect(dead_code, reason = "shared with the other tests")]
 mod common;
+#[expect(dead_code, reason = "shared with the other tests")]
 mod ui;
 
 use std::collections::BTreeMap;
@@ -86,6 +87,7 @@ fn open(folder: &Folder, environment: &Value) -> (Runtime<Window>, PathBuf) {
     let file = folder.environment("shop.json", environment);
     let mut rt = window(folder, &[&file]);
     wait(&mut rt, "the file", loaded);
+    ui::show_route(&mut rt);
     step(&mut rt);
     (rt, file)
 }
@@ -570,7 +572,6 @@ fn an_http_route_can_stream_and_a_passphrase_is_masked() {
     choose(&mut rt, "streaming-mode", "Stream to each client");
     retype(&mut rt, "interval", "250");
     assert!(shown(&rt).contains("Mockoon ignores this"));
-    assert!(shown(&rt).contains("Settings (streaming)"));
     saved(&mut rt, &file, |f| {
         let route = &f["routes"][0];
         route["streamingMode"] == "UNICAST" && route["streamingInterval"] == 250

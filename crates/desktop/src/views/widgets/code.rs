@@ -69,8 +69,11 @@ pub(crate) fn editor(code: &Code<'_>, lens: impl Lens, k: &Kit) -> El {
 
 /// Gives an editor the edge that fields have; its own is under its gutter.
 pub(crate) fn framed(editor: El, k: &Kit) -> El {
-    let inside = col().w_full().clip_rounded(k.radius.md).child(editor);
-    let frame = col().w_full().radius(k.radius.md);
+    /// The width of the edge, which is drawn inside the frame.
+    const EDGE: f32 = 1.0;
+    let radius = k.radius.md;
+    let inside = col().w_full().clip_rounded(radius - EDGE).child(editor);
+    let frame = col().w_full().padding(EDGE).radius(radius);
     k.elevate(frame, k.elevation.input()).child(inside)
 }
 

@@ -5,6 +5,7 @@ use rune_kit::{Button, IconButton, IconButtonVariant, Kit, glyphs};
 
 use super::lucide;
 use crate::Window;
+use crate::motion;
 use crate::state::Action;
 use crate::views::send;
 
@@ -50,6 +51,17 @@ pub(crate) fn more(name: String, open: impl Fn(&mut Window, &mut Tx) + 'static, 
         .help(name)
         .on_press(open)
         .build(k)
+}
+
+/// What of a row, or of a tab, is there when that is hovered or has the focus, or always if it is
+/// `selected`. The row is a `hover_group` and keeps its room. The keyboard and assistive technology
+/// find it at any time.
+pub(crate) fn on_hover(button: El, selected: bool) -> El {
+    if selected {
+        button
+    } else {
+        motion::on_hover(button.group_opacity(0.0, 1.0))
+    }
 }
 
 /// A button that is `name`d by its tooltip and does `press`. With a reason why it is `off` it stays

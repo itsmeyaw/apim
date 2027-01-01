@@ -8,16 +8,16 @@ mod settings;
 
 use mockaw_core::{Method, ResponseMode, Route, RouteType, StreamingMode};
 use rune::{El, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, SegmentedControl, SelectOption};
+use rune_kit::{Button, ButtonVariant, SelectOption};
 
 use crate::Window;
-use crate::motion::{side, sliding};
+use crate::motion::side;
 use crate::state::{Action, Document, Edit, RouteField, clean_path};
 use crate::theme::{Theme, space};
 use crate::views::commands::Command;
 use crate::views::widgets::{
-    Choice, Confirm, Number, act, confirm, explain, input, lucide, number, number_lens, options,
-    select, toggle, with_keys,
+    Choice, Confirm, Number, Part, act, confirm, explain, input, lucide, number, number_lens,
+    options, parts, quiet, quiet_select, select, toggle, with_keys,
 };
 use crate::views::{Room, centered, muted, scrolling};
 
@@ -248,10 +248,8 @@ fn response_mode(window: &Window, route: &Route, theme: &Theme, layer: &mut Vec<
         options: &choices,
         current: route.response_mode.map_or("", ResponseMode::as_str),
     };
-    let built = select(window, &choice, change, &theme.kit, layer);
-    col()
-        .w(150.0)
-        .child(explain(built, "response-mode-trigger", words))
+    let built = quiet_select(window, &choice, change, (&theme.kit, layer));
+    col().child(explain(built, "response-mode-trigger", words))
 }
 
 /// The documentation of the Route and how it picks a Response.
@@ -265,9 +263,9 @@ fn about(window: &Window, route: &Route, theme: &Theme, layer: &mut Vec<El>) -> 
     )
     .label("Documentation")
     .placeholder("Documentation")
-    .width(None)
-    .build(&theme.kit)
-    .key("documentation");
+    .width(None);
+    let empty = window.form.route.documentation.text.is_empty();
+    let documentation = quiet(documentation, empty, &theme.kit).key("documentation");
     row()
         .key("about")
         .w_full()
@@ -333,29 +331,29 @@ fn streaming(window: &Window, route: &Route, theme: &Theme, layer: &mut Vec<El>)
         .children(ignored)
 }
 
-/// Given `width`, a long name gets more than an equal share of it rather than being cut.
-fn tabs(tabs: &[(Tab, String)], shown: Tab, width: Option<f32>, theme: &Theme) -> El {
-    let titles: Vec<&str> = tabs.iter().map(|(_, title)| title.as_str()).collect();
+fn tabs(tabs: &[(Tab, Part)], shown: Tab, theme: &Theme) -> El {
+    let names: Vec<Part> = tabs.iter().map(|&(_, part)| part).collect();
     let selected = tabs.iter().position(|&(tab, _)| tab == shown);
     let ids: Vec<Tab> = tabs.iter().map(|&(tab, _)| tab).collect();
-    SegmentedControl::new(&titles, selected)
-        .as_tabs()
-        .width(width)
-        .label("Response")
-        .on_pick(move |window: &mut Window, index, _| {
-            if let Some(&tab) = ids.get(index) {
-                window.response_side = side(shown, tab);
-                window.response_tab = tab;
-            }
-        })
-        .build(&sliding(&theme.kit))
-        .key("response-tabs")
+    let pick = move |window: &mut Window, index: usize, _: &mut Tx| {
+        if let Some(&tab) = ids.get(index) {
+            window.response_side = side(shown, tab);
+            window.response_tab = tab;
+        }
+    };
+    parts(
+        ("response-tabs", "Response"),
+        &names,
+        selected,
+        pick,
+        &theme.kit,
+    )
 }
 
 pub(super) fn view(
     window: &Window,
     document: &Document,
-    (room, size, _): Room,
+    (room, size): Room,
     theme: &Theme,
     layer: &mut Vec<El>,
 ) -> El {
@@ -398,10 +396,13 @@ pub(super) fn view(
             Tab::Body
         };
         let selected = (document, route, response);
-        let width = size.map(|[width, _]| width - 2.0 * space::EDGE);
         column = column
             .child(response::summary(window, selected, theme, layer))
-            .child(tabs(&shown, tab, width, theme).mt(content_gap - space::NEAR))
+            .child(
+                row()
+                    .child(tabs(&shown, tab, theme))
+                    .mt(content_gap - space::NEAR),
+            )
             .child(response::content(
                 window,
                 selected,

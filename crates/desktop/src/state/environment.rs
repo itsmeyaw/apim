@@ -13,6 +13,10 @@ pub struct OpenEnvironment {
     pub path: PathBuf,
     pub content: Content,
     pub server: Server,
+    /// What was shown of it last.
+    pub(super) view: View,
+    /// The page of Setup that was shown last.
+    pub setup: View,
     pub save: Save,
     /// What the file holds instead of what is shown, until the user decides.
     pub disk: Option<Disk>,
@@ -104,6 +108,11 @@ impl View {
         Self::Settings,
     ];
 
+    /// Whether it is a page of the tab Setup.
+    pub fn is_setup(self) -> bool {
+        !matches!(self, Self::Routes | Self::Logs)
+    }
+
     pub fn title(self) -> &'static str {
         match self {
             Self::Routes => "Routes",
@@ -124,6 +133,8 @@ impl OpenEnvironment {
             path,
             content: Content::Loading,
             server: Server::Stopped,
+            view: View::Routes,
+            setup: View::Settings,
             save: Save::default(),
             disk: None,
             needs_restart: false,

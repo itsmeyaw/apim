@@ -306,11 +306,8 @@ impl Workspace {
         let (routes, responses) = (plan.routes.len(), plan.responses.len());
         document.environment.apply_reimport(plan);
         document.refresh();
-        if document.route.is_none() {
-            document.select_first_route();
-        }
+        self.select(Some(id));
         self.view = View::Routes;
-        self.selected = Some(id);
         let mut effects = self.edited(id);
         effects.extend(self.update_server(id));
         effects.extend(self.tell(format!(
@@ -389,7 +386,7 @@ impl Workspace {
         environment: Environment,
     ) -> Vec<Effect> {
         let (id, _) = self.add(position, path);
-        self.selected = Some(id);
+        self.select(Some(id));
         self.view = View::Routes;
         let Some(entry) = self.environment_mut(id) else {
             return Vec::new();

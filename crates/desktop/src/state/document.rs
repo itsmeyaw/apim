@@ -24,7 +24,9 @@ pub enum RowItem {
 #[derive(Debug)]
 pub struct Document {
     pub environment: Environment,
-    /// UUID of the selected Route.
+    /// UUIDs of the Routes that have a tab, in the order of the tabs.
+    pub open: Vec<String>,
+    /// UUID of the Route that is shown, which is one of `open`. Without one it is the overview.
     pub route: Option<String>,
     /// UUID of the selected Response.
     pub response: Option<String>,
@@ -139,6 +141,7 @@ impl Document {
         let callback = opened.environment.callbacks.first().map(|c| c.uuid.clone());
         let mut document = Self {
             environment: opened.environment,
+            open: Vec::new(),
             route: None,
             response: None,
             bucket,
@@ -151,7 +154,6 @@ impl Document {
             version: 0,
         };
         document.refresh();
-        document.select_first_route();
         document
     }
 
@@ -174,11 +176,17 @@ impl Document {
         {
             self.callback.clone_from(&old.callback);
         }
-        let known = |uuid: &&str| self.environment.routes.iter().any(|r| r.uuid == *uuid);
-        let Some(route) = old.route.as_deref().filter(known) else {
+        self.open.clone_from(&old.open);
+        self.route.clone_from(&old.route);
+        for uuid in &old.open {
+            if !self.knows(uuid) {
+                self.close_route(uuid);
+            }
+        }
+        let Some(route) = self.route.clone() else {
             return;
         };
-        self.select_route(route);
+        self.select_route(&route);
         let responses = self.selected_route().map(|r| &r.responses);
         let held =
             responses.is_some_and(|all| all.iter().any(|r| Some(&r.uuid) == old.response.as_ref()));
@@ -208,27 +216,41 @@ impl Document {
         self.refresh();
     }
 
-    /// Selects the first Route of the whole tree, closed Folders included.
-    pub(super) fn select_first_route(&mut self) {
-        let all = rows(&self.environment, &BTreeSet::new(), "");
-        let first = all
-            .into_iter()
-            .find(|row| matches!(row.item, RowItem::Route { .. }));
-        if let Some(row) = first {
-            self.select_route(&row.uuid);
-        } else {
-            (self.route, self.response) = (None, None);
-        }
+    /// Whether there is a Route with this UUID.
+    pub(super) fn knows(&self, uuid: &str) -> bool {
+        self.environment.routes.iter().any(|r| r.uuid == uuid)
     }
 
-    /// Selects a Route and its first Response, and opens the Folders around it.
+    /// Shows a Route and its first Response in the tab it has or a new one, and opens the Folders
+    /// around it.
     pub(super) fn select_route(&mut self, uuid: &str) {
-        let route = self.environment.routes.iter().find(|r| r.uuid == uuid);
-        self.response = route
-            .and_then(|r| r.responses.first())
-            .map(|r| r.uuid.clone());
-        self.route = route.map(|r| r.uuid.clone());
+        if !self.knows(uuid) {
+            return;
+        }
+        if !self.open.iter().any(|open| open == uuid) {
+            self.open.push(uuid.to_owned());
+        }
+        self.show(Some(uuid.to_owned()));
         self.reveal(uuid);
+    }
+
+    /// Shows an open Route, or the overview.
+    pub(super) fn show(&mut self, route: Option<String>) {
+        self.route = route;
+        let first = self.selected_route().and_then(|r| r.responses.first());
+        self.response = first.map(|r| r.uuid.clone());
+    }
+
+    /// Closes the tab of a Route. If it was shown, the one right of it is next, else the one left
+    /// of it, else the overview.
+    pub(super) fn close_route(&mut self, uuid: &str) {
+        let Some(at) = self.open.iter().position(|open| open == uuid) else {
+            return;
+        };
+        self.open.remove(at);
+        if self.route.as_deref() == Some(uuid) {
+            self.show(self.open.get(at).or(self.open.last()).cloned());
+        }
     }
 
     /// Opens the Folders around a Route or Folder.

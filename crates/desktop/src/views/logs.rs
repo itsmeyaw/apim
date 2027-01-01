@@ -7,7 +7,6 @@ use mockaw_core::Method;
 use mockaw_server::{Headers, Transaction};
 use rune::{Color, El, Icon, Key, KeyEvent, TextStyle, Tx, col, row, text};
 use rune_kit::code_editor::CodeEditor;
-use rune_kit::shell::SplitPane;
 use rune_kit::{Button, ButtonVariant, Kit, MenuItem, glyphs};
 use serde_json::Value;
 
@@ -25,8 +24,8 @@ use crate::views::widgets::{
     lucide, mark, menu, toggle, with_icon, with_keys,
 };
 use crate::views::{
-    ROW_PADDING, centered, column_title, library, marked, muted, scroll_bar, scrolling, send,
-    socket_log, title,
+    ROW_PADDING, Widths, beside, centered, column_title, library, marked, muted, scroll_bar,
+    scrolling, send, socket_log, title,
 };
 
 /// The width of the view from which the toolbar has room for icons.
@@ -387,10 +386,10 @@ fn count(logs: &Logs) -> String {
     }
 }
 
-fn toolbar(window: &Window, logs: &Logs, width: Option<f32>, theme: &Theme) -> El {
+fn toolbar(window: &Window, logs: &Logs, width: f32, theme: &Theme) -> El {
     let k = &theme.kit;
     // As on the tabs above, icons go before words are cut.
-    let roomy = width.is_some_and(|width| width >= TOOLBAR_WITH_ICONS);
+    let roomy = width >= TOOLBAR_WITH_ICONS;
     let icon = |glyph: &'static Icon| roomy.then_some(glyph);
     // The switch says whether it records; the Environment's row keeps the mark.
     let record = toggle(
@@ -420,7 +419,7 @@ fn toolbar(window: &Window, logs: &Logs, width: Option<f32>, theme: &Theme) -> E
         .w_full()
         .px(space::EDGE)
         .py(space::FIELD)
-        .gap(space::FIELD)
+        .gap(space::APART)
         .items_center()
         .child(
             col()
@@ -931,11 +930,10 @@ fn first_step(window: &Window, environment: &OpenEnvironment, theme: &Theme) -> 
 pub(super) fn view(
     window: &Window,
     environment: &OpenEnvironment,
-    width: Option<f32>,
+    widths: &Widths,
     theme: &Theme,
     layer: &mut Vec<El>,
 ) -> El {
-    let k = &theme.kit;
     let logs = &environment.logs;
     let content = if logs.rows.is_empty() && logs.filter.is_empty() && logs.selected().is_none() {
         let hint = if environment.server.is_up() || environment.server == Server::Starting {
@@ -961,20 +959,13 @@ pub(super) fn view(
                 .h_full()
                 .child(muted("Nothing matches the filter", theme).px(space::EDGE));
         }
-        SplitPane::horizontal(window.logs_width, rows, detail(window, environment, theme))
-            .key("log-columns")
-            .min_sizes(240.0, 380.0)
-            .label("Resize the request list")
-            .tab_stop(true)
-            .divider_color(k.c.border_muted)
-            .on_change(|window: &mut Window, ratio| window.logs_width = ratio)
-            .build(k)
+        beside(rows, detail(window, environment, theme), widths, theme)
     };
     show_menu(window, theme, layer);
     col()
         .key("logs")
         .w_full()
         .h_full()
-        .child(toolbar(window, logs, width, theme))
+        .child(toolbar(window, logs, widths.panel, theme))
         .child(col().w_full().grow(1.0).min_h(0.0).child(content))
 }

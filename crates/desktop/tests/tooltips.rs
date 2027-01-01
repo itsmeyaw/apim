@@ -11,7 +11,7 @@ use mockaw_desktop::{Launch, Places, Window};
 use rune::{ElementInfo, Env, Key, Mods, Runtime, Shortcut};
 use serde_json::{Value, json};
 use std::net::TcpListener;
-use ui::{click, loaded, press, step, tab, tap, view};
+use ui::{click, loaded, overview, press, server, step, tab, tap, view};
 
 const SMALLEST: (f32, f32) = (900.0, 560.0);
 const HELLO: &str = "11111111-1111-4111-8111-111111111111";
@@ -78,6 +78,7 @@ fn open_as(folder: &Folder, environment: &Value) -> Runtime<Window> {
     let app = mockaw_desktop::app(places, move || launch);
     let mut rt = app.headless_runtime(SMALLEST, Env::new(true, 1.0));
     wait(&mut rt, "the file", loaded);
+    ui::show_route(&mut rt);
     settle(&mut rt);
     rt
 }
@@ -198,6 +199,7 @@ fn a_route_explains_latency_mode_and_callbacks() {
 fn a_crud_route_and_logs_explain_themselves() {
     let folder = Folder::new();
     let mut rt = open(&folder);
+    overview(&mut rt);
     tap(&mut rt, &format!("route-list-item-{THINGS}"));
     // server/src/crud.rs `find`: objects by this property, anything else by position. `create`
     // does not always add an id, so nothing is said of new items.
@@ -232,6 +234,11 @@ fn the_tooltips_of_buttons_with_shortcuts_show_the_keys() {
         ("route-actions", "duplicate", keys("⇧ ⌘ D", "Ctrl Shift D")),
     ];
     for (within, key, keys) in cases {
+        if key == "start-stop" {
+            overview(&mut rt);
+        } else {
+            ui::show_route(&mut rt);
+        }
         focus(&mut rt, within, key);
         let (said, rect) = tooltip(&rt);
         assert!(said.ends_with(keys), "{key}: {said}");
@@ -309,7 +316,7 @@ fn a_running_mock_server_checks_as_it_was_started() {
     let folder = Folder::new();
     let mut rt = open_as(&folder, &proxying());
     view(&mut rt, "Proxy");
-    tap(&mut rt, "start-stop");
+    server(&mut rt, "Start");
     wait(&mut rt, "the Mock Server", running);
     check_certificates(&mut rt);
     press(&mut rt, Key::Escape, Mods::NONE);

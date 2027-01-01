@@ -10,7 +10,7 @@ use rune_kit::{Button, ButtonVariant, Checkbox, SelectOption, SelectState, glyph
 use super::response::response_edit;
 use crate::Window;
 use crate::state::{Action, Edit, ResponseField, RuleChange};
-use crate::theme::{Theme, space};
+use crate::theme::{Theme, size, space};
 use crate::views::widgets::{
     Choice, Confirm, Lens, act, at_end, confirm, input, lens, options, select,
 };
@@ -232,6 +232,7 @@ fn rule(
         .label("Not")
         .on_toggle_tx(send(move || change(RuleChange::Invert(index, !inverted))))
         .build(k)
+        .min_h(size::SMALL)
         .key(format!("rule-invert-{index}"));
     let first = row()
         .w_full()

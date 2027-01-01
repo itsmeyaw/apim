@@ -10,7 +10,7 @@ use super::commands::{self, COMMANDS, Command};
 use super::fuzzy;
 use super::routes::method_label;
 use crate::Window;
-use crate::state::{Action, EnvironmentId, View};
+use crate::state::{Action, EnvironmentId};
 use crate::theme::{Theme, space};
 use crate::views::muted;
 
@@ -123,15 +123,9 @@ fn choose(window: &mut Window, index: usize, tx: &mut Tx) {
     let actions = match hit.target {
         Target::Command(command) => return commands::run(window, command, tx),
         Target::Environment(id) => vec![Action::Select(id)],
-        Target::Route(id, uuid) => vec![
-            Action::Select(id),
-            Action::Show(View::Routes),
-            Action::SelectRoute(uuid),
-        ],
-        Target::Bucket(uuid) => vec![Action::Show(View::Data), Action::SelectBucket(uuid)],
-        Target::Callback(uuid) => {
-            vec![Action::Show(View::Callbacks), Action::SelectCallback(uuid)]
-        }
+        Target::Route(id, uuid) => vec![Action::Select(id), Action::SelectRoute(uuid)],
+        Target::Bucket(uuid) => vec![Action::SelectBucket(uuid)],
+        Target::Callback(uuid) => vec![Action::SelectCallback(uuid)],
     };
     for action in actions {
         window.dispatch(action, tx);

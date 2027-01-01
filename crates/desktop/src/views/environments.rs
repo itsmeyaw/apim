@@ -1,15 +1,19 @@
 //! The column of open Environments.
 
-use rune::{Color, El, FileDialogOptions, Icon, Tx, col, row, text};
+use rune::{Color, El, FileDialogOptions, Icon, LiveRegion, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, MenuItem, glyphs};
 
 use crate::Window;
-use crate::state::{Action, Content, Disk, EnvironmentId, Listed, OpenEnvironment, Server};
-use crate::theme::{Theme, space};
+use crate::state::{
+    Action, Content, Disk, EnvironmentId, Listed, OpenEnvironment, Server, Workspace,
+};
+use crate::theme::{Theme, size, space};
 use crate::views::commands::Command;
-use crate::views::widgets::{MenuAt, OpenMenu, at_end, lucide, mark, menu, more, with_keys};
+use crate::views::widgets::{
+    MenuAt, OpenMenu, at_end, lucide, mark, menu, more, on_hover, with_keys,
+};
 use crate::views::{
-    self, ROW_PADDING, column_title, detail, library, marked, reveal, scrolling, send,
+    self, ROW_PADDING, detail, library, marked, preferences, reveal, scrolling, send, update,
 };
 
 pub(super) fn choose_files(_: &mut Window, tx: &mut Tx) {
@@ -102,14 +106,9 @@ fn buttons(id: EnvironmentId, name: &str, selected: bool, theme: &Theme) -> El {
         window.environment_menu = Some((id, at.clone()));
     };
     let actions = more(format!("Actions for {name}"), open, k).key(key);
-    let shown = |button: El| {
-        if selected {
-            button
-        } else {
-            button.group_opacity(0.0, 1.0)
-        }
-    };
-    row().child(shown(actions)).child(shown(close))
+    row()
+        .child(on_hover(actions, selected))
+        .child(on_hover(close, selected))
 }
 
 /// What is on for an Environment, each with the icon and colour that stand for it.
@@ -222,7 +221,7 @@ fn entry(environment: &OpenEnvironment, selected: bool, theme: &Theme) -> El {
     let buttons = buttons(id, &name, selected, theme)
         .ml(-BUTTONS - ROW_PADDING)
         .mr(ROW_PADDING)
-        .mt(6.0);
+        .mt(space::TIGHT);
     let entry = row()
         .role("listitem")
         .label(label)
@@ -307,10 +306,49 @@ fn actions(window: &Window, id: EnvironmentId) -> Vec<Vec<MenuItem>> {
     ]
 }
 
-/// The heading of the column and what adds Environments to it.
-fn title(theme: &Theme) -> El {
+/// How many Mock Servers run.
+fn running(workspace: &Workspace, theme: &Theme) -> El {
     let k = &theme.kit;
-    let heading = column_title("Environments", theme).truncate();
+    let entries = &workspace.environments;
+    let running = entries.iter().filter(|e| e.server.is_up()).count();
+    text(format!("{running} of {} running", entries.len()))
+        .key("running")
+        .font(k.ty.small)
+        .color(k.c.text_muted)
+        .live_region(LiveRegion::Polite)
+}
+
+/// The bottom of the sidebar: the settings of the app, and its version or what becomes of it.
+fn foot(workspace: &Workspace, theme: &Theme) -> El {
+    let k = &theme.kit;
+    let settings = Button::new("Settings")
+        .icon(&lucide::SETTINGS)
+        .variant(ButtonVariant::Ghost)
+        .on_press(|window: &mut Window| preferences::open(window))
+        .build(k)
+        .key("app-settings");
+    let mut version = update::waiting(&workspace.update, theme);
+    if version.is_empty() {
+        let words = format!("Mockaw {}", env!("CARGO_PKG_VERSION"));
+        let words = text(words).font(k.ty.small).color(k.c.text_muted);
+        version.push(words.key("version"));
+    }
+    row()
+        .key("foot")
+        .w_full()
+        .h(size::STRIP)
+        .pl(space::NEAR)
+        .gap(space::NEAR)
+        .items_center()
+        .child(with_keys(settings, Command::Settings))
+        .child(col().grow(1.0))
+        .children(version)
+}
+
+/// What adds Environments, and how many of them run.
+fn title(workspace: &Workspace, theme: &Theme) -> El {
+    let k = &theme.kit;
+    let heading = running(workspace, theme);
     let open = |window: &mut Window, _: &mut Tx| {
         window.files_menu = Some(MenuAt::Button("more".to_owned()));
     };
@@ -346,11 +384,12 @@ fn title(theme: &Theme) -> El {
     col()
         .key("environments-title")
         .w_full()
-        .px(space::EDGE)
-        .py(space::FIELD)
+        .pl(space::NEAR)
+        .pt(space::TIGHT)
+        .pb(space::NEAR)
         .gap(space::NEAR)
-        .child(heading)
         .child(files)
+        .child(heading.pl(space::NEAR))
 }
 
 pub(super) fn view(window: &Window, theme: &Theme, layer: &mut Vec<El>) -> El {
@@ -364,8 +403,7 @@ pub(super) fn view(window: &Window, theme: &Theme, layer: &mut Vec<El>) -> El {
         .key("environments")
         .w_full()
         .h_full()
-        .fill(k.c.layer_01)
-        .child(title(theme))
+        .child(title(workspace, theme))
         .child(scrolling(
             col()
                 .key("environment-list")
@@ -374,11 +412,12 @@ pub(super) fn view(window: &Window, theme: &Theme, layer: &mut Vec<El>) -> El {
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
-                .px(space::EDGE - ROW_PADDING)
-                .gap(2.0)
+                .pl(space::NEAR)
+                .gap(space::TIGHT)
                 .children(entries),
             k,
-        ));
+        ))
+        .child(foot(workspace, theme));
     library::menu(window, theme, layer);
     if let Some((id, at)) = &window.environment_menu {
         let open = OpenMenu {

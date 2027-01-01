@@ -26,6 +26,7 @@ fn two(folder: &Folder) -> (Runtime<Window>, PathBuf, PathBuf) {
     let bank = folder.environment("bank.json", &common::shop("Bank", 0));
     let mut rt = window(folder, &[&shop, &bank]);
     wait(&mut rt, "the files", loaded);
+    ui::show_route(&mut rt);
     step(&mut rt);
     (rt, shop, bank)
 }

@@ -4,11 +4,11 @@ use mockaw_core::DataBucket;
 use rune::{El, col, el, row, text};
 use rune_kit::Kit;
 
-use super::master::{self, Item, Master};
+use super::master;
 use crate::Window;
 use crate::state::{Action, BucketChange, Document, Edit};
 use crate::theme::{Theme, space};
-use crate::views::widgets::{Code, editor, format_json, input, lens};
+use crate::views::widgets::{Code, editor, format_json, input, lens, quiet};
 
 fn change(change: BucketChange) -> Action {
     Action::Edit(Edit::Bucket(change))
@@ -23,9 +23,8 @@ fn fields(window: &Window, theme: &Theme) -> (El, El) {
     )
     .label("Data Bucket name")
     .placeholder("Name")
-    .width(None)
-    .build(k)
-    .key("bucket-name");
+    .width(None);
+    let name = quiet(name, window.form.bucket.name.text.is_empty(), k).key("bucket-name");
     let documentation = input(
         &window.form.bucket.documentation,
         |window: &mut Window| Some(&mut window.form.bucket.documentation),
@@ -139,25 +138,11 @@ pub(super) fn view(
     room: Option<[f32; 2]>,
     theme: &Theme,
 ) -> El {
-    let items = document.environment.data.iter().map(|bucket| Item {
-        uuid: &bucket.uuid,
-        name: &bucket.name,
-        detail: format!("ID {}", bucket.id),
-    });
-    let master = Master {
-        key: "buckets",
-        title: "Data Buckets",
-        one: "Data Bucket",
-        items: items.collect(),
-        selected: document.bucket.as_deref(),
-        select: Action::SelectBucket,
-        add: || change(BucketChange::Add),
-    };
     let detail = document
         .selected_bucket()
         .map(|bucket| detail(window, document, bucket, room, theme));
     let empty = "A Data Bucket holds data that Responses, Templates and CRUD Routes can use.";
-    master::view(&master, detail, empty, theme)
+    master::view(detail, empty, theme)
 }
 
 #[cfg(test)]

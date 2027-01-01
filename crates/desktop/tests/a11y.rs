@@ -10,7 +10,7 @@ use mockaw_desktop::Window;
 use mockaw_desktop::state::{Action, LibraryAction};
 use rune::{A11yAuditRule, Key, Mods, QuitReason, Runtime};
 use serde_json::{Value, json};
-use ui::{click, loaded, press, step, tap, view};
+use ui::{click, loaded, press, server, step, tap, view};
 
 /// One of everything, so that each view has its controls.
 fn everything() -> Value {
@@ -47,6 +47,7 @@ fn open(folder: &Folder) -> Runtime<Window> {
     let bank = folder.environment("bank.json", &common::shop("Bank", 0));
     let mut rt = window(folder, &[&file, &bank]);
     wait(&mut rt, "the files", loaded);
+    ui::show_route(&mut rt);
     step(&mut rt);
     rt
 }
@@ -120,13 +121,7 @@ fn walk(rt: &mut Runtime<Window>, what: &str) {
 fn every_view_has_names_and_is_walked_by_tab() {
     let folder = Folder::new();
     let mut rt = open(&folder);
-    for part in [
-        "Body",
-        "Headers (1)",
-        "Rules (1)",
-        "Callbacks (1)",
-        "Settings",
-    ] {
+    for part in ["Body", "Headers", "Rules", "Callbacks", "Settings"] {
         rt.click_by_role_in("response-tabs", "tab", part);
         step(&mut rt);
         audit(&mut rt, part);
@@ -198,6 +193,7 @@ fn the_questions_menus_and_notices_have_names() {
     std::fs::write(&file, broken.to_string()).expect("written");
     let mut rt = window(&folder, &[&file]);
     wait(&mut rt, "the file", loaded);
+    ui::show_route(&mut rt);
     step(&mut rt);
     let escape = |rt: &mut Runtime<Window>| press(rt, Key::Escape, Mods::NONE);
 
@@ -226,7 +222,7 @@ fn the_questions_menus_and_notices_have_names() {
     // A folder in the file's place cannot be written over.
     std::fs::remove_file(&file).expect("removed");
     std::fs::create_dir(&file).expect("a folder");
-    tap(&mut rt, "start-stop");
+    server(&mut rt, "Start");
     press(&mut rt, Key::Command('r'), Mods { shift: true, ..CMD });
     wait(&mut rt, "the failure", |w| {
         common::named(w, "Shop").save.problem.is_some()
@@ -269,7 +265,7 @@ fn focus_returns_after_a_dialog_and_a_start_is_said_aloud() {
         let at = rt.elements().into_iter().find(|e| e.focused);
         at.and_then(|e| e.accessible_name)
     };
-    tap(&mut rt, "start-stop");
+    server(&mut rt, "Start");
     wait(&mut rt, "the start", |w| {
         w.workspace
             .selected_environment()
@@ -301,7 +297,7 @@ fn the_systems_wish_for_less_motion_is_followed() {
 fn the_open_button_and_the_reimport_preview_have_names() {
     let folder = Folder::new();
     let mut rt = open(&folder);
-    tap(&mut rt, "start-stop");
+    server(&mut rt, "Start");
     wait(&mut rt, "the start", |w| w.workspace.route_url().is_some());
     step(&mut rt);
     audit(&mut rt, "running Route");

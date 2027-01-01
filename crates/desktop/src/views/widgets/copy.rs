@@ -1,7 +1,9 @@
 //! A button that copies and says so itself for a moment.
 
 use rune::{El, Tx, el, icon, row, text};
-use rune_kit::{Button, ButtonSkin, ButtonVariant, Kit, glyphs};
+use rune_kit::{
+    Button, ButtonSkin, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, glyphs,
+};
 
 use crate::Window;
 use crate::state::Action;
@@ -54,6 +56,26 @@ pub(crate) fn copy(
             .child(icon(&glyphs::CHECK, ICON).color(skin.icon))
             .child(words),
     )
+}
+
+/// A small button that is only an icon and copies `text`, which is in sight beside it. Its tick
+/// takes the place of the icon for a moment.
+pub(crate) fn copy_icon(window: &Window, name: &str, text: String, k: &Kit) -> El {
+    let copied = window.workspace.copied(&text);
+    let glyph = if copied {
+        &glyphs::CHECK
+    } else {
+        &glyphs::COPY
+    };
+    IconButton::new(glyph)
+        .control_size(ControlSize::Small)
+        .variant(IconButtonVariant::GhostMuted)
+        .help(name)
+        .on_press(send(move || Action::Copy {
+            from: text.clone(),
+            text: text.clone(),
+        }))
+        .build(k)
 }
 
 /// A [`copy`] button for `line`, which is in sight beside it.

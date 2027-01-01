@@ -23,6 +23,9 @@ pub(crate) enum Command {
     PreviousEnvironment,
     NextEnvironment,
     CloseEnvironment,
+    CloseTab,
+    PreviousTab,
+    NextTab,
     CopyFromMockoon,
     ImportOpenApi,
     ImportOpenApiUrl,
@@ -183,6 +186,9 @@ pub(crate) const COMMANDS: &[Entry] = {
         ),
         entry("View", C::Palette, "Command Palette…", Some("mod+p")),
         entry("View", C::Filter, "Filter the List", Some("mod+shift+f")),
+        group(entry("View", C::CloseTab, "Close Tab", Some("mod+w"))),
+        entry("View", C::PreviousTab, "Previous Tab", Some("mod+alt+left")),
+        entry("View", C::NextTab, "Next Tab", Some("mod+alt+right")),
         group(entry("View", C::Show(View::Routes), "Routes", None)),
         entry("View", C::Show(View::Data), "Data Buckets", None),
         entry("View", C::Show(View::Headers), "Headers", None),
@@ -261,6 +267,7 @@ pub(crate) fn available(workspace: &Workspace, command: Command) -> bool {
             .iter()
             .any(|e| e.document().is_some()),
         C::DuplicateRoute | C::ToggleRoute | C::DeleteRoute | C::AddResponse => route.is_some(),
+        C::CloseTab => workspace.view == View::Routes && route.is_some(),
         C::DuplicateRouteTo => route.is_some() && targets(workspace).next().is_some(),
         C::Filter => loaded.is_some() && matches!(workspace.view, View::Routes | View::Logs),
         C::DuplicateEnvironment
@@ -274,6 +281,8 @@ pub(crate) fn available(workspace: &Workspace, command: Command) -> bool {
         | C::AddDataBucket
         | C::AddCallback
         | C::StartStop
+        | C::PreviousTab
+        | C::NextTab
         | C::Show(_) => loaded.is_some(),
     }
 }
@@ -356,9 +365,32 @@ fn step_environment(window: &mut Window, down: bool, tx: &mut Tx) {
     }
 }
 
-/// Shows `view`, then edits what it shows.
+/// Shows the tab before or after the one that is shown, without going round.
+fn step_tab(window: &mut Window, next: bool, tx: &mut Tx) {
+    let workspace = &window.workspace;
+    let (Some(entry), Some(document)) = (workspace.selected_environment(), workspace.document())
+    else {
+        return;
+    };
+    let fixed = [View::Routes, View::Logs, entry.setup].map(Action::Show);
+    let shown = match (workspace.view, &document.route) {
+        (View::Routes, Some(route)) => document.open.iter().position(|r| r == route).map(|i| i + 3),
+        (View::Routes, None) => Some(0),
+        (View::Logs, _) => Some(1),
+        _ => Some(2),
+    };
+    let to = shown.and_then(|i| if next { Some(i + 1) } else { i.checked_sub(1) });
+    let open = document.open.iter().cloned().map(Action::SelectRoute);
+    if let Some(action) = to.and_then(|i| fixed.into_iter().chain(open).nth(i)) {
+        window.dispatch(action, tx);
+    }
+}
+
+/// Shows `view` if something else is shown, then edits what it shows.
 fn add(window: &mut Window, view: View, edit: Edit, tx: &mut Tx) {
-    window.dispatch(Action::Show(view), tx);
+    if window.workspace.view != view {
+        window.dispatch(Action::Show(view), tx);
+    }
     window.dispatch(Action::Edit(edit), tx);
 }
 
@@ -384,7 +416,15 @@ fn on_routes(window: &mut Window, command: Command, tx: &mut Tx) {
         C::ToggleRoute => edit_route(window, Edit::ToggleRoute, tx),
         C::DeleteRoute => edit_route(window, Edit::Delete, tx),
         C::DuplicateRouteTo => window.duplicating = true,
-        C::AddResponse => add(window, View::Routes, Edit::AddResponse, tx),
+        C::AddResponse => edit_route(window, |_| Edit::AddResponse, tx),
+        C::PreviousTab => step_tab(window, false, tx),
+        C::NextTab => step_tab(window, true, tx),
+        C::CloseTab => {
+            let route = window.workspace.document().and_then(|d| d.route.clone());
+            if let Some(route) = route {
+                window.dispatch(Action::CloseRoute(route), tx);
+            }
+        }
         _ => {}
     }
 }
@@ -430,6 +470,7 @@ pub(crate) fn run(window: &mut Window, command: Command, tx: &mut Tx) {
     window.menu = None;
     window.files_menu = None;
     window.environment_menu = None;
+    window.tabs_menu = None;
     if command == C::Palette {
         if window.palette.take().is_none() && !modal_open(window) {
             window.palette = Some(Palette::default());

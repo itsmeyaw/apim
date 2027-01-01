@@ -13,7 +13,8 @@ use mockaw_desktop::state::{Action, Server, Settings, WatchMode};
 use rune::{Key, KeyEvent, Mods, QuitReason, QuitResponse, Runtime};
 use serde_json::{Value, json};
 use ui::{
-    choose, click, confirm, loaded, press, retype, saved, search, step, tab, tap, type_text, view,
+    choose, click, confirm, loaded, overview, press, retype, saved, search, server, step, tab, tap,
+    type_text, view,
 };
 
 const HELLO: &str = "11111111-1111-4111-8111-111111111111";
@@ -26,6 +27,7 @@ fn shop_window(folder: &Folder) -> (Runtime<Window>, std::path::PathBuf) {
     let file = folder.environment("shop.json", &shop("Shop", 0));
     let mut rt = window(folder, &[&file]);
     wait(&mut rt, "the file", loaded);
+    ui::show_route(&mut rt);
     (rt, file)
 }
 
@@ -53,13 +55,12 @@ fn edits_are_saved_by_themselves_and_nothing_is_written_before_one() {
     );
 
     retype(&mut rt, "path", "/greet//all");
-    assert!(shown(&rt).contains("Saving…"));
+    assert!(named(&rt.state, "Shop").save.dirty());
     let written = saved(&mut rt, &file, |f| {
         f["routes"][0]["endpoint"] == "greet/all"
     });
     assert_eq!(written["routes"][0]["uuid"], HELLO);
     wait(&mut rt, "the indicator", |w| !named(w, "Shop").save.dirty());
-    assert!(!shown(&rt).contains("Saving…"));
 
     choose(&mut rt, "method", "POST");
     retype(&mut rt, "documentation", "Greets");
@@ -100,7 +101,6 @@ fn a_failed_save_is_shown_keeps_the_edits_and_can_be_tried_again() {
         named(w, "Shop").save.problem.is_some()
     });
     assert!(shown(&rt).contains("Your changes are not saved"));
-    assert!(shown(&rt).contains("Not saved"));
     assert!(named(&rt.state, "Shop").save.dirty());
 
     // Quitting asks first, and can be called off.
@@ -124,7 +124,7 @@ fn a_failed_save_is_shown_keeps_the_edits_and_can_be_tried_again() {
     // The file is there before the window has heard of it.
     wait(&mut rt, "the indicator", |w| !named(w, "Shop").save.dirty());
     step(&mut rt);
-    assert!(!shown(&rt).contains("Not saved"));
+    assert!(!shown(&rt).contains("Your changes are not saved"));
 }
 
 #[test]
@@ -152,7 +152,7 @@ fn a_file_changed_by_another_program_is_not_written_over() {
 fn a_running_environment_serves_edits_and_shows_when_it_needs_a_restart() {
     let folder = Folder::new();
     let (mut rt, _) = shop_window(&folder);
-    click(&mut rt, "button", "Start");
+    server(&mut rt, "Start");
     wait(&mut rt, "the start", |w| {
         matches!(named(w, "Shop").server, Server::Running { .. })
     });
@@ -174,10 +174,12 @@ fn a_running_environment_serves_edits_and_shows_when_it_needs_a_restart() {
     retype(&mut rt, "hostname", "localhost");
     assert!(shown(&rt).contains("Needs restart"));
     let listening = format!("http://127.0.0.1:{first}/");
+    overview(&mut rt);
     assert!(shown(&rt).contains(&listening), "the address it still has");
+    view(&mut rt, "Settings");
     assert!(get(first, "/hello").is_ok(), "it listens where it did");
 
-    click(&mut rt, "button", "Restart");
+    server(&mut rt, "Restart");
     wait(&mut rt, "the restart", |w| {
         matches!(named(w, "Shop").server, Server::Running { .. })
     });
@@ -271,11 +273,12 @@ fn folders_group_routes_which_move_by_menu_and_keyboard() {
 }
 
 #[expect(clippy::panic, reason = "a test helper fails the test")]
-/// Moves the focus with Tab to the control named `name`.
+/// Moves the focus with Tab to the row named `name`.
 fn focus(rt: &mut Runtime<Window>, name: &str) {
     for _ in 0..200 {
-        let focused = rt.elements().into_iter().find(|e| e.focused);
-        if focused.and_then(|e| e.accessible_name).as_deref() == Some(name) {
+        let mut focused = rt.elements().into_iter().filter(|e| e.focused);
+        // Not the tab of the same Route.
+        if focused.any(|e| e.role == "treeitem" && e.accessible_name.as_deref() == Some(name)) {
             return;
         }
         press(rt, Key::Tab, Mods::default());
@@ -303,6 +306,7 @@ fn four_rows(folder: &Folder) -> (Runtime<Window>, std::path::PathBuf) {
     let file = folder.environment("shop.json", &environment);
     let mut rt = window(folder, &[&file]);
     wait(&mut rt, "the file", loaded);
+    ui::show_route(&mut rt);
     (rt, file)
 }
 
@@ -452,6 +456,7 @@ fn a_crud_route_chooses_its_data_bucket() {
     let file = folder.environment("shop.json", &environment);
     let mut rt = window(&folder, &[&file]);
     wait(&mut rt, "the file", loaded);
+    ui::show_route(&mut rt);
 
     click(&mut rt, "button", "Add a Route or Folder");
     click(&mut rt, "menuitem", "CRUD Route");
@@ -491,6 +496,7 @@ fn all_repairs_can_be_read() {
     fs::write(&file, broken).expect("a file");
     let mut rt = window(&folder, &[&file]);
     wait(&mut rt, "the file", loaded);
+    ui::show_route(&mut rt);
     let repairs = rt.state.workspace.environments[0].repairs.clone();
     assert!(repairs.len() > 4, "{repairs:?}");
     let last = repairs.last().expect("one").clone();
@@ -549,6 +555,7 @@ fn typing_in_a_body_of_one_megabyte_stays_quick() {
     let file = folder.environment("shop.json", &environment);
     let mut rt = window(&folder, &[&file]);
     wait(&mut rt, "the file", loaded);
+    ui::show_route(&mut rt);
     tap(&mut rt, "body");
 
     let mut times: Vec<Duration> = (0..20)
@@ -587,6 +594,7 @@ fn only_the_rows_in_sight_of_2000_routes_are_built() {
     let file = folder.environment("shop.json", &environment);
     let mut rt = window(&folder, &[&file]);
     wait(&mut rt, "the file", loaded);
+    ui::show_route(&mut rt);
 
     let built = |rt: &Runtime<Window>| {
         let rows = rt.elements().into_iter().filter(|e| e.role == "treeitem");
@@ -622,7 +630,7 @@ fn format_json_lays_out_a_template_and_is_off_where_it_cannot() {
         .expect("the body");
     assert_eq!(laid_out.lines().count(), 12, "{laid_out}");
 
-    click(&mut rt, "button", "Start");
+    server(&mut rt, "Start");
     wait(&mut rt, "the start", |w| {
         matches!(named(w, "Shop").server, Server::Running { .. })
     });
@@ -745,6 +753,7 @@ fn a_long_text_is_checked_only_when_format_json_is_pressed() {
     let file = folder.environment("shop.json", &shop);
     let mut rt = window(&folder, &[&file]);
     wait(&mut rt, "the file", loaded);
+    ui::show_route(&mut rt);
     view(&mut rt, "Data");
     let button = |rt: &Runtime<Window>| {
         let elements = rt.elements();
@@ -780,7 +789,7 @@ fn a_long_text_is_checked_only_when_format_json_is_pressed() {
 fn a_restart_that_cannot_start_again_says_why_and_no_longer_shows_it_running() {
     let folder = Folder::new();
     let (mut rt, _) = shop_window(&folder);
-    click(&mut rt, "button", "Start");
+    server(&mut rt, "Start");
     wait(&mut rt, "the start", |w| {
         matches!(named(w, "Shop").server, Server::Running { .. })
     });
@@ -791,11 +800,11 @@ fn a_restart_that_cannot_start_again_says_why_and_no_longer_shows_it_running() {
     view(&mut rt, "Settings");
     retype(&mut rt, "port", &busy.to_string());
 
-    click(&mut rt, "button", "Restart");
+    server(&mut rt, "Restart");
     wait(&mut rt, "the failure", |w| {
         matches!(named(w, "Shop").server, Server::Failed(_))
     });
-    step(&mut rt);
+    overview(&mut rt);
     let reason = format!("Port {busy} is already in use.");
     let elements = rt.elements();
     let said = |words: &str| {

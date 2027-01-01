@@ -110,6 +110,7 @@ fn on_a_free_port(rt: &mut Runtime<Window>) {
 fn a_change_by_another_program_is_taken_and_the_server_follows() {
     let folder = Folder::new();
     let (mut rt, file) = shop_window(&folder);
+    ui::show_route(&mut rt);
     let shop_id = id(&rt.state, "Shop");
     send(&mut rt, Action::Start(shop_id));
     wait(&mut rt, "the start", |w| {
@@ -917,13 +918,13 @@ fn the_selection_the_view_and_the_column_widths_are_remembered() {
     send(&mut rt, Action::Select(bank_id));
     send(&mut rt, Action::Show(View::Data));
     let columns = Columns {
-        environments: 0.3,
-        routes: 0.4,
+        environments: 300.0,
+        list: 240.0,
     };
     send(&mut rt, Action::Resize(columns));
     let list = data.0.join("environments.json");
     wait(&mut rt, "the list", |_| {
-        fs::read_to_string(&list).is_ok_and(|text| text.contains("0.4"))
+        fs::read_to_string(&list).is_ok_and(|text| text.contains("240.0"))
     });
     drop(rt);
 

@@ -15,7 +15,8 @@ use crate::state::{Action, Document, Edit, Row, RowItem};
 use crate::theme::{Theme, space};
 use crate::views::commands::Command;
 use crate::views::widgets::{
-    CARET, MenuAt, OpenMenu, at, beside, caret, input, lens, lucide, mark, menu, more, with_keys,
+    CARET, MenuAt, OpenMenu, at, beside, caret, input, lens, lucide, mark, menu, more, on_hover,
+    with_keys,
 };
 use crate::views::{ROW_PADDING, column_title, muted, scrolling, send};
 use crate::{MenuTarget, Renaming, RowMenu, Window};
@@ -66,11 +67,7 @@ fn actions_button(uuid: &str, name: &str, selected: bool, theme: &Theme) -> El {
     let button = more(format!("Actions for {name}"), open, k)
         .my(-4.0)
         .key(key);
-    if selected {
-        return button;
-    }
-    button
-        .group_opacity(0.0, 1.0)
+    on_hover(button, selected)
         // The row the list focuses is around the group, not in it.
         .group_focus_within(format!("{LIST}-item-{uuid}"))
 }
@@ -356,7 +353,7 @@ fn list(window: &Window, document: &Document, theme: &Theme) -> El {
         .reveal_selected(true)
         .scroll_viewport_key(SCROLLED)
         .gap(1.0)
-        .motion(motion::COME)
+        .motion(motion::rows(window.sortable.is_active()))
         .keyboard_mode(SortableKeyboardMode::Disabled)
         .state(&window.sortable, |window: &mut Window| &mut window.sortable)
         .on_move_tx(|window: &mut Window, moved: SortableMove, tx: &mut Tx| {

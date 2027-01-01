@@ -35,8 +35,8 @@ use crate::background::Background;
 use crate::form::Form;
 use crate::motion::{Side, side};
 use crate::state::{
-    Action, Effect, EnvironmentId, HarExport, LibraryAction, ThemeChoice, UpdateAction, WatchMode,
-    Workspace,
+    Action, Effect, EnvironmentId, HarExport, LibraryAction, ThemeChoice, UpdateAction, View,
+    WatchMode, Workspace,
 };
 use crate::views::commands::{self, COMMANDS};
 use crate::views::openapi::Source;
@@ -79,6 +79,15 @@ struct Renaming {
     original: String,
 }
 
+/// What the panel shows, in the order of the tabs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Place {
+    Routes,
+    Logs,
+    Setup,
+    Route,
+}
+
 /// The state of the window.
 pub struct Window {
     pub workspace: Workspace,
@@ -110,8 +119,10 @@ pub struct Window {
     specification: Option<Source>,
     /// The fields of the settings dialog, while it is open.
     preferences: Option<PreferenceFields>,
-    /// Width of the list of requests, as a share of the Logs view.
-    logs_width: f32,
+    /// The menu of all open Routes, while it is open.
+    tabs_menu: Option<MenuAt>,
+    /// What the tabs of the open Routes do after the last thing done.
+    tabs_move: motion::Tabs,
     /// The menu of the Logs view: the row it is about, or all requests, and where it opened.
     logs_menu: Option<(Option<String>, MenuAt)>,
     /// An export with sensitive data that still waits to be confirmed.
@@ -151,7 +162,8 @@ impl Window {
             environment_menu: None,
             specification: None,
             preferences: None,
-            logs_width: 0.4,
+            tabs_menu: None,
+            tabs_move: motion::Tabs::default(),
             logs_menu: None,
             confirm_export: None,
             folded: HashSet::new(),
@@ -163,15 +175,47 @@ impl Window {
         }
     }
 
+    /// What the panel shows.
+    fn place(&self) -> Place {
+        let route = self.workspace.document().and_then(|d| d.route.as_ref());
+        match self.workspace.view {
+            View::Routes if route.is_some() => Place::Route,
+            View::Routes => Place::Routes,
+            View::Logs => Place::Logs,
+            _ => Place::Setup,
+        }
+    }
+
+    fn route(&self) -> Option<&String> {
+        self.workspace.document()?.route.as_ref()
+    }
+
     /// Applies `action` and carries out what follows from it.
     pub fn dispatch(&mut self, action: Action, tx: &mut Tx) {
         motion::pace(&action, tx);
-        let before = self.workspace.view;
+        self.tabs_move = match action {
+            Action::CloseRoute(_) => motion::Tabs::Slide,
+            _ => motion::Tabs::Jump,
+        };
+        let selects = matches!(action, Action::SelectRoute(_));
+        let before = (self.place(), self.workspace.view, self.route().cloned());
         let effects = self.workspace.apply(action);
-        if self.workspace.view != before {
-            self.view_side = side(before, self.workspace.view);
+        let place = self.place();
+        if place != before.0 {
+            self.view_side = side(before.0, place);
+        } else if place == Place::Route && selects {
+            // From Route to Route is done all day.
+            tx.instant();
+        }
+        if (place, self.workspace.view) != (before.0, before.1) {
             self.response_side = Side::Same;
             self.callback_side = Side::Same;
+        }
+        if let Some(route) = self
+            .route()
+            .filter(|&route| Some(route) != before.2.as_ref())
+        {
+            views::reveal_tab(route, tx);
         }
         self.form.sync(&self.workspace);
         for effect in effects {
@@ -294,6 +338,18 @@ pub struct Launch {
     pub start: bool,
 }
 
+/// What is for one system only.
+fn on_this_system(app: App<Window>) -> App<Window> {
+    // Elsewhere the system's own titlebar is above the strip with the tabs.
+    #[cfg(target_os = "macos")]
+    let app = app.titlebar(rune::Titlebar::new(theme::size::STRIP).traffic_lights(20.0, 12.0));
+    // Loading Mesa's Vulkan drivers more than doubles the memory the app uses, so on Linux it draws
+    // with the CPU. `RUNE_CPU_FIRST=auto` uses the GPU again.
+    #[cfg(target_os = "linux")]
+    let app = app.cpu_first(rune::CpuFirst::Only);
+    app
+}
+
 /// The app.
 pub fn app(places: Places, launch: impl FnOnce() -> Launch + 'static) -> App<Window> {
     let spec = AppSpec {
@@ -333,10 +389,7 @@ pub fn app(places: Places, launch: impl FnOnce() -> Launch + 'static) -> App<Win
         .on_open_files(|window: &mut Window, paths, tx| {
             window.dispatch(Action::Open(paths.to_vec()), tx);
         });
-    // Loading Mesa's Vulkan drivers more than doubles the memory the app uses, so on Linux it draws
-    // with the CPU. `RUNE_CPU_FIRST=auto` uses the GPU again.
-    #[cfg(target_os = "linux")]
-    let app = app.cpu_first(rune::CpuFirst::Only);
+    let app = on_this_system(app);
     let handle = app.handle();
     app.init(move || {
         let deliver = deliver(handle.clone());

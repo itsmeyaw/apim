@@ -62,6 +62,7 @@ fn open(folder: &Folder) -> Runtime<Window> {
     let bank = folder.environment("bank.json", &common::shop("Bank", 0));
     let mut rt = window(folder, &[&shop, &bank]);
     wait(&mut rt, "the files", loaded);
+    ui::show_route(&mut rt);
     rest(&mut rt);
     rt
 }
@@ -184,11 +185,18 @@ fn a_tab_comes_from_its_own_side() {
     let cases = [
         ("response-tabs", "Rules", "tab-content/Rules", 1.0),
         ("response-tabs", "Headers", "tab-content/Headers", -1.0),
-        ("views", "Logs", "view/Logs", 1.0),
-        ("views", "Callbacks", "view/Callbacks", -1.0),
+        ("views", "Logs", "view/Logs", -1.0),
+        ("views", "Setup", "view/Setup", 1.0),
+        ("views", "Routes", "view/Routes", -1.0),
+        ("views", "GET /path-1", "view/Route", 1.0),
+        ("views", "Setup", "view/Setup", -1.0),
         ("callback-tabs", "Headers", "callback-content/headers", 1.0),
     ];
     for (within, name, comes, way) in cases {
+        if within == "callback-tabs" {
+            show(&mut rt, Action::Show(View::Callbacks));
+            rest(&mut rt);
+        }
         tab(&mut rt, within, name);
         let film = film(&mut rt, LONG);
         only(&film, &[comes, "/indicator"]);
@@ -197,7 +205,9 @@ fn a_tab_comes_from_its_own_side() {
         assert!(y.abs() < 0.1 && fade < -0.5, "{name}: {y}, {fade}");
         let leaving = film.iter().flatten().filter(|e| e.exiting).count();
         assert_eq!(leaving, 0, "what {name} replaces is gone at once");
-        assert!(moved(&film, "/indicator")[0] * way < 0.0, "{name}");
+        if within != "views" {
+            assert!(moved(&film, "/indicator")[0] * way < 0.0, "{name}");
+        }
         for (path, [x, ..]) in moves(&film) {
             let once = path.ends_with("/indicator") || x.abs() <= 12.0;
             assert!(once, "{path} moves within what moves: {x}");
@@ -217,7 +227,7 @@ fn a_tab_picked_in_the_middle_of_a_move_goes_on_from_there() {
     let x = |frame: &Vec<ElementInfo>| {
         let indicator = frame
             .iter()
-            .find(|e| e.path.ends_with("response-tabs/indicator"));
+            .find(|e| e.path.ends_with("response-tabs/segments/#0/indicator"));
         indicator.expect("the indicator").rect[0]
     };
     let all: Vec<f32> = film.iter().map(x).collect();
@@ -230,11 +240,7 @@ fn a_tab_picked_in_the_middle_of_a_move_goes_on_from_there() {
     );
     only(
         &film,
-        &[
-            "tab-content/Settings",
-            "tab-content/Body",
-            "response-tabs/indicator",
-        ],
+        &["tab-content/Settings", "tab-content/Body", "/indicator"],
     );
     rest(&mut rt);
     let settled = places(&rt);
@@ -250,7 +256,7 @@ fn another_route_response_or_environment_is_there_at_once() {
     let mut rt = open(&folder);
     let row = format!("route-list-item-{}", route(4));
     rt.click(&row);
-    only(&film(&mut rt, LONG), &[]);
+    only(&film(&mut rt, LONG), &["open-routes/"]);
     rt.click("response-trigger");
     rest(&mut rt);
     rt.click_by_role("option", "2. 404");
@@ -298,8 +304,8 @@ fn a_notice_comes_from_the_edge_it_is_at() {
     let mut rt = open(&folder);
     show(&mut rt, Action::Failed("Something went wrong".to_owned()));
     let film = film(&mut rt, LONG);
-    only(&film, &["main/messages"]);
-    let [x, y, fade] = moved(&film, "main/messages");
+    only(&film, &["/messages"]);
+    let [x, y, fade] = moved(&film, "/messages");
     assert!(x.abs() < 0.1 && (-6.0..-2.0).contains(&y) && fade < -0.5);
 
     let delete = format!("delete-route-{}", route(1));
@@ -337,7 +343,10 @@ fn rows_step_aside_for_a_dragged_one_and_else_are_there_at_once() {
     let mut rt = open(&folder);
     rt.click(&format!("actions-{}", route(1)));
     pick(&mut rt, "Duplicate");
-    only(&film(&mut rt, LONG), &["route-menu", "actions-"]);
+    only(
+        &film(&mut rt, LONG),
+        &["route-menu", "actions-", "open-routes/"],
+    );
     for _ in 0..2 {
         rt.click(&format!("route-list-item-{FOLDER}"));
         only(&film(&mut rt, LONG), &["actions-"]);
@@ -388,8 +397,8 @@ fn dragging_a_divider_is_followed_at_once() {
     show(
         &mut rt,
         Action::Resize(Columns {
-            environments: 0.25,
-            routes: 0.4,
+            environments: 300.0,
+            list: 220.0,
         }),
     );
     only(&film(&mut rt, LONG), &[]);
@@ -410,7 +419,7 @@ fn nothing_moves_for_who_wants_less_motion() {
         tab(&mut rt, "response-tabs", name);
         still(&mut rt);
     }
-    for name in ["Data", "Routes"] {
+    for name in ["Setup", "Routes", "GET /path-1"] {
         tab(&mut rt, "views", name);
         still(&mut rt);
     }
@@ -483,6 +492,7 @@ fn server_button(rt: &Runtime<Window>) -> ElementInfo {
 fn the_server_button_keeps_its_place_and_says_what_goes_on() {
     let folder = Folder::new();
     let mut rt = open(&folder);
+    ui::overview(&mut rt);
     let cases = [
         (Server::Stopped, Server::Starting, "Start", "Starting"),
         (

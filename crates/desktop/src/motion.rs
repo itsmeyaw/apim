@@ -7,7 +7,7 @@ use crate::Window;
 use crate::state::{Action, Edit};
 
 /// How long what comes or changes its place takes, such as a row that steps aside for a dragged one.
-pub(crate) const COME: Spring = Spring::new(0.2, 0.0);
+const COME: Spring = Spring::new(0.2, 0.0);
 /// How long what a tab shows takes to fade in.
 const SOON: Spring = Spring::new(0.1, 0.0);
 /// How long what goes takes. It is soon out of the way of what comes.
@@ -56,7 +56,6 @@ pub(crate) fn pace(action: &Action, tx: &mut Tx) {
     match action {
         // Done many times a minute, and all of what is shown is replaced.
         Action::Select(_)
-        | Action::SelectRoute(_)
         | Action::SelectResponse(_)
         | Action::SelectBucket(_)
         | Action::SelectCallback(_)
@@ -126,6 +125,43 @@ pub(crate) fn toast(toast: El) -> El {
         .transition(comes(0.0, STEP).springs(SpringPair::new(COME, GO)))
         .motion(COME)
         .enter_in_instant()
+}
+
+/// How the rows of a list go to another place: only aside for a `dragged` one. Else the rows of the
+/// list beside a Route would come from where they are in the overview.
+pub(crate) fn rows(dragged: bool) -> Spring {
+    if dragged { COME } else { Spring::NONE }
+}
+
+/// What comes when a row or a tab is hovered. It goes at once.
+pub(crate) fn on_hover(shown: El) -> El {
+    shown.group_motion(SOON, Spring::NONE)
+}
+
+/// What goes and comes back at once when a row or a tab is hovered.
+pub(crate) fn hover_at_once(shown: El) -> El {
+    shown.group_motion(Spring::NONE, Spring::NONE)
+}
+
+/// What the tabs of the open Routes do once their places change.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Tabs {
+    /// One was closed.
+    Slide,
+    #[default]
+    Jump,
+}
+
+/// The tab of an open Route, which fades in when the Route is opened.
+pub(crate) fn route_tab(tab: El, tabs: Tabs) -> El {
+    let fade = SpringPair::new(SOON, Spring::NONE);
+    let tab = tab
+        .transition(Transition::opacity().springs(fade))
+        .enter_in_instant();
+    match tabs {
+        Tabs::Slide => tab.motion(COME),
+        Tabs::Jump => tab,
+    }
 }
 
 /// Fades in and out in its place.

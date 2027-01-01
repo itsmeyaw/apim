@@ -13,10 +13,10 @@ use crate::theme::{Theme, space};
 use crate::views::body::{self, Body, Changes, Keys, bucket_select};
 use crate::views::status::CODES;
 use crate::views::widgets::{
-    Combo, Confirm, Number, act, at_end, combo, confirm, explain, headers, input, labelled, lens,
-    lucide, number, number_lens, query,
+    Combo, Confirm, Number, Part, act, at_end, combo, confirm, explain, headers, input, labelled,
+    lens, lucide, number, number_lens, query,
 };
-use crate::views::{counted, muted, scrolling_within};
+use crate::views::{muted, scrolling_within};
 
 /// What is shown of the selected Response.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -289,32 +289,25 @@ pub(super) fn summary(
         .child(col().grow(1.0).min_w(140.0).child(label))
 }
 
-/// The tabs this Response has, and their names with how much each holds.
+/// The tabs this Response has.
 pub(super) fn tabs_of(
     document: &Document,
     route: &Route,
     response: &RouteResponse,
-) -> Vec<(Tab, String)> {
+) -> Vec<(Tab, Part)> {
     let crud = document.is_crud_default(response);
     let ws = route.kind == RouteType::Ws;
-    let mut tabs = vec![(Tab::Body, "Body".to_owned())];
+    let mut tabs = vec![(Tab::Body, ("Body", None))];
     if !ws {
-        tabs.push((Tab::Headers, counted("Headers", response.headers.len())));
+        tabs.push((Tab::Headers, ("Headers", Some(response.headers.len()))));
     }
     if !crud {
-        tabs.push((Tab::Rules, counted("Rules", response.rules.len())));
+        tabs.push((Tab::Rules, ("Rules", Some(response.rules.len()))));
         if !ws {
-            let sent = response.callbacks.len();
-            tabs.push((Tab::Callbacks, counted("Callbacks", sent)));
+            let sent = Some(response.callbacks.len());
+            tabs.push((Tab::Callbacks, ("Callbacks", sent)));
         }
-        // A streaming HTTP Route answers differently, which should be seen from any tab.
-        let streams = route.kind == RouteType::Http && route.streaming_mode.is_some();
-        let settings = if streams {
-            "Settings (streaming)"
-        } else {
-            "Settings"
-        };
-        tabs.push((Tab::Settings, settings.to_owned()));
+        tabs.push((Tab::Settings, ("Settings", None)));
     }
     tabs
 }

@@ -403,8 +403,7 @@ fn environments_with_the_same_uuid_are_remembered_apart() {
         workspace.apply(Action::Loaded(id, Ok(Box::new(opened))));
     }
     workspace.apply(Action::Select(ids[0]));
-    let route = workspace.document().and_then(|d| d.route.clone());
-    let route = route.expect("a Route");
+    let route = "r1".to_owned();
 
     let effects = workspace.apply(Action::Edit(Edit::ToggleRoute(route.clone())));
     let list = effects.iter().find_map(|e| match e {

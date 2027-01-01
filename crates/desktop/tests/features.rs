@@ -17,12 +17,13 @@ use mockaw_desktop::Window;
 use mockaw_desktop::state::{Action, LibraryAction, OpenEnvironment};
 use rune::Runtime;
 use serde_json::{Value, json};
-use ui::{choose, click, loaded, on_disk, retype, saved, step, type_text};
+use ui::{choose, click, loaded, on_disk, retype, saved, server, step, type_text};
 
 fn open(folder: &Folder, environment: &Value) -> (Runtime<Window>, PathBuf) {
     let file = folder.environment("shop.json", environment);
     let mut rt = window(folder, &[&file]);
     wait(&mut rt, "the file", loaded);
+    ui::show_route(&mut rt);
     step(&mut rt);
     (rt, file)
 }
@@ -89,7 +90,7 @@ fn a_get_route_of_a_running_server_opens_in_the_browser() {
     let button = |rt: &Runtime<Window>| rt.find_by_role("button", "Open in browser").is_ok();
     assert!(!button(&rt));
 
-    click(&mut rt, "button", "Start");
+    server(&mut rt, "Start");
     wait(&mut rt, "the start", |w| w.workspace.route_url().is_some());
     click(&mut rt, "button", "Open in browser");
     let port = port(&rt.state, "Shop");

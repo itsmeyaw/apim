@@ -60,18 +60,33 @@ const SLOW_RESTART: Duration = Duration::from_secs(2);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct EnvironmentId(u64);
 
-/// The widths of the two list columns, as shares of the space they are part of.
+/// The widths of the two list columns in points, so that they stay as the window is resized.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Columns {
     pub environments: f32,
-    pub routes: f32,
+    /// Of the list in the panel, which is the same one for Routes, Logs and Setup.
+    pub list: f32,
+}
+
+impl Columns {
+    /// The least and the most of each, in the order of the fields.
+    pub const ENVIRONMENTS: (f32, f32) = (232.0, 360.0);
+    pub const LIST: (f32, f32) = (200.0, 360.0);
+
+    fn within_limits(self) -> Self {
+        let within = |width: f32, (least, most): (f32, f32)| width.clamp(least, most);
+        Self {
+            environments: within(self.environments, Self::ENVIRONMENTS),
+            list: within(self.list, Self::LIST),
+        }
+    }
 }
 
 impl Default for Columns {
     fn default() -> Self {
         Self {
-            environments: 0.22,
-            routes: 0.32,
+            environments: 264.0,
+            list: 248.0,
         }
     }
 }
@@ -89,7 +104,9 @@ pub struct Remembered {
     /// The file of the selected Environment.
     pub selected: Option<PathBuf>,
     pub view: View,
-    /// UUID of the selected Route, by Environment File.
+    /// UUIDs of the Routes that have a tab, by Environment File.
+    pub open_routes: BTreeMap<PathBuf, Vec<String>>,
+    /// UUID of the Route that is shown, by Environment File. Where there is none it is the overview.
     pub selected_routes: BTreeMap<PathBuf, String>,
     pub columns: Columns,
 }
@@ -100,6 +117,8 @@ pub struct Undo {
     pub id: EnvironmentId,
     /// What was deleted, for the user.
     pub words: String,
+    /// UUID of the deleted Route, which is shown again once it is back.
+    route: Option<String>,
     /// What the deletion did to the things that used it.
     pub note: Option<String>,
     /// Counts the deletions, to tell one from the next.
@@ -145,8 +164,14 @@ pub enum Action {
     Discard(EnvironmentId),
     KeepOpen(EnvironmentId),
     Select(EnvironmentId),
+    /// Shows a view: of Routes the overview of them all.
     Show(View),
+    /// Shows a Route in its tab, which it gets if it has none.
     SelectRoute(String),
+    /// Closes the tab of a Route.
+    CloseRoute(String),
+    /// Closes the tabs of all Routes of the selected Environment.
+    CloseRoutes,
     SelectResponse(String),
     SelectBucket(String),
     SelectCallback(String),
@@ -347,6 +372,13 @@ fn name_of(path: &std::path::Path) -> String {
     )
 }
 
+/// The open Routes of an Environment and the one that is shown.
+type Tabs = (Vec<String>, Option<String>);
+
+fn tabs(document: &Document) -> Tabs {
+    (document.open.clone(), document.route.clone())
+}
+
 impl Workspace {
     pub fn environment(&self, id: EnvironmentId) -> Option<&OpenEnvironment> {
         self.environments.iter().find(|e| e.id == id)
@@ -409,6 +441,13 @@ impl Workspace {
     pub fn apply(&mut self, action: Action) -> Vec<Effect> {
         let before = (self.selected, self.view);
         let effects = self.carry_out(action);
+        let view = self.view;
+        if let Some(entry) = self.selected.and_then(|id| self.environment_mut(id)) {
+            entry.view = view;
+            if view.is_setup() {
+                entry.setup = view;
+            }
+        }
         let settings = self.settings.served();
         for entry in &mut self.environments {
             entry.check_restart(&settings);
@@ -418,6 +457,17 @@ impl Workspace {
             self.refresh_logs();
         }
         effects
+    }
+
+    /// Goes to an Environment, where what was shown of it last is shown again.
+    fn select(&mut self, id: Option<EnvironmentId>) {
+        if self.selected == id {
+            return;
+        }
+        self.selected = id;
+        if let Some(entry) = self.selected_environment() {
+            self.view = entry.view;
+        }
     }
 
     pub fn selection(&self) -> Selection {
@@ -478,6 +528,8 @@ impl Workspace {
             Action::Select(_)
             | Action::Show(_)
             | Action::SelectRoute(_)
+            | Action::CloseRoute(_)
+            | Action::CloseRoutes
             | Action::SelectResponse(_)
             | Action::SelectBucket(_)
             | Action::SelectCallback(_)
@@ -568,6 +620,7 @@ impl Workspace {
     }
 
     fn resize(&mut self, columns: Columns) -> Vec<Effect> {
+        let columns = columns.within_limits();
         if self.columns == columns {
             return Vec::new();
         }
@@ -588,11 +641,30 @@ impl Workspace {
     fn navigate(&mut self, action: Action) -> Vec<Effect> {
         let before = self.shown();
         match action {
-            Action::Select(id) if self.environment(id).is_some() => self.selected = Some(id),
-            Action::Show(view) => self.view = view,
+            Action::Select(id) if self.environment(id).is_some() => self.select(Some(id)),
+            Action::Show(view) => {
+                self.view = view;
+                if view == View::Routes
+                    && let Some(document) = self.selected_mut()
+                {
+                    document.show(None);
+                }
+            }
             Action::SelectRoute(uuid) => {
                 if let Some(document) = self.selected_mut() {
                     document.select_route(&uuid);
+                    self.view = View::Routes;
+                }
+            }
+            Action::CloseRoute(uuid) => {
+                if let Some(document) = self.selected_mut() {
+                    document.close_route(&uuid);
+                }
+            }
+            Action::CloseRoutes => {
+                if let Some(document) = self.selected_mut() {
+                    document.open.clear();
+                    document.show(None);
                 }
             }
             Action::SelectResponse(uuid) => {
@@ -603,11 +675,13 @@ impl Workspace {
             Action::SelectBucket(uuid) => {
                 if let Some(document) = self.selected_mut() {
                     document.bucket = Some(uuid);
+                    self.view = View::Data;
                 }
             }
             Action::SelectCallback(uuid) => {
                 if let Some(document) = self.selected_mut() {
                     document.callback = Some(uuid);
+                    self.view = View::Callbacks;
                 }
             }
             Action::Filter(filter) => {
@@ -624,9 +698,8 @@ impl Workspace {
     }
 
     /// What is selected, as far as it is remembered.
-    fn shown(&self) -> (Option<EnvironmentId>, View, Option<String>) {
-        let route = self.document().and_then(|d| d.route.clone());
-        (self.selected, self.view, route)
+    fn shown(&self) -> (Option<EnvironmentId>, View, Option<Tabs>) {
+        (self.selected, self.view, self.document().map(tabs))
     }
 
     fn report(&mut self, action: Action) -> Vec<Effect> {
@@ -704,10 +777,17 @@ impl Workspace {
                     remembered.insert(entry.path.clone(), current);
                 }
             }
-            if let Some(route) = &document.route {
-                let selected = &mut self.remembered.selected_routes;
-                selected.insert(entry.path.clone(), route.clone());
+            let open = &mut self.remembered.open_routes;
+            if document.open.is_empty() {
+                open.remove(&entry.path);
+            } else {
+                open.insert(entry.path.clone(), document.open.clone());
             }
+            let selected = &mut self.remembered.selected_routes;
+            match &document.route {
+                Some(route) => selected.insert(entry.path.clone(), route.clone()),
+                None => selected.remove(&entry.path),
+            };
         }
         self.remembered.paths = self.environments.iter().map(|e| e.path.clone()).collect();
         self.remembered.selected = self.selected_environment().map(|e| e.path.clone());
@@ -738,7 +818,7 @@ impl Workspace {
                 effects.extend(self.retry(id));
             }
         }
-        self.selected = first.or(self.selected);
+        self.select(first.or(self.selected));
         if self.environments.len() > before {
             effects.extend(self.remember());
         }
@@ -853,7 +933,8 @@ impl Workspace {
         }
         if self.selected == Some(id) {
             let neighbour = self.environments.get(position);
-            self.selected = neighbour.or(self.environments.last()).map(|e| e.id);
+            let next = neighbour.or(self.environments.last()).map(|e| e.id);
+            self.select(next);
         }
         self.undo = self.undo.take().filter(|u| u.id != id);
         effects.push(Effect::Forget(id, closed.path));
@@ -877,9 +958,12 @@ impl Workspace {
                     document.collapsed = collapsed.iter().cloned().collect();
                     document.refresh();
                 }
-                if let Some(route) = self.remembered.selected_routes.get(&entry.path)
-                    && document.environment.routes.iter().any(|r| &r.uuid == route)
-                {
+                if let Some(open) = self.remembered.open_routes.get(&entry.path) {
+                    let known = open.iter().filter(|uuid| document.knows(uuid));
+                    document.open = known.cloned().collect();
+                }
+                // Versions without tabs remembered only this one, which gets its tab here.
+                if let Some(route) = self.remembered.selected_routes.get(&entry.path) {
                     document.select_route(route);
                 }
                 entry.content = Content::Loaded(Box::new(document));

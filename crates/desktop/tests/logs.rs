@@ -2,6 +2,8 @@
 
 #[expect(dead_code, reason = "not every test uses every helper")]
 mod common;
+#[expect(dead_code, reason = "not every test uses every helper")]
+mod ui;
 
 use std::fmt::Write as _;
 use std::io::{Read as _, Write as _};
@@ -17,6 +19,7 @@ use mockaw_desktop::state::{
 };
 use rune::{ElementInfo, Key, KeyEvent, Mods, Runtime};
 use serde_json::{Value, json};
+use ui::server;
 
 /// `{"zipped":"{{kept}}"}`, gzip.
 const ZIPPED: [u8; 41] = [
@@ -134,7 +137,7 @@ fn started(folder: &Folder, files: &[&Path], names: &[&str]) -> Runtime<Window> 
     for name in names {
         // The list shows the Environments; the header starts the selected one.
         select(&mut rt, name);
-        click(&mut rt, "button", "Start");
+        server(&mut rt, "Start");
         wait(&mut rt, "the start", |w| {
             matches!(named(w, name).server, Server::Running { .. })
         });
@@ -299,7 +302,7 @@ fn a_route_made_from_a_transaction_gives_the_same_answer() {
 
     // Nothing is left to forward to, so every answer is the Mock Server's own.
     select(&mut rt, "Target");
-    click(&mut rt, "button", "Stop");
+    server(&mut rt, "Stop");
     wait(&mut rt, "the stop", |w| {
         named(w, "Target").server == Server::Stopped
     });
@@ -400,7 +403,7 @@ fn requests_can_be_filtered_copied_and_cleared_and_stay_after_the_stop() {
     rt.state.workspace.apply(filter(""));
     assert_eq!(listed(&rt.state), 2);
 
-    click(&mut rt, "button", "Stop");
+    server(&mut rt, "Stop");
     wait(&mut rt, "the stop", |w| {
         named(w, "Mock").server == Server::Stopped
     });
@@ -446,7 +449,7 @@ fn recording_starts_the_mock_server_and_makes_a_route_of_each_new_request() {
     assert_eq!(rt.state.workspace.view, View::Logs);
 
     select(&mut rt, "Target");
-    click(&mut rt, "button", "Stop");
+    server(&mut rt, "Stop");
     wait(&mut rt, "the stop", |w| {
         named(w, "Target").server == Server::Stopped
     });
@@ -904,10 +907,11 @@ fn a_row_says_with_an_icon_what_became_of_its_request() {
         w.workspace.environments.len() == 3 && loaded(w)
     });
     select(&mut rt, "Proxy");
-    click(&mut rt, "button", "Start");
+    server(&mut rt, "Start");
     wait(&mut rt, "the start", |w| {
         matches!(named(w, "Proxy").server, Server::Running { .. })
     });
+    show_logs(&mut rt);
     get(common::port(&rt.state, "Proxy"), "/users");
     wait(&mut rt, "the request", |w| listed(w) == 1);
     rt.frame(1.0 / 60.0);
