@@ -1501,7 +1501,11 @@ fn assert_ringed(rt: &mut Runtime<Window>, key: &str, when: &str) {
 #[test]
 fn the_ring_of_a_focused_row_is_whole_in_every_list() {
     let folder = Folder::new();
-    let mut rt = open(&folder);
+    let mut shop = with_rules();
+    // It would be in Logs as well.
+    shop["routes"][0]["responses"][0]["callbacks"] = json!([]);
+    let shop = folder.environment("shop.json", &shop);
+    let mut rt = open_files(&folder, &[&shop]);
     let listening = started(&mut rt);
     get(listening, "/hello").expect("an answer");
     get(listening, "/nope").expect("an answer");
@@ -1517,6 +1521,17 @@ fn the_ring_of_a_focused_row_is_whole_in_every_list() {
     // One of them is the one that is shown.
     for uuid in [HELLO, OTHER] {
         assert_ringed(&mut rt, &item(uuid), "beside a Route");
+    }
+    let rows = rt.elements().into_iter().filter(|e| e.role == "option");
+    let rows: Vec<_> = rows.filter_map(|e| e.key).collect();
+    assert_eq!(rows.len(), 3);
+    // The one that is sent if no Rules match is last, and is the one that is shown.
+    for row in rows {
+        rt.pointer_move(1.0, 1.0);
+        assert_ringed(&mut rt, &row, "in the Responses");
+        let [x, y, _, _] = keyed(&rt, &row).rect;
+        rt.pointer_move(x + 20.0, y + 10.0);
+        assert_ringed(&mut rt, &row, "in the Responses, hovered");
     }
     assert_ringed(&mut rt, "trigger", "in the sidebar");
     view(&mut rt, "Data");

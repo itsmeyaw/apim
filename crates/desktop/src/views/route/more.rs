@@ -7,8 +7,7 @@ use rune_kit::{Kit, MenuItem};
 use super::when;
 use crate::Window;
 use crate::state::{Action, Document, Edit, RuleChange, SendChange};
-use crate::theme::size;
-use crate::views::widgets::{MenuAt, OpenMenu, at_end, delete_choice, lucide, menu, more};
+use crate::views::widgets::{MenuAt, OpenMenu, at_end, delete_choice, lucide, menu, more_in_row};
 
 /// What a menu is about.
 #[derive(Clone, Debug)]
@@ -21,33 +20,27 @@ pub(crate) enum About {
     Callback(usize),
 }
 
-/// The button that opens a menu with `open`.
-pub(super) fn button(
-    open: impl Fn(&mut Window, &mut Tx) + 'static,
-    name: String,
-    key: String,
-    k: &Kit,
-) -> El {
-    more(name, open, k)
-        .size(size::SMALL, size::SMALL)
-        .radius(k.radius.sm)
-        .key(key)
+/// Whether the menu of the button `key` is open.
+pub(super) fn is_open(window: &Window, key: &str) -> bool {
+    let menu = window.part_menu.as_ref();
+    menu.is_some_and(|(_, at)| matches!(at, MenuAt::Button(button) if button == key))
 }
 
 /// The button that opens the menu of a Rule or a Callback.
-pub(super) fn item_button(about: About, name: String, key: String, k: &Kit) -> El {
+pub(super) fn item_button(window: &Window, about: About, name: String, key: String, k: &Kit) -> El {
+    let shown = is_open(window, &key);
     let at = MenuAt::Button(key.clone());
     let open = move |window: &mut Window, _: &mut Tx| {
         window.part_menu = Some((about.clone(), at.clone()));
     };
-    button(open, name, key, k)
+    more_in_row(name, shown, open, k).key(key)
 }
 
 /// A choice that carries out `edit`, or says why it is `off`.
 fn choice(label: &str, icon: &'static Icon, off: Option<&str>, edit: Edit) -> MenuItem {
     let item = MenuItem::new(label).icon(icon);
     match off {
-        Some(why) => item.description(why).aria_disabled(true),
+        Some(why) => item.help(why).aria_disabled(true),
         None => item.on_select_tx(move |window: &mut Window, tx: &mut Tx| {
             window.part_menu = None;
             window.dispatch(Action::Edit(edit.clone()), tx);

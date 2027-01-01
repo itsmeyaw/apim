@@ -87,6 +87,7 @@ pub(super) fn view(
                 .child(muted("after", theme).key("after"))
                 .children(delay(window, index, theme))
                 .child(item_button(
+                    window,
                     About::Callback(index),
                     format!("Actions for Callback {}", index + 1),
                     format!("send-more-{index}"),

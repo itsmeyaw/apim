@@ -14,8 +14,8 @@ use crate::views::body::{self, Body, Changes, Keys, bucket_select};
 use crate::views::routes::METHOD_WIDTH;
 use crate::views::status::CODES;
 use crate::views::widgets::{
-    Combo, MenuAt, Part, at, combo, explain, halves, headers, input, labelled, lens, on_hover,
-    query, quiet,
+    Combo, MenuAt, Part, at, combo, explain, halves, headers, input, labelled, late, lens,
+    more_in_row, query, quiet,
 };
 use crate::views::{marked, muted, scrolling, send};
 
@@ -172,20 +172,26 @@ fn sentence(when: &str, selected: bool, k: &Kit) -> El {
     col().w(0.0).grow(1.0).min_w(0.0).child(words)
 }
 
-/// The button for the menu of the Response that is `said` so. It is over the end of the sentence,
+/// The button for the menu of the Response that is `said` so. It lies over the end of the sentence,
 /// which has no room for it while the Response is not selected.
-fn menu_button(response: &RouteResponse, said: &str, selected: bool, k: &Kit) -> El {
+fn menu_button(
+    window: &Window,
+    response: &RouteResponse,
+    said: &str,
+    selected: bool,
+    k: &Kit,
+) -> El {
     let key = format!("actions-{}", response.uuid);
     let (uuid, at) = (response.uuid.clone(), MenuAt::Button(key.clone()));
-    let open = move |window: &mut Window, tx: &mut Tx| open_menu(window, &uuid, at.clone(), tx);
-    let button = more::button(open, format!("Actions for the Response {said}"), key, k);
-    let button = if selected {
-        button
+    let press = move |window: &mut Window, tx: &mut Tx| open_menu(window, &uuid, at.clone(), tx);
+    let name = format!("Actions for the Response {said}");
+    let button = more_in_row(name, more::is_open(window, &key), press, k).key(key);
+    let under = if selected {
+        k.c.surface_raised_hover
     } else {
-        button.fill(k.c.layer_02)
+        k.c.layer_02
     };
-    let top = (size::CONTROL - size::SMALL) / 2.0;
-    on_hover(button, selected).pin(None, Some(top), Some(space::NEAR), None)
+    late(vec![button], under, !selected, selected)
 }
 
 /// The Response at `index`, which is sent `when` it says.
@@ -208,8 +214,6 @@ fn line(
         .description(when.to_owned())
         .focusable(true)
         .press_on_return()
-        // Inside its edge, as the list would cut it.
-        .focus_ring(2.0, -2.0, k.c.border_focus)
         .hover_group()
         .w_full()
         .min_h(size::CONTROL)
@@ -233,7 +237,7 @@ fn line(
             .flatten(),
         )
         .child(sentence(when, selected, k))
-        .child(menu_button(response, &said, selected, k));
+        .child(menu_button(window, response, &said, selected, k));
     Some(marked(row, selected, theme))
 }
 

@@ -258,6 +258,7 @@ fn rule(
         )
         .child(share(2.0, value(window, index, rule, theme)))
         .child(item_button(
+            window,
             About::Rule(index),
             format!("Actions for Rule {}", index + 1),
             format!("rule-more-{index}"),
