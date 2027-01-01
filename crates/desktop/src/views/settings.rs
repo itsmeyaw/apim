@@ -1,5 +1,7 @@
 //! The Environment's own settings: its name, where and how its Mock Server listens, and TLS.
 
+use std::net::IpAddr;
+
 use mockaw_core::{Environment, TlsType};
 use rune::{El, TextEdit, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant};
@@ -10,8 +12,8 @@ use crate::state::{Action, Edit, Setting, TlsChange, View};
 use crate::theme::{self, Theme, space};
 use crate::views::hint;
 use crate::views::widgets::{
-    Choice, Lens, Number, PathField, copy_line, explain, explained, halves, input, labelled, lens,
-    number, number_lens, options, path_field, select, toggle,
+    Choice, Lens, Number, PathField, at, copy_line, explain, explained, halves, input, labelled,
+    lens, number, number_lens, options, path_field, select, toggle,
 };
 
 fn setting(setting: Setting) -> Action {
@@ -53,7 +55,13 @@ fn typed(field: &Text<'_>, lens: impl Lens, theme: &Theme) -> El {
     labelled(field.label, built, k)
 }
 
-fn name_and_host(window: &Window, theme: &Theme) -> [El; 2] {
+/// Whether a server on `host` is out of reach of other computers.
+fn is_loopback(host: &str) -> bool {
+    host.eq_ignore_ascii_case("localhost")
+        || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
+fn name_and_host(window: &Window, environment: &Environment, theme: &Theme) -> [El; 2] {
     let fields = &window.form.environment;
     let name = Text {
         key: "name",
@@ -84,10 +92,12 @@ fn name_and_host(window: &Window, theme: &Theme) -> [El; 2] {
     let words = "Empty listens on all available interfaces, so other computers may connect. \
                  127.0.0.1 keeps it to this computer.";
     let host = explain(host, "input", words);
-    let hint = hint("127.0.0.1 keeps it to this computer.", theme);
+    let host_now = environment.hostname.trim();
+    let hint = is_loopback(host_now)
+        .then(|| hint(&format!("{host_now} keeps it to this computer."), theme));
     [
         name,
-        col().w_full().gap(space::TIGHT).child(host).child(hint),
+        col().w_full().gap(space::TIGHT).child(host).children(hint),
     ]
 }
 
@@ -109,6 +119,7 @@ fn numbers(window: &Window, theme: &Theme) -> [El; 2] {
     )
     .key("port")
     .w_full();
+    let port = at(port, "input", |digits| digits.font(theme::in_field(k)));
     let latency = Number {
         label: "Latency of every Response",
         state: &fields.latency,
@@ -160,7 +171,7 @@ fn server(window: &Window, environment: &Environment, theme: &Theme) -> Vec<El> 
     );
     let words = "When on, an OPTIONS request that no Route takes gets status 200 and CORS headers.";
     let cors = explain(cors, "cors", words);
-    let [name, host] = name_and_host(window, theme);
+    let [name, host] = name_and_host(window, environment, theme);
     let [port, latency] = numbers(window, theme);
     // The host is twice as wide as the port.
     let share = |field: El, shares: f32| col().w(0.0).grow(shares).child(field);
@@ -361,4 +372,19 @@ pub(super) fn view(
         .child(group("server", server))
         .child(group("security", security));
     page(View::Settings, "settings", vec![column], theme)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_loopback_address_keeps_to_this_computer() {
+        for host in ["127.0.0.1", "127.1.2.3", "::1", "localhost", "LOCALHOST"] {
+            assert!(is_loopback(host), "{host}");
+        }
+        for host in ["", "0.0.0.0", "::", "192.168.1.4", "localhost.a.test"] {
+            assert!(!is_loopback(host), "{host}");
+        }
+    }
 }
