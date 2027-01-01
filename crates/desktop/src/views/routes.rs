@@ -32,8 +32,12 @@ const LAST_WIDTH: f32 = 96.0;
 /// How much wider the documentation is than what is before it.
 const DOCUMENTATION: f32 = 1.25;
 const FILTER_WIDTH: f32 = 256.0;
-/// What the buttons of a Route take of the inside of its row.
-const BUTTONS: f32 = 2.0 * size::SMALL + INSET - ROW_PADDING;
+/// "Off" at the end of a row beside a Route.
+const OFF_WIDTH: f32 = 18.0;
+/// The buttons of a Route.
+const BUTTONS: f32 = 2.0 * size::SMALL;
+/// From the end of a row in the overview to its buttons, which leave the last column free.
+const BEFORE_LAST: f32 = ROW_PADDING + LAST_WIDTH + space::APART;
 /// The key of the list; the runtime keys each row `{LIST}-item-{uuid}`.
 const LIST: &str = "route-list";
 const SCROLLED: &str = "route-list-scroll";
@@ -73,7 +77,7 @@ fn row_key(uuid: &str) -> String {
     format!("{LIST}-item-{uuid}")
 }
 
-/// A row of the list. What lies over its end shows on the selected one, on hover and on focus.
+/// A row of the list. Its buttons show on the selected one, on hover and on focus.
 struct Line<'a> {
     uuid: &'a str,
     /// What the button of its menu is for.
@@ -81,6 +85,8 @@ struct Line<'a> {
     content: El,
     /// The button before that of the menu.
     copy: Option<El>,
+    /// From the end of the row to its buttons.
+    end: f32,
     /// Whether words reach under the buttons.
     fades: bool,
     selected: bool,
@@ -101,6 +107,7 @@ fn with_buttons(window: &Window, line: Line<'_>, theme: &Theme) -> El {
     let under = theme.row(line.selected);
     let buttons = line.copy.into_iter().chain([more]).collect();
     let buttons = late(buttons, under, line.fades, line.selected || open)
+        .pin(None, Some(INSET), Some(line.end), None)
         // The row the list focuses is around the group, not in it.
         .group_focus_within(row_key(line.uuid))
         .key(format!("late-{}", line.uuid));
@@ -158,7 +165,13 @@ fn name_field(renaming: &Renaming, theme: &Theme) -> El {
     .key("folder-name")
 }
 
-fn folder_item(window: &Window, row_: &Row, name: &str, open: bool, theme: &Theme) -> El {
+fn folder_item(
+    window: &Window,
+    row_: &Row,
+    (name, open): (&str, bool),
+    overview: bool,
+    theme: &Theme,
+) -> El {
     let k = &theme.kit;
     let indent = el().w(f32::from(row_.depth) * INDENT);
     // With the caret as wide as an indent, so that the name starts where its Routes do.
@@ -182,11 +195,17 @@ fn folder_item(window: &Window, row_: &Row, name: &str, open: bool, theme: &Them
         .truncate()
         .help_when_truncated(name.to_owned())
         .grow(1.0);
+    let (title, end) = if overview {
+        (title.mr(BEFORE_LAST - ROW_PADDING), BEFORE_LAST)
+    } else {
+        (title, INSET)
+    };
     let line = Line {
         uuid: &row_.uuid,
         name: name.to_owned(),
         content: content.child(title),
         copy: None,
+        end,
         fades: true,
         selected: false,
     };
@@ -281,6 +300,27 @@ fn columns(route: &Route, off: bool, k: &Kit) -> [El; 2] {
     [documentation, last]
 }
 
+/// What ends the row of a Route beside the Route that is shown, and how far from the end its
+/// buttons are. They lie over the path, and never over the warning after it or "Off".
+fn last_beside(off: bool, twin: bool, k: &Kit) -> (El, f32) {
+    let end = if off {
+        ROW_PADDING + OFF_WIDTH + space::TIGHT
+    } else {
+        INSET
+    };
+    let words = text(OFF).font(k.ty.small).color(k.c.text_muted);
+    let last = row()
+        .min_w(if twin {
+            BUTTONS + end - ROW_PADDING
+        } else {
+            0.0
+        })
+        .justify_end()
+        .ml(if off || twin { space::TIGHT } else { 0.0 })
+        .children(off.then(|| words.nowrap().w(OFF_WIDTH)));
+    (last, end)
+}
+
 fn route_item(
     window: &Window,
     document: &Document,
@@ -301,7 +341,7 @@ fn route_item(
         .w(METHOD_WIDTH);
     let deeper = el().w(f32::from(row_.depth.saturating_sub(1)) * INDENT);
     let path = path(document, route, ink(k.c.text_base), theme);
-    let content = if overview {
+    let (content, end) = if overview {
         let first = row()
             .grow(1.0)
             .min_w(0.0)
@@ -309,23 +349,15 @@ fn route_item(
             .child(deeper)
             .child(method.mr(space::APART))
             .child(path);
-        row()
+        let content = row()
             .gap(space::APART)
             .child(first)
-            .children(columns(route, off, k))
+            .children(columns(route, off, k));
+        (content, BEFORE_LAST)
     } else {
-        let off = off.then(|| text(OFF).font(k.ty.small).color(k.c.text_muted));
-        // The buttons lie over this, and never over the warning.
-        let end = row()
-            .min_w(if twin { BUTTONS } else { 0.0 })
-            .justify_end()
-            .ml(if off.is_some() || twin {
-                space::TIGHT
-            } else {
-                0.0
-            })
-            .children(off);
-        row().child(deeper).child(method).child(path).child(end)
+        let (last, end) = last_beside(off, twin, k);
+        let content = row().child(deeper).child(method).child(path).child(last);
+        (content, end)
     };
     let name = format!("{} /{}", method_label(route), route.endpoint);
     let url = window.workspace.selected_environment();
@@ -339,6 +371,7 @@ fn route_item(
         name,
         content,
         copy,
+        end,
         fades: overview || !twin,
         selected: document.route.as_ref() == Some(&route.uuid),
     };
@@ -363,7 +396,8 @@ fn item(window: &Window, index: usize, theme: &Theme) -> SortableItem {
     let (label, said, content, folder) = match row_.item {
         RowItem::Folder { index, open } => {
             let name = &document.environment.folders[index].name;
-            let content = folder_item(window, row_, name, open, theme);
+            let overview = document.route.is_none();
+            let content = folder_item(window, row_, (name, open), overview, theme);
             (name.clone(), String::new(), content, Some(open))
         }
         RowItem::Route { index } => {

@@ -2640,6 +2640,144 @@ fn a_disabled_route_says_off_in_one_column_and_keeps_its_documentation() {
     assert!(shown(&rt).contains("Words"));
 }
 
+/// An Environment with [`ROWS`] and a Folder: "3 Responses" after long documentation, a duplicate,
+/// that as well as disabled, "Random", and nothing in the last column.
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+fn with_last_columns(folder: &Folder) {
+    let long = "What it is for, in more words than there is room for. ".repeat(6);
+    let route = |n: usize, path: &str, responses: usize| {
+        json!({
+            "uuid": ROWS[n], "type": "http", "method": "get", "endpoint": path,
+            "documentation": long, "responses": vec![json!({}); responses],
+        })
+    };
+    let mut random = route(3, "random", 1);
+    random["responseMode"] = "RANDOM".into();
+    let mut shop = environment("Shop");
+    shop["routes"] = json!([
+        route(0, "twin", 3),
+        route(1, "twin", 3),
+        route(2, "twin", 1),
+        random,
+        route(4, "one", 1)
+    ]);
+    shop["folders"] = json!([{ "uuid": FOLDER, "name": "Orders", "children": [] }]);
+    let order = ROWS.map(|uuid| json!({ "type": "route", "uuid": uuid }));
+    let inner = json!({ "type": "folder", "uuid": FOLDER });
+    shop["rootChildren"] = order.into_iter().chain([inner]).collect();
+    let file = folder.environment("shop.json", &shop);
+    let off = json!({ file.to_string_lossy(): [ROWS[2]] });
+    let list = json!({ "environments": [file], "disabledRoutes": off });
+    std::fs::write(folder.0.join("environments.json"), list.to_string()).expect("written");
+}
+
+/// Where the words and the warning of the row `uuid` are, and where its buttons start, with the
+/// fade before them. Fails if those lie on the warning or on what the row says `last`.
+fn assert_last_is_free(
+    rt: &Runtime<Window>,
+    uuid: &str,
+    last: Option<&str>,
+    shows: bool,
+    when: &str,
+) -> (Vec<[f32; 4]>, f32) {
+    let item = format!("route-list-item-{uuid}");
+    let late = keyed_in(rt, &item, &format!("late-{uuid}"));
+    assert_eq!(late.opacity > 0.9, shows, "{when}");
+    let all: Vec<ElementInfo> = rt.elements().into_iter().collect();
+    let buttons = all.iter().filter(|e| e.path.starts_with(&late.path));
+    let [from, to] = buttons.fold([f32::INFINITY, 0.0], |[from, to], e| {
+        [from.min(e.rect[0]), to.max(e.rect[0] + e.rect[2])]
+    });
+    let within = all
+        .iter()
+        .filter(|e| e.path.contains(&item) && !e.path.starts_with(&late.path));
+    let words: Vec<&ElementInfo> = within
+        .filter(|e| e.text.is_some() || e.key.as_deref() == Some("duplicate"))
+        .collect();
+    let kept = words.iter().filter(|e| {
+        e.key.as_deref() == Some("duplicate") || last.is_some() && e.text.as_deref() == last
+    });
+    let mut seen = 0;
+    for kept in kept {
+        seen += 1;
+        let [x, _, width, _] = kept.rect;
+        assert!(
+            x + width <= from + 0.01 || x >= to - 0.01,
+            "{when}: {from} to {to} is on {:?} at {:?}",
+            kept.text,
+            kept.rect
+        );
+    }
+    assert!(last.is_none() || seen > 0, "{when}: no {last:?}");
+    (
+        words.iter().map(|e| e.rect).collect(),
+        late.rect[0] + late.rect[2],
+    )
+}
+
+#[test]
+fn the_buttons_of_a_row_leave_its_last_column_and_move_nothing() {
+    let folder = Folder::new();
+    with_last_columns(&folder);
+    let in_overview = [
+        (ROWS[0], Some("3 Responses")),
+        (ROWS[1], Some("3 Responses")),
+        (ROWS[2], Some("Off")),
+        (ROWS[3], Some("Random")),
+        (ROWS[4], None),
+        (FOLDER, None),
+    ];
+    let beside = [
+        (ROWS[0], None),
+        (ROWS[1], None),
+        (ROWS[2], Some("Off")),
+        (ROWS[4], None),
+        (FOLDER, None),
+    ];
+    for (size, narrow) in [
+        ((1400.0, 900.0), false),
+        (SMALLEST, false),
+        ((1400.0, 900.0), true),
+    ] {
+        let mut rt = sized(&folder, Vec::new(), size);
+        overview(&mut rt);
+        if narrow {
+            ui::show_route(&mut rt);
+        }
+        let mut ends = Vec::new();
+        let rows: &[_] = if narrow { &beside } else { &in_overview };
+        for &(uuid, last) in rows {
+            let when = |state: &str| format!("{uuid} {state} at {size:?}, narrow: {narrow}");
+            let item = format!("route-list-item-{uuid}");
+            rt.pointer_move(1.0, 1.0);
+            settle(&mut rt);
+            let selected = narrow && uuid == ROWS[0];
+            let (rest, end) = assert_last_is_free(&rt, uuid, last, selected, &when("at rest"));
+            ends.push(end);
+            let [x, y, _, height] = keyed(&rt, &item).rect;
+            rt.pointer_move(x + 20.0, y + height / 2.0);
+            settle(&mut rt);
+            let (hovered, _) = assert_last_is_free(&rt, uuid, last, true, &when("hovered"));
+            assert_eq!(hovered, rest, "{}", when("hovered"));
+            rt.pointer_move(1.0, 1.0);
+            rt.update(move |_, tx| tx.focus(item, true));
+            settle(&mut rt);
+            let (focused, _) = assert_last_is_free(&rt, uuid, last, true, &when("focused"));
+            assert_eq!(focused, rest, "{}", when("focused"));
+            if narrow && uuid != FOLDER {
+                let select = Action::SelectRoute(uuid.to_owned());
+                rt.update(move |window, tx| window.dispatch(select, tx));
+                settle(&mut rt);
+                let (shown, _) = assert_last_is_free(&rt, uuid, last, true, &when("selected"));
+                assert_eq!(shown, rest, "{}", when("selected"));
+            }
+        }
+        // Beside a Route they make room for "Off".
+        let same = narrow || ends.iter().all(|end| (end - ends[0]).abs() < 0.01);
+        assert!(same, "{ends:?} at {size:?}, narrow: {narrow}");
+    }
+}
+
 /// Whether `element` holds one icon and no words.
 fn only_an_icon(elements: &[ElementInfo], element: &ElementInfo) -> bool {
     let within = format!("{}/", element.path);
