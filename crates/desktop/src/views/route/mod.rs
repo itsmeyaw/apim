@@ -169,19 +169,19 @@ fn address(
     let k = &theme.kit;
     let uuid = route.uuid.clone();
     let off = document.disabled.contains(&uuid).then(|| {
-        let turn_on = uuid.clone();
-        let button = Button::new("Turn on")
+        let enabled = uuid.clone();
+        let button = Button::new("Enable")
             .variant(ButtonVariant::Neutral)
             .control_size(ControlSize::Small)
             .on_press(send(move || {
-                Action::Edit(Edit::ToggleRoute(turn_on.clone()))
+                Action::Edit(Edit::ToggleRoute(enabled.clone()))
             }))
             .build(k)
-            .key("turn-on");
+            .key("enable");
         [muted("Off", theme).key("off"), button]
     });
     let copy = window.workspace.route_address().map(|address| {
-        copy_icon(window, "Copy the full URL", address, k)
+        copy_icon(window, "Copy the URL", address, k)
             .size(size::CONTROL, size::CONTROL)
             .radius(k.radius.md)
             .key("copy-url")

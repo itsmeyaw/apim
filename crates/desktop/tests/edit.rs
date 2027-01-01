@@ -167,7 +167,7 @@ fn a_running_environment_serves_edits_and_shows_when_it_needs_a_restart() {
     wait(&mut rt, "the Route to go", |_| {
         get(first, "/hello").is_ok_and(|answer| answer.starts_with("HTTP/1.1 404"))
     });
-    tap(&mut rt, "turn-on");
+    tap(&mut rt, "enable");
     assert!(!shown(&rt).contains("Needs restart"));
 
     view(&mut rt, "Settings");
