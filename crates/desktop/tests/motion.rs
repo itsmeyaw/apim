@@ -199,35 +199,38 @@ fn a_tab_comes_from_its_own_side() {
         }
         tab(&mut rt, within, name);
         let film = film(&mut rt, LONG);
-        only(&film, &[comes, "/indicator"]);
+        only(&film, &[comes]);
         let [x, y, fade] = moved(&film, comes);
         assert!((4.0..=12.0).contains(&(x * way)), "{name} comes from {x}");
         assert!(y.abs() < 0.1 && fade < -0.5, "{name}: {y}, {fade}");
         let leaving = film.iter().flatten().filter(|e| e.exiting).count();
         assert_eq!(leaving, 0, "what {name} replaces is gone at once");
-        if within != "views" {
-            assert!(moved(&film, "/indicator")[0] * way < 0.0, "{name}");
-        }
         for (path, [x, ..]) in moves(&film) {
-            let once = path.ends_with("/indicator") || x.abs() <= 12.0;
-            assert!(once, "{path} moves within what moves: {x}");
+            assert!(x.abs() <= 12.0, "{path} moves within what moves: {x}");
         }
     }
 }
 
 #[test]
-fn a_tab_picked_in_the_middle_of_a_move_goes_on_from_there() {
+fn a_choice_made_in_the_middle_of_a_move_goes_on_from_there() {
     let folder = Folder::new();
-    let mut rt = open(&folder);
-    tab(&mut rt, "response-tabs", "Settings");
+    let settings = || {
+        let mut rt = open(&folder);
+        rt.click("more");
+        pick(&mut rt, "Settings…");
+        rest(&mut rt);
+        rt
+    };
+    let mut rt = settings();
+    let at_first = places(&rt);
+    rt.click_by_role_in("theme", "radio", "Light");
     let mut film = film(&mut rt, 3);
     let before = film.len();
-    tab(&mut rt, "response-tabs", "Body");
+    rt.click_by_role_in("theme", "radio", "System");
     film.extend(self::film(&mut rt, LONG));
     let x = |frame: &Vec<ElementInfo>| {
-        let indicator = frame
-            .iter()
-            .find(|e| e.path.ends_with("response-tabs/segments/#0/indicator"));
+        let mut elements = frame.iter();
+        let indicator = elements.find(|e| e.path.ends_with("theme/indicator"));
         indicator.expect("the indicator").rect[0]
     };
     let all: Vec<f32> = film.iter().map(x).collect();
@@ -238,16 +241,9 @@ fn a_tab_picked_in_the_middle_of_a_move_goes_on_from_there() {
         turned.abs() < way.abs(),
         "jumps by {turned} after {way}: {all:?}"
     );
-    only(
-        &film,
-        &["tab-content/Settings", "tab-content/Body", "/indicator"],
-    );
+    only(&film, &["theme/indicator"]);
     rest(&mut rt);
-    let settled = places(&rt);
-    let folder = Folder::new();
-    let mut still = open(&folder);
-    assert_eq!(settled, places(&still));
-    rest(&mut still);
+    assert_eq!(at_first, places(&rt));
 }
 
 #[test]
@@ -272,6 +268,43 @@ fn another_route_response_or_environment_is_there_at_once() {
     let item = item.expect("the other Environment");
     rt.click_by_role(item.role, &item.accessible_name.expect("a name"));
     only(&film(&mut rt, LONG), &[]);
+}
+
+#[test]
+fn the_tabs_of_routes_fade_in_and_close_up() {
+    let folder = Folder::new();
+    let mut rt = open(&folder);
+    let place = |n: u32| format!("/place-{}", route(n));
+    for n in [2, 3, 4] {
+        rt.click(&format!("route-list-item-{}", route(n)));
+        let film = film(&mut rt, LONG);
+        only(&film, &["open-routes/"]);
+        let [x, y, fade] = moved(&film, &place(n));
+        assert!(x.abs() < 0.1 && y.abs() < 0.1 && fade < -0.5, "{x} {fade}");
+    }
+
+    // The others slide to the left, where the closed one was.
+    let close = |rt: &Runtime<Window>, n: u32| {
+        let close = format!("tab-{}/", route(n));
+        let mut all = rt.elements().into_iter();
+        let button = all.find(|e| e.path.contains(&close) && e.role == "button");
+        button.expect("the button").rect
+    };
+    let [x, y, width, height] = close(&rt, 2);
+    let at = (x + width / 2.0, y + height / 2.0);
+    rt.pointer_move(at.0, at.1);
+    rest(&mut rt);
+    rt.pointer_down(at.0, at.1);
+    rt.pointer_up(at.0, at.1);
+    let film = film(&mut rt, LONG);
+    only(&film, &["open-routes/"]);
+    assert!(moved(&film, &place(3))[0] > 50.0);
+
+    // With the keyboard they are there at once.
+    key(&mut rt, Key::Command('w'), true);
+    only(&self::film(&mut rt, LONG), &[]);
+    let open = &rt.state.workspace.document().expect("loaded").open;
+    assert_eq!(open, &[route(1), route(3)]);
 }
 
 #[test]
