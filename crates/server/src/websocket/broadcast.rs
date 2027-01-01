@@ -139,13 +139,17 @@ impl Ticker {
     async fn message(&mut self) -> Result<Option<Push>, RouteChanged> {
         let shared = self.live.current();
         let route = shared.routes.unchanged(&self.route).ok_or(RouteChanged)?;
-        // The state read here decides whether there was a reset.
+        // Other global variables than those counted under mean that there was a reset.
         let globals = Arc::downgrade(&shared.templates.globals);
         if !self.position.globals.ptr_eq(&globals) {
             self.position = Position { globals, number: 1 };
         }
         let number = &mut self.position.number;
-        Ok(push::next(&shared, route, &self.request, number).await)
+        let push = push::next(&shared, route, &self.request, number).await;
+        // Making it can take long (a file, a Template). What a reset has overtaken is not sent.
+        let current = self.live.current();
+        let overtaken = !Arc::ptr_eq(&shared.templates.globals, &current.templates.globals);
+        Ok(push.filter(|_| !overtaken))
     }
 }
 
