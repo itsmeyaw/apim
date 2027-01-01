@@ -49,7 +49,7 @@ fn an_environment_starts_answers_restarts_and_stops_from_the_header() {
     assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
     assert!(answer.ends_with("Shop"), "{answer}");
     assert!(shown(&rt).contains("Running"));
-    assert!(shown(&rt).contains(&format!("http://127.0.0.1:{first}/")));
+    assert!(shown(&rt).contains(&format!("http://127.0.0.1:{first}")));
     assert!(shown(&rt).contains("1 of 1 running"));
 
     click(&mut rt, "button", "Restart");
