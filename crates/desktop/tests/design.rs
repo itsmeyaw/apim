@@ -195,6 +195,46 @@ fn every_list_marks_its_selection_with_the_same_fill_and_no_line() {
 }
 
 #[test]
+fn every_list_in_the_panel_marks_the_row_under_the_pointer_with_the_same_fill() {
+    let folder = Folder::new();
+    let mut shop = with_rules();
+    shop["data"] = environment("Shop")["data"].clone();
+    let file = folder.environment("shop.json", &shop);
+    let mut rt = sized(&folder, vec![file], (1100.0, 720.0));
+    // The fill of the row with these `words`, or of what in it has one, before and under the pointer.
+    let mut fills = |view_of: &str, within: &str, words: &str| {
+        view(&mut rt, view_of);
+        settle(&mut rt);
+        let row = found(&rt, words, |e| {
+            e.path.contains(within) && e.text.as_deref() == Some(words)
+        });
+        let [x, y, w, h] = row.rect;
+        let fill = |rt: &Runtime<Window>| {
+            let elements = rt.elements().into_iter();
+            let mut under = elements.filter(|e| {
+                let [left, top, width, height] = e.rect;
+                let around =
+                    left <= x && top <= y && left + width >= x + w && top + height >= y + h;
+                around && e.path.contains(within) && height < 80.0 && painted(e)
+            });
+            under.next_back().and_then(|e| e.effective_fill)
+        };
+        rt.pointer_move(1.0, 1.0);
+        settle(&mut rt);
+        let rest = fill(&rt);
+        rt.pointer_move(x + w / 2.0, y + h / 2.0);
+        settle(&mut rt);
+        assert_ne!(rest, fill(&rt), "{words}");
+        // The list fades to it, which leaves a rounding error.
+        fill(&rt).map(|c| [c.r, c.g, c.b].map(|part| (part * 10_000.0).round()))
+    };
+    let route = fills("Routes", "route-list", "/things");
+    assert!(route.is_some());
+    assert_eq!(fills("Routes", "/responses", "404"), route);
+    assert_eq!(fills("Settings", "setup-list", "Things"), route);
+}
+
+#[test]
 fn settings_titles_stand_out_and_groups_are_apart() {
     let folder = Folder::new();
     let mut rt = open(&folder);
