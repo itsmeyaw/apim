@@ -49,7 +49,7 @@ fn an_environment_starts_answers_restarts_and_stops_from_the_header() {
     assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
     assert!(answer.ends_with("Shop"), "{answer}");
     assert!(shown(&rt).contains("Running"));
-    assert!(shown(&rt).contains(&format!("http://127.0.0.1:{first}/")));
+    assert!(shown(&rt).contains(&format!("http://127.0.0.1:{first}")));
     assert!(shown(&rt).contains("1 of 1 running"));
 
     click(&mut rt, "button", "Restart");
@@ -304,6 +304,9 @@ fn open_environments_are_remembered_and_unreadable_ones_stay_listed() {
     let file = folder.environment("shop.json", &shop("Shop", 0));
     let broken = folder.0.join("broken.json");
     fs::write(&broken, "{ not JSON").expect("a file");
+    // A watched file is read again on its own once it is whole, maybe before the button is pressed.
+    let settings = folder.0.join("settings.json");
+    fs::write(settings, r#"{"fileWatching":"off"}"#).expect("the settings");
     let mut rt = window(&folder, &[&file, &broken]);
     wait(&mut rt, "the files", loaded);
     drop(rt);
@@ -334,6 +337,25 @@ fn open_environments_are_remembered_and_unreadable_ones_stay_listed() {
     let mut rt = window(&folder, &[]);
     wait(&mut rt, "the list", |w| {
         w.workspace.environments.len() == 1 && loaded(w)
+    });
+}
+
+#[test]
+fn a_file_that_cannot_be_opened_is_read_again_once_it_is_whole() {
+    let folder = Folder::new();
+    let broken = folder.0.join("broken.json");
+    fs::write(&broken, "{ not JSON").expect("a file");
+    let mut rt = window(&folder, &[&broken]);
+    wait(&mut rt, "the failure", |w| {
+        let entries = &w.workspace.environments;
+        entries
+            .iter()
+            .any(|e| matches!(e.content, Content::Failed(_)))
+    });
+    folder.environment("broken.json", &shop("Bank", 0));
+    wait(&mut rt, "the file", |w| {
+        let entries = &w.workspace.environments;
+        entries.iter().all(|e| e.document().is_some())
     });
 }
 

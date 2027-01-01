@@ -487,6 +487,7 @@ fn entry(
         .py(space::NEAR)
         .gap(space::TIGHT)
         .radius(k.radius.md)
+        .focus_ring(RING, -RING, k.c.border_focus)
         .focusable(true)
         .press_on_return()
         .on_press(send(action))
@@ -502,10 +503,17 @@ fn detail(words: String, theme: &Theme) -> El {
         .truncate()
 }
 
-/// The fill of a row, the same in every list.
+/// How wide the focus ring of a row is. It lies inside the row, on its fill, as the edge of a list
+/// would cut off a ring around it.
+const RING: f32 = 2.0;
+
+/// The fill and the focus ring of a row, the same in every list.
 fn marked(row: El, selected: bool, theme: &Theme) -> El {
     let c = &theme.kit.c;
-    let row = row.radius(theme.kit.radius.md).focus_selected(selected);
+    let row = row
+        .radius(theme.kit.radius.md)
+        .focus_ring(RING, -RING, c.border_focus)
+        .focus_selected(selected);
     if selected {
         row.fill(c.surface_raised_hover)
     } else {

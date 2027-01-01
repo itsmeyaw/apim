@@ -1,6 +1,7 @@
 //! The fields that the editing views are made of. Each takes what it shows and the [`Action`] that a
 //! change sends.
 
+mod blank;
 mod code;
 mod combo;
 mod confirm;
@@ -10,6 +11,7 @@ mod headers;
 mod help;
 mod icon;
 mod json;
+mod logo;
 pub(crate) mod lucide;
 mod menu;
 mod number;
@@ -19,6 +21,7 @@ mod select;
 mod text;
 mod toggle;
 
+pub(super) use blank::{Way, blank, says, ways};
 pub(super) use code::{BOX, Code, editor, format_json, framed};
 pub(super) use combo::{Combo, combo, query};
 pub(super) use confirm::{Confirm, confirm, delete_choice};
@@ -27,9 +30,11 @@ pub(super) use file::{PathField, path_field};
 pub(super) use headers::headers;
 pub(super) use help::{at, explain, with_keys};
 pub(super) use icon::{
-    CARET, act, at_end, beside, caret, icon_button, mark, more, on_hover, with_icon,
+    INSET, act, at_end, beside, caret, icon_button, late, mark, more, more_in_row, on_hover,
+    with_icon,
 };
 pub(crate) use json::pretty;
+pub(super) use logo::logo;
 pub(crate) use menu::MenuAt;
 pub(super) use menu::{OpenMenu, menu};
 pub(super) use number::{Number, number, number_lens};

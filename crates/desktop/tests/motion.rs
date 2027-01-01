@@ -374,11 +374,11 @@ fn rows_step_aside_for_a_dragged_one_and_else_are_there_at_once() {
     pick(&mut rt, "Duplicate");
     only(
         &film(&mut rt, LONG),
-        &["route-menu", "actions-", "open-routes/"],
+        &["route-menu", "late-", "open-routes/"],
     );
     for _ in 0..2 {
         rt.click(&format!("route-list-item-{FOLDER}"));
-        only(&film(&mut rt, LONG), &["actions-"]);
+        only(&film(&mut rt, LONG), &["late-"]);
     }
 
     let row = |rt: &Runtime<Window>, n: u32| {

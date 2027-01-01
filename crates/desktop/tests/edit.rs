@@ -173,7 +173,7 @@ fn a_running_environment_serves_edits_and_shows_when_it_needs_a_restart() {
     view(&mut rt, "Settings");
     retype(&mut rt, "hostname", "localhost");
     assert!(shown(&rt).contains("Needs restart"));
-    let listening = format!("http://127.0.0.1:{first}/");
+    let listening = format!("http://127.0.0.1:{first}");
     overview(&mut rt);
     assert!(shown(&rt).contains(&listening), "the address it still has");
     view(&mut rt, "Settings");

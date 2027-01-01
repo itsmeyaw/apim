@@ -64,14 +64,7 @@ impl Workspace {
     pub fn route_address(&self) -> Option<String> {
         let environment = self.selected_environment()?;
         let route = environment.document()?.selected_route()?;
-        // Nobody can ask the address that means every interface.
-        let address = environment.address()?.replace("//0.0.0.0:", "//localhost:");
-        let address = match route.kind {
-            RouteType::Ws => address.replacen("http", "ws", 1),
-            RouteType::Http | RouteType::Crud => address,
-        };
-        let base = address.trim_end_matches('/');
-        Some(format!("{base}/{}", route.endpoint))
+        environment.url_of(route)
     }
 
     pub(super) fn server(&mut self, action: &Action) -> Vec<Effect> {
