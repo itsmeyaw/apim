@@ -42,7 +42,10 @@ fn tab(name: &str, selected: bool, divided: bool, theme: &Theme) -> El {
     let k = &theme.kit;
     let [width, height] = DIVIDER;
     let line = divided.then(|| {
+        // It comes and goes before the other parts of the tab. All of them have keys, as else each
+        // would go on with what the one before it was doing.
         let line = el()
+            .key("tab-line")
             .absolute(-(space::NEAR + width) / 2.0, (size::CONTROL - height) / 2.0)
             .size(width, height)
             .radius(width / 2.0)
@@ -93,11 +96,16 @@ fn fixed(window: &Window, shown: Option<View>, widths: &Widths, theme: &Theme) -
             .pr(space::NEAR)
             .on_press(send(move || Action::Show(view)))
             .role("tab")
-            .child(text(name).font(k.ty.ui_medium).color(if picked {
-                k.c.text_base
-            } else {
-                k.c.text_muted
-            }))
+            .child(
+                text(name)
+                    .key("tab-words")
+                    .font(k.ty.ui_medium)
+                    .color(if picked {
+                        k.c.text_base
+                    } else {
+                        k.c.text_muted
+                    }),
+            )
     });
     let fixed = row().key("fixed-tabs").gap(space::NEAR).children(tabs);
     // The tabs of the Routes begin above the Route, which is where the list beside it ends.
@@ -125,6 +133,7 @@ fn close_button(name: &str, picked: bool, action: impl Fn() -> Action + 'static,
         button
     };
     col()
+        .key("tab-end")
         .size(size::CONTROL, size::CONTROL)
         .center()
         .child(on_hover(button, picked))
@@ -150,6 +159,7 @@ fn route_tab(route: &Route, (picked, divided): (bool, bool), theme: &Theme) -> E
             k.c.text_muted
         }));
     let words = col()
+        .key("tab-words")
         .grow(1.0)
         .shrink()
         .min_w(0.0)

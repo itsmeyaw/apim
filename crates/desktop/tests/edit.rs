@@ -225,9 +225,14 @@ fn folders_group_routes_which_move_by_menu_and_keyboard() {
     click(&mut rt, "button", "Add a Route or Folder");
     click(&mut rt, "menuitem", "Folder");
     click(&mut rt, "button", "Actions for New folder");
-    click(&mut rt, "menuitem", "Rename");
+    rt.enable_key_warnings();
+    rt.click_by_role("menuitem", "Rename");
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.key_warnings(), Some(&[][..]), "the field comes");
     retype(&mut rt, "folder-name", "People");
-    press(&mut rt, Key::Enter, Mods::default());
+    rt.key(KeyEvent::from(Key::Enter));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.key_warnings(), Some(&[][..]), "the field goes");
     saved(&mut rt, &file, |f| f["folders"][0]["name"] == "People");
 
     // At the root there is nothing to move out of.

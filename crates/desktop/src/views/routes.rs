@@ -182,7 +182,8 @@ fn folder_item(window: &Window, row_: &Row, name: &str, open: bool, theme: &Them
             .grow(1.0)
             .min_w(0.0)
             .child(name_field(renaming, theme));
-        let content = content.child(field);
+        // Not the same element as the row it stands in for.
+        let content = content.child(field).key("renaming");
         return content
             .w_full()
             .h(size::CONTROL)
