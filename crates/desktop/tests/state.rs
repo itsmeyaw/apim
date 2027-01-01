@@ -507,24 +507,41 @@ fn a_restart_that_takes_long_is_said_to_be_one() {
     workspace.apply(Action::Start(id));
     workspace.apply(Action::Started(id, Ok(3000)));
 
-    let effects = workspace.apply(Action::Restart(id));
-    let later = effects.iter().find_map(|effect| match effect {
-        Effect::Later(delay, action) => Some((delay.as_secs(), action.as_ref())),
+    // What is to follow a restart after two seconds.
+    let restart = |workspace: &mut Workspace| {
+        let effects = workspace.apply(Action::Restart(id)).into_iter();
+        let mut later = effects.filter_map(|effect| match effect {
+            Effect::Later(delay, action) => match *action {
+                Action::RestartSlow(of, starts) if of == id => Some((delay.as_secs(), starts)),
+                _ => None,
+            },
+            _ => None,
+        });
+        let (seconds, starts) = later.next().expect("a timer");
+        assert_eq!(seconds, 2);
+        starts
+    };
+    let slow = |workspace: &Workspace| match workspace.environments[0].server {
+        Server::Restarting { slow, .. } => Some(slow),
         _ => None,
-    });
-    assert!(
-        matches!(later, Some((2, Action::RestartSlow(_)))),
-        "{effects:?}"
-    );
-    workspace.apply(Action::RestartSlow(id));
-    let server = &workspace.environments[0].server;
-    assert!(matches!(server, Server::Restarting { slow: true, .. }));
+    };
+    let first = restart(&mut workspace);
+    assert_eq!(slow(&workspace), Some(false));
+    workspace.apply(Action::RestartSlow(id, first));
+    assert_eq!(slow(&workspace), Some(true));
 
     // One that is over is not.
     workspace.apply(Action::Started(id, Ok(3000)));
-    workspace.apply(Action::RestartSlow(id));
+    workspace.apply(Action::RestartSlow(id, first));
     assert_eq!(
         workspace.environments[0].server,
         Server::Running { port: 3000 }
     );
+
+    // The next one has just begun when the two seconds of the first are over.
+    let second = restart(&mut workspace);
+    workspace.apply(Action::RestartSlow(id, first));
+    assert_eq!(slow(&workspace), Some(false));
+    workspace.apply(Action::RestartSlow(id, second));
+    assert_eq!(slow(&workspace), Some(true));
 }

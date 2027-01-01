@@ -234,8 +234,8 @@ pub enum Action {
     Start(EnvironmentId),
     Stop(EnvironmentId),
     Restart(EnvironmentId),
-    /// A restart was asked for [`SLOW_RESTART`] ago.
-    RestartSlow(EnvironmentId),
+    /// The restart that came after so many `starts` was asked for [`SLOW_RESTART`] ago.
+    RestartSlow(EnvironmentId, u64),
     DismissRepairs(EnvironmentId),
     DismissProblems(EnvironmentId),
     DismissMessages,
@@ -551,7 +551,7 @@ impl Workspace {
             Action::ToggleFolder(uuid) => self.toggle_folder(&uuid),
             Action::Start(_)
             | Action::Restart(_)
-            | Action::RestartSlow(_)
+            | Action::RestartSlow(..)
             | Action::Stop(_)
             | Action::Started(..)
             | Action::Stopped(_) => self.server(&action),

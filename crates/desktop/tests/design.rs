@@ -195,6 +195,76 @@ fn every_list_marks_its_selection_with_the_same_fill_and_no_line() {
 }
 
 #[test]
+fn every_list_in_the_panel_marks_the_row_under_the_pointer_with_the_same_fill() {
+    let folder = Folder::new();
+    let mut shop = with_rules();
+    shop["data"] = environment("Shop")["data"].clone();
+    let file = folder.environment("shop.json", &shop);
+    let mut rt = sized(&folder, vec![file], (1100.0, 720.0));
+    // The fill of the row with these `words`, or of what in it has one, before and under the pointer.
+    let mut fills = |view_of: &str, within: &str, words: &str| {
+        view(&mut rt, view_of);
+        settle(&mut rt);
+        let row = found(&rt, words, |e| {
+            e.path.contains(within) && e.text.as_deref() == Some(words)
+        });
+        let [x, y, w, h] = row.rect;
+        let fill = |rt: &Runtime<Window>| {
+            let elements = rt.elements().into_iter();
+            let mut under = elements.filter(|e| {
+                let [left, top, width, height] = e.rect;
+                let around =
+                    left <= x && top <= y && left + width >= x + w && top + height >= y + h;
+                around && e.path.contains(within) && height < 80.0 && painted(e)
+            });
+            under.next_back().and_then(|e| e.effective_fill)
+        };
+        rt.pointer_move(1.0, 1.0);
+        settle(&mut rt);
+        let rest = fill(&rt);
+        rt.pointer_move(x + w / 2.0, y + h / 2.0);
+        settle(&mut rt);
+        assert_ne!(rest, fill(&rt), "{words}");
+        // The list fades to it, which leaves a rounding error.
+        fill(&rt).map(|c| [c.r, c.g, c.b].map(|part| (part * 10_000.0).round()))
+    };
+    let route = fills("Routes", "route-list", "/things");
+    assert!(route.is_some());
+    assert_eq!(fills("Routes", "/responses", "404"), route);
+    assert_eq!(fills("Settings", "setup-list", "Things"), route);
+}
+
+#[test]
+fn the_numbers_of_lines_start_where_the_title_over_them_does() {
+    let folder = Folder::new();
+    let mut shop = environment("Shop");
+    let mut rt = None;
+    for lines in [12_u16, 120] {
+        shop["data"][0]["value"] = "1\n".repeat(usize::from(lines) - 1).into();
+        let file = folder.environment("shop.json", &shop);
+        let rt = rt.insert(sized(&folder, vec![file], (1100.0, 720.0)));
+        view(rt, "Data");
+        settle(rt);
+        let [editor, numbers, text] = ["editor-box", "gutter-numbers", "code-pane/input"]
+            .map(|key| found(rt, key, |e| e.path.ends_with(key)).rect);
+        assert_eq!(numbers[3], 20.0 * f32::from(lines), "a number is broken");
+        let digits = lines.to_string();
+        let wide =
+            rune::text::measure(&digits, &[], rune::TextStyle::new(13.0, 400.0).mono(), None);
+        let start = numbers[0] + numbers[2] - wide.0;
+        assert!(start >= editor[0] + 8.0, "{lines} lines start at {start}");
+        if lines < 100 {
+            let title = worded(rt, "In a Template:").rect[0];
+            assert!((start - title).abs() < 1.0, "{start} is not {title}");
+        }
+        assert!(text[0] - numbers[0] - numbers[2] >= 14.0);
+        // The scroll bar lies over nothing.
+        let end = editor[0] + editor[2];
+        assert!(text[0] + text[2] <= end - 6.0, "{text:?} of {end}");
+    }
+}
+
+#[test]
 fn settings_titles_stand_out_and_groups_are_apart() {
     let folder = Folder::new();
     let mut rt = open(&folder);
@@ -543,13 +613,11 @@ fn a_restart_moves_nothing_and_shows_that_it_works_after_a_while() {
     assert!(spinner(&rt) > 0.9, "{}", spinner(&rt));
 
     // Longer still, and the row of the Environment says so.
-    let id = rt.state.workspace.environments[0].id;
-    rt.update(move |window, tx| window.dispatch(Action::RestartSlow(id), tx));
+    let shop = &rt.state.workspace.environments[0];
+    let (id, starts) = (shop.id, shop.starts);
+    rt.update(move |window, tx| window.dispatch(Action::RestartSlow(id, starts), tx));
     settle(&mut rt);
     assert!(shown(&rt).contains("Restarting · "));
-    // The state is in words, which the address stands after.
-    let mut before = before;
-    before.retain(|path, _| !path.ends_with("/state") && !path.ends_with("/host"));
     assert_unmoved(&before, &rt, "once a restart is called one");
     for name in ["Restart", "Stop"] {
         let button = control(&rt, "button", name);

@@ -553,6 +553,15 @@ impl Theme {
         Color::from_oklab(std::array::from_fn(mix))
     }
 
+    /// The colour of a row in the panel that is selected or else under the pointer, in every list.
+    pub(crate) fn row(&self, selected: bool) -> Color {
+        if selected {
+            self.kit.c.surface_raised_hover
+        } else {
+            self.hovered(self.kit.c.bg_base)
+        }
+    }
+
     pub(crate) fn method(&self, method: Method) -> Color {
         let [get, post, put, delete, other] = self.colors.methods;
         Color::srgb(match method {
