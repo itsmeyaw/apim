@@ -211,7 +211,7 @@ fn every_list_in_the_panel_marks_the_row_under_the_pointer_with_the_same_fill() 
             e.path.contains(within) && e.text.as_deref() == Some(words)
         });
         let [x, y, w, h] = row.rect;
-        let fill = |rt: &Runtime<Window>| {
+        let ground = |rt: &Runtime<Window>| {
             let elements = rt.elements().into_iter();
             let mut under = elements.filter(|e| {
                 let [left, top, width, height] = e.rect;
@@ -223,12 +223,12 @@ fn every_list_in_the_panel_marks_the_row_under_the_pointer_with_the_same_fill() 
         };
         rt.pointer_move(1.0, 1.0);
         settle(&mut rt);
-        let rest = fill(&rt);
+        let rest = ground(&rt);
         rt.pointer_move(x + w / 2.0, y + h / 2.0);
         settle(&mut rt);
-        assert_ne!(rest, fill(&rt), "{words}");
+        assert_ne!(rest, ground(&rt), "{words}");
         // The list fades to it, which leaves a rounding error.
-        fill(&rt).map(|c| [c.r, c.g, c.b].map(|part| (part * 10_000.0).round()))
+        ground(&rt).map(|c| [c.r, c.g, c.b].map(|part| (part * 10_000.0).round()))
     };
     let route = fills("Routes", "route-list", "/things");
     assert!(route.is_some());
