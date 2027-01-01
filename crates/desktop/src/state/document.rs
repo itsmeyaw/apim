@@ -24,7 +24,9 @@ pub enum RowItem {
 #[derive(Debug)]
 pub struct Document {
     pub environment: Environment,
-    /// UUID of the selected Route.
+    /// UUIDs of the Routes that have a tab, in the order of the tabs.
+    pub open: Vec<String>,
+    /// UUID of the Route that is shown, which is one of `open`. Without one it is the overview.
     pub route: Option<String>,
     /// UUID of the selected Response.
     pub response: Option<String>,
@@ -62,7 +64,7 @@ fn matches(route: &Route, filter: &str) -> bool {
 }
 
 /// The Route list: the tree of `root_children` and the Folders, or with a filter the matching
-/// Routes alone. It does not recurse, so that deep nesting cannot overflow. Opening and editing
+/// Routes and the Folders around them, all of them open. It does not recurse, so that deep nesting cannot overflow. Opening and editing
 /// leave every Route and Folder with one reference at most, so this ends.
 fn rows(environment: &Environment, collapsed: &BTreeSet<String>, filter: &str) -> Vec<Row> {
     let routes: HashMap<&str, usize> = environment
@@ -92,7 +94,7 @@ fn rows(environment: &Environment, collapsed: &BTreeSet<String>, filter: &str) -
                     found.filter(|&index| !filtered || matches(&environment.routes[index], filter));
                 list.extend(shown.map(|index| Row {
                     uuid,
-                    depth: if filtered { 0 } else { depth },
+                    depth,
                     item: RowItem::Route { index },
                 }));
             }
@@ -105,14 +107,30 @@ fn rows(environment: &Environment, collapsed: &BTreeSet<String>, filter: &str) -
                     let children = &environment.folders[index].children;
                     next.extend(level(children, depth.saturating_add(1)));
                 }
-                if !filtered {
-                    let item = RowItem::Folder { index, open };
-                    list.push(Row { uuid, depth, item });
-                }
+                let item = RowItem::Folder { index, open };
+                list.push(Row { uuid, depth, item });
             }
         }
     }
+    if filtered {
+        drop_empty_folders(&mut list);
+    }
     list
+}
+
+/// Leaves out the Folders in which no Route is listed.
+fn drop_empty_folders(list: &mut Vec<Row>) {
+    // From the end, what follows a Folder is known to stay: it is in the Folder if it is deeper.
+    let mut after = 0;
+    let mut kept = Vec::with_capacity(list.len());
+    for row in list.drain(..).rev() {
+        if matches!(row.item, RowItem::Route { .. }) || after > row.depth {
+            after = row.depth;
+            kept.push(row);
+        }
+    }
+    kept.reverse();
+    *list = kept;
 }
 
 /// The Routes whose requests an earlier Route of the list takes. Only Routes of the same path can.
@@ -139,6 +157,7 @@ impl Document {
         let callback = opened.environment.callbacks.first().map(|c| c.uuid.clone());
         let mut document = Self {
             environment: opened.environment,
+            open: Vec::new(),
             route: None,
             response: None,
             bucket,
@@ -151,7 +170,6 @@ impl Document {
             version: 0,
         };
         document.refresh();
-        document.select_first_route();
         document
     }
 
@@ -162,7 +180,7 @@ impl Document {
         self.disabled.clone_from(&old.disabled);
         self.filter.clone_from(&old.filter);
         self.version = old.version;
-        self.refresh();
+        self.list();
         let buckets = &self.environment.data;
         if buckets.iter().any(|b| Some(&b.uuid) == old.bucket.as_ref()) {
             self.bucket.clone_from(&old.bucket);
@@ -174,11 +192,7 @@ impl Document {
         {
             self.callback.clone_from(&old.callback);
         }
-        let known = |uuid: &&str| self.environment.routes.iter().any(|r| r.uuid == *uuid);
-        let Some(route) = old.route.as_deref().filter(known) else {
-            return;
-        };
-        self.select_route(route);
+        self.restore_tabs(&old.open, old.route.as_ref());
         let responses = self.selected_route().map(|r| &r.responses);
         let held =
             responses.is_some_and(|all| all.iter().any(|r| Some(&r.uuid) == old.response.as_ref()));
@@ -187,48 +201,93 @@ impl Document {
         }
     }
 
-    /// Builds the rows again after a change.
+    /// Opens the tabs that were `open` and shows `route`. Those whose Routes are gone are closed.
+    pub(super) fn restore_tabs(&mut self, open: &[String], route: Option<&String>) {
+        self.open = open.to_vec();
+        self.route = route.cloned();
+        for uuid in open {
+            if !self.knows(uuid) {
+                self.close_route(uuid);
+            }
+        }
+        if let Some(route) = self.route.take() {
+            self.select_route(&route);
+        }
+    }
+
+    /// Works out again what is listed and which Routes are duplicates, after `environment` changed.
     pub(super) fn refresh(&mut self) {
-        self.rows = rows(&self.environment, &self.collapsed, &self.filter);
         self.duplicates = duplicates(&self.environment);
+        self.list();
+    }
+
+    /// Builds the rows again after a change of what is listed of the same `environment`.
+    pub(super) fn list(&mut self) {
+        self.rows = rows(&self.environment, &self.collapsed, &self.filter);
         self.version += 1;
     }
 
     pub(super) fn set_filter(&mut self, filter: String) {
         if self.filter != filter {
             self.filter = filter;
-            self.refresh();
+            self.list();
         }
     }
 
+    /// Opens or closes a Folder. With a filter they are all open.
     pub(super) fn toggle_folder(&mut self, uuid: &str) {
+        if !self.filter.trim().is_empty() {
+            return;
+        }
         if !self.collapsed.remove(uuid) {
             self.collapsed.insert(uuid.to_owned());
         }
-        self.refresh();
+        self.list();
     }
 
-    /// Selects the first Route of the whole tree, closed Folders included.
-    pub(super) fn select_first_route(&mut self) {
-        let all = rows(&self.environment, &BTreeSet::new(), "");
-        let first = all
-            .into_iter()
-            .find(|row| matches!(row.item, RowItem::Route { .. }));
-        if let Some(row) = first {
-            self.select_route(&row.uuid);
-        } else {
-            (self.route, self.response) = (None, None);
-        }
+    /// How many Routes are listed.
+    pub fn listed(&self) -> usize {
+        let routes = self.rows.iter();
+        routes
+            .filter(|row| matches!(row.item, RowItem::Route { .. }))
+            .count()
     }
 
-    /// Selects a Route and its first Response, and opens the Folders around it.
+    /// Whether there is a Route with this UUID.
+    pub(super) fn knows(&self, uuid: &str) -> bool {
+        self.environment.routes.iter().any(|r| r.uuid == uuid)
+    }
+
+    /// Shows a Route and its first Response in the tab it has or a new one, and opens the Folders
+    /// around it.
     pub(super) fn select_route(&mut self, uuid: &str) {
-        let route = self.environment.routes.iter().find(|r| r.uuid == uuid);
-        self.response = route
-            .and_then(|r| r.responses.first())
-            .map(|r| r.uuid.clone());
-        self.route = route.map(|r| r.uuid.clone());
+        if !self.knows(uuid) {
+            return;
+        }
+        if !self.open.iter().any(|open| open == uuid) {
+            self.open.push(uuid.to_owned());
+        }
+        self.show(Some(uuid.to_owned()));
         self.reveal(uuid);
+    }
+
+    /// Shows an open Route, or the overview.
+    pub(super) fn show(&mut self, route: Option<String>) {
+        self.route = route;
+        let first = self.selected_route().and_then(|r| r.responses.first());
+        self.response = first.map(|r| r.uuid.clone());
+    }
+
+    /// Closes the tab of a Route. If it was shown, the one right of it is next, else the one left
+    /// of it, else the overview.
+    pub(super) fn close_route(&mut self, uuid: &str) {
+        let Some(at) = self.open.iter().position(|open| open == uuid) else {
+            return;
+        };
+        self.open.remove(at);
+        if self.route.as_deref() == Some(uuid) {
+            self.show(self.open.get(at).or(self.open.last()).cloned());
+        }
     }
 
     /// Opens the Folders around a Route or Folder.
@@ -240,7 +299,7 @@ impl Document {
             inner = folder.to_owned();
         }
         if changed {
-            self.refresh();
+            self.list();
         }
     }
 

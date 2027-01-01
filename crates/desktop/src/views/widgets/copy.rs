@@ -1,15 +1,15 @@
 //! A button that copies and says so itself for a moment.
 
 use rune::{El, Tx, el, icon, row, text};
-use rune_kit::{Button, ButtonSkin, ButtonVariant, Kit, glyphs};
+use rune_kit::{
+    Button, ButtonSkin, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit,
+};
 
+use super::lucide;
 use crate::Window;
 use crate::state::Action;
-use crate::theme::space;
+use crate::theme::{size, space};
 use crate::views::send;
-
-/// The size of the icons of the Kit's buttons.
-const ICON: f32 = 16.0;
 
 pub(crate) struct Copy<'a> {
     pub(crate) label: &'a str,
@@ -30,7 +30,7 @@ pub(crate) fn copy(
     k: &Kit,
 ) -> El {
     let mut button = Button::new(label)
-        .icon(&glyphs::COPY)
+        .icon(&lucide::COPY)
         .variant(variant)
         .on_press(press)
         .build(k);
@@ -51,9 +51,41 @@ pub(crate) fn copy(
             .center()
             .gap(space::TIGHT)
             .a11y_hidden()
-            .child(icon(&glyphs::CHECK, ICON).color(skin.icon))
+            .child(icon(&lucide::CHECK, size::ICON).color(skin.icon))
             .child(words),
     )
+}
+
+/// A small button that is only an icon and copies `text`, which is in sight beside it. Its tick
+/// takes the place of the icon for a moment.
+pub(crate) fn copy_icon(window: &Window, name: &str, text: String, k: &Kit) -> El {
+    let from = text.clone();
+    let press = send(move || Action::Copy {
+        from: text.clone(),
+        text: text.clone(),
+    });
+    copy_icon_of(window, name, &from, press, k)
+}
+
+/// A [`copy_icon`] that does `press` to copy what is `from` there, as in [`Action::Copy`].
+pub(crate) fn copy_icon_of(
+    window: &Window,
+    name: &str,
+    from: &str,
+    press: impl Fn(&mut Window, &mut Tx) + 'static,
+    k: &Kit,
+) -> El {
+    let glyph = if window.workspace.copied(from) {
+        &lucide::CHECK
+    } else {
+        &lucide::COPY
+    };
+    IconButton::new(glyph)
+        .control_size(ControlSize::Small)
+        .variant(IconButtonVariant::GhostMuted)
+        .help(name)
+        .on_press(press)
+        .build(k)
 }
 
 /// A [`copy`] button for `line`, which is in sight beside it.

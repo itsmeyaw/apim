@@ -2,10 +2,12 @@
 
 #[expect(dead_code, reason = "not every test uses every helper")]
 mod common;
+#[expect(dead_code, reason = "not every test uses every helper")]
+mod ui;
 
 use std::fmt::Write as _;
 use std::io::{Read as _, Write as _};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -17,6 +19,7 @@ use mockaw_desktop::state::{
 };
 use rune::{ElementInfo, Key, KeyEvent, Mods, Runtime};
 use serde_json::{Value, json};
+use ui::server;
 
 /// `{"zipped":"{{kept}}"}`, gzip.
 const ZIPPED: [u8; 41] = [
@@ -78,11 +81,8 @@ fn get(port: u16, path: &str) -> Answer {
     )
 }
 
-#[expect(clippy::expect_used, reason = "a test helper fails the test")]
-fn free_port() -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
-    listener.local_addr().expect("an address").port()
-}
+/// Nothing listens here, and no test gets it from the system.
+const DEAD: u16 = 1;
 
 fn route(number: u8, method: &str, endpoint: &str, response: Value) -> Value {
     let mut response = response;
@@ -127,19 +127,44 @@ fn click(rt: &mut Runtime<Window>, role: &str, name: &str) {
     rt.frame(1.0 / 60.0);
 }
 
+/// The button of the menu for all requests, and that for the one in detail.
+const ALL: &str = "Record, export or clear the requests";
+const ONE: &str = "More for this request";
+
 /// Opens the files and starts the Mock Server of each named one, in order.
 fn started(folder: &Folder, files: &[&Path], names: &[&str]) -> Runtime<Window> {
     let mut rt = window(folder, files);
     wait(&mut rt, "the files", loaded);
     for name in names {
-        // The list shows the Environments; the header starts the selected one.
-        select(&mut rt, name);
-        click(&mut rt, "button", "Start");
-        wait(&mut rt, "the start", |w| {
-            matches!(named(w, name).server, Server::Running { .. })
-        });
+        start(&mut rt, name);
     }
     rt
+}
+
+/// Opens one more file.
+fn also(rt: &mut Runtime<Window>, file: PathBuf) {
+    let count = rt.state.workspace.environments.len() + 1;
+    let open = Action::Open(vec![file]);
+    rt.update(move |window, tx| window.dispatch(open, tx));
+    wait(rt, "the file", |w| {
+        w.workspace.environments.len() == count && loaded(w)
+    });
+}
+
+/// Starts the Mock Server of the Environment with this name.
+fn start(rt: &mut Runtime<Window>, name: &str) {
+    // The list shows the Environments; the header starts the selected one.
+    select(rt, name);
+    server(rt, "Start");
+    wait(rt, "the start", |w| {
+        matches!(named(w, name).server, Server::Running { .. })
+    });
+}
+
+/// Makes `mock` forward to the running Mock Server `Target`.
+fn forward(mock: &mut Value, rt: &Runtime<Window>) {
+    mock["proxyMode"] = true.into();
+    mock["proxyHost"] = format!("http://127.0.0.1:{}", port(&rt.state, "Target")).into();
 }
 
 fn select(rt: &mut Runtime<Window>, name: &str) {
@@ -162,7 +187,13 @@ fn listed(window: &Window) -> usize {
 /// Picks the row of a request, by its method, path and status, and makes a Route from it.
 fn create_route(rt: &mut Runtime<Window>, row: &str) -> String {
     click(rt, "option", row);
-    click(rt, "button", "Create a Route");
+    // The button is there only when no Route answered.
+    if rt.find_by_role("button", "Create a Route").is_ok() {
+        click(rt, "button", "Create a Route");
+    } else {
+        click(rt, "button", ONE);
+        click(rt, "menuitem", "Create a Route");
+    }
     let entry = rt.state.workspace.selected_environment();
     let notice = entry.and_then(|e| e.logs.notice.as_ref());
     notice.map_or_else(String::new, |n| n.words.clone())
@@ -255,31 +286,29 @@ fn hard_routes() -> [Value; 4] {
     ]
 }
 
-/// A `Target` with answers that are hard to repeat, and a `Mock` that forwards to it. Returns the
-/// files of both.
+/// A `Target` with answers that are hard to repeat, and a `Mock` that forwards to it. Both run.
 #[expect(clippy::expect_used, reason = "a test helper fails the test")]
-fn behind_a_proxy(folder: &Folder, bytes: &[u8]) -> (PathBuf, PathBuf) {
+fn behind_a_proxy(folder: &Folder, bytes: &[u8]) -> Runtime<Window> {
     std::fs::write(folder.0.join("zipped"), ZIPPED).expect("a file");
     std::fs::write(folder.0.join("bytes"), bytes).expect("a file");
-    let target_port = free_port();
-    let target = environment("Target", target_port, &hard_routes());
+    let target = folder.environment("target.json", &environment("Target", 0, &hard_routes()));
+    let mut rt = started(folder, &[&target], &["Target"]);
     let mut mock = environment(
         "Mock",
         0,
         &[route(5, "get", "local", json!({ "body": "{{add 1 2}}" }))],
     );
-    mock["proxyMode"] = true.into();
-    mock["proxyHost"] = format!("http://127.0.0.1:{target_port}").into();
-    let target = folder.environment("target.json", &target);
-    (target, folder.environment("mock.json", &mock))
+    forward(&mut mock, &rt);
+    also(&mut rt, folder.environment("mock.json", &mock));
+    start(&mut rt, "Mock");
+    rt
 }
 
 #[test]
 fn a_route_made_from_a_transaction_gives_the_same_answer() {
     let folder = Folder::new();
     let bytes: Vec<u8> = (0..=255).collect();
-    let (target, mock) = behind_a_proxy(&folder, &bytes);
-    let mut rt = started(&folder, &[&target, &mock], &["Target", "Mock"]);
+    let mut rt = behind_a_proxy(&folder, &bytes);
     let port = port(&rt.state, "Mock");
 
     let braces_request = "POST /braces HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\
@@ -299,7 +328,7 @@ fn a_route_made_from_a_transaction_gives_the_same_answer() {
 
     // Nothing is left to forward to, so every answer is the Mock Server's own.
     select(&mut rt, "Target");
-    click(&mut rt, "button", "Stop");
+    server(&mut rt, "Stop");
     wait(&mut rt, "the stop", |w| {
         named(w, "Target").server == Server::Stopped
     });
@@ -337,11 +366,32 @@ fn a_cut_body_is_refused_with_the_reason_and_an_unmatched_request_gives_the_404_
 
     let said = create_route(&mut rt, "GET /long 200");
     assert!(said.contains("64 KiB"), "{said}");
+    half(&mut rt, "Response");
     assert!(shown(&rt).contains("Only the first 64 KiB"));
 
     let said = create_route(&mut rt, "GET /a%20b/(c) 404");
     assert!(said.ends_with("created"), "{said}");
     answers(&mut rt, port, "/a%20b/(c)", &missing);
+}
+
+/// Clears the requests, which asks first.
+fn clear(rt: &mut Runtime<Window>) {
+    let before = listed(&rt.state);
+    click(rt, "button", ALL);
+    click(rt, "menuitem", "Clear");
+    assert_eq!(listed(&rt.state), before, "asks first");
+    click(rt, "menuitem", "Confirm clear");
+    assert_eq!(listed(&rt.state), 0);
+    assert!(shown(rt).contains("No requests yet"));
+}
+
+/// Fails if the request in detail can become a Route.
+fn assert_no_route_to_make(rt: &mut Runtime<Window>) {
+    assert!(rt.find_by_role("button", "Create a Route").is_err());
+    click(rt, "button", ONE);
+    assert!(rt.find_by_role("menuitem", "Create a Route").is_err());
+    click(rt, "menuitem", "Export as HAR…");
+    save_as(rt, None);
 }
 
 #[test]
@@ -371,12 +421,8 @@ fn requests_can_be_filtered_copied_and_cleared_and_stay_after_the_stop() {
     get(port, "/other");
     show_logs(&mut rt);
     wait(&mut rt, "the requests", |w| listed(w) == 2);
-    // The newest is first, and selected on arrival.
-    let text = shown(&rt);
-    assert!(text.contains("2 requests"), "{text}");
-
     click(&mut rt, "option", "POST /hello 200");
-    for expected in ["Request body", "Response body", "it's", "Query parameters"] {
+    for expected in ["Headers", "it's", "Query parameters", "Body"] {
         assert!(shown(&rt).contains(expected), "{expected}");
     }
     click(&mut rt, "button", "Copy as cURL");
@@ -393,6 +439,9 @@ fn requests_can_be_filtered_copied_and_cleared_and_stay_after_the_stop() {
     let filter = |text: &str| Action::Logs(LogsAction::Filter(text.into()));
     rt.state.workspace.apply(filter("it's"));
     assert_eq!(listed(&rt.state), 1);
+    rt.update(|_, _| {});
+    rt.frame(1.0 / 60.0);
+    assert!(shown(&rt).contains("1 of 2"), "{}", shown(&rt));
     rt.state.workspace.apply(filter("other"));
     assert_eq!(listed(&rt.state), 1);
     let entry = rt.state.workspace.selected_environment();
@@ -400,38 +449,34 @@ fn requests_can_be_filtered_copied_and_cleared_and_stay_after_the_stop() {
     rt.state.workspace.apply(filter(""));
     assert_eq!(listed(&rt.state), 2);
 
-    click(&mut rt, "button", "Stop");
+    server(&mut rt, "Stop");
     wait(&mut rt, "the stop", |w| {
         named(w, "Mock").server == Server::Stopped
     });
     assert_eq!(listed(&rt.state), 2);
     assert!(shown(&rt).contains("POST /hello"));
 
-    click(&mut rt, "button", "Clear the requests");
-    click(&mut rt, "button", "Confirm: Clear the requests");
-    assert_eq!(listed(&rt.state), 0);
-    assert!(shown(&rt).contains("No requests yet"));
+    clear(&mut rt);
 }
 
 #[test]
 fn recording_starts_the_mock_server_and_makes_a_route_of_each_new_request() {
     let folder = Folder::new();
-    let target_port = free_port();
     let target = environment(
         "Target",
-        target_port,
+        0,
         &[route(1, "get", "users", json!({ "body": "[{{add 1 1}}]" }))],
     );
-    let mut mock = environment("Mock", 0, &[]);
-    mock["proxyMode"] = true.into();
-    mock["proxyHost"] = format!("http://127.0.0.1:{target_port}").into();
     let target = folder.environment("target.json", &target);
-    let mock = folder.environment("mock.json", &mock);
-    let mut rt = started(&folder, &[&target, &mock], &["Target"]);
+    let mut rt = started(&folder, &[&target], &["Target"]);
+    let mut mock = environment("Mock", 0, &[]);
+    forward(&mut mock, &rt);
+    also(&mut rt, folder.environment("mock.json", &mock));
     select(&mut rt, "Mock");
     show_logs(&mut rt);
 
-    click(&mut rt, "switch", "Record");
+    click(&mut rt, "button", ALL);
+    click(&mut rt, "menuitem", "Record requests as Routes");
     wait(&mut rt, "the start", |w| {
         matches!(named(w, "Mock").server, Server::Running { .. })
     });
@@ -446,14 +491,15 @@ fn recording_starts_the_mock_server_and_makes_a_route_of_each_new_request() {
     assert_eq!(rt.state.workspace.view, View::Logs);
 
     select(&mut rt, "Target");
-    click(&mut rt, "button", "Stop");
+    server(&mut rt, "Stop");
     wait(&mut rt, "the stop", |w| {
         named(w, "Target").server == Server::Stopped
     });
     answers(&mut rt, port, "/users", &users);
 
     select(&mut rt, "Mock");
-    click(&mut rt, "switch", "Record");
+    assert!(shown(&rt).contains("Recording requests as Routes"));
+    click(&mut rt, "button", "Stop recording");
     let before = listed(&rt.state);
     get(port, "/new");
     wait(&mut rt, "the request", |w| listed(w) > before);
@@ -645,8 +691,7 @@ fn callbacks_and_a_web_socket(dead: u16) -> Value {
 #[test]
 fn callbacks_and_web_sockets_are_listed_within_the_limit() {
     let folder = Folder::new();
-    let dead = free_port();
-    let file = folder.environment("mock.json", &callbacks_and_a_web_socket(dead));
+    let file = folder.environment("mock.json", &callbacks_and_a_web_socket(DEAD));
     let mut rt = started(&folder, &[&file], &["Mock"]);
     let clipboard = rune::clipboard::memory();
     rt.use_clipboard(&clipboard);
@@ -659,13 +704,14 @@ fn callbacks_and_web_sockets_are_listed_within_the_limit() {
     click(
         &mut rt,
         "option",
-        &format!("GET http://127.0.0.1:{dead}/ 0"),
+        &format!("GET http://127.0.0.1:{DEAD}/ 0"),
     );
     let text = shown(&rt);
     for expected in ["Sent by the Callback unheard", "Callback failed"] {
         assert!(text.contains(expected), "{expected}: {text}");
     }
-    assert!(rt.find_by_role("button", "Create a Route").is_err());
+    assert_no_route_to_make(&mut rt);
+    assert!(!has(&rt, "exchange-tabs"), "nothing was answered");
     click(
         &mut rt,
         "option",
@@ -678,13 +724,12 @@ fn callbacks_and_web_sockets_are_listed_within_the_limit() {
 
     chat(port);
     wait(&mut rt, "the WebSocket", |w| listed(w) == 7);
-    let text = shown(&rt);
-    assert!(text.contains("7 entries"), "{text}");
     click(&mut rt, "option", "WS /chat Message");
     let text = shown(&rt);
-    for expected in ["Message from the client", "hello", "Route /chat"] {
+    for expected in ["Message from the client at ", "hello", "Route /chat"] {
         assert!(text.contains(expected), "{expected}: {text}");
     }
+    assert!(!has(&rt, "exchange-tabs"), "it has only one side");
     click(&mut rt, "option", "WS /chat Closed 1000");
     assert!(shown(&rt).contains("Closed with code 1000"));
 
@@ -709,6 +754,76 @@ fn callbacks_and_web_sockets_are_listed_within_the_limit() {
                     .all(|r| r.transaction().is_some_and(|t| t.path == "/heard"))
         })
     });
+}
+
+#[test]
+fn a_failed_callback_is_told_in_one_line_and_in_logs_only_by_their_list() {
+    let folder = Folder::new();
+    let mut mock = callbacks_and_a_web_socket(DEAD);
+    // This one never gets as far as Logs.
+    let mut broken = mock["callbacks"][0].clone();
+    broken["uuid"] = "44444444-4444-4444-8444-444444444443".into();
+    broken["name"] = "broken".into();
+    broken["uri"] = "{{".into();
+    mock["callbacks"]
+        .as_array_mut()
+        .expect("a list")
+        .push(broken);
+    let sent = json!([{ "uuid": "44444444-4444-4444-8444-444444444443", "latency": 0 }]);
+    mock["routes"][1]["responses"][0]["callbacks"] = sent;
+    mock["callbacks"][0]["uri"] = format!("http://127.0.0.1:{DEAD}/").into();
+    let file = folder.environment("mock.json", &mock);
+    let mut rt = started(&folder, &[&file], &["Mock"]);
+    let port = port(&rt.state, "Mock");
+    let problems = |w: &Window| named(w, "Mock").problems.len();
+    let notice = |rt: &Runtime<Window>| {
+        let mut all = rt.elements().into_iter();
+        all.find(|e| e.path.contains("/problems/") && e.help.is_some() && e.text.is_some())
+    };
+
+    get(port, "/go");
+    wait(&mut rt, "both failures", |w| problems(w) == 2);
+    let line = notice(&rt).expect("the notice");
+    let words = line.text.as_deref().unwrap_or_default();
+    assert!(words.starts_with("Callback "), "{words}");
+    assert!(words.contains(" failed: "), "{words}");
+    assert!(!words.contains("os error"), "{words}");
+    let full = line.help.as_deref().unwrap_or_default();
+    assert!(
+        full.starts_with("Error while executing callback: "),
+        "{full}"
+    );
+
+    click(&mut rt, "button", "Show 1 more");
+    let text = shown(&rt);
+    for name in ["Callback answered failed", "Callback unheard failed"] {
+        assert!(text.contains(name), "{name}: {text}");
+    }
+    rt.key(KeyEvent {
+        key: Key::Escape,
+        mods: Mods::NONE,
+    });
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+
+    click(&mut rt, "button", "Show Logs");
+    wait(&mut rt, "the list", |w| listed(w) == 3);
+    rt.frame(1.0 / 60.0);
+    assert!(notice(&rt).is_none());
+
+    // What no row of the list says is told here too.
+    get(port, "/heard");
+    wait(&mut rt, "the third", |w| problems(w) == 3);
+    rt.frame(1.0 / 60.0);
+    let line = notice(&rt).expect("the notice");
+    let words = line.text.as_deref().unwrap_or_default();
+    assert!(words.starts_with("Callback broken failed: "), "{words}");
+    assert!(rt.find_by_role("button", "Show Logs").is_err());
+
+    // An emptied list does not bring back what was in it.
+    rt.update(|window, tx| window.dispatch(Action::Logs(LogsAction::Clear), tx));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(problems(&rt.state), 1);
 }
 
 /// Answers the save dialog with `file`, or cancels it. Returns the name it offered.
@@ -759,12 +874,19 @@ fn right_click(rt: &mut Runtime<Window>, name: &str) {
     rt.frame(1.0 / 60.0);
 }
 
-/// Whether the button `key` says that it has copied.
+/// Whether the button `key` of the detail is told that it has copied.
 fn says_copied(rt: &Runtime<Window>, key: &str) -> bool {
-    let within = format!("{key}/copied");
-    rt.elements()
-        .iter()
-        .any(|e| !e.exiting && e.path.contains(&within))
+    let environment = rt.state.workspace.selected_environment();
+    let part = environment.map(|e| e.logs.part(key.trim_start_matches("copy-")));
+    part.is_some_and(|part| rt.state.workspace.copied(&part))
+}
+
+/// Picks the tab of the request or of the answer, and lets it arrive.
+fn half(rt: &mut Runtime<Window>, name: &str) {
+    rt.click_by_role_in("exchange-tabs", "tab", name);
+    for _ in 0..60 {
+        rt.frame(1.0 / 60.0);
+    }
 }
 
 #[test]
@@ -778,6 +900,7 @@ fn a_button_that_copies_says_so_itself_for_three_seconds_and_nothing_moves() {
     get(port, "/first");
     wait(&mut rt, "the request", |w| listed(w) == 1);
     click(&mut rt, "option", "GET /first 200");
+    half(&mut rt, "Response");
     let places = |rt: &Runtime<Window>| -> Vec<(String, [f32; 4])> {
         let elements = rt.elements().into_iter();
         let others = elements.filter(|e| !e.path.contains("/copied"));
@@ -786,12 +909,13 @@ fn a_button_that_copies_says_so_itself_for_three_seconds_and_nothing_moves() {
     let before = places(&rt);
     for (name, key) in [
         ("Copy as cURL", "copy-curl"),
-        ("Copy the response body", "copy-response-body"),
+        ("Copy the headers", "copy-response-headers"),
+        ("Copy the body", "copy-response-body"),
     ] {
         let pressed = Instant::now();
         click(&mut rt, "button", name);
         rt.frame(1.0 / 60.0);
-        assert!(says_copied(&rt, key));
+        assert!(says_copied(&rt, key), "{name}");
         assert_eq!(places(&rt), before, "{name}");
         // It is still named for what it does.
         assert!(rt.find_by_role("button", name).is_ok());
@@ -827,47 +951,37 @@ fn a_rows_menu_copies_its_request_as_curl() {
     click(&mut rt, "option", "GET /second 404");
     assert!(!says_copied(&rt, "copy-curl"));
     // The button that exports has no such item.
-    click(&mut rt, "button", "Export this request as HAR");
+    click(&mut rt, "button", ONE);
     assert!(rt.find_by_role("menuitem", "Copy as cURL").is_err());
 }
 
-/// Fails unless the row `name` says `said` with an icon and to a screen reader, and shows `words`.
+/// Fails unless the row `name` says `said` to a screen reader, and shows `words`.
 #[expect(clippy::expect_used, reason = "a test helper fails the test")]
-fn assert_outcome(rt: &Runtime<Window>, name: &str, said: &str, words: Option<&str>) {
+fn assert_outcome(rt: &Runtime<Window>, name: &str, said: &str, words: &str) {
     let row = row(rt, name);
     assert_eq!(row.description.as_deref(), Some(said), "{name}");
     let within = format!("{}/", row.path);
     let elements = rt.elements();
     let mut inside = elements.iter().filter(|e| e.path.starts_with(&within));
-    let icon = inside.find(|e| e.key.as_deref() == Some("outcome"));
-    let icon = icon.expect("an icon");
-    assert_eq!(icon.help.as_deref(), Some(said), "{name}");
-    assert_eq!(icon.rect[2..], [14.0, 14.0]);
-    let beside = inside.find(|e| e.text.is_some());
-    assert_eq!(beside.and_then(|e| e.text.as_deref()), words, "{name}");
-    if let Some(beside) = beside {
-        let middle = |e: &ElementInfo| e.rect[1] + e.rect[3] / 2.0;
-        assert!((middle(icon) - middle(beside)).abs() <= 0.5, "{name}");
-        assert!(icon.rect[0] + icon.rect[2] <= beside.rect[0], "{name}");
-        let end = beside.rect[0] + beside.rect[2];
-        assert!(
-            end <= row.rect[0] + row.rect[2],
-            "{name} runs out of its row"
-        );
-    }
+    let shown = inside.find(|e| e.key.as_deref() == Some("outcome"));
+    let shown = shown.expect("what became of it");
+    assert_eq!(shown.text.as_deref(), Some(words), "{name}");
+    let end = shown.rect[0] + shown.rect[2];
+    assert!(
+        end <= row.rect[0] + row.rect[2],
+        "{name} runs out of its row"
+    );
 }
 
 #[test]
-fn a_row_says_with_an_icon_what_became_of_its_request() {
+fn a_row_says_what_became_of_its_request() {
     let folder = Folder::new();
-    let dead = free_port();
-    let mut mock = callbacks_and_a_web_socket(dead);
+    let mut mock = callbacks_and_a_web_socket(DEAD);
     let long = "tells the warehouse and the accounting system of the order";
     mock["callbacks"][1]["name"] = long.into();
     let file = folder.environment("mock.json", &mock);
-    let target_port = free_port();
     let target = [route(1, "get", "users", json!({ "body": "[]" }))];
-    let target = folder.environment("target.json", &environment("Target", target_port, &target));
+    let target = folder.environment("target.json", &environment("Target", 0, &target));
     let mut rt = started(&folder, &[&file, &target], &["Mock", "Target"]);
     select(&mut rt, "Mock");
     show_logs(&mut rt);
@@ -876,43 +990,29 @@ fn a_row_says_with_an_icon_what_became_of_its_request() {
     get(port, "/nowhere");
     wait(&mut rt, "the requests", |w| listed(w) == 5);
     rt.frame(1.0 / 60.0);
-    assert_outcome(&rt, "GET /go 200", "Answered by the Route /go", None);
-    assert_outcome(
-        &rt,
-        "GET /nowhere 404",
-        "No Route answered",
-        Some("No Route"),
-    );
+    assert_outcome(&rt, "GET /go 200", "Answered by the Route /go", "OK");
+    assert_outcome(&rt, "GET /nowhere 404", "No Route answered", "No Route");
     let callback = format!("GET http://127.0.0.1:{port}/heard 200");
     let said = "Sent by the Callback answered";
-    assert_outcome(&rt, &callback, said, Some("Callback answered"));
-    let callback = format!("GET http://127.0.0.1:{dead}/ 0");
+    assert_outcome(&rt, &callback, said, "Callback answered");
+    let callback = format!("GET http://127.0.0.1:{DEAD}/ 0");
     let (said, words) = (
         format!("Sent by the Callback {long}"),
         format!("Callback {long}"),
     );
-    assert_outcome(&rt, &callback, &said, Some(&words));
+    assert_outcome(&rt, &callback, &said, &words);
 
     let mut proxy = environment("Proxy", 0, &[]);
     proxy["uuid"] = "33333333-3333-4333-8333-333333333339".into();
-    proxy["proxyMode"] = true.into();
-    proxy["proxyHost"] = format!("http://127.0.0.1:{target_port}").into();
-    let proxy = folder.environment("proxy.json", &proxy);
-    let open = Action::Open(vec![proxy]);
-    rt.update(move |window, tx| window.dispatch(open, tx));
-    wait(&mut rt, "the file", |w| {
-        w.workspace.environments.len() == 3 && loaded(w)
-    });
-    select(&mut rt, "Proxy");
-    click(&mut rt, "button", "Start");
-    wait(&mut rt, "the start", |w| {
-        matches!(named(w, "Proxy").server, Server::Running { .. })
-    });
+    forward(&mut proxy, &rt);
+    also(&mut rt, folder.environment("proxy.json", &proxy));
+    start(&mut rt, "Proxy");
+    show_logs(&mut rt);
     get(common::port(&rt.state, "Proxy"), "/users");
     wait(&mut rt, "the request", |w| listed(w) == 1);
     rt.frame(1.0 / 60.0);
     let said = "Answered by the proxy target";
-    assert_outcome(&rt, "GET /users 200", said, Some("Proxied"));
+    assert_outcome(&rt, "GET /users 200", said, "Proxied");
 }
 
 const SECRET_REQUEST: &str = "GET /go?token=fake-secret HTTP/1.1\r\nHost: localhost\r\n\
@@ -921,7 +1021,7 @@ const SECRET_REQUEST: &str = "GET /go?token=fake-secret HTTP/1.1\r\nHost: localh
 #[test]
 fn all_requests_and_one_are_exported_without_secrets() {
     let folder = Folder::new();
-    let file = folder.environment("mock.json", &callbacks_and_a_web_socket(free_port()));
+    let file = folder.environment("mock.json", &callbacks_and_a_web_socket(DEAD));
     let mut rt = started(&folder, &[&file], &["Mock"]);
     let port = port(&rt.state, "Mock");
     show_logs(&mut rt);
@@ -950,7 +1050,7 @@ fn all_requests_and_one_are_exported_without_secrets() {
     );
     rt.update(|_, _| {});
     rt.frame(1.0 / 60.0);
-    rt.click_by_role_in("toast-region", "button", "Close");
+    rt.click_by_role_in("toast-region", "button", "Dismiss");
     rt.frame(1.0 / 60.0);
     assert!(rt.state.workspace.note.is_none());
 
@@ -959,7 +1059,7 @@ fn all_requests_and_one_are_exported_without_secrets() {
     rt.state.workspace.apply(filter);
     rt.frame(1.0 / 60.0);
 
-    export(&mut rt, "Export all requests", "Export as HAR…");
+    export(&mut rt, ALL, "Export all as HAR…");
     let all = folder.0.join("all.har");
     assert_eq!(save_as(&mut rt, Some(&all)), "mockaw-logs.har");
     let words = said(&mut rt);
@@ -981,7 +1081,7 @@ fn all_requests_and_one_are_exported_without_secrets() {
         "option",
         &format!("GET http://127.0.0.1:{port}/heard 200"),
     );
-    export(&mut rt, "Export this request as HAR", "Export as HAR…");
+    export(&mut rt, ONE, "Export as HAR…");
     assert_eq!(save_as(&mut rt, Some(&one)), "get-heard.har");
     assert!(said(&mut rt).starts_with("Exported 1 request. "));
     assert_eq!(entries(&har(&one)), 1);
@@ -990,17 +1090,18 @@ fn all_requests_and_one_are_exported_without_secrets() {
 #[test]
 fn sensitive_data_is_exported_only_after_a_confirmation() {
     let folder = Folder::new();
-    let file = folder.environment("mock.json", &callbacks_and_a_web_socket(free_port()));
+    let file = folder.environment("mock.json", &callbacks_and_a_web_socket(DEAD));
     let mut rt = started(&folder, &[&file], &["Mock"]);
     let port = port(&rt.state, "Mock");
     show_logs(&mut rt);
     send(port, SECRET_REQUEST);
     wait(&mut rt, "the Callbacks", |w| listed(w) == 4);
     let sensitive = "Export HAR with sensitive data…";
+    let all_sensitive = "Export all with sensitive data…";
 
     let rest = "The file contains tokens, cookies, query strings and bodies as they were sent. \
                 Anyone who has the file can use them.";
-    export(&mut rt, "Export all requests", sensitive);
+    export(&mut rt, ALL, all_sensitive);
     let asked = shown(&rt);
     let all = format!("This exports all 4 requests. {rest}");
     for expected in ["Export with sensitive data?", &all] {
@@ -1015,27 +1116,27 @@ fn sensitive_data_is_exported_only_after_a_confirmation() {
     let filter = Action::Logs(LogsAction::Filter("go".into()));
     rt.state.workspace.apply(filter);
     rt.frame(1.0 / 60.0);
-    export(&mut rt, "Export all requests", sensitive);
+    export(&mut rt, ALL, all_sensitive);
     let asked = shown(&rt);
     let all = format!("This exports all 4 requests, including any the filter hides. {rest}");
     assert!(asked.contains(&all), "{asked}");
     click(&mut rt, "button", "Cancel");
     click(&mut rt, "option", "GET /go 200");
-    export(&mut rt, "Export this request as HAR", sensitive);
+    export(&mut rt, ONE, sensitive);
     let asked = shown(&rt);
     let one = format!("This exports 1 request. {rest}");
     assert!(asked.contains(&one), "{asked}");
     click(&mut rt, "button", "Cancel");
 
     // Cancelling the save dialog writes nothing.
-    export(&mut rt, "Export all requests", sensitive);
+    export(&mut rt, ALL, all_sensitive);
     click(&mut rt, "button", "Export with sensitive data");
     let out = folder.0.join("all.har");
     save_as(&mut rt, None);
     assert!(rt.state.workspace.note.is_none());
     assert!(!out.exists());
 
-    export(&mut rt, "Export all requests", sensitive);
+    export(&mut rt, ALL, all_sensitive);
     click(&mut rt, "button", "Export with sensitive data");
     save_as(&mut rt, Some(&out));
     let words = said(&mut rt);
@@ -1059,7 +1160,7 @@ fn sensitive_data_is_exported_only_after_a_confirmation() {
 fn what_cannot_be_exported_or_written_is_said() {
     let folder = Folder::new();
     let long = "x".repeat(70_000);
-    let mut environment = callbacks_and_a_web_socket(free_port());
+    let mut environment = callbacks_and_a_web_socket(DEAD);
     environment["routes"][1]["responses"][0]["body"] = long.into();
     let file = folder.environment("mock.json", &environment);
     let mut rt = started(&folder, &[&file], &["Mock"]);
@@ -1068,7 +1169,7 @@ fn what_cannot_be_exported_or_written_is_said() {
     chat(port);
     wait(&mut rt, "the WebSocket", |w| listed(w) == 3);
 
-    export(&mut rt, "Export all requests", "Export as HAR…");
+    export(&mut rt, ALL, "Export all as HAR…");
     assert!(rt.file_dialog().is_none());
     let text = shown(&rt);
     assert!(
@@ -1083,11 +1184,7 @@ fn what_cannot_be_exported_or_written_is_said() {
     );
     get(port, "/heard");
     wait(&mut rt, "the requests", |w| listed(w) == 5);
-    export(
-        &mut rt,
-        "Export all requests",
-        "Export HAR with sensitive data…",
-    );
+    export(&mut rt, ALL, "Export all with sensitive data…");
     click(&mut rt, "button", "Export with sensitive data");
     let out = folder.0.join("all.har");
     save_as(&mut rt, Some(&out));
@@ -1104,7 +1201,7 @@ fn what_cannot_be_exported_or_written_is_said() {
         assert!(written.contains(expected), "{expected}");
     }
 
-    export(&mut rt, "Export all requests", "Export as HAR…");
+    export(&mut rt, ALL, "Export all as HAR…");
     save_as(&mut rt, Some(&folder.0.join("missing").join("all.har")));
     wait(&mut rt, "the error", |w| {
         w.workspace
@@ -1167,30 +1264,25 @@ fn parts_fold_by_mouse_and_keyboard_and_stay_folded() {
     show_logs(&mut rt);
     wait(&mut rt, "the requests", |w| listed(w) == 2);
     click(&mut rt, "option", "POST /hello 200");
-    let text = shown(&rt);
-    for heading in [
-        "Request headers (4)",
-        "Query parameters (1)",
-        "Request body (5 bytes)",
-        "Response body (9 bytes)",
-    ] {
-        assert!(
-            rt.find_by_role("button", heading).is_ok(),
-            "{heading}: {text}"
-        );
+    for heading in ["Headers (4)", "Query parameters (1)", "Body (5 bytes)"] {
+        assert!(rt.find_by_role("button", heading).is_ok(), "{heading}");
     }
-    assert!(text.contains("unfolded"));
+    assert!(shown(&rt).contains("unfolded"));
 
     let headers = "fold-request-headers";
     assert_eq!(open(&mut rt, headers), Some(true));
-    click(&mut rt, "button", "Request headers (4)");
+    click(&mut rt, "button", "Headers (4)");
     assert_eq!(open(&mut rt, headers), Some(false));
     assert!(!shown(&rt).contains("unfolded"));
     assert!(has(&rt, "editor-request-body"));
-    click(&mut rt, "button", "Request body (5 bytes)");
+    click(&mut rt, "button", "Body (5 bytes)");
     assert!(!has(&rt, "editor-request-body"));
     // Copy is a button of its own, and stays.
-    assert!(rt.find_by_role("button", "Copy the request body").is_ok());
+    assert!(rt.find_by_role("button", "Copy the body").is_ok());
+    // The answer folds apart from the request.
+    half(&mut rt, "Response");
+    assert!(has(&rt, "editor-response-body"));
+    half(&mut rt, "Request");
 
     // Another request, and back.
     for row in ["POST /other 404", "POST /hello 200"] {
@@ -1205,4 +1297,525 @@ fn parts_fold_by_mouse_and_keyboard_and_stay_folded() {
         press(&mut rt, headers, key.clone());
         assert_ne!(open(&mut rt, headers), was, "{key:?}");
     }
+}
+
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+fn place(rt: &Runtime<Window>, key: &str) -> [f32; 4] {
+    let mut elements = rt.elements().into_iter();
+    let found = elements.find(|e| !e.exiting && e.key.as_deref() == Some(key));
+    found.expect(key).rect
+}
+
+#[test]
+fn a_request_and_its_answer_are_in_two_tabs_with_the_headers_above_the_body() {
+    let folder = Folder::new();
+    let hello = route(1, "post", "hello", json!({ "body": "greetings" }));
+    let file = folder.environment("mock.json", &environment("Mock", 0, &[hello]));
+    let mut rt = started(&folder, &[&file], &["Mock"]);
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    let port = port(&rt.state, "Mock");
+    send(
+        port,
+        "POST /hello HTTP/1.1\r\nHost: localhost\r\nContent-Length: 5\r\n\
+         Connection: close\r\n\r\nhello",
+    );
+    get(port, "/other");
+    show_logs(&mut rt);
+    wait(&mut rt, "the requests", |w| listed(w) == 2);
+    click(&mut rt, "option", "POST /hello 200");
+    for (name, here, there) in [
+        ("Request", "request", "response"),
+        ("Response", "response", "request"),
+    ] {
+        half(&mut rt, name);
+        let [headers, body] = ["headers", "body"].map(|part| place(&rt, &format!("{here}-{part}")));
+        assert!(headers[1] + headers[3] < body[1], "{name}");
+        for part in ["headers", "body"] {
+            assert!(!has(&rt, &format!("{there}-{part}")), "{name}: {part}");
+        }
+    }
+    click(&mut rt, "button", "Copy the headers");
+    let copied = clipboard.text().map_or_else(String::new, |t| t.to_string());
+    assert!(copied.contains("content-length: 9"), "{copied}");
+
+    // The tab stays when another request is selected, and when one arrives.
+    click(&mut rt, "option", "GET /other 404");
+    assert!(has(&rt, "response-headers") && !has(&rt, "request-headers"));
+    get(port, "/third");
+    wait(&mut rt, "the third", |w| listed(w) == 3);
+    assert!(shown(&rt).contains("/other"));
+    assert!(has(&rt, "response-headers"));
+    half(&mut rt, "Request");
+    assert!(shown(&rt).contains("No body"));
+}
+
+#[test]
+fn a_tab_of_an_exchange_comes_from_its_side_and_another_request_is_there_at_once() {
+    let folder = Folder::new();
+    let file = folder.environment("mock.json", &environment("Mock", 0, &[]));
+    let mut rt = started(&folder, &[&file], &["Mock"]);
+    let port = port(&rt.state, "Mock");
+    get(port, "/first");
+    get(port, "/second");
+    show_logs(&mut rt);
+    wait(&mut rt, "the requests", |w| listed(w) == 2);
+    for _ in 0..60 {
+        rt.frame(1.0 / 60.0);
+    }
+    for (name, part, way) in [
+        ("Response", "response-headers", 1.0),
+        ("Request", "request-headers", -1.0),
+    ] {
+        rt.click_by_role_in("exchange-tabs", "tab", name);
+        rt.frame(1.0 / 60.0);
+        let first = place(&rt, part)[0];
+        for _ in 0..60 {
+            rt.frame(1.0 / 60.0);
+        }
+        let way = (first - place(&rt, part)[0]) * way;
+        assert!((4.0..=12.0).contains(&way), "{name} comes from {way}");
+    }
+    click(&mut rt, "option", "GET /first 404");
+    let at_once = place(&rt, "request-headers");
+    for _ in 0..60 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert_eq!(at_once, place(&rt, "request-headers"));
+}
+
+#[test]
+fn new_requests_do_not_move_what_is_read() {
+    let folder = Folder::new();
+    let file = folder.environment("mock.json", &environment("Mock", 0, &[]));
+    let mut rt = started(&folder, &[&file], &["Mock"]);
+    let port = port(&rt.state, "Mock");
+    for number in 0..40 {
+        get(port, &format!("/old-{number}"));
+    }
+    show_logs(&mut rt);
+    wait(&mut rt, "the requests", |w| listed(w) == 40);
+    click(&mut rt, "option", "GET /old-35 404");
+    let [x, y, ..] = place(&rt, "log-list");
+    rt.wheel(x + 20.0, y + 20.0, -300.0);
+    for _ in 0..60 {
+        rt.frame(1.0 / 60.0);
+    }
+    let read = row(&rt, "GET /old-30 404").rect;
+    for number in 0..5 {
+        get(port, &format!("/new-{number}"));
+    }
+    wait(&mut rt, "the new ones", |w| listed(w) == 45);
+    for _ in 0..30 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert_eq!(row(&rt, "GET /old-30 404").rect, read);
+    assert!(shown(&rt).contains("/old-35"), "the detail stays");
+}
+
+fn frames(rt: &mut Runtime<Window>) {
+    for _ in 0..40 {
+        rt.frame(1.0 / 60.0);
+    }
+}
+
+/// How far the row of a request lies under the top of the list.
+fn under_top(rt: &Runtime<Window>, name: &str) -> f32 {
+    row(rt, name).rect[1] - place(rt, "log-list")[1]
+}
+
+/// The row that has the keyboard.
+fn focused(rt: &Runtime<Window>) -> Option<String> {
+    let mut elements = rt.elements().into_iter();
+    let row = elements.find(|e| !e.exiting && e.focused && e.role == "option")?;
+    row.accessible_name
+}
+
+/// A Mock Server with 40 requests in its Logs, of which `/old-35` is selected and has the keyboard.
+fn reading(folder: &Folder) -> (Runtime<Window>, u16) {
+    let file = folder.environment("mock.json", &environment("Mock", 0, &[]));
+    let mut rt = started(folder, &[&file], &["Mock"]);
+    let port = port(&rt.state, "Mock");
+    for number in 0..40 {
+        get(port, &format!("/old-{number}"));
+    }
+    show_logs(&mut rt);
+    wait(&mut rt, "the requests", |w| listed(w) == 40);
+    click(&mut rt, "option", "GET /old-35 404");
+    let key = row(&rt, "GET /old-35 404").key;
+    rt.update(move |_, tx| tx.focus(key.unwrap_or_default(), true));
+    frames(&mut rt);
+    assert_eq!(focused(&rt).as_deref(), Some("GET /old-35 404"));
+    (rt, port)
+}
+
+fn newest(window: &Window) -> Option<&str> {
+    let row = window.workspace.selected_environment()?.logs.rows.first()?;
+    row.transaction().map(|t| t.path.as_str())
+}
+
+fn keep_at_most(rt: &mut Runtime<Window>, count: usize) {
+    let settings = Settings {
+        max_transactions: count,
+        ..rt.state.workspace.settings.clone()
+    };
+    rt.update(move |window, tx| window.dispatch(Action::Prefer(Box::new(settings)), tx));
+    frames(rt);
+}
+
+#[test]
+fn a_list_at_its_top_shows_the_newest_request() {
+    let folder = Folder::new();
+    let (mut rt, port) = reading(&folder);
+    let top = under_top(&rt, "GET /old-39 404");
+
+    burst(port, 300);
+    get(port, "/last");
+    wait(&mut rt, "the burst", |w| newest(w) == Some("/last"));
+    frames(&mut rt);
+    assert_eq!(under_top(&rt, "GET /last 404"), top);
+    assert_eq!(title(&rt), "/old-35", "it stays selected");
+    // The keyboard goes on from the row it was in, which is out of sight now.
+    let down = |rt: &mut Runtime<Window>| {
+        rt.key(KeyEvent {
+            key: Key::Down,
+            mods: Mods::default(),
+        });
+        frames(rt);
+    };
+    down(&mut rt);
+    assert_eq!(focused(&rt).as_deref(), Some("GET /old-34 404"));
+    let [x, y, ..] = place(&rt, "log-list");
+    rt.wheel(x + 20.0, y + 20.0, 99999.0);
+    frames(&mut rt);
+
+    filter(&mut rt, "old");
+    frames(&mut rt);
+    assert_eq!(under_top(&rt, "GET /old-39 404"), top);
+    get(port, "/hidden");
+    get(port, "/old-new");
+    wait(&mut rt, "the one found", |w| newest(w) == Some("/old-new"));
+    frames(&mut rt);
+    assert_eq!(under_top(&rt, "GET /old-new 404"), top);
+    assert_eq!(title(&rt), "/old-35");
+    filter(&mut rt, "");
+    frames(&mut rt);
+
+    // The oldest fall out, the one that is read too.
+    keep_at_most(&mut rt, 30);
+    for number in 0..35 {
+        get(port, &format!("/more-{number}"));
+    }
+    wait(&mut rt, "the last", |w| newest(w) == Some("/more-34"));
+    frames(&mut rt);
+    assert_eq!(listed(&rt.state), 30);
+    assert_eq!(under_top(&rt, "GET /more-34 404"), top);
+    assert_eq!(title(&rt), "/old-35");
+}
+
+#[test]
+fn a_list_that_is_scrolled_keeps_its_place_through_a_burst_a_filter_and_the_limit() {
+    let folder = Folder::new();
+    let (mut rt, port) = reading(&folder);
+    let scroll = |rt: &mut Runtime<Window>| {
+        let [x, y, ..] = place(rt, "log-list");
+        rt.wheel(x + 20.0, y + 20.0, -150.0);
+        frames(rt);
+    };
+    scroll(&mut rt);
+    let read = under_top(&rt, "GET /old-32 404");
+    let stays = |rt: &Runtime<Window>, read: f32, when: &str| {
+        assert_eq!(under_top(rt, "GET /old-32 404"), read, "{when}");
+        assert_eq!(title(rt), "/old-35", "{when}");
+        assert_eq!(focused(rt).as_deref(), Some("GET /old-35 404"), "{when}");
+    };
+
+    burst(port, 300);
+    get(port, "/last");
+    wait(&mut rt, "the burst", |w| newest(w) == Some("/last"));
+    frames(&mut rt);
+    stays(&rt, read, "a burst");
+
+    // The 20 oldest of 341 fall out while new ones come.
+    keep_at_most(&mut rt, 321);
+    get(port, "/a");
+    get(port, "/b");
+    wait(&mut rt, "two more", |w| newest(w) == Some("/b"));
+    frames(&mut rt);
+    assert_eq!(listed(&rt.state), 321);
+    stays(&rt, read, "the limit");
+
+    filter(&mut rt, "old");
+    frames(&mut rt);
+    let [x, y, ..] = place(&rt, "log-list");
+    rt.wheel(x + 20.0, y + 20.0, 9000.0);
+    frames(&mut rt);
+    scroll(&mut rt);
+    let read = under_top(&rt, "GET /old-32 404");
+    get(port, "/hidden");
+    get(port, "/old-new");
+    wait(&mut rt, "the one found", |w| newest(w) == Some("/old-new"));
+    frames(&mut rt);
+    stays(&rt, read, "a filter");
+}
+
+/// The last row that is in the list as a whole.
+fn last_in_sight(rt: &Runtime<Window>) -> Option<String> {
+    let [_, y, _, height] = place(rt, "log-list");
+    let rows = rt.elements().into_iter().filter(|e| {
+        let inside = e.rect[1] >= y && e.rect[1] + e.rect[3] <= y + height;
+        !e.exiting && e.role == "option" && inside
+    });
+    let last = rows.max_by(|a, b| a.rect[1].total_cmp(&b.rect[1]))?;
+    last.accessible_name
+}
+
+/// What has the keyboard, by its key or that of the field it is in, and whether that shows.
+fn keyboard(rt: &Runtime<Window>) -> Option<(String, bool)> {
+    let mut elements = rt.elements().into_iter();
+    let at = elements.find(|e| !e.exiting && e.focused)?;
+    let key = if at.path.contains("/log-filter/") {
+        "log-filter".to_owned()
+    } else {
+        at.key.unwrap_or_default()
+    };
+    Some((key, at.focus_visible))
+}
+
+#[test]
+fn when_the_focused_request_falls_out_the_nearest_one_left_has_the_keyboard() {
+    let folder = Folder::new();
+    let (mut rt, port) = reading(&folder);
+    keep_at_most(&mut rt, 30);
+    let send = |rt: &mut Runtime<Window>, name: &str, count: usize| {
+        for number in 0..count {
+            get(port, &format!("/{name}-{number}"));
+        }
+        let last = format!("/{name}-{}", count - 1);
+        wait(rt, "the last", |w| newest(w) == Some(&last));
+        frames(rt);
+    };
+    // The list stays at its top, so the nearest one is the last in sight.
+    let top = under_top(&rt, "GET /old-39 404");
+    send(&mut rt, "new", 35);
+    assert_eq!(under_top(&rt, "GET /new-34 404"), top);
+    let last = last_in_sight(&rt);
+    assert!(last.is_some());
+    assert_eq!(focused(&rt), last);
+    assert!(keyboard(&rt).is_some_and(|(_, shows)| shows));
+    assert_eq!(title(&rt), "/old-35", "what is read stays");
+    assert!(shown(&rt).contains("No Route answered"));
+
+    // Also when nothing that was listed is left.
+    burst(port, 60);
+    send(&mut rt, "more", 1);
+    assert_eq!(focused(&rt), last_in_sight(&rt));
+    assert_eq!(title(&rt), "/old-35");
+
+    // At the end of the list that is the oldest left.
+    let [x, y, ..] = place(&rt, "log-list");
+    rt.wheel(x + 20.0, y + 20.0, -99999.0);
+    frames(&mut rt);
+    let oldest = |w: &Window| {
+        let logs = &w.workspace.selected_environment()?.logs;
+        Some(format!("entry-{}", logs.rows.last()?.id))
+    };
+    let key = oldest(&rt.state).unwrap_or_default();
+    rt.update(move |_, tx| tx.focus(key, true));
+    frames(&mut rt);
+    send(&mut rt, "one", 1);
+    assert_eq!(keyboard(&rt).map(|(key, _)| key), oldest(&rt.state));
+    assert_eq!(title(&rt), "/old-35");
+
+    // The filter is left when it finds nothing any more.
+    filter(&mut rt, "more");
+    frames(&mut rt);
+    let key = row(&rt, "GET /more-0 404").key.unwrap_or_default();
+    rt.update(move |_, tx| tx.focus(key, true));
+    frames(&mut rt);
+    for number in 0..31 {
+        get(port, &format!("/other-{number}"));
+    }
+    wait(&mut rt, "an empty list", |w| listed(w) == 0);
+    frames(&mut rt);
+    assert_eq!(keyboard(&rt), Some(("log-filter".to_owned(), true)));
+}
+
+#[test]
+fn new_requests_take_the_keyboard_from_nothing_else() {
+    let folder = Folder::new();
+    let (mut rt, port) = reading(&folder);
+    keep_at_most(&mut rt, 30);
+    rt.update(|_, tx| tx.focus("log-filter", true));
+    frames(&mut rt);
+    burst(port, 60);
+    get(port, "/last");
+    wait(&mut rt, "the last", |w| newest(w) == Some("/last"));
+    frames(&mut rt);
+    assert_eq!(keyboard(&rt), Some(("log-filter".to_owned(), true)));
+}
+
+#[test]
+fn a_cleared_list_leaves_the_keyboard_on_its_menu() {
+    let folder = Folder::new();
+    let (mut rt, _) = reading(&folder);
+    // As the Admin API does it, with the keyboard still in the list.
+    rt.update(|window, tx| window.dispatch(Action::Logs(LogsAction::Clear), tx));
+    frames(&mut rt);
+    assert_eq!(keyboard(&rt), Some(("logs-actions".to_owned(), true)));
+
+    let (mut rt, _) = reading(&folder);
+    clear(&mut rt);
+    frames(&mut rt);
+    let key = keyboard(&rt).map(|(key, _)| key);
+    assert_eq!(key.as_deref(), Some("logs-actions"));
+}
+
+#[test]
+fn after_clear_the_list_starts_at_its_top_again() {
+    let folder = Folder::new();
+    let (mut rt, port) = reading(&folder);
+    let top = under_top(&rt, "GET /old-39 404");
+    let [x, y, ..] = place(&rt, "log-list");
+    rt.wheel(x + 20.0, y + 20.0, -600.0);
+    frames(&mut rt);
+    clear(&mut rt);
+    frames(&mut rt);
+    for number in 0..40 {
+        get(port, &format!("/new-{number}"));
+        rt.frame(1.0 / 60.0);
+    }
+    wait(&mut rt, "the new ones", |w| newest(w) == Some("/new-39"));
+    frames(&mut rt);
+    assert_eq!(under_top(&rt, "GET /new-39 404"), top);
+}
+
+#[test]
+fn a_long_header_without_a_space_stays_in_the_pane() {
+    let folder = Folder::new();
+    let file = folder.environment("mock.json", &environment("Mock", 0, &[]));
+    let mut rt = started(&folder, &[&file], &["Mock"]);
+    let long = "0123456789abcdef".repeat(20);
+    send(
+        port(&rt.state, "Mock"),
+        &format!(
+            "GET /long HTTP/1.1\r\nHost: localhost\r\nX-Long: {long}\r\nConnection: close\r\n\r\n"
+        ),
+    );
+    show_logs(&mut rt);
+    wait(&mut rt, "the request", |w| listed(w) == 1);
+    let [x, _, width, _] = place(&rt, "request-headers");
+    let mut elements = rt.elements().into_iter();
+    let value = elements.find(|e| e.text.as_deref() == Some(&long));
+    let value = value.expect("the value").rect;
+    assert!(value[0] + value[2] <= x + width, "{value:?}");
+    assert!(value[3] > 40.0, "it has more than one line: {value:?}");
+}
+
+/// Types `words` into the filter.
+fn filter(rt: &mut Runtime<Window>, words: &str) {
+    let filter = Action::Logs(LogsAction::Filter(words.to_owned()));
+    rt.update(move |window, tx| window.dispatch(filter, tx));
+}
+
+/// The path or address at the top of the detail.
+fn title(rt: &Runtime<Window>) -> String {
+    let mut elements = rt.elements().into_iter();
+    let title = elements.find(|e| !e.exiting && e.key.as_deref() == Some("request-path"));
+    title.and_then(|e| e.text).unwrap_or_default()
+}
+
+/// What the row `name` shows that starts with `start`, and its tooltip.
+fn words(rt: &Runtime<Window>, name: &str, start: &str) -> Option<(String, Option<String>)> {
+    let within = format!("{}/", row(rt, name).path);
+    let mut elements = rt.elements().into_iter();
+    let found = elements.find(|e| {
+        let text = e.text.as_deref().unwrap_or_default();
+        e.path.starts_with(&within) && text.starts_with(start)
+    });
+    found.map(|e| (e.text.unwrap_or_default(), e.help))
+}
+
+#[test]
+fn a_row_leaves_out_the_path_prefix_and_everything_else_keeps_it() {
+    let folder = Folder::new();
+    let mut mock = callbacks_and_a_web_socket(DEAD);
+    mock["endpointPrefix"] = "api/v1".into();
+    mock["routes"][1]["endpoint"] = "orders".into();
+    let hook = format!("http://127.0.0.1:{DEAD}/hooks/orders?id=1");
+    mock["callbacks"][0]["uri"] = hook.as_str().into();
+    let file = folder.environment("mock.json", &mock);
+    let mut rt = started(&folder, &[&file], &["Mock"]);
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    let port = port(&rt.state, "Mock");
+    get(port, "/api/v1/orders?page=2");
+    get(port, "/api/v10/x");
+    show_logs(&mut rt);
+    wait(&mut rt, "the requests", |w| listed(w) == 2);
+
+    let (shown, whole) = words(&rt, "GET /api/v1/orders 200", "/").expect("a path");
+    assert_eq!(shown.as_str(), "/orders?page=2");
+    assert_eq!(whole.as_deref(), Some("/api/v1/orders?page=2"));
+    let (shown, _) = words(&rt, "GET /api/v10/x 404", "/").expect("a path");
+    assert_eq!(shown.as_str(), "/api/v10/x", "only the same letters");
+
+    click(&mut rt, "option", "GET /api/v1/orders 200");
+    assert_eq!(title(&rt), "/api/v1/orders?page=2");
+    click(&mut rt, "button", "Copy as cURL");
+    let copied = clipboard.text().map_or_else(String::new, |t| t.to_string());
+    assert!(copied.contains("/api/v1/orders?page=2"), "{copied}");
+
+    for (words, found) in [("/orders", 1), ("/api/v1/orders", 1), ("/api/v1", 2)] {
+        filter(&mut rt, words);
+        assert_eq!(listed(&rt.state), found, "{words}");
+    }
+
+    // A Callback shows the path of its address, if there is one.
+    get(port, "/api/v1/go");
+    filter(&mut rt, "callback");
+    wait(&mut rt, "the Callbacks", |w| listed(w) == 2);
+    rt.frame(1.0 / 60.0);
+    let (shown, whole) = words(&rt, &format!("GET {hook} 0"), "/").expect("a path");
+    assert_eq!(shown.as_str(), "/hooks/orders?id=1");
+    assert_eq!(whole.as_deref(), Some(hook.as_str()));
+    let bare = mock["callbacks"][1]["uri"].as_str().unwrap_or_default();
+    let (shown, _) = words(&rt, &format!("GET {bare} 0"), "http").expect("an address");
+    assert_eq!(shown.as_str(), bare);
+    click(&mut rt, "option", &format!("GET {hook} 0"));
+    assert_eq!(title(&rt), hook);
+    click(&mut rt, "button", "Copy as cURL");
+    let copied = clipboard.text().map_or_else(String::new, |t| t.to_string());
+    assert!(copied.contains(&hook), "{copied}");
+    filter(&mut rt, &hook);
+    assert_eq!(listed(&rt.state), 1);
+}
+
+#[test]
+fn one_thing_scrolls_in_a_tab_with_a_long_body() {
+    let folder = Folder::new();
+    let long = "a line of the body\n".repeat(500);
+    let routes = [route(1, "get", "long", json!({ "body": long }))];
+    let file = folder.environment("mock.json", &environment("Mock", 0, &routes));
+    let mut rt = started(&folder, &[&file], &["Mock"]);
+    get(port(&rt.state, "Mock"), "/long");
+    show_logs(&mut rt);
+    wait(&mut rt, "the request", |w| listed(w) == 1);
+    half(&mut rt, "Response");
+    let before = place(&rt, "response-body");
+    assert!(before[3] > 9000.0, "all of it is laid out: {before:?}");
+    let [x, y, width, _] = place(&rt, "response-headers");
+    rt.wheel(x + width / 2.0, y + 10.0, -600.0);
+    for _ in 0..60 {
+        rt.frame(1.0 / 60.0);
+    }
+    let moved = place(&rt, "response-body");
+    assert!(moved[1] < before[1] - 300.0, "{before:?} {moved:?}");
+    // With the pointer over the text, the same thing scrolls on.
+    rt.wheel(x + width / 2.0, y + 40.0, -600.0);
+    for _ in 0..60 {
+        rt.frame(1.0 / 60.0);
+    }
+    let again = place(&rt, "response-body");
+    assert!(again[1] < moved[1] - 300.0, "{moved:?} {again:?}");
 }

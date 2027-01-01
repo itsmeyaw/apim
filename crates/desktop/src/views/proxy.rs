@@ -2,12 +2,12 @@
 
 use rune::{El, Side, col};
 
-use super::headers::listed;
+use super::headers::{WIDTH, page};
 use crate::Window;
-use crate::state::{Action, Document, Edit, HeaderList, Setting};
-use crate::theme::{Theme, space};
-use crate::views::widgets::{at, explain, input, labelled, toggle};
-use crate::views::{muted, scrolling};
+use crate::state::{Action, Document, Edit, HeaderList, Setting, View};
+use crate::theme::{self, Theme, space};
+use crate::views::widgets::{at, explain, explained, headers, input, labelled, toggle};
+use crate::views::{muted, section};
 
 fn setting(setting: Setting) -> Action {
     Action::Edit(Edit::Setting(setting))
@@ -40,12 +40,13 @@ fn unchecked_certificate(window: &Window, document: &Document, theme: &Theme) ->
 fn target(window: &Window, document: &Document, theme: &Theme) -> El {
     let k = &theme.kit;
     let environment = &document.environment;
-    let mode = toggle(
-        "Proxy the requests that no Route matches",
+    let about = "Requests that no Route matches go on to another server.";
+    let mode = explained(
+        ("Proxy Mode", about),
         "proxy-mode",
         environment.proxy_mode,
         |on| setting(Setting::ProxyMode(on)),
-        k,
+        theme,
     );
     let host = input(
         &window.form.environment.proxy_host,
@@ -54,6 +55,7 @@ fn target(window: &Window, document: &Document, theme: &Theme) -> El {
     )
     .label("Target URL")
     .placeholder("https://api.example.com")
+    .text_style(theme::in_field(k))
     .width(None)
     .build(k)
     .key("proxy-host");
@@ -92,22 +94,21 @@ fn target(window: &Window, document: &Document, theme: &Theme) -> El {
         .child(prefix)
 }
 
+/// A titled list of headers, with what it is for.
+fn listed(window: &Window, list: HeaderList, [title, about]: [&str; 2], theme: &Theme) -> El {
+    let rows = vec![headers(window, list, &theme.kit)];
+    section(title, Some(about), rows, theme).max_w(WIDTH)
+}
+
 pub(super) fn view(window: &Window, document: &Document, theme: &Theme) -> El {
-    let request = ("Request headers", "Set on requests to the target.");
-    let response = ("Response headers", "Set on responses from the target.");
-    scrolling(
-        col()
-            .key("proxy")
-            .w_full()
-            .h_full()
-            .padding(space::EDGE)
-            .gap(space::GROUP)
-            .items_start()
-            .child(target(window, document, theme))
-            .child(listed(window, HeaderList::ProxyRequest, request, theme))
-            .child(listed(window, HeaderList::ProxyResponse, response, theme)),
-        &theme.kit,
-    )
+    let request = ["Request headers", "Set on requests to the target."];
+    let response = ["Response headers", "Set on responses from the target."];
+    let parts = vec![
+        target(window, document, theme),
+        listed(window, HeaderList::ProxyRequest, request, theme),
+        listed(window, HeaderList::ProxyResponse, response, theme),
+    ];
+    page(View::Proxy, "proxy", parts, theme)
 }
 
 /// Whether Proxy Mode sends to an HTTPS target. Templates are not filled in there.

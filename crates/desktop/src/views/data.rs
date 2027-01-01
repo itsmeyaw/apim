@@ -4,41 +4,15 @@ use mockaw_core::DataBucket;
 use rune::{El, col, el, row, text};
 use rune_kit::Kit;
 
-use super::master::{self, Item, Master};
+use super::setup::thing_header;
 use crate::Window;
-use crate::state::{Action, BucketChange, Document, Edit};
+use crate::state::{Action, BucketChange, Document, Edit, View};
 use crate::theme::{Theme, space};
-use crate::views::widgets::{Code, editor, format_json, input, lens};
+use crate::views::widgets::{Code, copy_icon, documentation, editor, format_json, lens};
+use crate::views::{centered, muted};
 
 fn change(change: BucketChange) -> Action {
     Action::Edit(Edit::Bucket(change))
-}
-
-fn fields(window: &Window, theme: &Theme) -> (El, El) {
-    let k = &theme.kit;
-    let name = input(
-        &window.form.bucket.name,
-        |window: &mut Window| Some(&mut window.form.bucket.name),
-        |window: &mut Window, text, tx| window.dispatch(change(BucketChange::Name(text)), tx),
-    )
-    .label("Data Bucket name")
-    .placeholder("Name")
-    .width(None)
-    .build(k)
-    .key("bucket-name");
-    let documentation = input(
-        &window.form.bucket.documentation,
-        |window: &mut Window| Some(&mut window.form.bucket.documentation),
-        |window: &mut Window, text, tx| {
-            window.dispatch(change(BucketChange::Documentation(text)), tx);
-        },
-    )
-    .label("Documentation")
-    .placeholder("Documentation")
-    .width(None)
-    .build(k)
-    .key("bucket-documentation");
-    (name, documentation)
 }
 
 /// Whether `data` with the Data Bucket's id finds it: it takes the first whose id that is or
@@ -52,54 +26,58 @@ fn found_by_its_id(buckets: &[DataBucket], bucket: &DataBucket) -> bool {
     writable && first.is_some_and(|first| first.uuid == bucket.uuid)
 }
 
-/// How a Template of a Response reads the Data Bucket with `id`.
-fn usage(id: &str, k: &Kit) -> El {
-    let words = format!(
-        "A Response Template reads it with {{{{data '{id}'}}}}, or (dataRaw '{id}') inside another \
-         Helper."
-    );
-    text(words)
+/// How a Template of a Response reads `bucket`, or its id if that does not find it.
+fn usage(window: &Window, buckets: &[DataBucket], bucket: &DataBucket, k: &Kit) -> El {
+    let id = &bucket.id;
+    let code = |words: String| {
+        text(words)
+            .font(k.ty.mono)
+            .color(k.c.text_base)
+            .selectable(true)
+    };
+    let label = |words: &str| {
+        text(words.to_owned())
+            .font(k.ty.small)
+            .color(k.c.text_muted)
+    };
+    let line = row()
         .key("bucket-use")
-        .font(k.ty.small)
-        .color(k.c.text_muted)
-        .wrap()
-        .w_full()
-        .selectable(true)
+        .min_w(0.0)
+        .gap(space::TIGHT)
+        .items_center();
+    if !found_by_its_id(buckets, bucket) {
+        return line.child(label("ID")).child(code(id.clone()));
+    }
+    let template = format!("{{{{data '{id}'}}}}");
+    let inside = format!("Inside another Helper: (dataRaw '{id}')");
+    line.help(inside.clone())
+        .description(inside)
+        .child(label("In a Template:"))
+        .child(code(template.clone()))
+        .child(copy_icon(window, "Copy the Template", template, k).key("copy-bucket-use"))
 }
 
-fn detail(
-    window: &Window,
-    document: &Document,
-    bucket: &DataBucket,
-    room: Option<[f32; 2]>,
-    theme: &Theme,
-) -> El {
+fn detail(window: &Window, document: &Document, bucket: &DataBucket, theme: &Theme) -> El {
     let k = &theme.kit;
-    let buckets = &document.environment.data;
-    let index = buckets.iter().position(|b| b.uuid == bucket.uuid);
-    let place = (bucket.uuid.as_str(), index.unwrap_or(0), buckets.len());
-    let edits = (
-        (|down| Edit::Bucket(BucketChange::Step(down))) as fn(bool) -> Edit,
-        Edit::Bucket(BucketChange::Duplicate),
-        Edit::DeleteBucket,
+    let fields = &window.form.bucket;
+    let header = thing_header(
+        (View::Data, document),
+        ("bucket-name", &fields.name),
+        |window: &mut Window| Some(&mut window.form.bucket.name),
+        |text| change(BucketChange::Name(text)),
+        theme,
     );
-    let actions = master::actions(window, "Data Bucket", place, edits, theme);
-    let (name, documentation) = fields(window, theme);
-    let top = row()
-        .w_full()
-        .gap(space::TIGHT)
-        .items_center()
-        .child(col().grow(1.0).min_w(0.0).child(name))
-        .children(actions);
-    let id = text(format!("ID {}", bucket.id))
-        .key("bucket-id")
-        .font(k.ty.mono)
-        .color(k.c.text_muted)
-        .selectable(true);
+    let documentation = documentation(
+        "bucket-documentation",
+        &fields.documentation,
+        |window: &mut Window| Some(&mut window.form.bucket.documentation),
+        |text| change(BucketChange::Documentation(text)),
+        &theme.kit,
+    );
     let value = lens(|window: &mut Window| Some(&mut window.form.bucket.value));
     let format = format_json(
-        "format-bucket",
-        &window.form.bucket.value.text,
+        ("format-bucket", "bucket-value"),
+        &fields.value.text,
         value,
         |text| change(BucketChange::Value(text)),
         k,
@@ -108,56 +86,44 @@ fn detail(
         .w_full()
         .gap(space::NEAR)
         .items_center()
-        .child(id)
+        .child(usage(window, &document.environment.data, bucket, k))
         .child(el().grow(1.0))
-        .child(format);
+        .children(format);
     let code = Code {
         key: "bucket-value",
         label: "Data Bucket value",
-        edit: &window.form.bucket.value,
+        edit: &fields.value,
         language: "json",
         change: |text| change(BucketChange::Value(text)),
-        room,
     };
+    let content = col()
+        .w_full()
+        .grow(1.0)
+        .pt(space::FIELD)
+        .gap(space::NEAR)
+        .child(bar.px(space::EDGE))
+        .child(editor(&code, value, k));
     col()
         .key("bucket")
         .w_full()
         .h_full()
-        .px(space::EDGE)
-        .py(space::FIELD)
-        .gap(space::NEAR)
-        .child(top)
-        .child(documentation)
-        .child(bar)
-        .children(found_by_its_id(&document.environment.data, bucket).then(|| usage(&bucket.id, k)))
-        .child(editor(&code, value, k))
+        .child(header)
+        .child(
+            col()
+                .w_full()
+                .pl(space::NEAR)
+                .pr(space::APART)
+                .child(documentation),
+        )
+        .child(content)
 }
 
-pub(super) fn view(
-    window: &Window,
-    document: &Document,
-    room: Option<[f32; 2]>,
-    theme: &Theme,
-) -> El {
-    let items = document.environment.data.iter().map(|bucket| Item {
-        uuid: &bucket.uuid,
-        name: &bucket.name,
-        detail: format!("ID {}", bucket.id),
-    });
-    let master = Master {
-        key: "buckets",
-        title: "Data Buckets",
-        one: "Data Bucket",
-        items: items.collect(),
-        selected: document.bucket.as_deref(),
-        select: Action::SelectBucket,
-        add: || change(BucketChange::Add),
+pub(super) fn view(window: &Window, document: &Document, theme: &Theme) -> El {
+    let Some(bucket) = document.selected_bucket() else {
+        let empty = "A Data Bucket holds data that Responses, Templates and CRUD Routes can use.";
+        return centered().child(muted(empty, theme));
     };
-    let detail = document
-        .selected_bucket()
-        .map(|bucket| detail(window, document, bucket, room, theme));
-    let empty = "A Data Bucket holds data that Responses, Templates and CRUD Routes can use.";
-    master::view(&master, detail, empty, theme)
+    detail(window, document, bucket, theme)
 }
 
 #[cfg(test)]

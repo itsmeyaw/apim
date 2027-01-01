@@ -18,9 +18,9 @@ pub enum RuleChange {
     Step(usize, bool),
     Target(usize, RuleTarget),
     Modifier(usize, String),
-    Operator(usize, RuleOperator),
+    /// And whether the Rule is fulfilled when that does not hold.
+    Operator(usize, RuleOperator, bool),
     Value(usize, String),
-    Invert(usize, bool),
 }
 
 /// A change to the Callbacks the selected Response sends.
@@ -125,11 +125,10 @@ fn change_rules(rules: &mut Vec<Rule>, change: RuleChange) -> bool {
         RuleChange::Modifier(index, text) => {
             rule(rules, index, &|r| set(&mut r.modifier, text.clone()))
         }
-        RuleChange::Operator(index, operator) => {
-            rule(rules, index, &|r| set(&mut r.operator, operator))
-        }
+        RuleChange::Operator(index, operator, invert) => rule(rules, index, &|r| {
+            set(&mut r.operator, operator) | set(&mut r.invert, invert)
+        }),
         RuleChange::Value(index, text) => rule(rules, index, &|r| set(&mut r.value, text.clone())),
-        RuleChange::Invert(index, on) => rule(rules, index, &|r| set(&mut r.invert, on)),
     }
 }
 

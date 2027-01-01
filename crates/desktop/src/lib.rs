@@ -18,6 +18,7 @@ mod theme;
 mod views;
 mod watch;
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
@@ -35,14 +36,14 @@ use crate::background::Background;
 use crate::form::Form;
 use crate::motion::{Side, side};
 use crate::state::{
-    Action, Effect, EnvironmentId, HarExport, LibraryAction, ThemeChoice, UpdateAction, WatchMode,
-    Workspace,
+    Action, Effect, EnvironmentId, HarExport, LibraryAction, LogsAction, ThemeChoice, UpdateAction,
+    View, WatchMode, Workspace,
 };
 use crate::views::commands::{self, COMMANDS};
 use crate::views::openapi::Source;
 use crate::views::palette::Palette;
 use crate::views::preferences::PreferenceFields;
-use crate::views::{MenuAt, Tab};
+use crate::views::{About, Half, MenuAt, New, Tab};
 
 const TITLE: &str = "Mockaw";
 const SIZE: (f32, f32) = (1100.0, 720.0);
@@ -79,6 +80,23 @@ struct Renaming {
     original: String,
 }
 
+/// What the panel shows, in the order of the tabs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Place {
+    Routes,
+    Logs,
+    Setup,
+    Route,
+}
+
+/// What a notice has too little room for.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Listing {
+    Messages,
+    Repairs,
+    Problems,
+}
+
 /// The state of the window.
 pub struct Window {
     pub workspace: Workspace,
@@ -86,6 +104,10 @@ pub struct Window {
     pub form: Form,
     background: Option<Background>,
     menu: Option<RowMenu>,
+    /// The menu of a part of the Route editor, while it is open.
+    part_menu: Option<(About, MenuAt)>,
+    /// What is being typed to find a Response, and when the last of it was.
+    typed: Option<(String, f64)>,
     renaming: Option<Renaming>,
     /// Which lists of choices are open.
     selects: HashMap<String, SelectState>,
@@ -101,8 +123,13 @@ pub struct Window {
     callback_side: Side,
     /// Drags in the Route list.
     sortable: SortableState,
-    repairs_open: bool,
-    /// The menu of the Environment column, while it is open.
+    /// The list that is shown in full over the window.
+    listing: Option<Listing>,
+    /// What the field above the Environments finds, while there are many.
+    find: TextEdit,
+    /// Whether the list of Environments is in use with the pointer, and with the keyboard.
+    list_in_use: [bool; 2],
+    /// The menu of Add or Import, while it is open.
     files_menu: Option<MenuAt>,
     /// The Environment whose menu is open, and where.
     environment_menu: Option<(EnvironmentId, MenuAt)>,
@@ -110,10 +137,19 @@ pub struct Window {
     specification: Option<Source>,
     /// The fields of the settings dialog, while it is open.
     preferences: Option<PreferenceFields>,
-    /// Width of the list of requests, as a share of the Logs view.
-    logs_width: f32,
+    /// The menu of all open Routes, while it is open.
+    tabs_menu: Option<MenuAt>,
+    /// Whether the last frame had room for the list of Routes beside a Route.
+    list_beside: Cell<bool>,
+    /// What the tabs of the open Routes do after the last thing done.
+    tabs_move: motion::Tabs,
+    /// The menu of the Data Bucket or the Callback that is shown, while it is open.
+    setup_menu: Option<MenuAt>,
     /// The menu of the Logs view: the row it is about, or all requests, and where it opened.
     logs_menu: Option<(Option<String>, MenuAt)>,
+    /// Which side of an exchange the Logs view shows, whichever request is selected.
+    log_half: Half,
+    log_side: Side,
     /// An export with sensitive data that still waits to be confirmed.
     confirm_export: Option<HarExport>,
     /// The parts of a request and its answer that are folded, whichever request is shown.
@@ -137,6 +173,8 @@ impl Window {
             form: Form::default(),
             background: None,
             menu: None,
+            part_menu: None,
+            typed: None,
             renaming: None,
             selects: HashMap::new(),
             comboboxes: HashMap::new(),
@@ -146,13 +184,20 @@ impl Window {
             callback_headers: false,
             callback_side: Side::default(),
             sortable: SortableState::default(),
-            repairs_open: false,
+            listing: None,
+            find: TextEdit::default(),
+            list_in_use: [false; 2],
             files_menu: None,
             environment_menu: None,
             specification: None,
             preferences: None,
-            logs_width: 0.4,
+            tabs_menu: None,
+            list_beside: Cell::new(true),
+            tabs_move: motion::Tabs::default(),
+            setup_menu: None,
             logs_menu: None,
+            log_half: Half::default(),
+            log_side: Side::default(),
             confirm_export: None,
             folded: HashSet::new(),
             menubar: MenubarState::default(),
@@ -163,15 +208,87 @@ impl Window {
         }
     }
 
-    /// Applies `action` and carries out what follows from it.
-    pub fn dispatch(&mut self, action: Action, tx: &mut Tx) {
-        motion::pace(&action, tx);
-        let before = self.workspace.view;
+    /// What the panel shows.
+    fn place(&self) -> Place {
+        let route = self.workspace.document().and_then(|d| d.route.as_ref());
+        match self.workspace.view {
+            View::Routes if route.is_some() => Place::Route,
+            View::Routes => Place::Routes,
+            View::Logs => Place::Logs,
+            _ => Place::Setup,
+        }
+    }
+
+    fn route(&self) -> Option<&String> {
+        self.workspace.document()?.route.as_ref()
+    }
+
+    fn response(&self) -> Option<&String> {
+        self.workspace.document()?.response.as_ref()
+    }
+
+    /// Applies `action`. The keyboard stays in Logs if it takes the focused request away.
+    fn change(&mut self, action: Action, tx: &mut Tx) -> Vec<Effect> {
+        let takes = matches!(
+            action,
+            Action::Logs(LogsAction::Arrived(..) | LogsAction::Clear | LogsAction::Purged(_))
+        );
+        let focused = views::focused_request(self, tx).filter(|_| takes);
         let effects = self.workspace.apply(action);
-        if self.workspace.view != before {
-            self.view_side = side(before, self.workspace.view);
+        if let Some(request) = focused {
+            views::keep_focus(self, &request, tx);
+        }
+        effects
+    }
+
+    /// Applies `action` and carries out what follows from it. The keyboard goes to what it adds.
+    pub fn dispatch(&mut self, action: Action, tx: &mut Tx) {
+        let new = New::of(&action);
+        self.carry_out(action, tx);
+        if let Some(new) = new {
+            views::fill(self, new, tx);
+        }
+    }
+
+    fn carry_out(&mut self, action: Action, tx: &mut Tx) {
+        motion::pace(&action, tx);
+        self.tabs_move = match action {
+            Action::CloseRoute(_) => motion::Tabs::Slide,
+            _ => motion::Tabs::Jump,
+        };
+        let selects = matches!(action, Action::SelectRoute(_));
+        // What is shown of another request did not come from a tab. New ones leave it as it is.
+        let arrived = matches!(action, Action::Logs(LogsAction::Arrived(..)));
+        let elsewhere = matches!(action, Action::Logs(_)) && !arrived;
+        let before = (self.place(), self.workspace.view, self.route().cloned());
+        let response = self.response().cloned();
+        let effects = self.change(action, tx);
+        let place = self.place();
+        if elsewhere {
+            self.log_side = Side::Same;
+        }
+        if place != before.0 {
+            self.view_side = side(before.0, place);
+        } else if place == Place::Route && selects {
+            // From Route to Route is done all day.
+            tx.instant();
+        }
+        if (place, self.workspace.view) != (before.0, before.1) {
             self.response_side = Side::Same;
             self.callback_side = Side::Same;
+            self.log_side = Side::Same;
+        }
+        if let Some(route) = self
+            .route()
+            .filter(|&route| Some(route) != before.2.as_ref())
+        {
+            views::reveal_tab(route, tx);
+        }
+        // Its list starts at the top whenever it comes into view.
+        let now = (place, self.workspace.view, self.route().cloned());
+        let moved = self.response() != response.as_ref() || now != before;
+        if let Some(shown) = self.response().filter(|_| moved) {
+            views::reveal_response(shown, tx);
         }
         self.form.sync(&self.workspace);
         for effect in effects {
@@ -294,6 +411,18 @@ pub struct Launch {
     pub start: bool,
 }
 
+/// What is for one system only.
+fn on_this_system(app: App<Window>) -> App<Window> {
+    // Elsewhere the system's own titlebar is above the strip with the tabs.
+    #[cfg(target_os = "macos")]
+    let app = app.titlebar(rune::Titlebar::new(theme::size::STRIP).traffic_lights(20.0, 12.0));
+    // Loading Mesa's Vulkan drivers more than doubles the memory the app uses, so on Linux it draws
+    // with the CPU. `RUNE_CPU_FIRST=auto` uses the GPU again.
+    #[cfg(target_os = "linux")]
+    let app = app.cpu_first(rune::CpuFirst::Only);
+    app
+}
+
 /// The app.
 pub fn app(places: Places, launch: impl FnOnce() -> Launch + 'static) -> App<Window> {
     let spec = AppSpec {
@@ -333,10 +462,7 @@ pub fn app(places: Places, launch: impl FnOnce() -> Launch + 'static) -> App<Win
         .on_open_files(|window: &mut Window, paths, tx| {
             window.dispatch(Action::Open(paths.to_vec()), tx);
         });
-    // Loading Mesa's Vulkan drivers more than doubles the memory the app uses, so on Linux it draws
-    // with the CPU. `RUNE_CPU_FIRST=auto` uses the GPU again.
-    #[cfg(target_os = "linux")]
-    let app = app.cpu_first(rune::CpuFirst::Only);
+    let app = on_this_system(app);
     let handle = app.handle();
     app.init(move || {
         let deliver = deliver(handle.clone());

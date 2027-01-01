@@ -42,28 +42,38 @@ impl OpenEnvironment {
 impl Workspace {
     /// Where a browser reaches the selected Route, if it answers a `GET` and its Mock Server runs.
     pub fn route_url(&self) -> Option<String> {
+        self.route_closed()
+            .is_none()
+            .then(|| self.route_address())?
+    }
+
+    /// Why a browser cannot open the selected Route now.
+    pub fn route_closed(&self) -> Option<&'static str> {
         let environment = self.selected_environment()?;
         let route = environment.document()?.selected_route()?;
-        let gets = match route.kind {
-            RouteType::Http => matches!(route.method, Method::Get | Method::All),
-            RouteType::Crud => true,
-            RouteType::Ws => false,
-        };
-        let address = environment
-            .address()
-            .filter(|_| gets && environment.server.is_up())?;
-        // A browser cannot ask the address that means every interface.
-        let address = address.replace("//0.0.0.0:", "//localhost:");
-        let base = address.trim_end_matches('/');
-        Some(format!("{base}/{}", route.endpoint))
+        match route.kind {
+            RouteType::Ws => Some("A browser cannot open a WebSocket."),
+            RouteType::Http if !matches!(route.method, Method::Get | Method::All) => {
+                Some("A browser opens only what answers GET.")
+            }
+            _ => (!environment.server.is_up()).then_some("Start the Mock Server first."),
+        }
+    }
+
+    /// Where clients reach the selected Route while its Mock Server runs.
+    pub fn route_address(&self) -> Option<String> {
+        let environment = self.selected_environment()?;
+        let route = environment.document()?.selected_route()?;
+        environment.url_of(route)
     }
 
     pub(super) fn server(&mut self, action: &Action) -> Vec<Effect> {
         match *action {
             Action::Start(id) => self.start(id, false),
             Action::Restart(id) => self.start(id, true),
-            Action::RestartSlow(id) => {
+            Action::RestartSlow(id, starts) => {
                 if let Some(entry) = self.environment_mut(id)
+                    && entry.starts == starts
                     && let Server::Restarting { slow, .. } = &mut entry.server
                 {
                     *slow = true;
@@ -95,6 +105,7 @@ impl Workspace {
         let transactions = Arc::clone(&entry.logs.store);
         let environment = Box::new(document.environment.clone());
         let disabled: Vec<String> = document.disabled.iter().cloned().collect();
+        let starts = entry.starts;
         entry.server = next;
         entry.stale = false;
         entry.problems.clear();
@@ -111,7 +122,7 @@ impl Workspace {
             transactions,
         }];
         if restart {
-            let slow = Box::new(Action::RestartSlow(id));
+            let slow = Box::new(Action::RestartSlow(id, starts));
             effects.push(Effect::Later(SLOW_RESTART, slow));
         }
         effects
@@ -134,6 +145,7 @@ impl Workspace {
         if !entry.server.is_starting() {
             return Vec::new();
         }
+        entry.starts += 1;
         let name = entry.name();
         let (server, said) = match result {
             Ok(port) => (

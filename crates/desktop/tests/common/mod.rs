@@ -10,6 +10,7 @@ use std::{fs, thread};
 use mockaw_core::Environment;
 use mockaw_desktop::state::{OpenEnvironment, Server};
 use mockaw_desktop::{Launch, Places, Window};
+use rune::memo::MemoVerifyMode;
 use rune::{Env, Runtime};
 use serde_json::{Value, json};
 
@@ -88,6 +89,9 @@ pub fn window_beside(data: &Folder, mockoon: &[&Path], files: &[&Path]) -> Runti
 pub fn launch(places: Places, launch: Launch) -> Runtime<Window> {
     let app = mockaw_desktop::app(places, move || launch);
     let mut rt = app.headless_runtime(SIZE, Env::new(true, 1.0));
+    // Whatever is kept from an earlier frame is built again as well, and the test fails where that
+    // gives something else.
+    rt.verify_memos(MemoVerifyMode::Strict { every: 1 });
     rt.frame(0.0);
     rt
 }

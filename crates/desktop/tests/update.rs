@@ -33,7 +33,7 @@ const TARGET: &str = if cfg!(target_os = "macos") {
 };
 
 /// The button while the version of [`NEWER`] waits.
-const WAITS: &str = "Mockaw 999.0.0 is available";
+const WAITS: &str = "Update to 999.0.0";
 
 const PAYLOAD: &str = if cfg!(target_os = "linux") {
     "mockaw.AppImage"
@@ -285,7 +285,8 @@ fn a_new_version_is_told_of_at_the_start_with_its_notes() {
     wait(&mut rt, "the check at start", available);
     let said = |rt: &mut Runtime<Window>| {
         let said = rt.take_announcements().into_iter();
-        said.filter(|said| said.0 == WAITS).count()
+        said.filter(|said| said.0 == "Mockaw 999.0.0 is available")
+            .count()
     };
     assert_eq!(said(&mut rt), 1);
     assert!(!rt.state.workspace.update.open);

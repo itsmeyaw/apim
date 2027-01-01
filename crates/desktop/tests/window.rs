@@ -8,9 +8,9 @@ use std::time::{Duration, Instant};
 use std::{fs, thread};
 
 use common::{Folder, get, launch, named, port, shop, shown, wait, window};
-use mockaw_desktop::state::{Content, MAX_PROBLEMS, Server};
+use mockaw_desktop::state::{Action, Content, MAX_PROBLEMS, Server};
 use mockaw_desktop::{Launch, Places, Window};
-use rune::{Key, KeyEvent, Runtime};
+use rune::{Key, KeyEvent, Mods, Runtime};
 use serde_json::json;
 
 fn loaded(window: &Window) -> bool {
@@ -49,8 +49,8 @@ fn an_environment_starts_answers_restarts_and_stops_from_the_header() {
     assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
     assert!(answer.ends_with("Shop"), "{answer}");
     assert!(shown(&rt).contains("Running"));
-    assert!(shown(&rt).contains(&format!("http://127.0.0.1:{first}/")));
-    assert!(shown(&rt).contains("1 Mock Server running"));
+    assert!(shown(&rt).contains(&format!("http://127.0.0.1:{first}")));
+    assert!(shown(&rt).contains("1 of 1 running"));
 
     click(&mut rt, "button", "Restart");
     wait(&mut rt, "the restart", running("Shop"));
@@ -60,7 +60,7 @@ fn an_environment_starts_answers_restarts_and_stops_from_the_header() {
     click(&mut rt, "button", "Stop");
     wait(&mut rt, "the stop", stopped("Shop"));
     assert!(get(second, "/hello").is_err());
-    assert!(shown(&rt).contains("0 Mock Servers running"));
+    assert!(shown(&rt).contains("0 of 1 running"));
     assert_eq!(fs::read_to_string(&file).expect("the file"), before);
 }
 
@@ -105,9 +105,10 @@ fn several_environments_run_at_once() {
         let answer = get(port(&rt.state, name), "/hello").expect("an answer");
         assert!(answer.ends_with(name), "{answer}");
     }
-    assert!(shown(&rt).contains("2 Mock Servers running"));
+    assert!(shown(&rt).contains("2 of 2 running"));
 
-    click(&mut rt, "button", "Close Bank");
+    click(&mut rt, "button", "Actions for Bank");
+    click(&mut rt, "menuitem", "Close");
     wait(&mut rt, "the close", |w| {
         w.workspace.environments.len() == 1
     });
@@ -161,7 +162,7 @@ fn a_route_that_cannot_be_served_is_reported_on_its_environment() {
         running("Shop")(w) && !named(w, "Shop").problems.is_empty()
     });
 
-    assert!(shown(&rt).contains("The Mock Server reported problems"));
+    assert!(noticed(&rt));
 }
 
 /// A running Environment `Shop` with Routes `f0` to `f20`, whose answers cannot be rendered, so
@@ -198,6 +199,14 @@ fn fail(port: u16, number: usize) {
     );
 }
 
+/// Whether there is a notice about what the Mock Server reported.
+fn noticed(rt: &Runtime<Window>) -> bool {
+    let elements = rt.elements();
+    elements
+        .iter()
+        .any(|e| e.key.as_deref() == Some("problems"))
+}
+
 /// The Routes of the problems listed now.
 fn reported(window: &Window) -> Vec<&str> {
     let problems = &named(window, "Shop").problems;
@@ -210,14 +219,14 @@ fn a_dismissed_problem_that_happens_again_is_shown_again() {
     let (_folder, mut rt, port) = failing();
     fail(port, 0);
     wait(&mut rt, "the report", |w| reported(w) == ["/f0"]);
-    assert!(shown(&rt).contains("The Mock Server reported problems"));
+    assert!(noticed(&rt));
 
-    click(&mut rt, "button", "Close");
-    assert!(!shown(&rt).contains("The Mock Server reported problems"));
+    click(&mut rt, "button", "Dismiss");
+    assert!(!noticed(&rt));
 
     fail(port, 0);
     wait(&mut rt, "the report again", |w| reported(w) == ["/f0"]);
-    assert!(shown(&rt).contains("The Mock Server reported problems"));
+    assert!(noticed(&rt));
 }
 
 #[test]
@@ -226,16 +235,29 @@ fn the_limit_on_problems_counts_those_listed_now() {
     for number in 0..=MAX_PROBLEMS {
         fail(port, number);
     }
-    wait(&mut rt, "the reports", |w| {
-        reported(w).len() == MAX_PROBLEMS
-    });
-
-    click(&mut rt, "button", "Close");
-    fail(port, MAX_PROBLEMS);
     let last = format!("/f{MAX_PROBLEMS}");
-    wait(&mut rt, "the one that had no room", |w| {
-        reported(w) == [&last]
+    // The oldest made room for the newest.
+    wait(&mut rt, "the reports", |w| {
+        reported(w).len() == MAX_PROBLEMS && reported(w).last() == Some(&&*last)
     });
+    assert!(!reported(&rt.state).contains(&"/f0"));
+    click(
+        &mut rt,
+        "button",
+        &format!("Show {}+ more", MAX_PROBLEMS - 1),
+    );
+    let all = shown(&rt);
+    assert!(all.contains("Only the newest"), "{all}");
+    assert!(all.contains("/f1: Error"), "{all}");
+    rt.key(KeyEvent {
+        key: Key::Escape,
+        mods: Mods::NONE,
+    });
+    rt.frame(1.0 / 60.0);
+
+    click(&mut rt, "button", "Dismiss");
+    fail(port, 0);
+    wait(&mut rt, "one again", |w| reported(w) == ["/f0"]);
 }
 
 #[test]
@@ -304,6 +326,9 @@ fn open_environments_are_remembered_and_unreadable_ones_stay_listed() {
     let file = folder.environment("shop.json", &shop("Shop", 0));
     let broken = folder.0.join("broken.json");
     fs::write(&broken, "{ not JSON").expect("a file");
+    // A watched file is read again on its own once it is whole, maybe before the button is pressed.
+    let settings = folder.0.join("settings.json");
+    fs::write(settings, r#"{"fileWatching":"off"}"#).expect("the settings");
     let mut rt = window(&folder, &[&file, &broken]);
     wait(&mut rt, "the files", loaded);
     drop(rt);
@@ -326,7 +351,8 @@ fn open_environments_are_remembered_and_unreadable_ones_stay_listed() {
             .all(|e| e.document().is_some())
     });
 
-    click(&mut rt, "button", "Close Shop");
+    click(&mut rt, "button", "Actions for Shop");
+    click(&mut rt, "menuitem", "Close");
     wait(&mut rt, "the close", |w| {
         w.workspace.environments.len() == 1
     });
@@ -334,6 +360,25 @@ fn open_environments_are_remembered_and_unreadable_ones_stay_listed() {
     let mut rt = window(&folder, &[]);
     wait(&mut rt, "the list", |w| {
         w.workspace.environments.len() == 1 && loaded(w)
+    });
+}
+
+#[test]
+fn a_file_that_cannot_be_opened_is_read_again_once_it_is_whole() {
+    let folder = Folder::new();
+    let broken = folder.0.join("broken.json");
+    fs::write(&broken, "{ not JSON").expect("a file");
+    let mut rt = window(&folder, &[&broken]);
+    wait(&mut rt, "the failure", |w| {
+        let entries = &w.workspace.environments;
+        entries
+            .iter()
+            .any(|e| matches!(e.content, Content::Failed(_)))
+    });
+    folder.environment("broken.json", &shop("Bank", 0));
+    wait(&mut rt, "the file", |w| {
+        let entries = &w.workspace.environments;
+        entries.iter().all(|e| e.document().is_some())
     });
 }
 
@@ -372,7 +417,7 @@ fn what_was_repaired_on_open_is_shown_until_dismissed() {
     assert!(shown(&rt).contains("Invalid values were replaced on open"));
     assert!(shown(&rt).contains("port"));
 
-    click(&mut rt, "button", "Close");
+    click(&mut rt, "button", "Dismiss");
     assert!(!shown(&rt).contains("Invalid values were replaced on open"));
 }
 
@@ -413,28 +458,17 @@ fn routes_folders_responses_and_views_can_be_browsed() {
     let mut rt = window(&folder, &[&file]);
     wait(&mut rt, "the file", loaded);
 
-    // The window is named after the Environment, and the views count what they hold.
+    // The window is named after the Environment, and no Route is open yet.
     assert_eq!(rt.window_title(), Some("Mockaw - Shop"));
-    assert_eq!(
-        view_tabs(&rt),
-        [
-            "Routes (1)",
-            "Data",
-            "Headers (2)",
-            "Callbacks",
-            "Logs",
-            "Proxy",
-            "Settings"
-        ]
-    );
+    assert_eq!(view_tabs(&rt), ["Routes", "Logs", "Setup"]);
 
     assert!(shown(&rt).contains("Lists users"));
+    click(&mut rt, "treeitem", "GET /users");
+    assert_eq!(view_tabs(&rt), ["Routes", "Logs", "Setup", "GET /users"]);
     assert!(shown(&rt).contains("everyone"));
-    rt.click("response-trigger");
-    rt.frame(1.0 / 60.0);
-    click(&mut rt, "option", "2. 404 None");
+    click(&mut rt, "option", "Response 404 None");
     assert!(shown(&rt).contains("nobody"));
-    rt.click_by_role_in("response-tabs", "tab", "Headers (1)");
+    rt.click_by_role_in("response-tabs", "tab", "Headers");
     rt.frame(1.0 / 60.0);
     assert!(shown(&rt).contains("X-Why"));
 
@@ -476,14 +510,13 @@ fn every_control_has_a_name_and_the_keyboard_reaches_it() {
         reached.extend(focused.and_then(|e| e.accessible_name));
     }
     for name in [
-        "Open…",
+        "Add",
         "Shop",
-        "Close Shop",
+        "Start Shop",
         "Start",
-        "Routes (1)",
+        "Routes",
         "GET /hello",
-        "Resize the Environment column",
-        "Resize the Route column",
+        "Resize the sidebar",
     ] {
         assert!(reached.iter().any(|r| r == name), "{name}: {reached:?}");
     }
@@ -498,4 +531,54 @@ fn every_control_has_a_name_and_the_keyboard_reaches_it() {
     }
     rt.key(KeyEvent::from(Key::Enter));
     wait(&mut rt, "the start", running("Shop"));
+}
+
+#[test]
+fn the_first_messages_are_told_and_all_of_them_are_in_a_dialog() {
+    let folder = Folder::new();
+    let file = folder.environment("shop.json", &shop("Shop", 0));
+    // They are also told where no Environment is open.
+    for files in [vec![], vec![&*file]] {
+        let data = Folder::new();
+        let mut rt = window(&data, &files);
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+        let fail = |rt: &mut Runtime<Window>, number: u32| {
+            let failed = Action::Failed(format!("Failure {number}."));
+            rt.update(move |window, tx| window.dispatch(failed, tx));
+            rt.frame(1.0 / 60.0);
+        };
+        // The same words say nothing a second time.
+        for number in [1, 1, 2, 3] {
+            fail(&mut rt, number);
+        }
+        assert!(shown(&rt).contains("Failure 3."));
+        assert!(rt.find_by_role("button", "Show all messages").is_err());
+
+        fail(&mut rt, 4);
+        fail(&mut rt, 5);
+        let text = shown(&rt);
+        assert!(
+            text.contains("Failure 3.") && text.contains("and 2 more"),
+            "{text}"
+        );
+        assert!(!text.contains("Failure 4."), "{text}");
+
+        click(&mut rt, "button", "Show all messages");
+        rt.frame(1.0 / 60.0);
+        let text = shown(&rt);
+        for number in 1..=5 {
+            assert!(text.contains(&format!("Failure {number}.")), "{text}");
+        }
+        rt.key(KeyEvent {
+            key: Key::Escape,
+            mods: Mods::NONE,
+        });
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+        click(&mut rt, "button", "Dismiss");
+        assert!(!shown(&rt).contains("Failure"));
+    }
 }

@@ -151,7 +151,7 @@ impl Workspace {
             && last
             && let Some(before) = before.filter(|&before| self.environment(before).is_some())
         {
-            self.selected = Some(before);
+            self.select(Some(before));
         }
         let mut effects = self.remove(id);
         effects.extend(self.queue(ImportStep::Ask(specification)));

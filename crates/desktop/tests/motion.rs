@@ -62,6 +62,7 @@ fn open(folder: &Folder) -> Runtime<Window> {
     let bank = folder.environment("bank.json", &common::shop("Bank", 0));
     let mut rt = window(folder, &[&shop, &bank]);
     wait(&mut rt, "the files", loaded);
+    ui::show_route(&mut rt);
     rest(&mut rt);
     rt
 }
@@ -184,40 +185,51 @@ fn a_tab_comes_from_its_own_side() {
     let cases = [
         ("response-tabs", "Rules", "tab-content/Rules", 1.0),
         ("response-tabs", "Headers", "tab-content/Headers", -1.0),
-        ("views", "Logs", "view/Logs", 1.0),
-        ("views", "Callbacks", "view/Callbacks", -1.0),
+        ("views", "Logs", "view/Logs", -1.0),
+        ("views", "Setup", "view/Setup", 1.0),
+        ("views", "Routes", "view/Routes", -1.0),
+        ("views", "GET /path-1", "view/Route", 1.0),
+        ("views", "Setup", "view/Setup", -1.0),
         ("callback-tabs", "Headers", "callback-content/headers", 1.0),
     ];
     for (within, name, comes, way) in cases {
+        if within == "callback-tabs" {
+            show(&mut rt, Action::Show(View::Callbacks));
+            rest(&mut rt);
+        }
         tab(&mut rt, within, name);
         let film = film(&mut rt, LONG);
-        only(&film, &[comes, "/indicator"]);
+        only(&film, &[comes]);
         let [x, y, fade] = moved(&film, comes);
         assert!((4.0..=12.0).contains(&(x * way)), "{name} comes from {x}");
         assert!(y.abs() < 0.1 && fade < -0.5, "{name}: {y}, {fade}");
         let leaving = film.iter().flatten().filter(|e| e.exiting).count();
         assert_eq!(leaving, 0, "what {name} replaces is gone at once");
-        assert!(moved(&film, "/indicator")[0] * way < 0.0, "{name}");
         for (path, [x, ..]) in moves(&film) {
-            let once = path.ends_with("/indicator") || x.abs() <= 12.0;
-            assert!(once, "{path} moves within what moves: {x}");
+            assert!(x.abs() <= 12.0, "{path} moves within what moves: {x}");
         }
     }
 }
 
 #[test]
-fn a_tab_picked_in_the_middle_of_a_move_goes_on_from_there() {
+fn a_choice_made_in_the_middle_of_a_move_goes_on_from_there() {
     let folder = Folder::new();
-    let mut rt = open(&folder);
-    tab(&mut rt, "response-tabs", "Settings");
+    let settings = || {
+        let mut rt = open(&folder);
+        rt.click("app-settings");
+        rest(&mut rt);
+        rt
+    };
+    let mut rt = settings();
+    let at_first = places(&rt);
+    rt.click_by_role_in("theme", "radio", "Light");
     let mut film = film(&mut rt, 3);
     let before = film.len();
-    tab(&mut rt, "response-tabs", "Body");
+    rt.click_by_role_in("theme", "radio", "System");
     film.extend(self::film(&mut rt, LONG));
     let x = |frame: &Vec<ElementInfo>| {
-        let indicator = frame
-            .iter()
-            .find(|e| e.path.ends_with("response-tabs/indicator"));
+        let mut elements = frame.iter();
+        let indicator = elements.find(|e| e.path.ends_with("theme/indicator"));
         indicator.expect("the indicator").rect[0]
     };
     let all: Vec<f32> = film.iter().map(x).collect();
@@ -228,20 +240,9 @@ fn a_tab_picked_in_the_middle_of_a_move_goes_on_from_there() {
         turned.abs() < way.abs(),
         "jumps by {turned} after {way}: {all:?}"
     );
-    only(
-        &film,
-        &[
-            "tab-content/Settings",
-            "tab-content/Body",
-            "response-tabs/indicator",
-        ],
-    );
+    only(&film, &["theme/indicator"]);
     rest(&mut rt);
-    let settled = places(&rt);
-    let folder = Folder::new();
-    let mut still = open(&folder);
-    assert_eq!(settled, places(&still));
-    rest(&mut still);
+    assert_eq!(at_first, places(&rt));
 }
 
 #[test]
@@ -250,14 +251,9 @@ fn another_route_response_or_environment_is_there_at_once() {
     let mut rt = open(&folder);
     let row = format!("route-list-item-{}", route(4));
     rt.click(&row);
+    only(&film(&mut rt, LONG), &["open-routes/"]);
+    rt.click_by_role("option", "Response 404 Not Found");
     only(&film(&mut rt, LONG), &[]);
-    rt.click("response-trigger");
-    rest(&mut rt);
-    rt.click_by_role("option", "2. 404");
-    only(
-        &film(&mut rt, LONG),
-        &["response-content", "response-scrim"],
-    );
     let item = rt.elements().into_iter().find(|e| {
         e.accessible_name
             .as_deref()
@@ -266,6 +262,43 @@ fn another_route_response_or_environment_is_there_at_once() {
     let item = item.expect("the other Environment");
     rt.click_by_role(item.role, &item.accessible_name.expect("a name"));
     only(&film(&mut rt, LONG), &[]);
+}
+
+#[test]
+fn the_tabs_of_routes_fade_in_and_close_up() {
+    let folder = Folder::new();
+    let mut rt = open(&folder);
+    let place = |n: u32| format!("/place-{}", route(n));
+    for n in [2, 3, 4] {
+        rt.click(&format!("route-list-item-{}", route(n)));
+        let film = film(&mut rt, LONG);
+        only(&film, &["open-routes/"]);
+        let [x, y, fade] = moved(&film, &place(n));
+        assert!(x.abs() < 0.1 && y.abs() < 0.1 && fade < -0.5, "{x} {fade}");
+    }
+
+    // The others slide to the left, where the closed one was.
+    let close = |rt: &Runtime<Window>, n: u32| {
+        let close = format!("tab-{}/", route(n));
+        let mut all = rt.elements().into_iter();
+        let button = all.find(|e| e.path.contains(&close) && e.role == "button");
+        button.expect("the button").rect
+    };
+    let [x, y, width, height] = close(&rt, 2);
+    let at = (x + width / 2.0, y + height / 2.0);
+    rt.pointer_move(at.0, at.1);
+    rest(&mut rt);
+    rt.pointer_down(at.0, at.1);
+    rt.pointer_up(at.0, at.1);
+    let film = film(&mut rt, LONG);
+    only(&film, &["open-routes/"]);
+    assert!(moved(&film, &place(3))[0] > 50.0);
+
+    // With the keyboard they are there at once.
+    key(&mut rt, Key::Command('w'), true);
+    only(&self::film(&mut rt, LONG), &[]);
+    let open = &rt.state.workspace.document().expect("loaded").open;
+    assert_eq!(open, &[route(1), route(3)]);
 }
 
 #[test]
@@ -298,16 +331,17 @@ fn a_notice_comes_from_the_edge_it_is_at() {
     let mut rt = open(&folder);
     show(&mut rt, Action::Failed("Something went wrong".to_owned()));
     let film = film(&mut rt, LONG);
-    only(&film, &["main/messages"]);
-    let [x, y, fade] = moved(&film, "main/messages");
+    only(&film, &["/messages"]);
+    let [x, y, fade] = moved(&film, "/messages");
     assert!(x.abs() < 0.1 && (-6.0..-2.0).contains(&y) && fade < -0.5);
 
-    let delete = format!("delete-route-{}", route(1));
-    rt.click(&delete);
+    rt.click("route-more");
+    rest(&mut rt);
+    rt.click_by_role("menuitem", "Delete");
     only(&self::film(&mut rt, LONG), &[]);
-    rt.click(&delete);
+    rt.click_by_role("menuitem", "Confirm delete");
     let film = self::film(&mut rt, LONG);
-    only(&film, &["toast-region", "actions-"]);
+    only(&film, &["toast-region", "actions-", "route-menu"]);
     let [x, y, fade] = moved(&film, "toast-region/undo-1");
     assert!(x.abs() < 0.1 && (4.0..=12.0).contains(&y) && fade < -0.5);
 }
@@ -323,9 +357,7 @@ fn a_menu_opens_at_once_and_fades_out_and_a_dialog_fades_in_where_it_is() {
     let film = self::film(&mut rt, LONG);
     moved(&film, "route-menu-menu leaves");
 
-    rt.click("more");
-    rest(&mut rt);
-    pick(&mut rt, "Settings…");
+    rt.click("app-settings");
     let film = self::film(&mut rt, LONG);
     let dialog = moved(&film, "preferences-dialog-layer");
     assert!(dialog[0].abs() < 0.1 && dialog[1].abs() < 0.1 && dialog[2] < -0.5);
@@ -337,10 +369,13 @@ fn rows_step_aside_for_a_dragged_one_and_else_are_there_at_once() {
     let mut rt = open(&folder);
     rt.click(&format!("actions-{}", route(1)));
     pick(&mut rt, "Duplicate");
-    only(&film(&mut rt, LONG), &["route-menu", "actions-"]);
+    only(
+        &film(&mut rt, LONG),
+        &["route-menu", "late-", "open-routes/"],
+    );
     for _ in 0..2 {
         rt.click(&format!("route-list-item-{FOLDER}"));
-        only(&film(&mut rt, LONG), &["actions-"]);
+        only(&film(&mut rt, LONG), &["late-"]);
     }
 
     let row = |rt: &Runtime<Window>, n: u32| {
@@ -368,8 +403,8 @@ fn rows_step_aside_for_a_dragged_one_and_else_are_there_at_once() {
     }
     film.extend(self::film(&mut rt, LONG));
     // All of the row glides aside, its text with it.
-    for part in ["inner", "inner/#0"] {
-        let part = format!("route-list-item-{}/{part}", route(4));
+    let inner = format!("route-list-item-{0}/inner", route(4));
+    for part in [inner.clone(), format!("{inner}/row-{}", route(4))] {
         let frames = film.iter().flatten().filter(|e| e.path.ends_with(&part));
         let tops: Vec<_> = frames.map(|e| e.rect[1]).collect();
         let steps: Vec<_> = tops.windows(2).map(|two| two[0] - two[1]).collect();
@@ -388,11 +423,62 @@ fn dragging_a_divider_is_followed_at_once() {
     show(
         &mut rt,
         Action::Resize(Columns {
-            environments: 0.25,
-            routes: 0.4,
+            environments: 300.0,
+            list: 220.0,
         }),
     );
     only(&film(&mut rt, LONG), &[]);
+}
+
+#[test]
+fn the_buttons_of_what_is_hovered_fade_in_and_are_gone_at_once() {
+    let folder = Folder::new();
+    let mut rt = open(&folder);
+    // A tab that is not the one shown.
+    rt.click(&format!("route-list-item-{}", route(2)));
+    rest(&mut rt);
+    let button = |rt: &Runtime<Window>, name: &str| {
+        let mut all = rt.elements().into_iter();
+        let button = all.find(|e| {
+            e.role == "button"
+                && e.accessible_name
+                    .as_deref()
+                    .is_some_and(|n| n.starts_with(name))
+        });
+        button.expect(name)
+    };
+    let names = [
+        "Actions for GET /path-4",
+        "Actions for the Response 404",
+        "Actions for Bank",
+        "Close GET /path-1",
+    ];
+    for less in [false, true] {
+        rt.set_system_reduced_motion(less);
+        for name in names {
+            rt.pointer_move(1.0, 1.0);
+            rest(&mut rt);
+            let there = button(&rt, name);
+            assert!(there.opacity < 0.01, "{name} shows");
+            let [x, y, width, height] = there.rect;
+            rt.pointer_move(x + width / 2.0, y + height / 2.0);
+            let mut seen = Vec::new();
+            for _ in 0..LONG {
+                rt.frame(FRAME);
+                let now = button(&rt, name);
+                assert_eq!(now.rect, there.rect, "{name} moves");
+                seen.push(now.opacity);
+            }
+            // A tenth of a second is six frames.
+            let fades = seen[0] < 0.5 && seen[3] < 0.95 && seen[5] > 0.99;
+            assert!(fades && seen.is_sorted(), "{name}, less {less}: {seen:?}");
+
+            rt.pointer_move(1.0, 1.0);
+            rt.frame(FRAME);
+            let left = button(&rt, name).opacity;
+            assert!(left < 0.01, "{name}, less {less}: still {left}");
+        }
+    }
 }
 
 #[test]
@@ -410,7 +496,7 @@ fn nothing_moves_for_who_wants_less_motion() {
         tab(&mut rt, "response-tabs", name);
         still(&mut rt);
     }
-    for name in ["Data", "Routes"] {
+    for name in ["Setup", "Routes", "GET /path-1"] {
         tab(&mut rt, "views", name);
         still(&mut rt);
     }
@@ -433,7 +519,9 @@ fn what_moves_is_at_its_end_once_less_motion_is_wanted() {
         ("a view", |rt| tab(rt, "views", "Logs")),
         ("a Response tab", |rt| tab(rt, "response-tabs", "Rules")),
         ("a switch", |rt| {
-            rt.click_by_role("switch", "Enabled");
+            tab(rt, "response-tabs", "Settings");
+            rest(rt);
+            rt.click_by_role("switch", "Disable templating");
         }),
         ("a notice", |rt| {
             show(rt, Action::Failed("Something went wrong".to_owned()));
@@ -483,6 +571,7 @@ fn server_button(rt: &Runtime<Window>) -> ElementInfo {
 fn the_server_button_keeps_its_place_and_says_what_goes_on() {
     let folder = Folder::new();
     let mut rt = open(&folder);
+    ui::overview(&mut rt);
     let cases = [
         (Server::Stopped, Server::Starting, "Start", "Starting"),
         (

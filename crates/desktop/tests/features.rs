@@ -17,12 +17,13 @@ use mockaw_desktop::Window;
 use mockaw_desktop::state::{Action, LibraryAction, OpenEnvironment};
 use rune::Runtime;
 use serde_json::{Value, json};
-use ui::{choose, click, loaded, on_disk, retype, saved, step, type_text};
+use ui::{choose, click, loaded, on_disk, retype, saved, server, step, type_text};
 
 fn open(folder: &Folder, environment: &Value) -> (Runtime<Window>, PathBuf) {
     let file = folder.environment("shop.json", environment);
     let mut rt = window(folder, &[&file]);
     wait(&mut rt, "the file", loaded);
+    ui::show_route(&mut rt);
     step(&mut rt);
     (rt, file)
 }
@@ -62,7 +63,7 @@ fn route_rows_say_how_responses_are_picked_and_which_routes_are_never_reached() 
     let (mut rt, _) = open(&folder, &environment);
     let text = shown(&rt);
     assert!(text.contains("3 Responses"), "{text}");
-    assert!(text.contains("Random Responses"), "{text}");
+    assert!(text.contains("Random"), "{text}");
     assert!(!text.contains("1 Responses"));
     assert_eq!(text.matches("Duplicate of an earlier Route").count(), 1);
 
@@ -82,14 +83,106 @@ fn route_rows_say_how_responses_are_picked_and_which_routes_are_never_reached() 
 }
 
 #[test]
+fn the_address_of_a_route_is_one_that_a_client_can_ask() {
+    let folder = Folder::new();
+    let mut live = route(2, "", "live", 1);
+    live["type"] = json!("ws");
+    let mut environment = shop(&[route(1, "get", "hello", 1), live]);
+    environment["port"] = json!(4010);
+    environment["hostname"] = json!("0.0.0.0");
+    environment["endpointPrefix"] = json!("api");
+    let (rt, _) = open(&folder, &environment);
+    let shop = common::named(&rt.state, "Shop");
+    let routes = &shop.document().expect("a document").environment.routes;
+    let urls: Vec<_> = routes.iter().map(|route| shop.url_of(route)).collect();
+    assert_eq!(
+        urls,
+        [
+            "http://localhost:4010/api/hello",
+            "ws://localhost:4010/api/live"
+        ]
+        .map(|url| Some(url.to_owned()))
+    );
+    assert!(
+        rt.find_by_role("button", "Copy the URL of GET /hello")
+            .is_ok()
+    );
+}
+
+#[test]
+fn an_environment_without_routes_lists_what_can_be_added() {
+    let folder = Folder::new();
+    let (mut rt, file) = open(&folder, &shop(&[]));
+    assert!(shown(&rt).contains("No Routes yet"));
+    assert!(rt.find_by_role("button", "Add a Route or Folder").is_err());
+    click(&mut rt, "button", "WebSocket Route");
+    saved(&mut rt, &file, |f| f["routes"][0]["type"] == "ws");
+    assert!(!shown(&rt).contains("No Routes yet"));
+}
+
+#[test]
+fn a_filter_keeps_the_folders_around_what_it_finds_and_says_how_much_is_left() {
+    const OUTER: &str = "a1111111-1111-4111-8111-111111111111";
+    const INNER: &str = "b1111111-1111-4111-8111-111111111111";
+    const OTHER: &str = "c1111111-1111-4111-8111-111111111111";
+    let folder = Folder::new();
+    let routes = [
+        route(1, "get", "alone", 1),
+        route(2, "get", "books", 1),
+        route(3, "get", "orders", 1),
+    ];
+    let child = |kind: &str, uuid: &Value| json!({ "type": kind, "uuid": uuid });
+    let mut environment = shop(&routes);
+    environment["folders"] = json!([
+        { "uuid": OUTER, "name": "Outer", "children": [child("folder", &json!(INNER))] },
+        { "uuid": INNER, "name": "Inner", "children": [child("route", &routes[1]["uuid"])] },
+        { "uuid": OTHER, "name": "Other", "children": [child("route", &routes[2]["uuid"])] },
+    ]);
+    environment["rootChildren"] = json!([
+        child("route", &routes[0]["uuid"]),
+        child("folder", &json!(OUTER)),
+        child("folder", &json!(OTHER)),
+    ]);
+    let (mut rt, _) = open(&folder, &environment);
+    let rows = |rt: &Runtime<Window>| {
+        let rows = rt.elements().into_iter().filter(|e| e.role == "treeitem");
+        rows.filter_map(|e| e.accessible_name).collect::<Vec<_>>()
+    };
+    let all = rows(&rt);
+    assert_eq!(all.len(), 6, "{all:?}");
+
+    retype(&mut rt, "filter", "book");
+    assert_eq!(rows(&rt), ["Outer", "Inner", "GET /books"]);
+    assert!(shown(&rt).contains("1 of 3 Routes"));
+    // They stay open.
+    click(&mut rt, "treeitem", "Outer");
+    assert_eq!(rows(&rt).len(), 3);
+
+    click(&mut rt, "button", "Clear the filter");
+    assert_eq!(rows(&rt), all);
+    assert!(!shown(&rt).contains("of 3 Routes"));
+
+    retype(&mut rt, "filter", "nothing");
+    assert_eq!(rows(&rt).len(), 0);
+    assert!(shown(&rt).contains("No Route matches."));
+}
+
+#[test]
 fn a_get_route_of_a_running_server_opens_in_the_browser() {
     let folder = Folder::new();
     let environment = shop(&[route(1, "get", "hello", 1), route(2, "post", "orders", 1)]);
     let (mut rt, _) = open(&folder, &environment);
-    let button = |rt: &Runtime<Window>| rt.find_by_role("button", "Open in browser").is_ok();
-    assert!(!button(&rt));
+    let off = |rt: &Runtime<Window>| {
+        let mut elements = rt.elements().into_iter();
+        let button = elements.find(|e| e.key.as_deref() == Some("open-in-browser"));
+        button.filter(|b| b.disabled).and_then(|b| b.help)
+    };
+    assert_eq!(
+        off(&rt).as_deref(),
+        Some("Open in browser. Start the Mock Server first.")
+    );
 
-    click(&mut rt, "button", "Start");
+    server(&mut rt, "Start");
     wait(&mut rt, "the start", |w| w.workspace.route_url().is_some());
     click(&mut rt, "button", "Open in browser");
     let port = port(&rt.state, "Shop");
@@ -97,7 +190,8 @@ fn a_get_route_of_a_running_server_opens_in_the_browser() {
     assert_eq!(rt.take_url_requests(), [expected]);
 
     click(&mut rt, "treeitem", "POST /orders");
-    assert!(!button(&rt));
+    let why = "Open in browser. A browser opens only what answers GET.";
+    assert_eq!(off(&rt).as_deref(), Some(why));
 }
 
 fn names(rt: &Runtime<Window>) -> Vec<String> {
@@ -127,7 +221,7 @@ fn an_environments_menu_copies_shows_moves_and_closes_it() {
     wait(&mut rt, "the files", loaded);
     step(&mut rt);
 
-    choose_for(&mut rt, "Shop", "Copy address");
+    choose_for(&mut rt, "Shop", "Copy the URL");
     assert_eq!(
         rt.take_copy_request().as_deref(),
         Some("https://127.0.0.1:4001/")
@@ -140,6 +234,14 @@ fn an_environments_menu_copies_shows_moves_and_closes_it() {
         .map(|r| r.path)
         .collect();
     assert_eq!(shown_files, [bank_file]);
+
+    // Of the one whose menu it is, which is not the selected one.
+    choose_for(&mut rt, "Bank", "Export as OpenAPI (YAML)…");
+    let name = rt.file_dialog().and_then(|(_, o)| o.file_name.clone());
+    assert_eq!(name.as_deref(), Some("bank.openapi.yaml"));
+    rt.resolve_file_dialog(None::<PathBuf>)
+        .expect("an open dialog");
+    step(&mut rt);
 
     choose_for(&mut rt, "Shop", "Move down");
     assert_eq!(names(&rt), ["Bank", "Shop"]);
@@ -192,7 +294,7 @@ fn a_specification_from_a_url_is_previewed_and_added_to_an_environment() {
     let folder = Folder::new();
     let (mut rt, file) = open(&folder, &shop(&[route(1, "get", "hello", 1)]));
     let reimport = |rt: &mut Runtime<Window>, url: &str| {
-        click(rt, "button", "Import, export and settings");
+        click(rt, "button", "Actions for Shop");
         click(rt, "menuitem", "Reimport OpenAPI…");
         type_text(rt, url);
         click(rt, "button", "Preview");
@@ -208,8 +310,9 @@ fn a_specification_from_a_url_is_previewed_and_added_to_an_environment() {
     // Looked at and given up: nothing changes.
     reimport(&mut rt, &serve(PETS));
     let text = shown(&rt);
-    assert!(text.contains("New Route GET /pets"), "{text}");
-    assert!(text.contains("New Response 404 for GET /hello"), "{text}");
+    for words in ["/pets", "New Route", "Response 404 Not Found"] {
+        assert!(text.contains(words), "{words} in {text}");
+    }
     click(&mut rt, "button", "Cancel");
     assert_eq!(rt.state.workspace.document().map(|d| d.rows.len()), Some(1));
 
@@ -231,8 +334,8 @@ fn a_specification_from_a_url_is_previewed_and_added_to_an_environment() {
 fn a_new_environment_is_made_from_a_url_only() {
     let folder = Folder::new();
     let (mut rt, _) = open(&folder, &shop(&[]));
-    click(&mut rt, "button", "Import, export and settings");
-    click(&mut rt, "menuitem", "Import OpenAPI from a URL…");
+    click(&mut rt, "button", "Import");
+    click(&mut rt, "menuitem", "OpenAPI from a URL…");
     let go = |rt: &Runtime<Window>| {
         let found = rt.elements().into_iter();
         let go = found.filter(|e| e.accessible_name.as_deref() == Some("Import…"));
@@ -270,7 +373,7 @@ fn import_and_reimport_take_the_examples_and_keep_what_was_edited() {
     hello["responses"][0]["body"] = json!("mine");
     let (mut rt, file) = open(&folder, &shop(&[hello]));
 
-    click(&mut rt, "button", "Import, export and settings");
+    click(&mut rt, "button", "Actions for Shop");
     click(&mut rt, "menuitem", "Reimport OpenAPI…");
     type_text(&mut rt, &serve(EXAMPLES));
     click(&mut rt, "button", "Preview");

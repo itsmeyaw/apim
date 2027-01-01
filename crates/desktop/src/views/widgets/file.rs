@@ -6,7 +6,7 @@ use rune_kit::{Button, ButtonVariant, Kit};
 use super::{Lens, input};
 use crate::Window;
 use crate::state::Action;
-use crate::theme::space;
+use crate::theme::{in_field, space};
 
 pub(crate) struct PathField<'a> {
     /// The key of the field; the button's is `browse-{key}`.
@@ -46,11 +46,18 @@ pub(crate) fn path_field(field: &PathField<'_>, lens: impl Lens, k: &Kit) -> El 
         edit,
         change,
     } = field;
+    // The words that stand in for a path are not code.
+    let style = if edit.text.is_empty() {
+        k.ty.ui_compact
+    } else {
+        in_field(k)
+    };
     let typed = input(edit, lens, move |window: &mut Window, text, tx| {
         window.dispatch(change(text), tx);
     })
     .label(label)
-    .placeholder("Absolute, or from the folder of the Environment File")
+    .placeholder("Absolute, or from the Environment's folder")
+    .text_style(style)
     .width(None)
     .build(k)
     .key(key);

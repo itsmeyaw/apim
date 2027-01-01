@@ -2,55 +2,158 @@
 
 use std::collections::HashSet;
 
-use rune::{El, Tx};
-use rune_kit::{Button, ButtonVariant, Callout};
+use rune::{El, Tx, col, row, text};
+use rune_kit::{
+    Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, StateColors,
+};
 
-use crate::Window;
 use crate::motion;
-use crate::state::{Action, Disk, DiskAction, EnvironmentId, OpenEnvironment, Problem, View};
-use crate::theme::Theme;
+use crate::state::{
+    Action, Disk, DiskAction, EnvironmentId, MAX_PROBLEMS, OpenEnvironment, Problem, Told, View,
+};
+use crate::theme::{Theme, size, space};
 use crate::views::environments::failure;
-use crate::views::widgets::{Confirm, confirm};
+use crate::views::widgets::{Confirm, confirm, lucide};
 use crate::views::{library, send};
+use crate::{Listing, Place, Window};
 
-/// Longer lists are cut, so that the notice leaves room for the rest of the window.
-const SHOWN: usize = 4;
+/// So many of a longer list leave room for the rest of the panel; all of it is in a dialog.
+const SHOWN: usize = 3;
 
-fn lines(all: &[String]) -> String {
+/// `all` without what was said before. The same words say nothing a second time.
+pub(super) fn unrepeated(all: &[String]) -> Vec<&String> {
     let mut told = HashSet::new();
-    // The same words say nothing a second time.
-    let mut shown: Vec<&str> = all.iter().map(String::as_str).collect();
-    shown.retain(|line| told.insert(*line));
-    let cut = shown.len().saturating_sub(SHOWN);
-    let more = format!("and {cut} more");
-    shown.truncate(SHOWN);
-    if cut > 0 {
-        shown.push(&more);
-    }
-    shown.join("\n")
+    all.iter().filter(|line| told.insert(*line)).collect()
 }
 
-fn dismissable(
-    callout: Callout,
-    key: &str,
-    dismiss: impl Fn() -> Action + 'static,
-    theme: &Theme,
-) -> El {
-    let notice = callout
-        .banner()
-        .closable()
-        .on_close_tx(send(dismiss))
+/// A band inside the panel that says what is wrong.
+struct Notice {
+    key: &'static str,
+    colors: StateColors,
+    words: String,
+    /// The message that `words` stands for. With it, `words` are cut to one line.
+    full: Option<String>,
+    /// What else there is to say, under the words.
+    more: Vec<El>,
+    actions: Vec<El>,
+}
+
+impl Notice {
+    fn danger(key: &'static str, words: impl Into<String>, theme: &Theme) -> Self {
+        Self {
+            key,
+            colors: theme.kit.c.danger,
+            words: words.into(),
+            full: None,
+            more: Vec::new(),
+            actions: Vec::new(),
+        }
+    }
+
+    fn warning(key: &'static str, words: impl Into<String>, theme: &Theme) -> Self {
+        Self {
+            colors: theme.kit.c.warning,
+            ..Self::danger(key, words, theme)
+        }
+    }
+
+    /// One action is beside the words, and so are all of them beside a single line. Else they are
+    /// under all that is said.
+    fn build(self, dismiss: Option<El>, theme: &Theme) -> El {
+        let k = &theme.kit;
+        let words = text(self.words)
+            .font(k.ty.ui)
+            .color(self.colors.fg)
+            .selectable(true)
+            .w_full();
+        let single = self.full.is_some();
+        let words = match self.full {
+            Some(full) => words.truncate().help(full.clone()).description(full),
+            None => words.wrap(),
+        };
+        let (beside, below) = if single || self.actions.len() == 1 {
+            (self.actions, None)
+        } else {
+            let some = !self.actions.is_empty();
+            let below = row()
+                .key("actions")
+                .pt(space::TIGHT)
+                .gap(space::NEAR)
+                .flex_wrap()
+                .children(self.actions);
+            (Vec::new(), some.then_some(below))
+        };
+        // In the middle of the line that the buttons beside them make higher.
+        let high = !beside.is_empty() || dismiss.is_some();
+        let above = if high {
+            (size::SMALL - k.ty.ui.line_height) / 2.0
+        } else {
+            0.0
+        };
+        let line = row()
+            .w_full()
+            .gap(space::NEAR)
+            .items_start()
+            .child(col().grow(1.0).min_w(0.0).pt(above).child(words))
+            .children(beside)
+            .children(dismiss);
+        let notice = col()
+            .key(self.key)
+            .role("note")
+            .w_full()
+            .padding(space::NEAR)
+            .gap(space::TIGHT)
+            .radius(k.radius.md)
+            .fill(self.colors.bg)
+            .child(line)
+            .children(self.more)
+            .children(below);
+        motion::notice(notice)
+    }
+}
+
+/// What goes on under the words of a notice.
+fn about(words: String, theme: &Theme) -> El {
+    text(words)
+        .font(theme.kit.ty.caption())
+        .color(theme.kit.c.text_base)
+        .wrap()
+        .selectable(true)
+        .w_full()
+}
+
+fn dismiss(action: impl Fn() -> Action + 'static, theme: &Theme) -> El {
+    IconButton::new(&lucide::X)
+        .variant(IconButtonVariant::GhostMuted)
+        .control_size(ControlSize::Small)
+        .help("Dismiss")
+        .on_press(send(action))
         .build(&theme.kit)
-        .key(key);
-    motion::notice(notice)
+        .key("close")
+}
+
+/// The kit whose buttons are as high as those in a row.
+fn small(k: &Kit) -> Kit {
+    let mut k = k.clone();
+    if let Some(buttons) = &mut k.metrics.button {
+        buttons.regular = buttons.small;
+    }
+    k
 }
 
 /// Problems that belong to no Environment.
 pub(super) fn messages(window: &Window, theme: &Theme) -> Option<El> {
-    let workspace = &window.workspace;
-    (!workspace.messages.is_empty()).then(|| {
-        let callout = Callout::danger().description(lines(&workspace.messages));
-        dismissable(callout, "messages", || Action::DismissMessages, theme)
+    let all = unrepeated(&window.workspace.messages);
+    (!all.is_empty()).then(|| {
+        let shown: Vec<&str> = all.iter().take(SHOWN).map(|line| line.as_str()).collect();
+        let button = ("show-messages", "Show all messages");
+        let notice = Notice {
+            more: and_more(all.len(), Listing::Messages, button, theme)
+                .into_iter()
+                .collect(),
+            ..Notice::danger("messages", shown.join("\n"), theme)
+        };
+        notice.build(Some(dismiss(|| Action::DismissMessages, theme)), theme)
     })
 }
 
@@ -59,36 +162,74 @@ fn not_saved(window: &Window, environment: &OpenEnvironment, theme: &Theme) -> O
     if let Some(disk) = &environment.disk {
         return Some(on_disk(window, environment, disk, theme));
     }
-    let k = &theme.kit;
     let id = environment.id;
     let Problem::Failed(reason) = environment.save.problem.as_ref()? else {
         // What the file holds instead is being read.
         return None;
     };
-    let callout = Callout::danger()
-        .title("Your changes are not saved")
-        .description(format!(
-            "{reason}. Mockaw keeps them and tries again at the next change."
-        ));
     let retry = Button::new("Try saving again")
         .variant(ButtonVariant::Neutral)
         .on_press(send(move || Action::RetrySave(id)))
-        .build(k)
+        .build(&small(&theme.kit))
         .key("retry-save");
-    Some(notice(callout, vec![retry], theme))
+    let words = format!("{reason}. Mockaw keeps them and tries again at the next change.");
+    let notice = Notice {
+        more: vec![about(words, theme)],
+        actions: vec![retry],
+        ..Notice::danger("not-saved", "Your changes are not saved.", theme)
+    };
+    Some(notice.build(None, theme))
 }
 
-fn notice(callout: Callout, actions: Vec<El>, theme: &Theme) -> El {
-    let callout = actions.into_iter().fold(callout, Callout::action);
-    motion::notice(callout.banner().build(&theme.kit).key("not-saved"))
-}
-
-fn show_repairs(theme: &Theme) -> El {
-    Button::new("Show all repairs")
+fn show(listing: Listing, (key, label): (&'static str, &str), theme: &Theme) -> El {
+    Button::new(label)
         .variant(ButtonVariant::Neutral)
-        .on_press(|window: &mut Window| window.repairs_open = true)
-        .build(&theme.kit)
-        .key("show-repairs")
+        .on_press(move |window: &mut Window| window.listing = Some(listing))
+        .build(&small(&theme.kit))
+        .key(key)
+}
+
+/// What the Mock Server of `environment` reported and its Logs, if they are shown, do not list.
+pub(super) fn problems<'a>(window: &Window, environment: &'a OpenEnvironment) -> Vec<&'a String> {
+    if window.place() == Place::Logs {
+        environment.problems_not_in_logs()
+    } else {
+        environment.problems.iter().collect()
+    }
+}
+
+/// The newest problem of the Mock Server in one line, and the ways to the others.
+fn reported(window: &Window, environment: &OpenEnvironment, theme: &Theme) -> Option<El> {
+    let problems = problems(window, environment);
+    let (newest, others) = problems.split_last()?;
+    let told = Told::problem(newest);
+    let more = (!others.is_empty()).then(|| {
+        // Older ones may have made room for these.
+        let full = problems.len() >= MAX_PROBLEMS;
+        let label = format!("Show {}{} more", others.len(), if full { "+" } else { "" });
+        show(Listing::Problems, ("show-problems", &label), theme)
+    });
+    let requests = window.place() != Place::Logs && !environment.logs.store.list().is_empty();
+    let logs = requests.then(|| {
+        Button::new("Show Logs")
+            .variant(ButtonVariant::Neutral)
+            .on_press(send(|| Action::Show(View::Logs)))
+            .build(&small(&theme.kit))
+            .key("show-logs")
+    });
+    let notice = Notice {
+        full: Some(told.full),
+        actions: more.into_iter().chain(logs).collect(),
+        ..Notice::warning("problems", one_line(&told.words), theme)
+    };
+    let id = environment.id;
+    let dismiss = dismiss(move || Action::DismissProblems(id), theme);
+    Some(notice.build(Some(dismiss), theme))
+}
+
+/// What is said of an error in a Template can have more lines.
+fn one_line(words: &str) -> String {
+    words.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Opens the settings of the Environment with the cursor where its port is typed.
@@ -99,7 +240,7 @@ fn change_port(theme: &Theme) -> El {
             window.dispatch(Action::Show(View::Settings), tx);
             tx.focus_when_shown("port", true);
         })
-        .build(&theme.kit)
+        .build(&small(&theme.kit))
         .key("change-port")
 }
 
@@ -113,25 +254,25 @@ fn choice(
     theme: &Theme,
 ) -> El {
     let press = move || Action::Disk(id, action());
+    let k = &small(&theme.kit);
     if twice {
         let button = Confirm {
             key: format!("{key}-{id:?}"),
             label: Some((label, None)),
             name: label,
         };
-        confirm(window, button, press, &theme.kit)
+        confirm(window, button, press, k)
     } else {
         Button::new(label)
             .variant(ButtonVariant::Neutral)
             .on_press(send(press))
-            .build(&theme.kit)
+            .build(k)
             .key(key)
     }
 }
 
 /// The choices when the file holds something else than what was last read or written.
 fn on_disk(window: &Window, environment: &OpenEnvironment, disk: &Disk, theme: &Theme) -> El {
-    let k = &theme.kit;
     let id = environment.id;
     let unsaved = environment.save.dirty();
     let button = |key, label, action, twice| choice(window, id, (key, label, twice), action, theme);
@@ -140,13 +281,9 @@ fn on_disk(window: &Window, environment: &OpenEnvironment, disk: &Disk, theme: &
         .on_press(move |window: &mut Window, tx: &mut Tx| {
             library::choose_copy(window, id, true, tx);
         })
-        .build(k)
+        .build(&small(&theme.kit))
         .key("save-copy");
-    let kept = if unsaved {
-        "You have unsaved changes. Mockaw does not write to the file until you choose."
-    } else {
-        "Mockaw does not write to the file until you choose."
-    };
+    let kept = "Mockaw does not write to the file until you choose.";
     let (title, words, mut actions) = match disk {
         Disk::Changed(..) => {
             let theirs = if unsaved {
@@ -157,7 +294,11 @@ fn on_disk(window: &Window, environment: &OpenEnvironment, disk: &Disk, theme: &
             };
             let label = "Keep mine, overwrite the file";
             let mine = button("keep-mine", label, || DiskAction::KeepMine, true);
-            let title = "Another program changed the file";
+            let title = if unsaved {
+                "Another program changed the file, and you have unsaved changes."
+            } else {
+                "Another program changed the file."
+            };
             (title, kept.to_owned(), vec![theirs, mine])
         }
         Disk::Invalid(_, reason) => {
@@ -165,20 +306,52 @@ fn on_disk(window: &Window, environment: &OpenEnvironment, disk: &Disk, theme: &
             let mine = button("keep-mine", label, || DiskAction::KeepMine, true);
             let words =
                 format!("You see the last version that could be read. {kept} The error: {reason}.");
-            ("The file can no longer be read", words, vec![mine])
+            ("The file can no longer be read.", words, vec![mine])
         }
         Disk::Gone => {
             let label = "Write the file again";
             let again = button("keep-mine", label, || DiskAction::KeepMine, false);
             let words = "Mockaw keeps what you see until you close the Environment.".to_owned();
-            ("The file was deleted or moved", words, vec![again])
+            ("The file was deleted or moved.", words, vec![again])
         }
     };
     if unsaved || !matches!(disk, Disk::Changed(..)) {
         actions.push(copy);
     }
-    let callout = Callout::danger().title(title).description(words);
-    notice(callout, actions, theme)
+    let notice = Notice {
+        more: vec![about(words, theme)],
+        actions,
+        ..Notice::danger("not-saved", title, theme)
+    };
+    notice.build(None, theme)
+}
+
+/// How many of `count` are not shown, and the button for all of them.
+fn and_more(
+    count: usize,
+    listing: Listing,
+    button: (&'static str, &str),
+    theme: &Theme,
+) -> Option<El> {
+    let cut = count.checked_sub(SHOWN).filter(|&cut| cut > 0)?;
+    let words = text(format!("and {cut} more"))
+        .font(theme.kit.ty.caption())
+        .color(theme.kit.c.text_base);
+    let line = row().key("more").gap(space::NEAR).items_center();
+    Some(line.child(words).child(show(listing, button, theme)))
+}
+
+/// The first values that were replaced, one under the other, and the way to the others.
+fn repaired(repairs: &[Told], theme: &Theme) -> Vec<El> {
+    let shown = repairs.iter().take(SHOWN).map(|told| {
+        let full = told.full.clone();
+        about(told.words.clone(), theme)
+            .help(full.clone())
+            .description(full)
+    });
+    let button = ("show-repairs", "Show all repairs");
+    let more = and_more(repairs.len(), Listing::Repairs, button, theme);
+    shown.chain(more).collect()
 }
 
 pub(super) fn environment(
@@ -189,33 +362,23 @@ pub(super) fn environment(
     let id = environment.id;
     let mut notices: Vec<El> = not_saved(window, environment, theme).into_iter().collect();
     if let Some(reason) = failure(environment) {
-        let mut callout = Callout::danger()
-            .title("The Mock Server did not start")
-            .description(reason.clone())
-            .banner();
         // Both of the server's errors about the port begin like this.
-        if reason.starts_with("Port ") {
-            callout = callout.action(change_port(theme));
-        }
-        let notice = callout.build(&theme.kit).key("start-failed");
-        notices.push(motion::notice(notice));
+        let port = reason.starts_with("Port ");
+        let notice = Notice {
+            actions: port.then(|| change_port(theme)).into_iter().collect(),
+            ..Notice::danger("start-failed", reason, theme)
+        };
+        notices.push(notice.build(None, theme));
     }
-    if !environment.problems.is_empty() {
-        let callout = Callout::warning()
-            .title("The Mock Server reported problems")
-            .description(lines(&environment.problems));
-        let dismiss = move || Action::DismissProblems(id);
-        notices.push(dismissable(callout, "problems", dismiss, theme));
-    }
+    notices.extend(reported(window, environment, theme));
     if !environment.repairs.is_empty() {
-        let mut callout = Callout::warning()
-            .title("Invalid values were replaced on open. The file has not been changed.")
-            .description(lines(&environment.repairs));
-        if environment.repairs.len() > SHOWN {
-            callout = callout.action(show_repairs(theme));
-        }
-        let dismiss = move || Action::DismissRepairs(id);
-        notices.push(dismissable(callout, "repairs", dismiss, theme));
+        let words = "Invalid values were replaced on open. The file has not been changed.";
+        let notice = Notice {
+            more: repaired(&environment.repairs, theme),
+            ..Notice::warning("repairs", words, theme)
+        };
+        let dismiss = dismiss(move || Action::DismissRepairs(id), theme);
+        notices.push(notice.build(Some(dismiss), theme));
     }
     notices
 }

@@ -1,20 +1,23 @@
 //! How things move. `docs/motion.md` has the rules: whatever is not named here stands still.
 
-use rune::{Cx, El, KeyEvent, Spring, SpringPair, Transition, Tx, el};
+use rune::{Curve, Cx, Easing, El, KeyEvent, Spring, SpringPair, Transition, Tx, el};
 use rune_kit::Kit;
 
 use crate::Window;
 use crate::state::{Action, Edit};
 
 /// How long what comes or changes its place takes, such as a row that steps aside for a dragged one.
-pub(crate) const COME: Spring = Spring::new(0.2, 0.0);
+const COME: Spring = Spring::new(0.2, 0.0);
 /// How long what a tab shows takes to fade in.
 const SOON: Spring = Spring::new(0.1, 0.0);
+/// The same for the buttons of what is hovered. With less motion Rune gives a spring 0.18 s, and
+/// leaves this as short as it is.
+const HOVER: Curve = Curve::tween(0.1, Easing::EASE_OUT);
 /// How long what goes takes. It is soon out of the way of what comes.
 const GO: Spring = Spring::new(0.06, 0.0);
 /// The points between where something comes from and where it stays.
 const STEP: f32 = 12.0;
-/// The same for a notice, which is as wide as the window and so moves less.
+/// The same for a notice, which is as wide as the panel and so moves less.
 const LESS: f32 = 6.0;
 
 /// The seconds a restart takes before its button shows that it works.
@@ -56,7 +59,6 @@ pub(crate) fn pace(action: &Action, tx: &mut Tx) {
     match action {
         // Done many times a minute, and all of what is shown is replaced.
         Action::Select(_)
-        | Action::SelectRoute(_)
         | Action::SelectResponse(_)
         | Action::SelectBucket(_)
         | Action::SelectCallback(_)
@@ -126,6 +128,43 @@ pub(crate) fn toast(toast: El) -> El {
         .transition(comes(0.0, STEP).springs(SpringPair::new(COME, GO)))
         .motion(COME)
         .enter_in_instant()
+}
+
+/// How the rows of a list go to another place: only aside for a `dragged` one. Else the rows of the
+/// list beside a Route would come from where they are in the overview.
+pub(crate) fn rows(dragged: bool) -> Spring {
+    if dragged { COME } else { Spring::NONE }
+}
+
+/// What comes when a row or a tab is hovered. It goes at once.
+pub(crate) fn on_hover(shown: El) -> El {
+    shown.group_motion(HOVER, Spring::NONE)
+}
+
+/// What goes and comes back at once when a row or a tab is hovered.
+pub(crate) fn hover_at_once(shown: El) -> El {
+    shown.group_motion(Spring::NONE, Spring::NONE)
+}
+
+/// What the tabs of the open Routes do once their places change.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) enum Tabs {
+    /// One was closed.
+    Slide,
+    #[default]
+    Jump,
+}
+
+/// The tab of an open Route, which fades in when the Route is opened.
+pub(crate) fn route_tab(tab: El, tabs: Tabs) -> El {
+    let fade = SpringPair::new(SOON, Spring::NONE);
+    let tab = tab
+        .transition(Transition::opacity().springs(fade))
+        .enter_in_instant();
+    match tabs {
+        Tabs::Slide => tab.motion(COME),
+        Tabs::Jump => tab,
+    }
 }
 
 /// Fades in and out in its place.

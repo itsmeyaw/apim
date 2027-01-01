@@ -119,6 +119,8 @@ pub struct Logs {
     socket_number: u64,
     /// The listed ones, newest first. Empty while the list is not shown.
     pub rows: Vec<LogRow>,
+    /// How many there are to list, also those that the filter hides.
+    pub kept: usize,
     /// Counts the changes to `rows`.
     pub version: u64,
     /// Kept even after the list drops it, so that it can still be read.
@@ -140,6 +142,7 @@ impl Default for Logs {
             sockets: VecDeque::new(),
             socket_number: 0,
             rows: Vec::new(),
+            kept: 0,
             version: 0,
             selected: None,
             recording: false,
@@ -200,6 +203,11 @@ fn matches(row: &LogRow, filter: &str) -> bool {
 }
 
 impl Logs {
+    /// Whether there is no request to show or to filter.
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_empty() && self.filter.is_empty() && self.selected().is_none()
+    }
+
     /// The selected Transaction, unless the filter hides it.
     pub fn selected(&self) -> Option<&LogRow> {
         let selected = self.selected.as_ref()?;
@@ -228,6 +236,7 @@ impl Logs {
     /// Lists what is kept now.
     fn refresh(&mut self) {
         let kept = self.kept();
+        self.kept = kept.len();
         let filtered = !self.filter.trim().is_empty();
         let mut known = std::mem::take(&mut self.matches);
         self.rows.clear();
@@ -417,6 +426,12 @@ impl Workspace {
     }
 
     fn change_list(&mut self, action: LogsAction) {
+        // Who empties the list has seen the failed Callbacks in it.
+        if matches!(action, LogsAction::Clear)
+            && let Some(entry) = self.selected.and_then(|id| self.environment_mut(id))
+        {
+            entry.problems = entry.problems_not_in_logs().into_iter().cloned().collect();
+        }
         let Some(logs) = self.selected_logs() else {
             return;
         };
@@ -554,6 +569,7 @@ impl Workspace {
         entry.logs.notice = Some(notice);
         let mut effects: Vec<Effect> = write_file(&folder, file).into_iter().collect();
         if added {
+            effects.extend(self.remember());
             effects.extend(self.edited(id));
         }
         effects.push(Effect::Announce(said));

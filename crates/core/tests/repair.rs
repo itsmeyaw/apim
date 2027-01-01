@@ -131,6 +131,40 @@ fn each_repair_is_also_worded_for_a_person() {
 }
 
 #[test]
+fn what_would_have_been_allowed_is_worded_for_a_person_with_empty_and_not_set() {
+    let opened = open(&json!({
+        "lastMigration": 33,
+        "tlsOptions": { "type": "x" },
+        "routes": [{ "method": "x", "responseMode": "x", "responses": [] }],
+    }));
+    for (line, problem) in [
+        (
+            "\"tlsOptions.type\" must be \"CERT\" or \"PFX\", so it is now \"CERT\"",
+            "\"tlsOptions.type\" must be one of [CERT, PFX]",
+        ),
+        (
+            "\"routes[0].responseMode\" must be \"RANDOM\", \"SEQUENTIAL\", \
+             \"DISABLE_RULES\", \"FALLBACK\" or not set, so it is now not set",
+            "\"routes[0].responseMode\" must be one of [null, RANDOM, SEQUENTIAL, DISABLE_RULES, \
+             FALLBACK]",
+        ),
+        (
+            "\"routes[0].method\" must be \"all\", \"get\", \"post\", \"put\", \"patch\", \
+             \"delete\", \"head\", \"options\", \"propfind\", \"proppatch\", \"move\", \"copy\", \
+             \"mkcol\", \"lock\", \"unlock\" or empty, so it is now \"get\"",
+            "\"routes[0].method\" must be one of [, all, get, post, put, patch, delete, head, \
+             options, propfind, proppatch, move, copy, mkcol, lock, unlock]",
+        ),
+    ] {
+        let explained = &opened.explained;
+        assert!(explained.iter().any(|l| l == line), "{explained:#?}");
+        // `validate` keeps to Mockoon's wording.
+        let repairs = &opened.repairs;
+        assert!(repairs.iter().any(|r| r == problem), "{repairs:#?}");
+    }
+}
+
+#[test]
 fn duplicated_uuids_are_renewed_and_the_first_keeps_its_place() {
     let id = "11111111-1111-4111-8111-111111111111";
     let folder = "22222222-2222-4222-8222-222222222222";

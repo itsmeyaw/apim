@@ -385,8 +385,11 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
 
 - A file that is missing or cannot be read stays in the list of open Environments with its error.
   Mockoon drops it from the list.
-- What was repaired on open is worded for a person: `"latency" was missing and is now 0`.
-  `validate` prints Mockoon's wording.
+- What was repaired on open is worded for a person and names the Route and Response:
+  `"responseMode" of Route GET /search was not valid, so it is now not set`. `validate` prints
+  Mockoon's wording. The notice has the first three; "Show all repairs" lists all of them.
+- A failed Callback is told in few words; its tooltip has the message of the server. Logs do not
+  repeat it above their list.
 - A running Mock Server has a Restart button and a Stop button. Mockoon has one button that becomes
   "restart" only after a change that needs it.
 - A disabled Route has an icon that says so, besides being dimmed.
@@ -440,8 +443,8 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
 - The shortcuts are Mockoon's, for what Mockaw has. There is no zoom, and no new Environment or
   Route from the clipboard. A focused text field gets its keys first, so for example Cmd or Ctrl
   with an arrow moves the cursor there instead of changing the Environment.
-- The command palette scores as Mockoon's does. It has no list of recently used commands and does
-  not highlight the matched letters. It also jumps to Callbacks. It has no commands to switch proxy
+- The command palette scores as Mockoon's does, but what has the typed text in one piece comes
+  first. It has no list of recently used commands. It also jumps to Callbacks. It has no commands to switch proxy
   or recording, clear the logs, add a header, show a part of the Response, or copy to the clipboard.
 - A new version is downloaded only when the user asks for it, and installed only when they agree to
   the restart. Mockoon downloads it by itself. Looking for it can be switched off (docs/update-key.md

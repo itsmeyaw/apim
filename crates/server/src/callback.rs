@@ -501,6 +501,12 @@ fn target(url: &str) -> Result<Uri, String> {
     Ok(uri)
 }
 
+/// The path and query that a Callback to `url` asks for, unless it has no path or cannot be sent.
+pub fn callback_path(url: &str) -> Option<String> {
+    let uri = target(url).ok().filter(|uri| uri.path() != "/")?;
+    uri.path_and_query().map(ToString::to_string)
+}
+
 /// Sends the request and follows redirects, as Node's `fetch` does.
 async fn exchange(client: &HttpClient<Full<Bytes>>, call: &Call) -> Result<Answer, String> {
     let mut uri = target(&call.url)?;

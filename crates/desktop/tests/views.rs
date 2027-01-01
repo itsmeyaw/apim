@@ -2,6 +2,7 @@
 
 #[expect(dead_code, reason = "shared with the other tests")]
 mod common;
+#[expect(dead_code, reason = "shared with the other tests")]
 mod ui;
 
 use std::collections::BTreeMap;
@@ -9,7 +10,7 @@ use std::path::PathBuf;
 
 use common::{Folder, shown, wait, window};
 use mockaw_desktop::Window;
-use rune::{Key, Mods, Runtime};
+use rune::{ElementInfo, Key, Mods, Runtime};
 use serde_json::{Value, json};
 use ui::{
     choose, click, confirm, loaded, press, retype, saved, search, step, tab, tap, type_text, view,
@@ -86,6 +87,7 @@ fn open(folder: &Folder, environment: &Value) -> (Runtime<Window>, PathBuf) {
     let file = folder.environment("shop.json", environment);
     let mut rt = window(folder, &[&file]);
     wait(&mut rt, "the file", loaded);
+    ui::show_route(&mut rt);
     step(&mut rt);
     (rt, file)
 }
@@ -157,7 +159,6 @@ fn edit_http_route(rt: &mut Runtime<Window>) {
     retype(rt, "documentation", "Greets");
     choose(rt, "response-mode", "Sequential");
     search(rt, "status", "201", "201 Created");
-    retype(rt, "latency", "25");
     retype(rt, "response-label", "Made");
 
     retype(rt, "body", "new");
@@ -173,9 +174,8 @@ fn edit_http_route(rt: &mut Runtime<Window>) {
     tab(rt, "response-tabs", "Rules");
     choose(rt, "rule-target-0", "Header");
     retype(rt, "rule-modifier-0", "Accept");
-    choose(rt, "rule-operator-0", "matches regex");
+    choose(rt, "rule-operator-0", "does not match regex");
     retype(rt, "rule-value-0", "json");
-    tap(rt, "rule-invert-0");
     choose(rt, "rules-operator", "All Rules match");
 
     tab(rt, "response-tabs", "Callbacks");
@@ -183,11 +183,13 @@ fn edit_http_route(rt: &mut Runtime<Window>) {
     retype(rt, "delay-0", "30");
 
     tab(rt, "response-tabs", "Settings");
+    retype(rt, "latency", "25");
     tap(rt, "disable-templating");
     tap(rt, "fallback-404");
 
-    search(rt, "response", "404", "2. 404");
-    tap(rt, "set-default");
+    click(rt, "option", "Response 404 Not Found");
+    let menu = ui::response_menu(rt);
+    ui::from_menu(rt, &menu, "Set as default");
     tab(rt, "response-tabs", "Body");
 }
 
@@ -377,6 +379,34 @@ fn the_proxy_view_edits_the_target_and_its_headers() {
     assert!(shown(&rt).contains("Nothing is proxied"));
 }
 
+/// Picks `item` of the menu of the Data Bucket or the Callback that is shown.
+fn act(rt: &mut Runtime<Window>, item: &str) {
+    tap(rt, "thing-actions");
+    click(rt, "menuitem", item);
+}
+
+#[test]
+fn a_secondary_press_on_a_row_of_setup_shows_it_and_opens_its_menu() {
+    let folder = Folder::new();
+    let (mut rt, file) = open(&folder, &everything());
+    view(&mut rt, "Settings");
+    let mut rows = rt.elements().into_iter();
+    let key = format!("callbacks-{FIRST}");
+    let row = rows.find(|e| e.key.as_deref() == Some(&key));
+    let [x, y, ..] = row.expect("the Callback").rect;
+    rt.secondary_down(x + 20.0, y + 10.0);
+    rt.secondary_up(x + 20.0, y + 10.0);
+    step(&mut rt);
+    assert_eq!(
+        rt.state.workspace.view,
+        mockaw_desktop::state::View::Callbacks
+    );
+    click(&mut rt, "menuitem", "Duplicate");
+    saved(&mut rt, &file, |f| {
+        f["callbacks"][1]["name"] == "Notify (copy)"
+    });
+}
+
 #[test]
 fn the_data_view_adds_formats_copies_moves_and_deletes_buckets() {
     let folder = Folder::new();
@@ -398,15 +428,16 @@ fn the_data_view_adds_formats_copies_moves_and_deletes_buckets() {
     let why = format.and_then(|button| button.help.as_deref());
     assert_eq!(why, Some("EOF while parsing an object at line 1 column 1"));
 
-    tap(&mut rt, "duplicate");
-    tap(&mut rt, "up");
+    act(&mut rt, "Duplicate");
+    act(&mut rt, "Move up");
     let written = saved(&mut rt, &file, |f| f["data"][2]["name"] == "Fresh (copy)");
     assert_eq!(written["data"][3]["name"], "Fresh");
     assert_ne!(written["data"][2]["id"], written["data"][3]["id"]);
 
     // The CRUD Route uses the first one.
     click(&mut rt, "listitem", "Things");
-    confirm(&mut rt, "Delete Data Bucket");
+    act(&mut rt, "Delete");
+    click(&mut rt, "menuitem", "Confirm delete");
     let written = saved(&mut rt, &file, |f| {
         f["routes"][2]["responses"][0]["databucketID"] == ""
     });
@@ -443,7 +474,8 @@ fn the_callbacks_view_adds_edits_and_deletes_callbacks() {
 
     // The first Response of the first Route sends the first one.
     click(&mut rt, "listitem", "Tell");
-    confirm(&mut rt, "Delete Callback");
+    act(&mut rt, "Delete");
+    click(&mut rt, "menuitem", "Confirm delete");
     saved(&mut rt, &file, |f| {
         f["routes"][0]["responses"][0]["callbacks"] == json!([])
     });
@@ -463,11 +495,11 @@ fn rules_and_sent_callbacks_are_added_ordered_and_deleted() {
     tap(&mut rt, "add-rule");
     choose(&mut rt, "rule-target-2", "Query string");
     retype(&mut rt, "rule-value-2", "3");
-    tap(&mut rt, "rule-up-2");
+    ui::from_menu(&mut rt, "rule-more-2", "Move up");
     saved(&mut rt, &file, |f| {
         f["routes"][0]["responses"][0]["rules"][1]["target"] == "query"
     });
-    confirm(&mut rt, "Delete Rule 2");
+    ui::delete_from_menu(&mut rt, "rule-more-1");
     saved(&mut rt, &file, |f| {
         let rules = &f["routes"][0]["responses"][0]["rules"];
         rules.as_array().map(Vec::len) == Some(2) && rules[1]["target"] == "body"
@@ -476,11 +508,11 @@ fn rules_and_sent_callbacks_are_added_ordered_and_deleted() {
     tab(&mut rt, "response-tabs", "Callbacks");
     tap(&mut rt, "add-send");
     choose(&mut rt, "send-1", "Audit");
-    tap(&mut rt, "send-up-1");
+    ui::from_menu(&mut rt, "send-more-1", "Move up");
     saved(&mut rt, &file, |f| {
         f["routes"][0]["responses"][0]["callbacks"][0]["uuid"] == SECOND
     });
-    confirm(&mut rt, "Delete Callback 1");
+    ui::delete_from_menu(&mut rt, "send-more-0");
     saved(&mut rt, &file, |f| {
         let sent = &f["routes"][0]["responses"][0]["callbacks"];
         sent.as_array().map(Vec::len) == Some(1) && sent[0]["uuid"] == FIRST
@@ -498,26 +530,56 @@ fn a_path_that_cannot_be_served_is_pointed_out() {
     assert!(shown(&rt).contains("cannot contain query parameters"));
 
     click(&mut rt, "treeitem", "GET /live?a=1");
-    tap(&mut rt, "duplicate");
+    ui::from_menu(&mut rt, "route-more", "Duplicate");
     assert!(shown(&rt).contains("cannot contain query parameters"));
     retype(&mut rt, "path", "twice");
     assert!(!shown(&rt).contains("An earlier Route"));
-    tap(&mut rt, "duplicate");
+    ui::from_menu(&mut rt, "route-more", "Duplicate");
     assert!(shown(&rt).contains("An earlier Route has the same method and path"));
 }
 
-#[test]
-fn one_of_fifty_responses_is_found_by_typing() {
-    let folder = Folder::new();
+/// A window with a Route of fifty Responses, and its file.
+fn fifty(folder: &Folder) -> (Runtime<Window>, PathBuf) {
     let mut environment = everything();
     let responses: Vec<Value> = (0..50)
         .map(|n| json!({ "label": format!("case {n}"), "statusCode": 200 + n % 5 }))
         .collect();
     environment["routes"][0]["responses"] = responses.into();
-    let (mut rt, file) = open(&folder, &environment);
-    tap(&mut rt, "response-trigger");
-    type_text(&mut rt, "case 47");
-    click(&mut rt, "option", "48. 202 case 47");
+    open(folder, &environment)
+}
+
+/// The row of the Response that is called `name`.
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+fn response_row(rt: &Runtime<Window>, name: &str) -> ElementInfo {
+    let mut elements = rt.elements().into_iter();
+    let row = elements.find(|e| e.accessible_name.as_deref() == Some(name));
+    row.expect("the row")
+}
+
+/// Fails unless `row` is in sight in the list of Responses, which leaves room for the body.
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+fn in_sight(rt: &Runtime<Window>, row: &ElementInfo) {
+    let mut elements = rt.elements().into_iter();
+    let list = elements.find(|e| e.key.as_deref() == Some("responses-scroll-area"));
+    let [_, top, _, height] = list.expect("the list").rect;
+    assert!(height <= 204.0, "{height}");
+    assert!(row.rect[1] >= top && row.rect[1] + row.rect[3] <= top + height);
+}
+
+#[test]
+fn one_of_fifty_responses_is_edited_in_its_row() {
+    let folder = Folder::new();
+    let (mut rt, file) = fifty(&folder);
+    let row = response_row(&rt, "Response 202 case 47");
+    tap(&mut rt, row.key.as_deref().expect("a key"));
+    // What is added is shown, wherever the list was.
+    tap(&mut rt, "add-response");
+    in_sight(&rt, &response_row(&rt, "Response 200 OK"));
+    // Another page starts the list at the top again.
+    view(&mut rt, "Data");
+    view(&mut rt, "Routes");
+    in_sight(&rt, &response_row(&rt, "Response 200 OK"));
+    tap(&mut rt, row.key.as_deref().expect("a key"));
     retype(&mut rt, "response-label", "found");
     saved(&mut rt, &file, |f| {
         f["routes"][0]["responses"][47]["label"] == "found"
@@ -528,6 +590,45 @@ fn one_of_fifty_responses_is_found_by_typing() {
     saved(&mut rt, &file, |f| {
         f["routes"][0]["responses"][47]["statusCode"] == 299
     });
+}
+
+#[test]
+fn the_keyboard_goes_through_the_responses_and_typing_finds_one() {
+    let folder = Folder::new();
+    let (mut rt, _) = fifty(&folder);
+    let focused = |rt: &Runtime<Window>| {
+        let mut elements = rt.elements().into_iter();
+        let row = elements.find(|e| e.focused).expect("the focus");
+        in_sight(rt, &row);
+        row.accessible_name.expect("a name")
+    };
+    let first = response_row(&rt, "Response 201 case 1");
+    tap(&mut rt, first.key.as_deref().expect("a key"));
+    for (key, name) in [
+        (Key::End, "Response 200 case 0"),
+        (Key::Down, "Response 200 case 0"),
+        (Key::Home, "Response 201 case 1"),
+        (Key::Up, "Response 201 case 1"),
+        (Key::Down, "Response 202 case 2"),
+    ] {
+        press(&mut rt, key, Mods::default());
+        assert_eq!(focused(&rt), name);
+    }
+    type_text(&mut rt, "204");
+    assert_eq!(focused(&rt), "Response 204 case 4");
+    for _ in 0..90 {
+        rt.frame(1.0 / 60.0);
+    }
+    type_text(&mut rt, "case 47");
+    assert_eq!(focused(&rt), "Response 202 case 47");
+    press(&mut rt, Key::Enter, Mods::default());
+    let row = response_row(&rt, "Response 202 case 47");
+    let response = rt
+        .state
+        .workspace
+        .document()
+        .and_then(|d| d.response.clone());
+    assert_eq!(row.key, response.map(|uuid| format!("response-{uuid}")));
 }
 
 #[test]
@@ -570,7 +671,6 @@ fn an_http_route_can_stream_and_a_passphrase_is_masked() {
     choose(&mut rt, "streaming-mode", "Stream to each client");
     retype(&mut rt, "interval", "250");
     assert!(shown(&rt).contains("Mockoon ignores this"));
-    assert!(shown(&rt).contains("Settings (streaming)"));
     saved(&mut rt, &file, |f| {
         let route = &f["routes"][0];
         route["streamingMode"] == "UNICAST" && route["streamingInterval"] == 250

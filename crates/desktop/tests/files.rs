@@ -110,6 +110,7 @@ fn on_a_free_port(rt: &mut Runtime<Window>) {
 fn a_change_by_another_program_is_taken_and_the_server_follows() {
     let folder = Folder::new();
     let (mut rt, file) = shop_window(&folder);
+    ui::show_route(&mut rt);
     let shop_id = id(&rt.state, "Shop");
     send(&mut rt, Action::Start(shop_id));
     wait(&mut rt, "the start", |w| {
@@ -609,7 +610,7 @@ fn a_dropped_specification_is_imported_and_is_not_listed() {
     let data = Folder::new();
     let mut rt = window(&data, &[]);
     pause(&mut rt);
-    let words = "drop files on this window: Environment Files and OpenAPI specifications.";
+    let words = "You can also drop files on this window.";
     assert!(shown(&rt).contains(words));
 
     drop_on(&mut rt, vec![pets.clone()]);
@@ -770,8 +771,7 @@ fn a_drag_over_a_dialog_of_the_app_is_told_that_it_has_to_wait() {
     rt.drag_files_leave();
     step(&mut rt);
 
-    click(&mut rt, "Import, export and settings");
-    rt.click_by_role("menuitem", "Settings…");
+    click(&mut rt, "Settings");
     step(&mut rt);
     rt.drag_files(vec![pets], Some((600.0, 300.0)));
     step(&mut rt);
@@ -868,8 +868,8 @@ fn an_import_from_the_menu_waits_for_a_running_one_that_may_fail() {
 
     let (url, serve) = held("200 OK", PETS);
     serve.send(()).expect("a waiting server");
-    click(&mut rt, "Import, export and settings");
-    rt.click_by_role("menuitem", "Import OpenAPI from a URL…");
+    click(&mut rt, "Import");
+    rt.click_by_role("menuitem", "OpenAPI from a URL…");
     step(&mut rt);
     type_text(&mut rt, &url);
     click(&mut rt, "Import…");
@@ -904,6 +904,27 @@ fn a_specification_is_not_written_over_by_its_own_import() {
 }
 
 #[test]
+fn what_a_newer_version_remembers_stays_in_the_list() {
+    let folder = Folder::new();
+    let (mut rt, _) = shop_window(&folder);
+    let list = folder.0.join("environments.json");
+    let read = || serde_json::from_str::<Value>(&fs::read_to_string(&list).ok()?).ok();
+    wait(&mut rt, "the list", |_| read().is_some());
+    drop(rt);
+    let mut newer = read().expect("the list");
+    newer["pinned"] = json!({ "first": [1, 2] });
+    fs::write(&list, newer.to_string()).expect("written");
+
+    let mut rt = window(&folder, &[]);
+    wait(&mut rt, "the file", loaded);
+    send(&mut rt, Action::Show(View::Data));
+    wait(&mut rt, "the save", |_| {
+        read().is_some_and(|list| list["view"] == "Data")
+    });
+    assert_eq!(read().expect("the list")["pinned"], newer["pinned"]);
+}
+
+#[test]
 fn the_selection_the_view_and_the_column_widths_are_remembered() {
     let folder = Folder::new();
     let shop_file = folder.environment("shop.json", &shop("Shop", 0));
@@ -917,13 +938,13 @@ fn the_selection_the_view_and_the_column_widths_are_remembered() {
     send(&mut rt, Action::Select(bank_id));
     send(&mut rt, Action::Show(View::Data));
     let columns = Columns {
-        environments: 0.3,
-        routes: 0.4,
+        environments: 300.0,
+        list: 240.0,
     };
     send(&mut rt, Action::Resize(columns));
     let list = data.0.join("environments.json");
     wait(&mut rt, "the list", |_| {
-        fs::read_to_string(&list).is_ok_and(|text| text.contains("0.4"))
+        fs::read_to_string(&list).is_ok_and(|text| text.contains("240.0"))
     });
     drop(rt);
 

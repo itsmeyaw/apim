@@ -498,7 +498,11 @@ impl Arrivals {
     fn problem(&self, problem: String) {
         if let Some(list) = self.problems.upgrade() {
             let mut gathered = list.lock().unwrap_or_else(PoisonError::into_inner);
-            if gathered.len() < MAX_PROBLEMS && !gathered.contains(&problem) {
+            if !gathered.contains(&problem) {
+                // The window lists the newest, and no more of them.
+                if gathered.len() >= MAX_PROBLEMS {
+                    gathered.remove(0);
+                }
                 gathered.push(problem);
             }
         }

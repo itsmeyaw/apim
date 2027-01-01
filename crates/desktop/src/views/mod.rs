@@ -1,18 +1,17 @@
 //! The window, one module for each region.
 
+mod adding;
 mod body;
 mod callbacks;
 pub(crate) mod commands;
 mod data;
 mod dialogs;
 mod environments;
-mod footer;
 mod fuzzy;
 mod header;
 mod headers;
 mod library;
 mod logs;
-mod master;
 mod notices;
 pub(crate) mod openapi;
 pub(crate) mod palette;
@@ -21,46 +20,107 @@ mod proxy;
 mod route;
 mod routes;
 mod settings;
+mod setup;
 mod socket_log;
 mod status;
+mod strip;
 mod update;
-mod widgets;
+pub(crate) mod widgets;
 
 pub(crate) use widgets::{MenuAt, pretty};
+use widgets::{blank, says};
 
+use std::ops::Range;
 use std::path::Path;
 
-use rune::{Cx, El, KeyPlatform, ScrollSpec, TextStyle, Tx, col, el, row, text};
+use rune::{
+    Color, Cx, El, KeyPlatform, ScrollSpec, TextDecoration, TextStyle, Tx, col, el, row, text,
+};
 use rune_kit::shell::SplitPane;
 use rune_kit::{
     Button, ButtonVariant, Kit, ScrollBar, ScrollBarStyle, TooltipAppearance, TooltipStyle,
     native_menu_bar, root as with_overlays,
 };
 
-use crate::Window;
 use crate::motion;
 use crate::state::{Action, Columns, Content, OpenEnvironment, ThemeChoice, View};
-use crate::theme::{Theme, space};
+use crate::theme::{Theme, size, space};
+use crate::{Place, Window};
 
+pub(crate) use adding::{New, fill};
 pub(crate) use library::ask_destination;
-pub(crate) use route::Tab;
+pub(crate) use logs::{Half, focused_request, keep_focus};
+pub(crate) use route::{About, Tab, reveal as reveal_response};
+pub(crate) use strip::reveal as reveal_tab;
 
-/// The sizes of the last frame's editor box, Route editor and header.
-type Room = (Option<[f32; 2]>, Option<[f32; 2]>, Option<[f32; 2]>);
+/// The size of the last frame's Route editor.
+type Room = Option<[f32; 2]>;
 
-/// The height of a macOS titlebar.
-const TITLEBAR: f32 = 28.0;
+/// The space between the sidebar and the panel, which is what is dragged.
+const GRIP: f32 = space::NEAR;
+/// The panel from which there is a list beside a Route.
+const WITH_LIST: f32 = 690.0;
+/// What a Route keeps beside the list.
+const ROUTE_LEAST: f32 = 440.0;
+/// The list of Logs and Setup in a narrower panel.
+const LIST_MOST: f32 = 228.0;
+/// The tabs Routes, Logs and Setup, about. What is to their right has to fit in the rest.
+const FIXED_TABS: f32 = 192.0;
 
-/// The strip the macOS window buttons lie on, which moves and zooms the window as a titlebar does.
-fn title_strip(k: &Kit) -> El {
-    let divider = el().w_full().h(1.0).fill(k.c.border_muted);
-    col()
-        .key("title-strip")
-        .w_full()
-        .h(TITLEBAR)
-        .justify_end()
-        .window_drag()
-        .child(divider)
+/// How wide the columns are in this frame.
+struct Widths {
+    /// The width that the sidebar and the panel share.
+    both: f32,
+    sidebar: f32,
+    panel: f32,
+    list: f32,
+    /// Whether the list of Routes is beside a Route.
+    beside: bool,
+}
+
+impl Widths {
+    fn new(window: f32, columns: Columns) -> Self {
+        let both = window - GRIP - space::NEAR;
+        let sidebar = columns.environments;
+        let panel = both - sidebar;
+        let beside = panel >= WITH_LIST;
+        let most = if beside {
+            panel - ROUTE_LEAST
+        } else {
+            LIST_MOST
+        };
+        Self {
+            both,
+            sidebar,
+            panel,
+            list: columns.list.min(most),
+            beside,
+        }
+    }
+
+    /// Whether `count` tabs of Routes do not fit, each of them at `least` so wide.
+    fn overflow(&self, count: u16, least: f32) -> bool {
+        let fixed = if self.beside { self.list } else { FIXED_TABS };
+        fixed + f32::from(count) * (least + space::NEAR) > self.panel
+    }
+}
+
+/// What lies at the top of the window. On macOS it drags and zooms the window as a titlebar does.
+fn titlebar(strip: El) -> El {
+    let strip = strip.w_full().h(size::STRIP);
+    if cfg!(target_os = "macos") {
+        strip.window_drag()
+    } else {
+        strip
+    }
+}
+
+/// The tabs above the panel.
+fn title_strip(window: &Window, widths: &Widths, theme: &Theme, layer: &mut Vec<El>) -> El {
+    let open = window.workspace.selected_environment();
+    let document = open.and_then(OpenEnvironment::document);
+    let tabs = document.map(|document| strip::view(window, document, widths, theme, layer));
+    titlebar(row().key("title-strip").items_center().children(tabs))
 }
 
 /// A handler that sends an [`Action`] to the state.
@@ -99,46 +159,40 @@ pub(crate) fn root(window: &Window, cx: &mut Cx<Window>) -> El {
     cx.help_look(TooltipStyle::from_kit(k, TooltipAppearance::Standard).help_look());
     // Menus, open selects, dialogs and notices above the window.
     let mut layer = Vec::new();
-    // The code editors need their height in points, and both kinds of tabs their width. Asking for
-    // what the view does not have would lay out the whole window twice when the view changes.
+    let widths = Widths::new(cx.window_size().0, window.workspace.columns);
+    window.list_beside.set(widths.beside);
+    // Asking for what the view does not have would lay out the whole window twice when it changes.
     let view = window.workspace.view;
-    let edits = matches!(view, View::Routes | View::Data | View::Callbacks);
-    let room = (
-        edits.then(|| cx.layout_size(widgets::BOX)).flatten(),
-        (view == View::Routes)
-            .then(|| cx.layout_size("route"))
-            .flatten(),
-        cx.layout_size("header"),
-    );
-    let columns = SplitPane::horizontal(
-        window.workspace.columns.environments,
-        environments::view(window, &theme, &mut layer),
-        main_area(window, room, &theme, &mut layer),
-    )
-    .key("columns")
-    .min_sizes(ENVIRONMENTS_MIN_WIDTH, MAIN_MIN_WIDTH)
-    .label("Resize the Environment column")
-    .tab_stop(true)
-    .divider_color(k.c.border_muted)
-    .on_change_tx(|window: &mut Window, environments, tx| {
-        let columns = Columns {
-            environments,
-            ..window.workspace.columns
-        };
-        window.dispatch(Action::Resize(columns), tx);
-    })
-    .build(k);
+    let route = window.workspace.document().and_then(|d| d.route.as_ref());
+    let routes = view == View::Routes && route.is_some();
+    let room = routes.then(|| cx.layout_size("route")).flatten();
+    let strip = title_strip(window, &widths, &theme, &mut layer);
+    // The window's own buttons are above the sidebar, but not in full screen or on other systems.
+    let buttons = (cx.titlebar_inset() > 0.0).then(|| titlebar(el().key("window-buttons")));
+    let sidebar = environments::view(window, cx, &theme, &mut layer);
+    // The space below is theirs, so that what is dragged between them reaches the window's edge.
+    let sidebar = col()
+        .w_full()
+        .h_full()
+        .pb(space::NEAR)
+        .children(buttons)
+        .child(sidebar.grow(1.0).min_h(0.0));
+    let panel = panel(window, room, &widths, &theme, &mut layer);
+    let panel = col()
+        .w_full()
+        .h_full()
+        .pb(space::NEAR)
+        .child(strip)
+        .child(panel.grow(1.0).min_h(0.0));
+    let columns = with_sidebar(sidebar, panel, &widths, &theme);
     let bar = menu_bar(window, cx, k, &mut layer);
-    // Only macOS draws the window buttons over the content, and not in full screen.
-    let strip = (cx.titlebar_inset() > 0.0).then(|| title_strip(k));
     let page = col()
         .w_full()
         .h_full()
-        .fill(k.c.bg_base)
+        .fill(k.c.bg_deep)
         .on_drop_files(|window: &mut Window, files, tx| {
             window.dispatch(Action::Open(files.to_vec()), tx);
         })
-        .children(strip)
         .children(bar)
         .child(
             col()
@@ -146,11 +200,33 @@ pub(crate) fn root(window: &Window, cx: &mut Cx<Window>) -> El {
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
+                .pr(space::NEAR)
                 .child(columns),
-        )
-        .child(footer::view(&window.workspace, &theme).key("foot"));
+        );
     dialogs(window, &theme, &mut layer);
     motion::root(with_overlays(page, layer), cx.system_reduced_motion())
+}
+
+/// The `sidebar` and the `panel`, with what is dragged between them.
+fn with_sidebar(sidebar: El, panel: El, widths: &Widths, theme: &Theme) -> El {
+    let both = widths.both;
+    SplitPane::horizontal(widths.sidebar / both, sidebar, panel)
+        .key("columns")
+        .divider_width(GRIP)
+        .handle_size(GRIP)
+        .min_sizes(Columns::ENVIRONMENTS.0, both - Columns::ENVIRONMENTS.1)
+        .label("Resize the sidebar")
+        .tab_stop(true)
+        .divider_color(Color::TRANSPARENT)
+        .active_color(Color::TRANSPARENT)
+        .on_change_tx(move |window: &mut Window, share, tx| {
+            let columns = Columns {
+                environments: share * both,
+                ..window.workspace.columns
+            };
+            window.dispatch(Action::Resize(columns), tx);
+        })
+        .build(&theme.kit)
 }
 
 /// The dialogs that are open, over what is in `layer`.
@@ -169,12 +245,11 @@ fn dialogs(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
 pub(crate) fn dialog_open(window: &Window) -> bool {
     let workspace = &window.workspace;
     let unwritten = |e: &OpenEnvironment| e.save.problem.is_some();
-    let repairs = workspace.selected_environment();
     window.preferences.is_some()
         || window.specification.is_some()
         || window.palette.is_some()
         || window.duplicating
-        || window.repairs_open && repairs.is_some_and(|e| !e.repairs.is_empty())
+        || dialogs::listed(window).is_some()
         || workspace.offer.is_some()
         || workspace.reimport.is_some()
         || workspace.update.open
@@ -185,90 +260,167 @@ pub(crate) fn dialog_open(window: &Window) -> bool {
             .any(|e| e.closing && unwritten(e))
 }
 
-fn main_area(window: &Window, room: Room, theme: &Theme, layer: &mut Vec<El>) -> El {
-    let area = col()
+/// What is worked in, on the right.
+fn panel(window: &Window, room: Room, widths: &Widths, theme: &Theme, layer: &mut Vec<El>) -> El {
+    let k = &theme.kit;
+    let box_ = col()
         .key("main")
         .w_full()
         .h_full()
-        .min_w(0.0)
-        .children(notices::messages(window, theme));
+        .fill(k.c.bg_base)
+        .radius(k.radius.lg);
+    // Apart, as what clips at the corners would also cut the shadow.
+    let area = col().w_full().h_full().min_w(0.0).clip_rounded(k.radius.lg);
+    let area = panel_content(window, area, (room, widths), theme, layer);
+    k.elevate(box_, &k.elevation.raised).child(area)
+}
+
+/// The notices and the view, in `area`.
+fn panel_content(
+    window: &Window,
+    area: El,
+    (room, widths): (Room, &Widths),
+    theme: &Theme,
+    layer: &mut Vec<El>,
+) -> El {
+    let messages: Vec<El> = notices::messages(window, theme).into_iter().collect();
     let Some(environment) = window.workspace.selected_environment() else {
-        return area.child(library::welcome(theme));
+        let bands = bands(messages, false);
+        return area.children(bands).child(library::welcome(theme));
     };
-    let width = room.2.map(|[width, _]| width);
-    let view = window.workspace.view;
-    let header = header::view(environment, view, width, theme);
-    let shown = content(window, environment, room, theme, layer);
-    let tabs = col().key("view").w_full().grow(1.0).min_h(0.0).clip_x();
+    let place = window.place();
+    // All there is to say about a Mock Server is above the list of its Routes.
+    let header = (place == Place::Routes).then(|| header::view(window, environment, theme));
+    let shown = content(window, environment, (room, widths), theme, layer);
+    let frame = col().key("view").w_full().grow(1.0).min_h(0.0).clip_x();
     let shown = col().w_full().h_full().child(shown);
-    let shown = motion::tab(tabs, window.view_side, view.title().to_owned(), shown);
-    area.child(header)
-        .children(notices::environment(window, environment, theme))
-        .child(shown)
+    let shown = motion::tab(frame, window.view_side, format!("{place:?}"), shown);
+    let about = notices::environment(window, environment, theme);
+    let bands = bands(
+        messages.into_iter().chain(about).collect(),
+        header.is_some(),
+    );
+    area.children(header).children(bands).child(shown)
+}
+
+/// The `notices`, if there are any. Their words are in line with the titles of the panel.
+fn bands(notices: Vec<El>, under_header: bool) -> Option<El> {
+    (!notices.is_empty()).then(|| {
+        col()
+            .key("notices")
+            .w_full()
+            .px(space::NEAR)
+            .pt(if under_header { 0.0 } else { space::NEAR })
+            .pb(space::NEAR)
+            .gap(space::NEAR)
+            .children(notices)
+    })
 }
 
 fn content(
     window: &Window,
     environment: &OpenEnvironment,
-    room: Room,
+    (room, widths): (Room, &Widths),
     theme: &Theme,
     layer: &mut Vec<El>,
 ) -> El {
-    let k = &theme.kit;
+    let document = match &environment.content {
+        Content::Loading => return centered().child(muted("Loading…", theme)),
+        Content::Failed(reason) => return failed(environment, reason, theme),
+        Content::Loaded(document) => document,
+    };
     let view = window.workspace.view;
-    match &environment.content {
-        Content::Loading => centered().child(muted("Loading…", theme)),
-        Content::Failed(reason) => failed(environment, reason, theme),
-        Content::Loaded(document) => match view {
-            View::Routes => SplitPane::horizontal(
-                window.workspace.columns.routes,
-                routes::view(window, document, theme, layer),
-                route::view(window, document, room, theme, layer),
-            )
-            .key("route-columns")
-            .min_sizes(220.0, 360.0)
-            .label("Resize the Route column")
-            .tab_stop(true)
-            .divider_color(k.c.border_muted)
-            .on_change_tx(|window: &mut Window, routes, tx| {
-                let columns = Columns {
-                    routes,
-                    ..window.workspace.columns
-                };
-                window.dispatch(Action::Resize(columns), tx);
-            })
-            .build(k),
-            View::Data => data::view(window, document, room.0, theme),
-            View::Headers => headers::view(window, theme),
-            View::Callbacks => callbacks::view(window, document, room.0, theme, layer),
-            View::Proxy => proxy::view(window, document, theme),
-            View::Settings => settings::view(window, &document.environment, theme, layer),
-            View::Logs => {
-                let width = room.2.map(|[width, _]| width);
-                logs::view(window, environment, width, theme, layer)
+    let page = match view {
+        View::Routes => {
+            routes::row_menu(window, document, theme, layer);
+            let list = (document.route.is_none() || widths.beside)
+                .then(|| routes::view(window, document, theme));
+            if document.route.is_none() {
+                return list.unwrap_or_else(col);
             }
-        },
-    }
+            let route = route::view(window, document, room, theme, layer);
+            return match list {
+                Some(list) => beside(list, route, widths, theme),
+                None => route,
+            };
+        }
+        View::Logs => return logs::view(window, environment, widths, theme, layer),
+        View::Data => data::view(window, document, theme),
+        View::Headers => headers::view(window, theme),
+        View::Callbacks => callbacks::view(window, document, theme, layer),
+        View::Proxy => proxy::view(window, document, theme),
+        View::Settings => settings::view(window, &document.environment, theme, layer),
+    };
+    let list = setup::list(window, view, document, theme, layer);
+    beside(list, page, widths, theme)
 }
 
-/// The width in which the buttons above the Environments fit.
-const ENVIRONMENTS_MIN_WIDTH: f32 = 224.0;
-/// The width the area right of the Environment column keeps.
-const MAIN_MIN_WIDTH: f32 = 660.0;
+/// A `list` and what is `shown` of it. The line between them is at the same place everywhere.
+fn beside(list: El, shown: El, widths: &Widths, theme: &Theme) -> El {
+    /// The line itself.
+    const LINE: f32 = 1.0;
+    let both = widths.panel - LINE;
+    let (least, most) = Columns::LIST;
+    SplitPane::horizontal(widths.list / both, list, shown)
+        .key("list-columns")
+        .min_sizes(least, (both - most).max(ROUTE_LEAST.min(both - least)))
+        .label("Resize the list")
+        .tab_stop(true)
+        .divider_color(theme.kit.c.border_muted)
+        .active_color(theme.kit.c.border_muted)
+        .on_change_tx(move |window: &mut Window, share, tx| {
+            let columns = Columns {
+                list: share * both,
+                ..window.workspace.columns
+            };
+            window.dispatch(Action::Resize(columns), tx);
+        })
+        .build(&theme.kit)
+}
+
+/// The top of a pane: what it is about, then what can be done with it.
+fn pane_header(title: El, actions: Vec<El>) -> El {
+    row()
+        .w_full()
+        .h(size::HEADER)
+        .pl(space::EDGE)
+        .pr(space::APART)
+        .gap(space::NEAR)
+        .items_center()
+        .child(title.grow(1.0).min_w(0.0))
+        .children(actions)
+}
+
+/// The title in a [`pane_header`].
+fn pane_title(words: &str, theme: &Theme) -> El {
+    let k = &theme.kit;
+    text(words.to_owned())
+        .font(k.ty.ui_medium)
+        .color(k.c.text_strong)
+}
+
+/// The quiet heading of a group of rows in a list, with the button that adds one.
+fn group(words: &str, add: El, theme: &Theme) -> El {
+    let k = &theme.kit;
+    row()
+        .w_full()
+        .h(size::SMALL)
+        .pl(ROW_PADDING)
+        .items_center()
+        .justify_between()
+        .child(
+            text(words.to_owned())
+                .font(k.ty.small)
+                .color(k.c.text_muted),
+        )
+        .child(add)
+}
 
 /// Shows a file in the system's file manager.
 fn reveal(window: &mut Window, path: &Path, tx: &mut Tx) {
     if let Err(error) = tx.reveal_path(path) {
         let message = format!("Cannot show {}: {error}.", path.display());
         window.dispatch(Action::Failed(message), tx);
-    }
-}
-
-/// The name of a tab with how much is in it.
-fn counted(name: &str, count: usize) -> String {
-    match count {
-        0 => name.to_owned(),
-        count => format!("{name} ({count})"),
     }
 }
 
@@ -332,62 +484,67 @@ fn scrolling(column: El, k: &Kit) -> El {
 /// the box. A field's edge is drawn just outside it and the column clips at its own, so that is a
 /// little further out.
 fn scrolling_within(column: El, k: &Kit) -> El {
-    let column = column.padding(2.0).pr(space::NEAR);
-    scrolling(column.mx(-2.0).mr(-space::NEAR).mt(-2.0), k)
+    let column = column.padding(space::TIGHT).pr(space::APART);
+    let out = -space::TIGHT;
+    scrolling(column.mx(out).mr(-space::APART).mt(out), k)
+}
+
+/// Lets the keyboard get to a `list` that only has words, to scroll it.
+fn read(list: El, label: &str, k: &Kit) -> El {
+    let list = list.role("group").label(label).focusable(true);
+    k.focus_ring(list.radius(k.radius.sm), RING, -RING)
+}
+
+/// [`scrolling`] for rows in a padded box: their words are in line with those above them, and what
+/// marks a row is in the padding of the box, with the bar beside it.
+fn scrolling_rows(column: El, k: &Kit) -> El {
+    let column = column.pr(space::EDGE - space::NEAR);
+    scrolling(column.ml(-space::NEAR).mr(-space::EDGE), k)
 }
 
 /// The space inside a row of a list. The list is that much nearer to the edge of its column, which
 /// keeps its words in line with everything above it.
-const ROW_PADDING: f32 = 10.0;
+const ROW_PADDING: f32 = space::NEAR;
 
-/// What stands in a row for a named thing: its `name`, with `lines` about it under it, which are
-/// read out as its description, `said`. None of them wraps.
-fn entry(
-    name: &str,
-    title: El,
-    (lines, said): (Vec<El>, String),
-    action: impl Fn() -> Action + 'static,
-    theme: &Theme,
-) -> El {
-    let k = &theme.kit;
-    let title = title
-        .font(k.ty.ui_medium)
-        .color(k.c.text_base)
-        .truncate()
-        .help_when_truncated(name.to_owned())
-        .w_full();
-    col()
-        .role("button")
-        .label(name.to_owned())
-        .description(said)
-        .w_full()
-        .px(ROW_PADDING)
-        .py(space::NEAR)
-        .gap(2.0)
-        .radius(k.radius.md)
-        .focusable(true)
-        .press_on_return()
-        .on_press(send(action))
-        .child(title)
-        .children(lines.into_iter().map(El::a11y_hidden))
+/// Where a text first has `wanted` in it, which is in lower case.
+fn found(text: &str, wanted: &str) -> Option<Range<usize>> {
+    text.char_indices().find_map(|(start, _)| {
+        let mut left = wanted;
+        for (at, letter) in text[start..].char_indices() {
+            for lower in letter.to_lowercase() {
+                left = left.strip_prefix(lower)?;
+            }
+            if left.is_empty() {
+                return Some(start..start + at + letter.len_utf8());
+            }
+        }
+        None
+    })
 }
 
-/// A line under the name of an [`entry`].
-fn detail(words: String, theme: &Theme) -> El {
-    text(words)
-        .font(theme.kit.ty.caption())
-        .color(theme.kit.c.text_muted)
-        .truncate()
+/// The line under what was found in a text.
+fn found_line(found: Range<usize>, k: &Kit) -> TextDecoration {
+    TextDecoration::underline(found)
+        .color(k.c.border_focus)
+        .thickness(2.0)
+        .offset(3.0)
 }
 
-/// The fill of a row, the same in every list.
+/// How wide the focus ring of a row is. It lies inside the row, on its fill, as the edge of a list
+/// would cut off a ring around it.
+const RING: f32 = 2.0;
+
+/// The fill and the focus ring of a row, the same in every list.
 fn marked(row: El, selected: bool, theme: &Theme) -> El {
-    let c = &theme.kit.c;
-    let row = row.radius(theme.kit.radius.md).focus_selected(selected);
+    let (k, color) = (&theme.kit, theme.row(selected));
+    let row = row
+        .radius(k.radius.md)
+        .focus_ring(RING, -RING, k.c.border_focus)
+        .focus_selected(selected);
     if selected {
-        row.fill(c.surface_raised_hover)
+        row.fill(color)
     } else {
-        row.hover(c.layer_02)
+        row.hover(color)
     }
 }
 
@@ -418,34 +575,44 @@ fn sentence(reason: &str) -> String {
 fn failed(environment: &OpenEnvironment, reason: &str, theme: &Theme) -> El {
     let k = &theme.kit;
     let id = environment.id;
-    centered()
-        .key("failed")
-        .child(title("This file cannot be opened", theme))
-        .child(muted(environment.path.display().to_string(), theme))
-        .child(
-            text(sentence(reason))
-                .font(k.ty.ui)
-                .color(k.c.danger.fg)
-                .wrap()
-                .selectable(true),
-        )
-        .child(
-            row()
-                .pt(space::NEAR)
-                .gap(space::NEAR)
-                .child(
-                    Button::new("Try again")
-                        .variant(ButtonVariant::Neutral)
-                        .on_press(send(move || Action::Retry(id)))
-                        .build(k)
-                        .key("retry"),
-                )
-                .child(
-                    Button::new("Close")
-                        .variant(ButtonVariant::Ghost)
-                        .on_press(send(move || Action::Close(id)))
-                        .build(k)
-                        .key("close-failed"),
-                ),
-        )
+    let path = muted(environment.path.display().to_string(), theme).selectable(true);
+    let why = text(sentence(reason))
+        .font(k.ty.ui)
+        .color(k.c.danger.fg)
+        .wrap()
+        .selectable(true);
+    let again = Button::new("Try again")
+        .variant(ButtonVariant::Submit)
+        .on_press(send(move || Action::Retry(id)))
+        .build(k)
+        .key("retry");
+    let close = Button::new("Close")
+        .variant(ButtonVariant::Neutral)
+        .on_press(send(move || Action::Close(id)))
+        .build(k)
+        .key("close-failed");
+    blank([
+        says("This file cannot be opened", [path, why], theme),
+        row().gap(space::NEAR).child(again).child(close),
+    ])
+    .key("failed")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::found;
+
+    #[test]
+    fn what_was_looked_for_is_found_in_a_name_whatever_its_case() {
+        for (name, wanted, at) in [
+            ("Bookshop API", "shop", Some(4..8)),
+            ("Bookshop API", "api", Some(9..12)),
+            ("Ääh Öl", "öl", Some(6..9)),
+            ("sshop", "shop", Some(1..5)),
+            ("Bookshop", "", None),
+            ("Bookshop", "shops", None),
+        ] {
+            assert_eq!(found(name, wanted), at, "{wanted} in {name}");
+        }
+    }
 }

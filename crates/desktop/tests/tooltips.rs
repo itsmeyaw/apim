@@ -11,7 +11,7 @@ use mockaw_desktop::{Launch, Places, Window};
 use rune::{ElementInfo, Env, Key, Mods, Runtime, Shortcut};
 use serde_json::{Value, json};
 use std::net::TcpListener;
-use ui::{click, loaded, press, step, tab, tap, view};
+use ui::{click, loaded, overview, press, server, step, tab, tap, view};
 
 const SMALLEST: (f32, f32) = (900.0, 560.0);
 const HELLO: &str = "11111111-1111-4111-8111-111111111111";
@@ -78,6 +78,7 @@ fn open_as(folder: &Folder, environment: &Value) -> Runtime<Window> {
     let app = mockaw_desktop::app(places, move || launch);
     let mut rt = app.headless_runtime(SMALLEST, Env::new(true, 1.0));
     wait(&mut rt, "the file", loaded);
+    ui::show_route(&mut rt);
     settle(&mut rt);
     rt
 }
@@ -183,21 +184,22 @@ fn the_pointer_shows_a_tooltip_too() {
 fn a_route_explains_latency_mode_and_callbacks() {
     let folder = Folder::new();
     let mut rt = open(&folder);
-    explains(&mut rt, "latency", "input", "Delays this Response");
     let words = "The first Response whose Rules match";
     explains(&mut rt, "", "response-mode-trigger", words);
     tab(&mut rt, "response-tabs", "Callbacks");
     let words = "between the Response and this Callback";
     explains(&mut rt, "delay-0", "input", words);
     tab(&mut rt, "response-tabs", "Settings");
+    explains(&mut rt, "latency", "input", "Delays this Response");
     // handler.rs `render_body` and file.rs `respond`; headers and Data Buckets are still rendered.
-    explains(&mut rt, "", "disable-templating", "inline body or the file");
+    assert!(shown(&rt).contains("Templates in the body and file are sent as written."));
 }
 
 #[test]
 fn a_crud_route_and_logs_explain_themselves() {
     let folder = Folder::new();
     let mut rt = open(&folder);
+    overview(&mut rt);
     tap(&mut rt, &format!("route-list-item-{THINGS}"));
     // server/src/crud.rs `find`: objects by this property, anything else by position. `create`
     // does not always add an id, so nothing is said of new items.
@@ -207,7 +209,13 @@ fn a_crud_route_and_logs_explain_themselves() {
     view(&mut rt, "Logs");
     // state/logs.rs `record_new` leaves out known Routes and state/recorded.rs `target` and
     // `recorded` refuse some requests; `set_recording` starts only a stopped Mock Server.
-    explains(&mut rt, "", "record", "become Routes where possible");
+    ui::tap(&mut rt, "logs-actions");
+    let item = rt.elements().into_iter().find(|e| {
+        let help = e.help.as_deref().unwrap_or_default();
+        e.role == "menuitem" && help.contains("become Routes where possible")
+    });
+    assert!(item.is_some(), "{}", shown(&rt));
+    press(&mut rt, Key::Escape, Mods::NONE);
     view(&mut rt, "Proxy");
     // server/src/proxy.rs `target_path`: the prefix may be taken off.
     let words = "less a removed path prefix";
@@ -226,55 +234,78 @@ fn the_tooltips_of_buttons_with_shortcuts_show_the_keys() {
         }
     };
     let cases = [
-        ("", "new", keys("⌘ N", "Ctrl N")),
-        ("", "open", keys("⌘ O", "Ctrl O")),
+        ("", "all", keys("⇧ ⌘ A", "Ctrl Shift A")),
+        ("", "run", keys("⇧ ⌘ S", "Ctrl Shift S")),
         ("", "start-stop", keys("⇧ ⌘ S", "Ctrl Shift S")),
-        ("route-actions", "duplicate", keys("⇧ ⌘ D", "Ctrl Shift D")),
     ];
     for (within, key, keys) in cases {
+        if key == "start-stop" {
+            overview(&mut rt);
+        } else {
+            ui::show_route(&mut rt);
+        }
         focus(&mut rt, within, key);
         let (said, rect) = tooltip(&rt);
         assert!(said.ends_with(keys), "{key}: {said}");
         inside_the_window(rect);
     }
-    // Once by its name, not again as its description.
-    assert_eq!(shown(&rt).matches("\"Duplicate Route\"").count(), 1);
 }
 
 #[test]
-fn the_menu_of_the_window_shows_the_keys() {
+fn the_menus_show_the_keys() {
     let folder = Folder::new();
     let mut rt = open(&folder);
-    click(&mut rt, "button", "Import, export and settings");
-    settle(&mut rt);
-    let keys = "mod+comma".parse::<Shortcut>().expect("a shortcut");
-    assert!(shown(&rt).contains(&keys.menu_display()));
+    for (button, keys) in [
+        ("Add", "mod+n"),
+        ("Actions for Shop", "mod+d"),
+        ("Actions for this Route", "mod+shift+d"),
+        ("File", "mod+comma"),
+    ] {
+        // The system's menu has the settings on macOS, which headless tests do not have.
+        if button == "File" && cfg!(target_os = "macos") {
+            continue;
+        }
+        let role = if button == "File" {
+            "menuitem"
+        } else {
+            "button"
+        };
+        click(&mut rt, role, button);
+        settle(&mut rt);
+        let keys = keys.parse::<Shortcut>().expect("a shortcut");
+        assert!(shown(&rt).contains(&keys.menu_display()), "{button}");
+        press(&mut rt, Key::Escape, Mods::NONE);
+    }
 }
 
 #[test]
 fn switched_off_buttons_say_why() {
     let folder = Folder::new();
     let mut rt = open(&folder);
-    // The first of two Responses, and the default one.
-    explains(&mut rt, "responses", "response-up", "It is already first.");
-    explains(
-        &mut rt,
-        "responses",
-        "set-default",
-        "It is the default already",
-    );
+    // The default one of two Responses, which is always shown last.
+    let menu = ui::response_menu(&rt);
+    tap(&mut rt, &menu);
+    for why in [
+        "It is the default already.",
+        "The default Response keeps its place in this mode.",
+    ] {
+        assert!(shown(&rt).contains(why), "{why}");
+    }
+    press(&mut rt, Key::Escape, Mods::NONE);
     view(&mut rt, "Data");
-    focus(&mut rt, "bucket", "up");
-    assert!(tooltip(&rt).0.contains("already first"));
-    focus(&mut rt, "bucket", "down");
-    assert!(tooltip(&rt).0.contains("already last"));
+    // The only one cannot move.
+    ui::tap(&mut rt, "thing-actions");
+    for why in ["It is already first.", "It is already last."] {
+        let mut elements = rt.elements().into_iter();
+        let item = elements.find(|e| e.role == "menuitem" && e.help.as_deref() == Some(why));
+        assert!(item.is_some_and(|item| item.disabled), "{why}");
+    }
 }
 
 const UNCHECKED: &str = "The TLS certificate of the target is not checked";
 
 fn check_certificates(rt: &mut Runtime<Window>) {
-    click(rt, "button", "Import, export and settings");
-    click(rt, "menuitem", "Settings…");
+    click(rt, "button", "Settings");
     settle(rt);
     tap(rt, "proxy-verify");
     step(rt);
@@ -309,7 +340,7 @@ fn a_running_mock_server_checks_as_it_was_started() {
     let folder = Folder::new();
     let mut rt = open_as(&folder, &proxying());
     view(&mut rt, "Proxy");
-    tap(&mut rt, "start-stop");
+    server(&mut rt, "Start");
     wait(&mut rt, "the Mock Server", running);
     check_certificates(&mut rt);
     press(&mut rt, Key::Escape, Mods::NONE);
@@ -343,6 +374,7 @@ fn a_web_socket_latency_is_that_of_a_reply() {
         environment["routes"][0]["type"] = "ws".into();
         environment["routes"][0]["streamingMode"] = streaming;
         let mut rt = open_as(&folder, &environment);
+        tab(&mut rt, "response-tabs", "Settings");
         explains(&mut rt, "latency", "input", words);
     }
 }
@@ -386,5 +418,8 @@ fn a_data_bucket_shows_how_a_template_reads_it() {
     let mut rt = open(&folder);
     view(&mut rt, "Data");
     // server/src/template/helpers/state.rs `data_at`; a Helper takes `(dataRaw 'id')`, not braces.
-    assert!(shown(&rt).contains("{{data 'abcd'}}, or (dataRaw 'abcd') inside another Helper"));
+    let text = shown(&rt);
+    for words in ["{{data 'abcd'}}", "Inside another Helper: (dataRaw 'abcd')"] {
+        assert!(text.contains(words), "{words}: {text}");
+    }
 }

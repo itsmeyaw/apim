@@ -20,6 +20,7 @@ fn beside(
     let switch = Switch::new(on)
         .label(label)
         .hide_label()
+        .web()
         .on_toggle_tx(send(move || change(!on)))
         .build(&sliding(k))
         .key(key);

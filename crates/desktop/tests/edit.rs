@@ -8,12 +8,14 @@ use std::fs;
 use std::time::{Duration, Instant};
 
 use common::{Folder, get, named, port, shop, shown, wait, window};
+use mockaw_core::ResponseMode;
 use mockaw_desktop::Window;
-use mockaw_desktop::state::{Action, Server, Settings, WatchMode};
+use mockaw_desktop::state::{Action, Edit, RouteField, RuleChange, Server, Settings, WatchMode};
 use rune::{Key, KeyEvent, Mods, QuitReason, QuitResponse, Runtime};
 use serde_json::{Value, json};
 use ui::{
-    choose, click, confirm, loaded, press, retype, saved, search, step, tab, tap, type_text, view,
+    choose, click, confirm, delete_from_menu, from_menu, loaded, overview, press, response_menu,
+    retype, saved, search, server, step, tab, tap, type_text, view,
 };
 
 const HELLO: &str = "11111111-1111-4111-8111-111111111111";
@@ -26,6 +28,7 @@ fn shop_window(folder: &Folder) -> (Runtime<Window>, std::path::PathBuf) {
     let file = folder.environment("shop.json", &shop("Shop", 0));
     let mut rt = window(folder, &[&file]);
     wait(&mut rt, "the file", loaded);
+    ui::show_route(&mut rt);
     (rt, file)
 }
 
@@ -53,13 +56,12 @@ fn edits_are_saved_by_themselves_and_nothing_is_written_before_one() {
     );
 
     retype(&mut rt, "path", "/greet//all");
-    assert!(shown(&rt).contains("Saving…"));
+    assert!(named(&rt.state, "Shop").save.dirty());
     let written = saved(&mut rt, &file, |f| {
         f["routes"][0]["endpoint"] == "greet/all"
     });
     assert_eq!(written["routes"][0]["uuid"], HELLO);
     wait(&mut rt, "the indicator", |w| !named(w, "Shop").save.dirty());
-    assert!(!shown(&rt).contains("Saving…"));
 
     choose(&mut rt, "method", "POST");
     retype(&mut rt, "documentation", "Greets");
@@ -100,7 +102,6 @@ fn a_failed_save_is_shown_keeps_the_edits_and_can_be_tried_again() {
         named(w, "Shop").save.problem.is_some()
     });
     assert!(shown(&rt).contains("Your changes are not saved"));
-    assert!(shown(&rt).contains("Not saved"));
     assert!(named(&rt.state, "Shop").save.dirty());
 
     // Quitting asks first, and can be called off.
@@ -112,7 +113,8 @@ fn a_failed_save_is_shown_keeps_the_edits_and_can_be_tried_again() {
     assert!(!shown(&rt).contains("Quit without saving?"));
 
     // So does closing the Environment.
-    click(&mut rt, "button", "Close Shop");
+    click(&mut rt, "button", "Actions for Shop");
+    click(&mut rt, "menuitem", "Close");
     assert!(shown(&rt).contains("Close without saving?"));
     click(&mut rt, "button", "Keep open");
     assert_eq!(rt.state.workspace.environments.len(), 1);
@@ -124,7 +126,7 @@ fn a_failed_save_is_shown_keeps_the_edits_and_can_be_tried_again() {
     // The file is there before the window has heard of it.
     wait(&mut rt, "the indicator", |w| !named(w, "Shop").save.dirty());
     step(&mut rt);
-    assert!(!shown(&rt).contains("Not saved"));
+    assert!(!shown(&rt).contains("Your changes are not saved"));
 }
 
 #[test]
@@ -152,7 +154,7 @@ fn a_file_changed_by_another_program_is_not_written_over() {
 fn a_running_environment_serves_edits_and_shows_when_it_needs_a_restart() {
     let folder = Folder::new();
     let (mut rt, _) = shop_window(&folder);
-    click(&mut rt, "button", "Start");
+    server(&mut rt, "Start");
     wait(&mut rt, "the start", |w| {
         matches!(named(w, "Shop").server, Server::Running { .. })
     });
@@ -163,21 +165,23 @@ fn a_running_environment_serves_edits_and_shows_when_it_needs_a_restart() {
         get(first, "/hello").is_ok_and(|answer| answer.ends_with("fresh"))
     });
     // A disabled Route stops being served, without a restart.
-    tap(&mut rt, "enabled");
+    from_menu(&mut rt, "route-more", "Disable");
     wait(&mut rt, "the Route to go", |_| {
         get(first, "/hello").is_ok_and(|answer| answer.starts_with("HTTP/1.1 404"))
     });
-    tap(&mut rt, "enabled");
+    tap(&mut rt, "enable");
     assert!(!shown(&rt).contains("Needs restart"));
 
     view(&mut rt, "Settings");
     retype(&mut rt, "hostname", "localhost");
     assert!(shown(&rt).contains("Needs restart"));
-    let listening = format!("http://127.0.0.1:{first}/");
+    let listening = format!("http://127.0.0.1:{first}");
+    overview(&mut rt);
     assert!(shown(&rt).contains(&listening), "the address it still has");
+    view(&mut rt, "Settings");
     assert!(get(first, "/hello").is_ok(), "it listens where it did");
 
-    click(&mut rt, "button", "Restart");
+    server(&mut rt, "Restart");
     wait(&mut rt, "the restart", |w| {
         matches!(named(w, "Shop").server, Server::Running { .. })
     });
@@ -198,7 +202,7 @@ fn routes_are_added_duplicated_and_deleted_on_the_second_press() {
     click(&mut rt, "menuitem", "WebSocket Route");
     retype(&mut rt, "path", "live");
     click(&mut rt, "treeitem", "GET /hello");
-    tap(&mut rt, "duplicate");
+    from_menu(&mut rt, "route-more", "Duplicate");
     let written = saved(&mut rt, &file, |f| routes(f).len() == 4);
     assert_eq!(
         routes(&written),
@@ -206,9 +210,9 @@ fn routes_are_added_duplicated_and_deleted_on_the_second_press() {
     );
 
     tap(&mut rt, "path");
-    click(&mut rt, "button", "Delete Route");
+    from_menu(&mut rt, "route-more", "Delete");
     assert_eq!(rt.state.workspace.undo.as_ref().map(|u| u.number), None);
-    click(&mut rt, "button", "Confirm: Delete Route");
+    click(&mut rt, "menuitem", "Confirm delete");
     saved(&mut rt, &file, |f| routes(f).len() == 3);
     assert!(shown(&rt).contains("Route /hello deleted"));
     click(&mut rt, "button", "Undo");
@@ -222,10 +226,16 @@ fn folders_group_routes_which_move_by_menu_and_keyboard() {
     let (mut rt, file) = shop_window(&folder);
     click(&mut rt, "button", "Add a Route or Folder");
     click(&mut rt, "menuitem", "Folder");
-    click(&mut rt, "button", "Actions for New folder");
-    click(&mut rt, "menuitem", "Rename");
-    retype(&mut rt, "folder-name", "People");
     press(&mut rt, Key::Enter, Mods::default());
+    click(&mut rt, "button", "Actions for New folder");
+    rt.enable_key_warnings();
+    rt.click_by_role("menuitem", "Rename");
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.key_warnings(), Some(&[][..]), "the field comes");
+    retype(&mut rt, "folder-name", "People");
+    rt.key(KeyEvent::from(Key::Enter));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.key_warnings(), Some(&[][..]), "the field goes");
     saved(&mut rt, &file, |f| f["folders"][0]["name"] == "People");
 
     // At the root there is nothing to move out of.
@@ -271,11 +281,12 @@ fn folders_group_routes_which_move_by_menu_and_keyboard() {
 }
 
 #[expect(clippy::panic, reason = "a test helper fails the test")]
-/// Moves the focus with Tab to the control named `name`.
+/// Moves the focus with Tab to the row named `name`.
 fn focus(rt: &mut Runtime<Window>, name: &str) {
     for _ in 0..200 {
-        let focused = rt.elements().into_iter().find(|e| e.focused);
-        if focused.and_then(|e| e.accessible_name).as_deref() == Some(name) {
+        let mut focused = rt.elements().into_iter().filter(|e| e.focused);
+        // Not the tab of the same Route.
+        if focused.any(|e| e.role == "treeitem" && e.accessible_name.as_deref() == Some(name)) {
             return;
         }
         press(rt, Key::Tab, Mods::default());
@@ -303,6 +314,7 @@ fn four_rows(folder: &Folder) -> (Runtime<Window>, std::path::PathBuf) {
     let file = folder.environment("shop.json", &environment);
     let mut rt = window(folder, &[&file]);
     wait(&mut rt, "the file", loaded);
+    ui::show_route(&mut rt);
     (rt, file)
 }
 
@@ -367,9 +379,10 @@ fn a_response_is_edited_in_every_field() {
     let (mut rt, file) = shop_window(&folder);
 
     search(&mut rt, "status", "418", "418 I'm A Teapot");
-    retype(&mut rt, "latency", "25");
     retype(&mut rt, "response-label", "Teapot");
     choose(&mut rt, "response-mode", "Sequential");
+    tab(&mut rt, "response-tabs", "Settings");
+    retype(&mut rt, "latency", "25");
     tab(&mut rt, "response-tabs", "Headers");
     tap(&mut rt, "add-header-Response");
     retype(&mut rt, "header-Response-0-Name", "Content-Type");
@@ -423,24 +436,28 @@ fn responses_are_added_duplicated_reordered_and_marked_default() {
 
     tap(&mut rt, "add-response");
     search(&mut rt, "status", "404", "404 Not Found");
-    tap(&mut rt, "set-default");
+    let second = response_menu(&rt);
+    from_menu(&mut rt, &second, "Set as default");
     saved(&mut rt, &file, |f| {
         statuses(f) == [(200, false), (404, true)]
     });
-    tap(&mut rt, "duplicate-response");
+    from_menu(&mut rt, &second, "Duplicate");
     saved(&mut rt, &file, |f| {
         statuses(f) == [(200, false), (404, true), (404, false)]
     });
 
-    search(&mut rt, "response", "default", "2. 404 (default)");
-    tap(&mut rt, "response-up");
+    // The default is shown last and not where it is in the file, so the copy goes past the 200.
+    let copy = response_menu(&rt);
+    assert_ne!(copy, second);
+    from_menu(&mut rt, &copy, "Move up");
     saved(&mut rt, &file, |f| {
-        statuses(f) == [(404, true), (200, false), (404, false)]
+        statuses(f) == [(404, false), (200, false), (404, true)]
     });
 
-    confirm(&mut rt, "Delete Response");
+    // The menu of a row that is not selected selects it.
+    delete_from_menu(&mut rt, &second);
     saved(&mut rt, &file, |f| {
-        statuses(f) == [(200, true), (404, false)]
+        statuses(f) == [(404, true), (200, false)]
     });
 }
 
@@ -452,6 +469,7 @@ fn a_crud_route_chooses_its_data_bucket() {
     let file = folder.environment("shop.json", &environment);
     let mut rt = window(&folder, &[&file]);
     wait(&mut rt, "the file", loaded);
+    ui::show_route(&mut rt);
 
     click(&mut rt, "button", "Add a Route or Folder");
     click(&mut rt, "menuitem", "CRUD Route");
@@ -491,9 +509,10 @@ fn all_repairs_can_be_read() {
     fs::write(&file, broken).expect("a file");
     let mut rt = window(&folder, &[&file]);
     wait(&mut rt, "the file", loaded);
+    ui::show_route(&mut rt);
     let repairs = rt.state.workspace.environments[0].repairs.clone();
     assert!(repairs.len() > 4, "{repairs:?}");
-    let last = repairs.last().expect("one").clone();
+    let last = repairs.last().expect("one").words.clone();
 
     // As it stands in the JSON of the accessibility tree.
     let last = json!(last).to_string();
@@ -507,6 +526,8 @@ fn all_repairs_can_be_read() {
 fn the_editor_has_no_unnamed_control_and_tab_leaves_the_body() {
     let folder = Folder::new();
     let (mut rt, file) = four_rows(&folder);
+    tab(&mut rt, "response-tabs", "Settings");
+    retype(&mut rt, "latency", "25");
     tab(&mut rt, "response-tabs", "Headers");
     tap(&mut rt, "add-header-Response");
     for dark in [true, false] {
@@ -549,6 +570,7 @@ fn typing_in_a_body_of_one_megabyte_stays_quick() {
     let file = folder.environment("shop.json", &environment);
     let mut rt = window(&folder, &[&file]);
     wait(&mut rt, "the file", loaded);
+    ui::show_route(&mut rt);
     tap(&mut rt, "body");
 
     let mut times: Vec<Duration> = (0..20)
@@ -587,6 +609,7 @@ fn only_the_rows_in_sight_of_2000_routes_are_built() {
     let file = folder.environment("shop.json", &environment);
     let mut rt = window(&folder, &[&file]);
     wait(&mut rt, "the file", loaded);
+    ui::show_route(&mut rt);
 
     let built = |rt: &Runtime<Window>| {
         let rows = rt.elements().into_iter().filter(|e| e.role == "treeitem");
@@ -621,8 +644,13 @@ fn format_json_lays_out_a_template_and_is_off_where_it_cannot() {
         .map(|response| response.body.clone())
         .expect("the body");
     assert_eq!(laid_out.lines().count(), 12, "{laid_out}");
+    let button = |rt: &Runtime<Window>| {
+        let mut elements = rt.elements().into_iter();
+        elements.find(|e| e.role == "button" && e.accessible_name.as_deref() == Some("Format JSON"))
+    };
+    assert!(button(&rt).is_none(), "there is nothing left to lay out");
 
-    click(&mut rt, "button", "Start");
+    server(&mut rt, "Start");
     wait(&mut rt, "the start", |w| {
         matches!(named(w, "Shop").server, Server::Running { .. })
     });
@@ -635,13 +663,11 @@ fn format_json_lays_out_a_template_and_is_off_where_it_cannot() {
         "{body}"
     );
 
-    retype(&mut rt, "body", "<a>\n{{x}}</a>");
-    let button = rt
-        .elements()
-        .into_iter()
-        .find(|e| e.role == "button" && e.accessible_name.as_deref() == Some("Format JSON"));
-    let off = button.filter(|b| b.disabled).and_then(|b| b.help);
-    assert_eq!(off.as_deref(), Some("`<a>` is not JSON at line 1"));
+    retype(&mut rt, "body", "[\n<a>{{x}}</a>");
+    let off = button(&rt).filter(|b| b.disabled).and_then(|b| b.help);
+    assert!(off.is_some_and(|why| why.contains("is not JSON at line 2")));
+    retype(&mut rt, "body", "<a>{{x}}</a>");
+    assert!(button(&rt).is_none(), "it is not meant to be JSON");
 }
 
 #[test]
@@ -745,6 +771,7 @@ fn a_long_text_is_checked_only_when_format_json_is_pressed() {
     let file = folder.environment("shop.json", &shop);
     let mut rt = window(&folder, &[&file]);
     wait(&mut rt, "the file", loaded);
+    ui::show_route(&mut rt);
     view(&mut rt, "Data");
     let button = |rt: &Runtime<Window>| {
         let elements = rt.elements();
@@ -780,7 +807,7 @@ fn a_long_text_is_checked_only_when_format_json_is_pressed() {
 fn a_restart_that_cannot_start_again_says_why_and_no_longer_shows_it_running() {
     let folder = Folder::new();
     let (mut rt, _) = shop_window(&folder);
-    click(&mut rt, "button", "Start");
+    server(&mut rt, "Start");
     wait(&mut rt, "the start", |w| {
         matches!(named(w, "Shop").server, Server::Running { .. })
     });
@@ -791,11 +818,11 @@ fn a_restart_that_cannot_start_again_says_why_and_no_longer_shows_it_running() {
     view(&mut rt, "Settings");
     retype(&mut rt, "port", &busy.to_string());
 
-    click(&mut rt, "button", "Restart");
+    server(&mut rt, "Restart");
     wait(&mut rt, "the failure", |w| {
         matches!(named(w, "Shop").server, Server::Failed(_))
     });
-    step(&mut rt);
+    overview(&mut rt);
     let reason = format!("Port {busy} is already in use.");
     let elements = rt.elements();
     let said = |words: &str| {
@@ -814,4 +841,140 @@ fn a_restart_that_cannot_start_again_says_why_and_no_longer_shows_it_running() {
     );
     assert!(said("Start") >= 1);
     assert!(get(first, "/hello").is_err(), "the old one is gone");
+}
+
+const TWIN: &str = "22222222-2222-4222-8222-222222222222";
+const FOLDER: &str = "33333333-3333-4333-8333-333333333333";
+
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+/// The Routes the list says an earlier one takes the requests of. It has to show what is known.
+fn twins(rt: &Runtime<Window>) -> Vec<&'static str> {
+    let document = rt.state.workspace.document().expect("a document");
+    let said = |uuid: &&str| {
+        let key = format!("route-list-item-{uuid}");
+        let row = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_ref() == Some(&key));
+        let row = row.expect("a row");
+        let said = row.description.unwrap_or_default().contains("Duplicate");
+        assert_eq!(said, document.duplicates.contains(*uuid), "{uuid}");
+        said
+    };
+    [HELLO, TWIN].into_iter().filter(said).collect()
+}
+
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+/// The Routes `/hello` and `/other` and an empty Folder.
+fn two_routes(folder: &Folder) -> (Runtime<Window>, std::path::PathBuf) {
+    let mut shop = shop("Shop", 0);
+    let mut twin = shop["routes"][0].clone();
+    twin["uuid"] = json!(TWIN);
+    twin["endpoint"] = json!("other");
+    shop["routes"].as_array_mut().expect("routes").push(twin);
+    shop["folders"] = json!([{ "uuid": FOLDER, "name": "Folder", "children": [] }]);
+    shop["rootChildren"] = json!([
+        { "type": "route", "uuid": HELLO },
+        { "type": "route", "uuid": TWIN },
+        { "type": "folder", "uuid": FOLDER },
+    ]);
+    let file = folder.environment("shop.json", &shop);
+    let mut rt = window(folder, &[&file]);
+    wait(&mut rt, "the file", loaded);
+    (rt, file)
+}
+
+/// Which Routes are duplicates is not worked out again when only the list changes. The rows are kept
+/// while they show the same, which the window of a test checks at every frame.
+#[test]
+fn duplicates_are_known_after_each_change() {
+    let folder = Folder::new();
+    let (mut rt, file) = two_routes(&folder);
+    let send = |rt: &mut Runtime<Window>, action: Action| {
+        rt.update(move |window, tx| window.dispatch(action, tx));
+        step(rt);
+    };
+    let step_up = |uuid: &str| {
+        let uuid = uuid.to_owned();
+        Action::Edit(Edit::Step { uuid, down: false })
+    };
+    send(&mut rt, Action::SelectRoute(TWIN.to_owned()));
+    assert_eq!(twins(&rt), [] as [&str; 0]);
+
+    let path = |path: &str| Action::Edit(Edit::Route(RouteField::Path(path.to_owned())));
+    send(&mut rt, path("hello"));
+    assert_eq!(twins(&rt), [TWIN], "renamed");
+    send(&mut rt, Action::Edit(Edit::ToggleRoute(HELLO.to_owned())));
+    assert_eq!(twins(&rt), [TWIN], "switched off");
+    send(&mut rt, Action::Filter("hel".to_owned()));
+    assert_eq!(twins(&rt), [TWIN], "filtered");
+    send(&mut rt, Action::Filter(String::new()));
+    send(&mut rt, Action::ToggleFolder(FOLDER.to_owned()));
+    assert_eq!(twins(&rt), [TWIN], "a Folder closed");
+
+    send(&mut rt, step_up(TWIN));
+    assert_eq!(twins(&rt), [HELLO], "moved");
+    let mode = |mode| Action::Edit(Edit::Route(RouteField::ResponseMode(mode)));
+    send(&mut rt, mode(Some(ResponseMode::Fallback)));
+    assert_eq!(twins(&rt), [] as [&str; 0], "falls back");
+    send(&mut rt, mode(None));
+    assert_eq!(twins(&rt), [HELLO], "no longer falls back");
+
+    send(&mut rt, Action::Edit(Edit::Delete(TWIN.to_owned())));
+    let document = rt.state.workspace.document().expect("a document");
+    assert!(document.duplicates.is_empty(), "deleted");
+    send(&mut rt, Action::Undo);
+    assert_eq!(twins(&rt), [HELLO], "undone");
+
+    wait(&mut rt, "the save", |w| !named(w, "Shop").save.dirty());
+    let text = fs::read_to_string(&file).expect("the file");
+    let mut theirs: Value = serde_json::from_str(&text).expect("JSON");
+    for route in theirs["routes"].as_array_mut().expect("routes") {
+        if route["uuid"] == HELLO {
+            route["endpoint"] = json!("theirs");
+        }
+    }
+    fs::write(&file, theirs.to_string()).expect("their change");
+    wait(&mut rt, "the reload", |w| {
+        let document = w.workspace.document();
+        document.is_some_and(|d| d.environment.routes.iter().any(|r| r.endpoint == "theirs"))
+    });
+    assert_eq!(twins(&rt), [] as [&str; 0], "read again");
+}
+
+/// The row of a Response is kept while another is selected, and says when it is sent all the same.
+#[test]
+fn a_kept_response_says_when_it_is_sent_after_its_rules_change() {
+    let folder = Folder::new();
+    let (mut rt, _) = shop_window(&folder);
+    let send = |rt: &mut Runtime<Window>, action: Action| {
+        rt.update(move |window, tx| window.dispatch(action, tx));
+        step(rt);
+    };
+    send(&mut rt, Action::Edit(Edit::AddResponse));
+    let document = rt.state.workspace.document().expect("a document");
+    let responses = &document.environment.routes[0].responses;
+    let (first, second) = (responses[0].uuid.clone(), responses[1].uuid.clone());
+    let row = |rt: &Runtime<Window>| -> String {
+        let within = format!("/response-{second}/");
+        let all = rt.elements().into_iter();
+        let texts = all
+            .filter(|e| e.path.contains(&within))
+            .filter_map(|e| e.text);
+        texts.collect::<Vec<_>>().join(" ")
+    };
+    let mut before = String::new();
+    for change in [
+        RuleChange::Add,
+        RuleChange::Modifier(0, "kind".to_owned()),
+        RuleChange::Value(0, "tea".to_owned()),
+        RuleChange::Remove(0),
+    ] {
+        send(&mut rt, Action::SelectResponse(second.clone()));
+        send(&mut rt, Action::Edit(Edit::Rules(change.clone())));
+        send(&mut rt, Action::SelectResponse(first.clone()));
+        let kept = row(&rt);
+        assert_ne!(kept, before, "{change:?}");
+        before = kept;
+    }
 }

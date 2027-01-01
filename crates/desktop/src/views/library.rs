@@ -1,4 +1,4 @@
-//! Getting Environments into the app and out of it: the menu of the Environment column, the
+//! Getting Environments into the app and out of it: the menus of Add and Import, the
 //! question whether to copy Mockoon's, and the screen shown while nothing is open.
 
 use std::path::{Path, PathBuf};
@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use mockaw_core::openapi::Format;
 use mockaw_server::is_url;
 use rune::{El, FileDialogOptions, Icon, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, Checkbox, CheckboxColors, Dialog, Kit, MenuItem, glyphs};
+use rune_kit::{Button, ButtonVariant, Checkbox, CheckboxColors, Dialog, Kit, MenuItem};
 
 use crate::Window;
 use crate::state::{
@@ -14,8 +14,10 @@ use crate::state::{
 };
 use crate::theme::{Theme, space};
 use crate::views::commands::{self, Command};
-use crate::views::widgets::{self, OpenMenu, lucide};
-use crate::views::{centered, environments, hint, muted, openapi, scrolling_within, send, title};
+use crate::views::widgets::{
+    self, MenuAt, OpenMenu, WIDER, Way, blank, dialog, logo, lucide, says, ways,
+};
+use crate::views::{hint, muted, openapi, scrolling_rows, send};
 
 fn library(
     action: impl Fn() -> LibraryAction + 'static,
@@ -75,10 +77,7 @@ pub(super) fn choose_copy(window: &mut Window, id: EnvironmentId, keep_mine: boo
     });
 }
 
-pub(super) fn choose_export(window: &mut Window, format: Format, tx: &mut Tx) {
-    let Some(id) = window.workspace.selected else {
-        return;
-    };
+pub(super) fn choose_export(window: &mut Window, id: EnvironmentId, format: Format, tx: &mut Tx) {
     let Some((folder, stem)) = file_of(window, id) else {
         return;
     };
@@ -138,75 +137,60 @@ pub(crate) fn ask_destination(window: &mut Window, specification: &str, tx: &mut
     });
 }
 
-/// The menu of the Environment column, in groups.
-const MENU: [&[(&str, &Icon, Command)]; 3] = {
+/// An item of the menu of Add or of Import.
+type Choice = (&'static str, &'static Icon, Command);
+
+/// The keys of the two buttons that bring Environments in, which say which menu is open.
+pub(super) const ADD: &str = "add-environment";
+pub(super) const IMPORT: &str = "import-environment";
+
+const ADD_MENU: [Choice; 3] = {
     use Command as C;
     [
-        &[
-            (
-                "Copy from Mockoon…",
-                &lucide::FILE_INPUT,
-                C::CopyFromMockoon,
-            ),
-            ("Import OpenAPI…", &lucide::FILE_INPUT, C::ImportOpenApi),
-            (
-                "Import OpenAPI from a URL…",
-                &lucide::LINK,
-                C::ImportOpenApiUrl,
-            ),
-            ("Reimport OpenAPI…", &lucide::REFRESH_CW, C::ReimportOpenApi),
-            ("Add the example", &lucide::FLASK_CONICAL, C::AddExample),
-        ],
-        &[
-            (
-                "Duplicate Environment…",
-                &lucide::COPY_PLUS,
-                C::DuplicateEnvironment,
-            ),
-            (
-                "Export as OpenAPI (JSON)…",
-                &lucide::FILE_OUTPUT,
-                C::ExportJson,
-            ),
-            (
-                "Export as OpenAPI (YAML)…",
-                &lucide::FILE_OUTPUT,
-                C::ExportYaml,
-            ),
-        ],
-        &[("Settings…", &lucide::SETTINGS, C::Settings)],
+        ("New Environment…", &lucide::PLUS, C::NewEnvironment),
+        ("Open a file…", &lucide::FOLDER_OPEN, C::OpenEnvironment),
+        ("Add the example", &lucide::FLASK_CONICAL, C::AddExample),
+    ]
+};
+
+const IMPORT_MENU: [Choice; 3] = {
+    use Command as C;
+    [
+        ("OpenAPI…", &lucide::FILE_CODE, C::ImportOpenApi),
+        ("OpenAPI from a URL…", &lucide::LINK, C::ImportOpenApiUrl),
+        (
+            "Copy from Mockoon…",
+            &lucide::FILE_INPUT,
+            C::CopyFromMockoon,
+        ),
     ]
 };
 
 /// The menu at `window.files_menu`.
 pub(super) fn menu(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
-    let item = |&(label, icon, command): &(&str, &'static Icon, Command)| {
-        let mut item = MenuItem::new(label).icon(icon).on_select_tx(
-            move |window: &mut Window, tx: &mut Tx| {
-                commands::run(window, command, tx);
-            },
-        );
-        if let Some(keys) = commands::menu_keys(command) {
-            item = item.shortcut(keys);
-        }
-        if commands::available(&window.workspace, command) {
-            item
-        } else {
-            item.help("No readable Environment is selected.")
-                .aria_disabled(true)
-        }
-    };
     let Some(at) = &window.files_menu else {
         return;
     };
-    let groups = MENU.map(|group| group.iter().map(item).collect());
+    let (label, ways) = match at {
+        MenuAt::Button(button) if button == IMPORT => ("Import", IMPORT_MENU),
+        _ => ("Add", ADD_MENU),
+    };
+    let items = ways.map(|(words, icon, command)| {
+        let item = MenuItem::new(words).icon(icon).on_select_tx(
+            move |window: &mut Window, tx: &mut Tx| commands::run(window, command, tx),
+        );
+        match commands::menu_keys(command) {
+            Some(keys) => item.shortcut(keys),
+            None => item,
+        }
+    });
     let menu = OpenMenu {
         key: "files-menu",
-        label: "Import, export and settings",
+        label,
         at,
         close: |window| window.files_menu = None,
     };
-    widgets::menu(menu, groups.into(), &theme.kit, layer);
+    widgets::menu(menu, vec![items.into()], &theme.kit, layer);
 }
 
 fn choose_mockoon_folder(_: &mut Window, tx: &mut Tx) {
@@ -236,12 +220,13 @@ fn candidate(index: usize, candidate: &Candidate, theme: &Theme) -> El {
         .wrap();
     // Centres the box on the name, as switches are on theirs.
     let above = (k.ty.ui.line_height - CheckboxColors::kit(k).size) / 2.0;
-    let words = col()
-        .mt(-above)
-        .gap(2.0)
-        .child(name)
-        .child(hint(&detail, theme));
-    Checkbox::new(candidate.chosen)
+    let about = hint(&detail, theme);
+    let about = match candidate.problem {
+        Some(_) => about.color(k.c.danger.fg),
+        None => about,
+    };
+    let words = col().mt(-above).child(name).child(about);
+    let box_ = Checkbox::new(candidate.chosen)
         .label(candidate.name.clone())
         .description(detail)
         .content(words)
@@ -250,8 +235,16 @@ fn candidate(index: usize, candidate: &Candidate, theme: &Theme) -> El {
         .on_toggle_tx(library(move || LibraryAction::Choose(index)))
         .build(k)
         .items_start()
-        .pt(above)
-        .key(format!("candidate-{index}"))
+        .w_full()
+        .padding(space::NEAR)
+        .pt(space::NEAR + above)
+        .radius(k.radius.md)
+        .key(format!("candidate-{index}"));
+    if candidate.problem.is_some() {
+        box_
+    } else {
+        k.interactive(box_)
+    }
 }
 
 /// The question whether to copy Mockoon's Environments.
@@ -272,38 +265,31 @@ pub(super) fn offer(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
     } else {
         "Copies them into Mockaw. Mockoon's files stay unchanged."
     };
-    let list = scrolling_within(
-        col()
-            .key("candidates")
-            .max_h(280.0)
-            .gap(space::FIELD)
-            .children(
-                candidates
-                    .iter()
-                    .enumerate()
-                    .map(|(index, c)| candidate(index, c, theme)),
-            ),
+    let list = scrolling_rows(
+        col().key("candidates").max_h(320.0).children(
+            candidates
+                .iter()
+                .enumerate()
+                .map(|(index, c)| candidate(index, c, theme)),
+        ),
         &theme.kit,
     );
-    let footer = offer_footer(chosen, theme);
-    Dialog::new("mockoon", "Copy from Mockoon")
+    let any = candidates.iter().any(|c| c.problem.is_none());
+    let footer = offer_footer(any.then_some(chosen), theme);
+    let offer = Dialog::new("mockoon", "Copy from Mockoon")
         .description(words)
-        .width(560.0)
-        .fit()
+        .width(WIDER)
         .body_padded(true)
         .open(true)
         .on_close_tx(library(|| LibraryAction::DismissOffer))
         .child(list)
-        .footer(footer)
-        .build(&theme.dialog(), layer);
+        .footer(footer);
+    dialog(offer, theme, layer);
 }
 
-fn offer_footer(chosen: usize, theme: &Theme) -> El {
+/// The buttons under the candidates, of which so many are `chosen`, if any can be.
+fn offer_footer(chosen: Option<usize>, theme: &Theme) -> El {
     let k = &theme.kit;
-    let copy = match chosen {
-        1 => "Copy 1 Environment".to_owned(),
-        count => format!("Copy {count} Environments"),
-    };
     row()
         .w_full()
         .gap(space::NEAR)
@@ -325,12 +311,17 @@ fn offer_footer(chosen: usize, theme: &Theme) -> El {
                 .autofocus()
                 .key("offer-dismiss"),
         )
-        .child(copy_button(copy, chosen, k))
+        .children(chosen.map(|chosen| copy_button(chosen, k)))
 }
 
-fn copy_button(words: String, chosen: usize, k: &Kit) -> El {
+fn copy_button(chosen: usize, k: &Kit) -> El {
+    let words = match chosen {
+        0 => "Copy".to_owned(),
+        1 => "Copy 1 Environment".to_owned(),
+        count => format!("Copy {count} Environments"),
+    };
     let button = Button::new(words)
-        .variant(ButtonVariant::Contrast)
+        .variant(ButtonVariant::Submit)
         .aria_disabled(chosen == 0)
         .on_press(library(|| LibraryAction::CopyChosen))
         .build(k)
@@ -342,62 +333,50 @@ fn copy_button(words: String, chosen: usize, k: &Kit) -> El {
     }
 }
 
+/// The size of the app's mark on the first screen.
+const MARK: f32 = 48.0;
+
+/// What can be done while nothing is open.
+const WAYS: [Way; 4] = [
+    Way {
+        key: "new-first",
+        icon: &lucide::PLUS,
+        name: "New Environment…",
+        about: "Starts empty, in a file you choose",
+        command: Command::NewEnvironment,
+    },
+    Way {
+        key: "open-first",
+        icon: &lucide::FOLDER_OPEN,
+        name: "Open a file…",
+        about: "An Environment File or an OpenAPI specification",
+        command: Command::OpenEnvironment,
+    },
+    Way {
+        key: "example-first",
+        icon: &lucide::FLASK_CONICAL,
+        name: "Try the example",
+        about: "A small API that is ready to run",
+        command: Command::AddExample,
+    },
+    Way {
+        key: "mockoon-first",
+        icon: &lucide::FILE_INPUT,
+        name: "Copy from Mockoon…",
+        about: "Mockoon's own files stay unchanged",
+        command: Command::CopyFromMockoon,
+    },
+];
+
 /// The first screen, and the screen after the last Environment was closed.
 pub(super) fn welcome(theme: &Theme) -> El {
-    let k = &theme.kit;
-    let button = |label: &str, key: &str, icon, variant, run: fn(&mut Window, &mut Tx)| {
-        Button::new(label)
-            .icon(icon)
-            .variant(variant)
-            .on_press(run)
-            .build(k)
-            .w(200.0)
-            .key(key)
-    };
-    let buttons = col()
-        .gap(space::NEAR)
-        .items_center()
-        .child(button(
-            "New Environment…",
-            "new-first",
-            &glyphs::PLUS,
-            ButtonVariant::Contrast,
-            environments::choose_new_file,
-        ))
-        .child(button(
-            "Open a file…",
-            "open-first",
-            &glyphs::FOLDER_OPEN,
-            ButtonVariant::Neutral,
-            environments::choose_files,
-        ))
-        .child(button(
-            "Try the example",
-            "example-first",
-            &lucide::FLASK_CONICAL,
-            ButtonVariant::Neutral,
-            |window, tx| window.dispatch(Action::Library(LibraryAction::Example), tx),
-        ))
-        .child(button(
-            "Copy from Mockoon…",
-            "mockoon-first",
-            &lucide::FILE_INPUT,
-            ButtonVariant::Ghost,
-            |window, tx| {
-                let find = Action::Library(LibraryAction::FindMockoon(None));
-                window.dispatch(find, tx);
-            },
-        ));
-    centered()
-        .key("nothing-open")
-        .child(title("No Environment is open", theme))
-        .child(muted(
-            "An Environment is one mock API with its Routes and Responses.",
-            theme,
-        ))
-        .child(buttons.py(space::NEAR))
-        .child(muted(
-            "You can also drop files on this window: Environment Files and OpenAPI specifications.",
-            theme,
-        ))
+    let about = "An Environment is one mock API with its Routes and Responses. It is a file, and \
+                 runs on a port of your computer.";
+    blank([
+        logo(MARK),
+        says("No Environment is open", [muted(about, theme)], theme),
+        ways(&WAYS, theme),
+        muted("You can also drop files on this window.", theme),
+    ])
+    .key("nothing-open")
 }

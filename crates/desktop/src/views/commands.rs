@@ -7,13 +7,13 @@ use mockaw_core::RouteType;
 use mockaw_core::openapi::Format;
 use rune::{Chord, KeyPlatform, MenuItem, Shortcut, Tx};
 
-use crate::Window;
 use crate::state::{
     Action, BucketChange, CallbackChange, Document, Edit, LibraryAction, OpenEnvironment, Server,
     UpdateAction, View, Workspace,
 };
 use crate::views::palette::Palette;
-use crate::views::{environments, library, openapi, preferences};
+use crate::views::{dialogs, environments, library, openapi, preferences};
+use crate::{Place, Window};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Command {
@@ -23,6 +23,9 @@ pub(crate) enum Command {
     PreviousEnvironment,
     NextEnvironment,
     CloseEnvironment,
+    CloseTab,
+    PreviousTab,
+    NextTab,
     CopyFromMockoon,
     ImportOpenApi,
     ImportOpenApiUrl,
@@ -159,7 +162,7 @@ pub(crate) const COMMANDS: &[Entry] = {
             "Duplicate Route to Environment…",
             None,
         ),
-        entry("Routes", C::ToggleRoute, "Switch Route On or Off", None),
+        entry("Routes", C::ToggleRoute, "Enable or Disable Route", None),
         entry(
             "Routes",
             C::DeleteRoute,
@@ -183,6 +186,9 @@ pub(crate) const COMMANDS: &[Entry] = {
         ),
         entry("View", C::Palette, "Command Palette…", Some("mod+p")),
         entry("View", C::Filter, "Filter the List", Some("mod+shift+f")),
+        group(entry("View", C::CloseTab, "Close Tab", Some("mod+w"))),
+        entry("View", C::PreviousTab, "Previous Tab", Some("mod+alt+left")),
+        entry("View", C::NextTab, "Next Tab", Some("mod+alt+right")),
         group(entry("View", C::Show(View::Routes), "Routes", None)),
         entry("View", C::Show(View::Data), "Data Buckets", None),
         entry("View", C::Show(View::Headers), "Headers", None),
@@ -220,7 +226,7 @@ pub(crate) fn modal_open(window: &Window) -> bool {
         || window.duplicating
         || window.specification.is_some()
         || workspace.reimport.is_some()
-        || window.repairs_open
+        || dialogs::listed(window).is_some()
         || workspace.update.open
         || workspace.offer.is_some()
         || workspace
@@ -261,8 +267,15 @@ pub(crate) fn available(workspace: &Workspace, command: Command) -> bool {
             .iter()
             .any(|e| e.document().is_some()),
         C::DuplicateRoute | C::ToggleRoute | C::DeleteRoute | C::AddResponse => route.is_some(),
+        C::CloseTab => workspace.view == View::Routes && route.is_some(),
         C::DuplicateRouteTo => route.is_some() && targets(workspace).next().is_some(),
-        C::Filter => loaded.is_some() && matches!(workspace.view, View::Routes | View::Logs),
+        C::Filter => match workspace.view {
+            View::Routes => loaded.is_some_and(|d| !d.environment.root_children.is_empty()),
+            View::Logs => workspace
+                .selected_environment()
+                .is_some_and(|e| e.document().is_some() && !e.logs.is_empty()),
+            _ => false,
+        },
         C::DuplicateEnvironment
         | C::ReimportOpenApi
         | C::ExportJson
@@ -274,6 +287,8 @@ pub(crate) fn available(workspace: &Workspace, command: Command) -> bool {
         | C::AddDataBucket
         | C::AddCallback
         | C::StartStop
+        | C::PreviousTab
+        | C::NextTab
         | C::Show(_) => loaded.is_some(),
     }
 }
@@ -328,25 +343,28 @@ fn start_or_stop(environment: &OpenEnvironment) -> Option<Action> {
 }
 
 /// Starts or restarts every Mock Server that is not running as it should, or stops all if each is.
-fn start_or_stop_all(window: &mut Window, tx: &mut Tx) {
-    let actions: Vec<Action> = window
-        .workspace
-        .environments
-        .iter()
-        .filter(|e| e.document().is_some())
-        .filter_map(start_or_stop)
-        .collect();
+/// Nothing is left to do while all of them are on their way.
+pub(crate) fn all(workspace: &Workspace) -> Vec<Action> {
+    let environments = workspace.environments.iter();
+    let loaded = environments.filter(|e| e.document().is_some());
+    let mut actions: Vec<Action> = loaded.filter_map(start_or_stop).collect();
     let stops = |action: &Action| matches!(action, Action::Stop(_));
     let stop = actions.iter().all(stops);
-    for action in actions.into_iter().filter(|action| stops(action) == stop) {
+    actions.retain(|action| stops(action) == stop);
+    actions
+}
+
+fn start_or_stop_all(window: &mut Window, tx: &mut Tx) {
+    for action in all(&window.workspace) {
         window.dispatch(action, tx);
     }
 }
 
-/// Selects the Environment before or after the selected one, without going round.
+/// Selects the Environment listed before or after the selected one, without going round.
 fn step_environment(window: &mut Window, down: bool, tx: &mut Tx) {
     let workspace = &window.workspace;
-    let environments = &workspace.environments;
+    let (mut environments, stopped) = workspace.listed();
+    environments.extend(stopped);
     let selected = environments
         .iter()
         .position(|e| Some(e.id) == workspace.selected);
@@ -356,16 +374,65 @@ fn step_environment(window: &mut Window, down: bool, tx: &mut Tx) {
     }
 }
 
-/// Shows `view`, then edits what it shows.
+/// Shows the tab before or after the one that is shown, without going round.
+fn step_tab(window: &mut Window, next: bool, tx: &mut Tx) {
+    let workspace = &window.workspace;
+    let (Some(entry), Some(document)) = (workspace.selected_environment(), workspace.document())
+    else {
+        return;
+    };
+    let fixed = [View::Routes, View::Logs, entry.setup].map(Action::Show);
+    let shown = match (workspace.view, &document.route) {
+        (View::Routes, Some(route)) => document.open.iter().position(|r| r == route).map(|i| i + 3),
+        (View::Routes, None) => Some(0),
+        (View::Logs, _) => Some(1),
+        _ => Some(2),
+    };
+    let to = shown.and_then(|i| if next { Some(i + 1) } else { i.checked_sub(1) });
+    let open = document.open.iter().cloned().map(Action::SelectRoute);
+    if let Some(action) = to.and_then(|i| fixed.into_iter().chain(open).nth(i)) {
+        window.dispatch(action, tx);
+    }
+}
+
+/// Shows `view` if something else is shown, then edits what it shows.
 fn add(window: &mut Window, view: View, edit: Edit, tx: &mut Tx) {
-    window.dispatch(Action::Show(view), tx);
+    if window.workspace.view != view {
+        window.dispatch(Action::Show(view), tx);
+    }
     window.dispatch(Action::Edit(edit), tx);
 }
 
-/// Edits the selected Route.
+/// Shows the list of Routes, if it is not in sight.
+fn show_list(window: &mut Window, tx: &mut Tx) {
+    let shown = match window.place() {
+        Place::Routes => true,
+        Place::Route => window.list_beside.get(),
+        _ => false,
+    };
+    if !shown {
+        window.dispatch(Action::Show(View::Routes), tx);
+    }
+}
+
+/// Puts the cursor in the filter of the list that the view has.
+fn focus_filter(window: &mut Window, tx: &mut Tx) {
+    let key = if window.workspace.view == View::Logs {
+        "log-filter"
+    } else {
+        show_list(window, tx);
+        "filter"
+    };
+    tx.focus_when_shown(key, true);
+}
+
+/// Edits the selected Route, which is shown first if something else is.
 fn edit_route(window: &mut Window, edit: fn(String) -> Edit, tx: &mut Tx) {
     let route = window.workspace.document().and_then(|d| d.route.clone());
     if let Some(uuid) = route {
+        if window.workspace.view != View::Routes {
+            window.dispatch(Action::SelectRoute(uuid.clone()), tx);
+        }
         window.dispatch(Action::Edit(edit(uuid)), tx);
     }
 }
@@ -379,12 +446,23 @@ fn on_routes(window: &mut Window, command: Command, tx: &mut Tx) {
         C::AddHttpRoute => add_route(window, RouteType::Http, tx),
         C::AddCrudRoute => add_route(window, RouteType::Crud, tx),
         C::AddWebSocketRoute => add_route(window, RouteType::Ws, tx),
-        C::AddFolder => add(window, View::Routes, Edit::AddFolder(None), tx),
+        C::AddFolder => {
+            show_list(window, tx);
+            window.dispatch(Action::Edit(Edit::AddFolder(None)), tx);
+        }
         C::DuplicateRoute => edit_route(window, Edit::Duplicate, tx),
         C::ToggleRoute => edit_route(window, Edit::ToggleRoute, tx),
         C::DeleteRoute => edit_route(window, Edit::Delete, tx),
         C::DuplicateRouteTo => window.duplicating = true,
-        C::AddResponse => add(window, View::Routes, Edit::AddResponse, tx),
+        C::AddResponse => edit_route(window, |_| Edit::AddResponse, tx),
+        C::PreviousTab => step_tab(window, false, tx),
+        C::NextTab => step_tab(window, true, tx),
+        C::CloseTab => {
+            let route = window.workspace.document().and_then(|d| d.route.clone());
+            if let Some(route) = route {
+                window.dispatch(Action::CloseRoute(route), tx);
+            }
+        }
         _ => {}
     }
 }
@@ -417,8 +495,17 @@ fn on_files(window: &mut Window, command: Command, tx: &mut Tx) {
                 openapi::ask(window, Some(id), tx);
             }
         }
-        C::ExportJson => library::choose_export(window, Format::PrettyJson, tx),
-        C::ExportYaml => library::choose_export(window, Format::Yaml, tx),
+        C::ExportJson | C::ExportYaml => {
+            let yaml = command == C::ExportYaml;
+            let format = if yaml {
+                Format::Yaml
+            } else {
+                Format::PrettyJson
+            };
+            if let Some(id) = selected {
+                library::choose_export(window, id, format, tx);
+            }
+        }
         C::AddExample => window.dispatch(Action::Library(LibraryAction::Example), tx),
         _ => {}
     }
@@ -430,6 +517,7 @@ pub(crate) fn run(window: &mut Window, command: Command, tx: &mut Tx) {
     window.menu = None;
     window.files_menu = None;
     window.environment_menu = None;
+    window.tabs_menu = None;
     if command == C::Palette {
         if window.palette.take().is_none() && !modal_open(window) {
             window.palette = Some(Palette::default());
@@ -474,13 +562,7 @@ pub(crate) fn run(window: &mut Window, command: Command, tx: &mut Tx) {
             }
         }
         C::StartStopAll => start_or_stop_all(window, tx),
-        C::Filter => {
-            let key = match window.workspace.view {
-                View::Logs => "log-filter",
-                _ => "filter",
-            };
-            tx.focus_when_shown(key, true);
-        }
+        C::Filter => focus_filter(window, tx),
         C::Show(view) => window.dispatch(Action::Show(view), tx),
         _ => on_routes(window, command, tx),
     }

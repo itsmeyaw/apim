@@ -10,7 +10,7 @@ use super::parts::{
     BucketChange, CallbackChange, RuleChange, SendChange, TlsChange, set_tls, used_note,
 };
 use super::{
-    Action, Document, Effect, EnvironmentId, Row, RowItem, UNDO_TIME, Undo, View, Workspace,
+    Action, Document, Effect, EnvironmentId, Row, RowItem, UNDO_TIME, Undo, View, Workspace, tabs,
 };
 
 /// A change to the selected Environment, or to its selected Route and Response.
@@ -379,9 +379,7 @@ impl Document {
             _ => return None,
         };
         let removed = self.environment.remove(uuid)?;
-        if self.route.as_deref() == Some(uuid) {
-            self.select_first_route();
-        }
+        self.close_route(uuid);
         Some((removed, words))
     }
 
@@ -447,35 +445,34 @@ impl Workspace {
             return Vec::new();
         };
         let toggles = matches!(edit, Edit::ToggleRoute(_) | Edit::ToggleRoutesIn(_));
-        let (changed, removed) = match edit {
-            Edit::Delete(uuid) => {
-                let removed = document.delete(&uuid);
-                (removed.is_some(), removed)
-            }
-            Edit::DeleteResponse => {
-                let removed = document.delete_response();
-                (removed.is_some(), removed)
-            }
-            Edit::DeleteBucket => {
-                let removed = document.delete_bucket();
-                (removed.is_some(), removed)
-            }
-            Edit::DeleteCallback => {
-                let removed = document.delete_callback();
-                (removed.is_some(), removed)
-            }
-            edit => (document.apply(edit), None),
+        let before = tabs(document);
+        let deletes = match &edit {
+            Edit::Delete(uuid) if document.knows(uuid) => Some(uuid.clone()),
+            _ => None,
         };
+        let removed = match &edit {
+            Edit::Delete(uuid) => document.delete(uuid),
+            Edit::DeleteResponse => document.delete_response(),
+            Edit::DeleteBucket => document.delete_bucket(),
+            Edit::DeleteCallback => document.delete_callback(),
+            _ => None,
+        };
+        // Nothing is left to apply of a deletion, whether or not there was something to delete.
+        let changed = removed.is_some() || document.apply(edit);
         // Rows show much of a Route: its path, mode, Responses and whether it is ever reached.
-        if changed || toggles {
+        if changed {
             document.refresh();
+        } else if toggles {
+            document.list();
         }
+        let moved = tabs(document) != before;
         let mut effects = Vec::new();
         if let Some((removed, words)) = removed {
             self.deletions += 1;
             self.undo = Some(Undo {
                 id,
                 words,
+                route: deletes,
                 note: used_note(removed.references()),
                 number: self.deletions,
                 removed,
@@ -483,8 +480,10 @@ impl Workspace {
             let hide = Box::new(Action::HideUndo(self.deletions));
             effects.push(Effect::Later(UNDO_TIME, hide));
         }
-        if toggles {
+        if toggles || moved {
             effects.extend(self.remember());
+        }
+        if toggles {
             effects.extend(self.update_server(id));
         }
         if changed {
@@ -507,7 +506,7 @@ impl Workspace {
         };
         let new = document.environment.add_route_copy(&route);
         document.show_new_route(&new);
-        self.selected = Some(to);
+        self.select(Some(to));
         self.view = View::Routes;
         let mut effects = self.edited(to);
         effects.extend(self.remember());
@@ -528,6 +527,15 @@ impl Workspace {
             return Vec::new();
         }
         document.refresh();
-        self.edited(undo.id)
+        let mut effects = Vec::new();
+        if let Some(route) = undo.route {
+            document.select_route(&route);
+            if self.selected == Some(undo.id) {
+                self.view = View::Routes;
+            }
+            effects = self.remember();
+        }
+        effects.extend(self.edited(undo.id));
+        effects
     }
 }

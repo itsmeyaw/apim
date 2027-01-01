@@ -6,6 +6,32 @@
 /// 0 if the letters of `query` do not all occur in `target` in this order. The more they stand
 /// together and at the starts of words, the higher.
 pub(super) fn score(query: &[char], target: &str) -> u32 {
+    fit(query, target, |_| ())
+}
+
+/// Which characters of `target` the letters of `query` are found in, for its [`score`].
+pub(super) fn letters(query: &[char], target: &str) -> Vec<usize> {
+    let mut runs = Vec::new();
+    if fit(query, target, |run| runs.push(run > 0)) == 0 {
+        return Vec::new();
+    }
+    let mut found = Vec::new();
+    let mut end = target.chars().count();
+    for row in runs.chunks(end).rev() {
+        // The best score up to `end` was made by the last match before it.
+        let Some(at) = row[..end].iter().rposition(|&matched| matched) else {
+            break;
+        };
+        found.push(at);
+        end = at;
+    }
+    found.reverse();
+    found
+}
+
+/// The [`score`]. `each` gets the run of matches that ends at each place, for one letter of
+/// `query` after the other.
+fn fit(query: &[char], target: &str, mut each: impl FnMut(u32)) -> u32 {
     let target: Vec<char> = target.chars().collect();
     // Of each place in the target: the best score up to here, and the run of matches ending here.
     let mut row = vec![(0_u32, 0_u32); target.len()];
@@ -24,6 +50,7 @@ pub(super) fn score(query: &[char], target: &str) -> u32 {
             } else {
                 (left, 0)
             };
+            each(cell.1);
             left = cell.0;
             diagonal = above;
         }
@@ -54,7 +81,7 @@ fn char_score(wanted: char, target: &[char], at: usize, run: u32) -> u32 {
 
 #[cfg(test)]
 mod tests {
-    use super::score;
+    use super::{letters, score};
 
     fn of(query: &str, target: &str) -> u32 {
         score(&query.chars().collect::<Vec<_>>(), target)
@@ -68,6 +95,15 @@ mod tests {
         assert!(of("get", "GET /users") > 0);
         assert_eq!(of("", "GET /users"), 0);
         assert_eq!(of("a", ""), 0);
+    }
+
+    #[test]
+    fn the_letters_that_count_are_known() {
+        let of = |query: &str, target| letters(&query.chars().collect::<Vec<_>>(), target);
+        assert_eq!(of("gus", "GET /users"), [0, 5, 6]);
+        assert_eq!(of("ord", "/o/r/orders"), [5, 6, 7]);
+        assert_eq!(of("sg", "GET /users"), [0_usize; 0]);
+        assert_eq!(of("a", ""), [0_usize; 0]);
     }
 
     #[test]
