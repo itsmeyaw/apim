@@ -2,11 +2,13 @@
 
 mod common;
 
-use std::fs;
-use std::net::TcpListener;
+use std::io::{Read as _, Write as _};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::time::{Duration, Instant};
+use std::{fs, thread};
 
 use common::{Folder, get, launch, named, port, shop, shown, wait, window};
-use mockaw_desktop::state::{Content, Server};
+use mockaw_desktop::state::{Content, MAX_PROBLEMS, Server};
 use mockaw_desktop::{Launch, Places, Window};
 use rune::{Key, KeyEvent, Runtime};
 use serde_json::json;
@@ -160,6 +162,140 @@ fn a_route_that_cannot_be_served_is_reported_on_its_environment() {
     });
 
     assert!(shown(&rt).contains("The Mock Server reported problems"));
+}
+
+/// A running Environment `Shop` with Routes `f0` to `f20`, whose answers cannot be rendered, so
+/// that each request to one reports a problem of its own.
+fn failing() -> (Folder, Runtime<Window>, u16) {
+    let folder = Folder::new();
+    let mut environment = shop("Shop", 0);
+    environment["routes"] = (0..=MAX_PROBLEMS)
+        .map(|number| {
+            json!({
+                "uuid": format!("11111111-1111-4111-8111-{number:012}"),
+                "type": "http",
+                "method": "get",
+                "endpoint": format!("f{number}"),
+                "responses": [{ "body": "{{", "default": true }],
+            })
+        })
+        .collect();
+    let file = folder.environment("shop.json", &environment);
+    let mut rt = window(&folder, &[&file]);
+    wait(&mut rt, "the file", loaded);
+    click(&mut rt, "button", "Start");
+    wait(&mut rt, "the start", running("Shop"));
+    let port = port(&rt.state, "Shop");
+    (folder, rt, port)
+}
+
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+fn fail(port: u16, number: usize) {
+    let answer = get(port, &format!("/f{number}")).expect("an answer");
+    assert!(
+        answer.contains("Error while serving the content"),
+        "{answer}"
+    );
+}
+
+/// The Routes of the problems listed now.
+fn reported(window: &Window) -> Vec<&str> {
+    let problems = &named(window, "Shop").problems;
+    let routes = problems.iter().map(|problem| problem.split_once(':'));
+    routes.flatten().map(|(route, _)| route).collect()
+}
+
+#[test]
+fn a_dismissed_problem_that_happens_again_is_shown_again() {
+    let (_folder, mut rt, port) = failing();
+    fail(port, 0);
+    wait(&mut rt, "the report", |w| reported(w) == ["/f0"]);
+    assert!(shown(&rt).contains("The Mock Server reported problems"));
+
+    click(&mut rt, "button", "Close");
+    assert!(!shown(&rt).contains("The Mock Server reported problems"));
+
+    fail(port, 0);
+    wait(&mut rt, "the report again", |w| reported(w) == ["/f0"]);
+    assert!(shown(&rt).contains("The Mock Server reported problems"));
+}
+
+#[test]
+fn the_limit_on_problems_counts_those_listed_now() {
+    let (_folder, mut rt, port) = failing();
+    for number in 0..=MAX_PROBLEMS {
+        fail(port, number);
+    }
+    wait(&mut rt, "the reports", |w| {
+        reported(w).len() == MAX_PROBLEMS
+    });
+
+    click(&mut rt, "button", "Close");
+    fail(port, MAX_PROBLEMS);
+    let last = format!("/f{MAX_PROBLEMS}");
+    wait(&mut rt, "the one that had no room", |w| {
+        reported(w) == [&last]
+    });
+}
+
+#[test]
+fn many_requests_that_fail_the_same_way_are_listed_once() {
+    let (_folder, mut rt, port) = failing();
+    for _ in 0..500 {
+        fail(port, 0);
+    }
+    fail(port, 1);
+    wait(&mut rt, "the reports", |w| reported(w).contains(&"/f1"));
+    assert_eq!(reported(&rt.state), ["/f0", "/f1"]);
+}
+
+/// A `GET /f{number}` that the server has taken and cannot answer before its body of one byte is
+/// sent.
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+fn held(port: u16, number: usize) -> TcpStream {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("a connection");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .expect("a time limit");
+    write!(
+        stream,
+        "GET /f{number} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\
+         Content-Length: 1\r\nExpect: 100-continue\r\n\r\n"
+    )
+    .expect("a request");
+    // The server asks for the body once it has the request.
+    let mut asked = [0; "HTTP/1.1 100 Continue\r\n\r\n".len()];
+    stream.read_exact(&mut asked).expect("an answer");
+    assert!(asked.starts_with(b"HTTP/1.1 100"), "{asked:?}");
+    stream
+}
+
+#[test]
+fn a_problem_from_before_a_restart_does_not_come_after_it() {
+    let (_folder, mut rt, port) = failing();
+    let mut old = held(port, 0);
+    click(&mut rt, "button", "Restart");
+    // The old Mock Server takes no more connections once it stops, and waits for the held one.
+    let clicked = Instant::now();
+    // A refusal ends this, and so does 100 ms without an answer: Windows is slow to refuse.
+    let address = SocketAddr::from(([127, 0, 0, 1], port));
+    while TcpStream::connect_timeout(&address, Duration::from_millis(100)).is_ok() {
+        assert!(clicked.elapsed() < Duration::from_secs(5), "no stop");
+        thread::yield_now();
+    }
+    old.write_all(b"x").expect("the body");
+    let mut answer = String::new();
+    old.read_to_string(&mut answer).expect("an answer");
+    assert!(
+        answer.contains("Error while serving the content"),
+        "{answer}"
+    );
+
+    wait(&mut rt, "the restart", running("Shop"));
+    let port = common::port(&rt.state, "Shop");
+    fail(port, 1);
+    wait(&mut rt, "the new report", |w| reported(w).contains(&"/f1"));
+    assert_eq!(reported(&rt.state), ["/f1"]);
 }
 
 #[test]

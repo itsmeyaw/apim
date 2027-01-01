@@ -12,7 +12,7 @@ use jiff::tz::TimeZone;
 use mockaw_server::{Headers, MAX_TRANSACTIONS, Transaction, Transactions, har_file_name};
 
 use super::recorded::{File, known, recorded, target};
-use super::{Action, Effect, EnvironmentId, Job, MAX_PROBLEMS, SocketEntry, View, Workspace, curl};
+use super::{Action, Effect, EnvironmentId, Job, SocketEntry, View, Workspace, curl};
 
 /// Something done in the Logs view, or what a Mock Server reports about what it received.
 #[derive(Debug)]
@@ -332,11 +332,16 @@ impl Workspace {
 
     /// Whether `action` changes anything that is on screen.
     pub fn changes_the_window(&self, action: &Action) -> bool {
-        let Action::Logs(LogsAction::Arrived(id, _)) = *action else {
-            return true;
-        };
-        let shown = self.selected == Some(id) && self.view == View::Logs;
-        shown || self.environment(id).is_some_and(|e| e.logs.recording)
+        match *action {
+            Action::Logs(LogsAction::Arrived(id, _)) => {
+                let shown = self.selected == Some(id) && self.view == View::Logs;
+                shown || self.environment(id).is_some_and(|e| e.logs.recording)
+            }
+            Action::ServerProblem(id, ref problem) => self
+                .environment(id)
+                .is_some_and(|e| e.takes_problem(problem)),
+            _ => true,
+        }
     }
 
     pub(super) fn logs(&mut self, action: LogsAction) -> Vec<Effect> {
@@ -500,9 +505,7 @@ impl Workspace {
             document.refresh();
         }
         for problem in refused {
-            if entry.problems.len() < MAX_PROBLEMS && !entry.problems.contains(&problem) {
-                entry.problems.push(problem);
-            }
+            entry.add_problem(problem);
         }
         if added {
             effects.extend(self.edited(id));

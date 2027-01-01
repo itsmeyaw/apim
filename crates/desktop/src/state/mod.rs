@@ -41,7 +41,7 @@ pub use save::{Problem, Save};
 pub use sockets::{SocketEntry, SocketEvent};
 pub use update::{Install, Release, Step, Update, UpdateAction, UpdateEffect, UpdateFound};
 
-/// How many server problems one Environment keeps.
+/// How many server problems one Environment lists at a time.
 pub const MAX_PROBLEMS: usize = 20;
 
 /// How long after the last edit a file is written, as Mockoon waits.
@@ -656,10 +656,8 @@ impl Workspace {
             }
             Action::DismissMessages => self.messages.clear(),
             Action::ServerProblem(id, problem) => {
-                if let Some(entry) = self.environment_mut(id)
-                    && entry.problems.len() < MAX_PROBLEMS
-                {
-                    entry.problems.push(problem);
+                if let Some(entry) = self.environment_mut(id) {
+                    entry.add_problem(problem);
                 }
             }
             Action::Failed(message) => self.messages.push(message),
