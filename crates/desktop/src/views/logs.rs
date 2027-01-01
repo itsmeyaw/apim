@@ -453,6 +453,8 @@ fn list(window: &Window, logs: &Logs, theme: &Theme) -> El {
             .min_h(0.0)
             .px(space::EDGE - ROW_PADDING)
             .pb(space::NEAR)
+            // At its top it shows what is new; further down what is read stays in place.
+            .scroll_anchor_off_top()
             .focus_group()
             .child(rows),
         k,

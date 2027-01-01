@@ -1413,6 +1413,171 @@ fn new_requests_do_not_move_what_is_read() {
     assert!(shown(&rt).contains("/old-35"), "the detail stays");
 }
 
+fn frames(rt: &mut Runtime<Window>) {
+    for _ in 0..40 {
+        rt.frame(1.0 / 60.0);
+    }
+}
+
+/// How far the row of a request lies under the top of the list.
+fn under_top(rt: &Runtime<Window>, name: &str) -> f32 {
+    row(rt, name).rect[1] - place(rt, "log-list")[1]
+}
+
+/// The row that has the keyboard.
+fn focused(rt: &Runtime<Window>) -> Option<String> {
+    let mut elements = rt.elements().into_iter();
+    let row = elements.find(|e| !e.exiting && e.focused && e.role == "option")?;
+    row.accessible_name
+}
+
+/// A Mock Server with 40 requests in its Logs, of which `/old-35` is selected and has the keyboard.
+fn reading(folder: &Folder) -> (Runtime<Window>, u16) {
+    let file = folder.environment("mock.json", &environment("Mock", 0, &[]));
+    let mut rt = started(folder, &[&file], &["Mock"]);
+    let port = port(&rt.state, "Mock");
+    for number in 0..40 {
+        get(port, &format!("/old-{number}"));
+    }
+    show_logs(&mut rt);
+    wait(&mut rt, "the requests", |w| listed(w) == 40);
+    click(&mut rt, "option", "GET /old-35 404");
+    let key = row(&rt, "GET /old-35 404").key;
+    rt.update(move |_, tx| tx.focus(key.unwrap_or_default(), true));
+    frames(&mut rt);
+    assert_eq!(focused(&rt).as_deref(), Some("GET /old-35 404"));
+    (rt, port)
+}
+
+fn newest(window: &Window) -> Option<&str> {
+    let row = window.workspace.selected_environment()?.logs.rows.first()?;
+    row.transaction().map(|t| t.path.as_str())
+}
+
+fn keep_at_most(rt: &mut Runtime<Window>, count: usize) {
+    let settings = Settings {
+        max_transactions: count,
+        ..rt.state.workspace.settings.clone()
+    };
+    rt.update(move |window, tx| window.dispatch(Action::Prefer(Box::new(settings)), tx));
+    frames(rt);
+}
+
+#[test]
+fn a_list_at_its_top_shows_the_newest_request() {
+    let folder = Folder::new();
+    let (mut rt, port) = reading(&folder);
+    let top = under_top(&rt, "GET /old-39 404");
+
+    burst(port, 300);
+    get(port, "/last");
+    wait(&mut rt, "the burst", |w| newest(w) == Some("/last"));
+    frames(&mut rt);
+    assert_eq!(under_top(&rt, "GET /last 404"), top);
+    assert_eq!(title(&rt), "/old-35", "it stays selected");
+    // The keyboard goes on from the row it was in, which is out of sight now.
+    let down = |rt: &mut Runtime<Window>| {
+        rt.key(KeyEvent {
+            key: Key::Down,
+            mods: Mods::default(),
+        });
+        frames(rt);
+    };
+    down(&mut rt);
+    assert_eq!(focused(&rt).as_deref(), Some("GET /old-34 404"));
+    let [x, y, ..] = place(&rt, "log-list");
+    rt.wheel(x + 20.0, y + 20.0, 99999.0);
+    frames(&mut rt);
+
+    filter(&mut rt, "old");
+    frames(&mut rt);
+    assert_eq!(under_top(&rt, "GET /old-39 404"), top);
+    get(port, "/hidden");
+    get(port, "/old-new");
+    wait(&mut rt, "the one found", |w| newest(w) == Some("/old-new"));
+    frames(&mut rt);
+    assert_eq!(under_top(&rt, "GET /old-new 404"), top);
+    assert_eq!(title(&rt), "/old-35");
+    filter(&mut rt, "");
+    frames(&mut rt);
+
+    // The oldest fall out, the one that is read too.
+    keep_at_most(&mut rt, 30);
+    for number in 0..35 {
+        get(port, &format!("/more-{number}"));
+    }
+    wait(&mut rt, "the last", |w| newest(w) == Some("/more-34"));
+    frames(&mut rt);
+    assert_eq!(listed(&rt.state), 30);
+    assert_eq!(under_top(&rt, "GET /more-34 404"), top);
+    assert_eq!(title(&rt), "/old-35");
+}
+
+#[test]
+fn a_list_that_is_scrolled_keeps_its_place_through_a_burst_a_filter_and_the_limit() {
+    let folder = Folder::new();
+    let (mut rt, port) = reading(&folder);
+    let scroll = |rt: &mut Runtime<Window>| {
+        let [x, y, ..] = place(rt, "log-list");
+        rt.wheel(x + 20.0, y + 20.0, -150.0);
+        frames(rt);
+    };
+    scroll(&mut rt);
+    let read = under_top(&rt, "GET /old-32 404");
+    let stays = |rt: &Runtime<Window>, read: f32, when: &str| {
+        assert_eq!(under_top(rt, "GET /old-32 404"), read, "{when}");
+        assert_eq!(title(rt), "/old-35", "{when}");
+        assert_eq!(focused(rt).as_deref(), Some("GET /old-35 404"), "{when}");
+    };
+
+    burst(port, 300);
+    get(port, "/last");
+    wait(&mut rt, "the burst", |w| newest(w) == Some("/last"));
+    frames(&mut rt);
+    stays(&rt, read, "a burst");
+
+    // The 20 oldest of 341 fall out while new ones come.
+    keep_at_most(&mut rt, 321);
+    get(port, "/a");
+    get(port, "/b");
+    wait(&mut rt, "two more", |w| newest(w) == Some("/b"));
+    frames(&mut rt);
+    assert_eq!(listed(&rt.state), 321);
+    stays(&rt, read, "the limit");
+
+    filter(&mut rt, "old");
+    frames(&mut rt);
+    let [x, y, ..] = place(&rt, "log-list");
+    rt.wheel(x + 20.0, y + 20.0, 9000.0);
+    frames(&mut rt);
+    scroll(&mut rt);
+    let read = under_top(&rt, "GET /old-32 404");
+    get(port, "/hidden");
+    get(port, "/old-new");
+    wait(&mut rt, "the one found", |w| newest(w) == Some("/old-new"));
+    frames(&mut rt);
+    stays(&rt, read, "a filter");
+}
+
+#[test]
+fn after_clear_the_list_starts_at_its_top_again() {
+    let folder = Folder::new();
+    let (mut rt, port) = reading(&folder);
+    let top = under_top(&rt, "GET /old-39 404");
+    let [x, y, ..] = place(&rt, "log-list");
+    rt.wheel(x + 20.0, y + 20.0, -600.0);
+    frames(&mut rt);
+    clear(&mut rt);
+    frames(&mut rt);
+    for number in 0..40 {
+        get(port, &format!("/new-{number}"));
+        rt.frame(1.0 / 60.0);
+    }
+    wait(&mut rt, "the new ones", |w| newest(w) == Some("/new-39"));
+    frames(&mut rt);
+    assert_eq!(under_top(&rt, "GET /new-39 404"), top);
+}
+
 #[test]
 fn a_long_header_without_a_space_stays_in_the_pane() {
     let folder = Folder::new();
