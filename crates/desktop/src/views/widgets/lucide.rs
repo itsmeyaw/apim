@@ -37,6 +37,22 @@ pub(crate) static STAR_FILLED: Icon = drawn!(
     r#"<path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.12 2.12 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.12 2.12 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.12 2.12 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.12 2.12 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.12 2.12 0 0 0 1.597-1.16z" />"#
 );
 
+/// What a button in a row starts.
+pub(crate) static PLAY_FILLED: Icon = drawn!(
+    "play-filled",
+    "1.5",
+    "currentColor",
+    r#"<path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z" />"#
+);
+
+/// What a button in a row stops.
+pub(crate) static SQUARE_FILLED: Icon = drawn!(
+    "square-filled",
+    "1.5",
+    "currentColor",
+    r#"<rect width="18" height="18" x="3" y="3" rx="2" />"#
+);
+
 /// The tick in a box, which is too small for a thin line.
 pub(crate) static CHECK_BOLD: Icon =
     drawn!("check-bold", "3", "none", r#"<path d="M20 6 9 17l-5-5" />"#);
@@ -47,12 +63,10 @@ lucide! {
     CHEVRON_DOWN = "chevron-down", r#"<path d="m6 9 6 6 6-6" />"#;
     CHEVRON_RIGHT = "chevron-right", r#"<path d="m9 18 6-6-6-6" />"#;
     CHEVRON_UP = "chevron-up", r#"<path d="m18 15-6-6-6 6" />"#;
-    CIRCLE_DOT = "circle-dot", r#"<circle cx="12" cy="12" r="1" /><circle cx="12" cy="12" r="10" />"#;
     CIRCLE_X = "circle-x", r#"<circle cx="12" cy="12" r="10" /> <path d="m15 9-6 6" /> <path d="m9 9 6 6" />"#;
     COPY = "copy", r#"<rect width="14" height="14" x="8" y="8" rx="2" ry="2" /> <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />"#;
     COPY_PLUS = "copy-plus", r#"<line x1="15" x2="15" y1="12" y2="18" /><line x1="12" x2="18" y1="15" y2="15" /><rect width="14" height="14" x="8" y="8" rx="2" ry="2" /><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />"#;
     DATABASE = "database", r#"<ellipse cx="12" cy="5" rx="9" ry="3" /> <path d="M3 5v14a9 3 0 0 0 18 0V5" /> <path d="M3 12a9 3 0 0 0 18 0" />"#;
-    DOWNLOAD = "download", r#"<path d="M12 15V3" /><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><path d="m7 10 5 5 5-5" />"#;
     ELLIPSIS = "ellipsis", r#"<circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" /><circle cx="5" cy="12" r="1" />"#;
     EXTERNAL_LINK = "external-link", r#"<path d="M15 3h6v6" /><path d="M10 14 21 3" /><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />"#;
     EYE = "eye", r#"<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0" /> <circle cx="12" cy="12" r="3" />"#;
@@ -69,10 +83,6 @@ lucide! {
     LIST_X = "list-x", r#"<path d="M16 5H3" /><path d="M11 12H3" /><path d="M16 19H3" /><path d="m15.5 9.5 5 5" /><path d="m20.5 9.5-5 5" />"#;
     LOCK = "lock", r#"<rect width="18" height="11" x="3" y="11" rx="2" ry="2" /> <path d="M7 11V7a5 5 0 0 1 10 0v4" />"#;
     MINUS = "minus", r#"<path d="M5 12h14" />"#;
-    MONITOR = "monitor", r#"<rect width="20" height="14" x="2" y="3" rx="2" /><line x1="8" x2="16" y1="21" y2="21" /><line x1="12" x2="12" y1="17" y2="21" />"#;
-    MONITOR_CHECK = "monitor-check", r#"<path d="m9 10 2 2 4-4" /><rect width="20" height="14" x="2" y="3" rx="2" /><path d="M12 17v4" /><path d="M8 21h8" />"#;
-    MONITOR_DOT = "monitor-dot", r#"<path d="M12 17v4" /><path d="M22 12.307V15a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h8.693" /><path d="M8 21h8" /><circle cx="19" cy="6" r="3" />"#;
-    MONITOR_X = "monitor-x", r#"<path d="m14.5 12.5-5-5" /><path d="m9.5 12.5 5-5" /><rect width="20" height="14" x="2" y="3" rx="2" /><path d="M12 17v4" /><path d="M8 21h8" />"#;
     PENCIL = "pencil", r#"<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" /><path d="m15 5 4 4" />"#;
     PLAY = "play", r#"<path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z" />"#;
     PLUS = "plus", r#"<path d="M5 12h14" /> <path d="M12 5v14" />"#;

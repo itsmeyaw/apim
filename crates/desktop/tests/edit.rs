@@ -112,7 +112,8 @@ fn a_failed_save_is_shown_keeps_the_edits_and_can_be_tried_again() {
     assert!(!shown(&rt).contains("Quit without saving?"));
 
     // So does closing the Environment.
-    click(&mut rt, "button", "Close Shop");
+    click(&mut rt, "button", "Actions for Shop");
+    click(&mut rt, "menuitem", "Close");
     assert!(shown(&rt).contains("Close without saving?"));
     click(&mut rt, "button", "Keep open");
     assert_eq!(rt.state.workspace.environments.len(), 1);

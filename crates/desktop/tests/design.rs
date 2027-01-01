@@ -90,8 +90,7 @@ fn sized(folder: &Folder, files: Vec<PathBuf>, size: (f32, f32)) -> Runtime<Wind
 
 fn open_settings(rt: &mut Runtime<Window>) {
     // Not by its shortcut, which is in the system's menu on macOS.
-    click(rt, "button", "Import, export and settings");
-    click(rt, "menuitem", "Settings…");
+    click(rt, "button", "Settings");
     settle(rt);
 }
 
@@ -186,12 +185,13 @@ fn every_list_marks_its_selection_with_the_same_fill_and_no_line() {
     let route = found(&rt, "the selected Route", |e| {
         e.path.contains("route-list") && painted(e) && e.rect[3] >= 28.0 && e.rect[2] > 100.0
     });
+    // The sidebar has a ground of its own, on which the selected row is as the panel.
     let environment = selected(&rt, "environment-list");
-    assert_eq!(environment, route.effective_fill);
+    assert!(environment.is_some() && environment != route.effective_fill);
     view(&mut rt, "Data");
-    assert_eq!(selected(&rt, "buckets"), environment);
+    assert_eq!(selected(&rt, "buckets"), route.effective_fill);
     view(&mut rt, "Callbacks");
-    assert_eq!(selected(&rt, "callbacks"), environment);
+    assert_eq!(selected(&rt, "callbacks"), route.effective_fill);
 }
 
 #[test]
@@ -364,13 +364,12 @@ fn started(rt: &mut Runtime<Window>) -> u16 {
     port
 }
 
-/// Where each element is, by its path. The icon of Restart gives way to a spinner.
+/// Where each element is, by its path. The icon of a button gives way to a spinner.
 fn places(rt: &Runtime<Window>) -> BTreeMap<String, [f32; 4]> {
     let elements = rt.elements().into_iter();
     elements
-        .filter(|e| !e.exiting && !e.path.contains("at-rest"))
-        // The row's status mark is named for what it says.
-        .map(|e| (e.path.replace("/Restarting", "/Running"), e.rect))
+        .filter(|e| !e.exiting && !e.path.contains("/at-rest") && !e.path.contains("/working"))
+        .map(|e| (e.path, e.rect))
         .collect()
 }
 
@@ -416,7 +415,12 @@ fn a_restart_moves_nothing_and_shows_that_it_works_after_a_while() {
             slow: false,
         };
     });
-    let spinner = |rt: &Runtime<Window>| keyed(rt, "working").opacity;
+    let spinner = |rt: &Runtime<Window>| {
+        let [button, row] =
+            ["/restart/", "environment-list"].map(|at| keyed_in(rt, at, "working").opacity);
+        assert_eq!(button, row);
+        row
+    };
     for frame in 0..60 {
         rt.frame(1.0 / 60.0);
         assert_unmoved(&before, &rt, &format!("in frame {frame} of a long restart"));
@@ -431,6 +435,9 @@ fn a_restart_moves_nothing_and_shows_that_it_works_after_a_while() {
     rt.update(move |window, tx| window.dispatch(Action::RestartSlow(id), tx));
     settle(&mut rt);
     assert!(shown(&rt).contains("Restarting · "));
+    // The state is in words, which the address stands after.
+    let mut before = before;
+    before.retain(|path, _| !path.ends_with("/state") && !path.ends_with("/host"));
     assert_unmoved(&before, &rt, "once a restart is called one");
     for name in ["Restart", "Stop"] {
         let button = control(&rt, "button", name);
@@ -479,7 +486,7 @@ fn nothing_lies_under_the_macos_window_buttons_and_full_screen_has_no_room_for_t
     let file = folder.environment("shop.json", &environment("Shop"));
     for size in [SMALLEST, (1400.0, 900.0)] {
         let mut rt = sized(&folder, vec![file.clone()], size);
-        let title = |rt: &Runtime<Window>| keyed(rt, "new").rect[1];
+        let title = |rt: &Runtime<Window>| keyed(rt, "add-environment").rect[1];
         let panel = keyed(&rt, "main").rect;
         // A headless window has the buttons of a macOS one.
         let (buttons, strip) = (keyed(&rt, "window-buttons"), keyed(&rt, "title-strip"));
@@ -669,13 +676,13 @@ fn a_rows_buttons_show_on_the_selected_row_on_hover_and_on_focus() {
     let mut rt = open_files(&folder, &[&shop, &bank]);
     click(&mut rt, "button", "Shop");
 
-    for name in ["Actions for POST /hello", "Actions for Bank", "Close Bank"] {
+    for name in ["Actions for POST /hello", "Actions for Bank"] {
         assert!(opacity(&mut rt, name) < 0.01, "{name} shows");
     }
-    for name in ["Actions for GET /hello", "Actions for Shop", "Close Shop"] {
+    for name in ["Actions for GET /hello", "Actions for Shop", "Start Bank"] {
         assert!(opacity(&mut rt, name) > 0.99, "{name} is hidden");
     }
-    for name in ["Actions for POST /hello", "Close Bank"] {
+    for name in ["Actions for POST /hello", "Actions for Bank"] {
         let at = control(&rt, "button", name).rect;
         rt.pointer_move(at[0] + at[2] / 2.0, at[1] + at[3] / 2.0);
         assert!(opacity(&mut rt, name) > 0.99, "hover does not show {name}");
@@ -698,7 +705,7 @@ fn a_rows_buttons_show_on_the_selected_row_on_hover_and_on_focus() {
         press(&mut rt, Key::Tab, Mods::default());
     }
     assert!(on_bank(&rt), "Tab does not reach Bank");
-    assert!(opacity(&mut rt, "Close Bank") > 0.99);
+    assert!(opacity(&mut rt, "Actions for Bank") > 0.99);
 }
 
 #[test]
@@ -796,30 +803,26 @@ fn a_waiting_update_has_a_button_in_place_of_the_version_and_moves_nothing_else(
     let [left, top, wide, high] = keyed(&rt, "version").rect;
     assert!(!shows(&rt, "update-show"));
 
-    let downloading = "Downloading Mockaw 9.0.0";
-    let steps: [(Make, &str, &str); 6] = [
-        (Step::Available, "Mockaw 9.0.0 is available", ""),
-        (|r| Step::Downloading(r, None), downloading, "Downloading…"),
-        (|r| Step::Downloading(r, Some(9)), downloading, "9%"),
-        (|r| Step::Downloading(r, Some(100)), downloading, "100%"),
-        (Step::Ready, "Restart to update", ""),
-        (Step::Installing, "Installing Mockaw 9.0.0", "Installing…"),
+    let steps: [(Make, &str); 6] = [
+        (Step::Available, "Update to 9.0.0"),
+        (|r| Step::Downloading(r, None), "Downloading…"),
+        (|r| Step::Downloading(r, Some(9)), "Downloading 9%"),
+        (|r| Step::Downloading(r, Some(100)), "Downloading 100%"),
+        (Step::Ready, "Restart to update"),
+        (Step::Installing, "Installing…"),
     ];
-    for (step, name, beside) in steps {
+    for (step, name) in steps {
         updating(&mut rt, step);
         assert_eq!(still(&rt), before, "{name}");
-        let [x, y, width, height] = control(&rt, "button", name).rect;
+        let button = control(&rt, "button", name);
+        let [x, y, width, height] = button.rect;
+        assert!(button.help.is_some_and(|h| h.contains("Mockaw 9.0.0")));
         assert!(!shows(&rt, "version"), "{name}");
-        assert_eq!(x + width, left + wide, "{name}");
+        // Its words end where the version did.
+        assert_eq!(x + width - 8.0, left + wide, "{name}");
         assert_eq!(height, 24.0, "{name}");
         let middle = top + high / 2.0;
         assert!((y + height / 2.0 - middle).abs() <= 1.0, "{name}");
-        assert_eq!(shows(&rt, "update-share"), !beside.is_empty(), "{name}");
-        if !beside.is_empty() {
-            let words = keyed(&rt, "update-share");
-            assert_eq!(words.text.as_deref(), Some(beside));
-            assert_eq!(words.rect[0] + words.rect[2] + 8.0, x, "{name}");
-        }
     }
 }
 
@@ -829,8 +832,8 @@ fn the_update_button_can_be_pressed_over_the_whole_height_of_its_line() {
     let mut rt = open(&folder);
     for past in [0.5, 23.5] {
         updating(&mut rt, Step::Available);
-        let [x, y, width, height] = keyed(&rt, "update-show").rect;
-        assert_eq!([width, height], [24.0, 24.0]);
+        let [x, y, _, height] = keyed(&rt, "update-show").rect;
+        assert_eq!(height, 24.0);
         rt.pointer_down(x + 10.0, y + past);
         rt.pointer_up(x + 10.0, y + past);
         settle(&mut rt);
@@ -1010,8 +1013,7 @@ fn what_stands_in_a_column_shares_one_left_edge() {
         let mut rt = sized(&folder, vec![file.clone()], size);
         // The view of the last window is remembered.
         view(&mut rt, "Routes");
-        let mut environments = texts(&rt, "/environments/", &["Shop"]);
-        environments.extend(keys(&rt, "/environments/", &["running"]));
+        let environments = keys(&rt, "/environments/", &["running", "dot"]);
         assert_in_line(&environments, "Environments");
         let route = ["address", "about", "responses", "summary", "tab-content"];
         assert_in_line(&keys(&rt, "/route/", &route), "the Route");
@@ -1096,7 +1098,7 @@ fn trigger(rt: &Runtime<Window>, name: &str) -> ElementInfo {
 }
 
 #[test]
-fn an_environments_row_says_with_icons_what_is_on() {
+fn an_environments_row_says_its_state_its_address_and_what_is_on() {
     let folder = Folder::new();
     let mut shop = environment("Shop");
     shop["hostname"] = "".into();
@@ -1105,58 +1107,303 @@ fn an_environments_row_says_with_icons_what_is_on() {
     shop["proxyHost"] = "http://a.test".into();
     shop["tlsOptions"] = json!({ "enabled": true });
     let shop = folder.environment("shop.json", &shop);
-    let bank = folder.environment("bank.json", &environment("Bank"));
+    let mut bank = environment("Bank");
+    bank["routes"] = json!([]);
+    bank["rootChildren"] = json!([]);
+    let bank = folder.environment("bank.json", &bank);
     for size in [(1400.0, 900.0), SMALLEST] {
         let mut rt = sized(&folder, vec![shop.clone(), bank.clone()], size);
         click(&mut rt, "button", "Shop");
         let row = format!("{:?}", named(&rt.state, "Shop").id);
-        let icon = |rt: &Runtime<Window>, name: &str| {
-            let icon = keyed_in(rt, &row, name);
-            assert_eq!(icon.help.as_deref(), Some(name));
-            assert_eq!([icon.rect[2], icon.rect[3]], [14.0, 14.0], "{name}");
-            icon
+        let says = |rt: &Runtime<Window>, key: &str, words: &str| {
+            let element = keyed_in(rt, &row, key);
+            assert_eq!(element.text.as_deref(), Some(words));
+            assert!(!element.text_cut, "{words} is cut at {size:?}");
+            element
         };
-        let host = keyed_in(&rt, &row, "host");
-        assert_eq!(host.text.as_deref(), Some("localhost:3000"));
+        let name = says(&rt, "server-name", "Shop");
+        assert_on_one_line(&[name, says(&rt, "marks", "TLS, Proxy")], "the name");
+        let count = says(&rt, "count", "3");
+        assert_eq!(count.help.as_deref(), Some("3 Routes"));
         let line = [
-            icon(&rt, "Stopped"),
-            icon(&rt, "TLS"),
-            icon(&rt, "Proxy Mode"),
-            host,
+            says(&rt, "state", "Stopped"),
+            says(&rt, "host", "localhost:3000"),
+            count,
         ];
         assert_on_one_line(&line, "the row");
         assert_eq!(
             trigger(&rt, "Shop").description.as_deref(),
-            Some("Stopped · localhost:3000 · TLS · Proxy Mode")
+            Some("Stopped · localhost:3000 · 3 Routes · TLS · Proxy")
         );
-        assert!(!shown(&rt).contains("TLS · Proxy\""), "{}", shown(&rt));
 
         view(&mut rt, "Logs");
         tap(&mut rt, "record");
         settle(&mut rt);
-        let recording = icon(&rt, "Recording requests as Routes");
-        assert_on_one_line(&[recording, keyed_in(&rt, &row, "host")], "recording");
-        // Bank has nothing on.
+        // The most there can be leaves room for the name.
+        let marks = keyed_in(&rt, &row, "marks");
+        assert_eq!(marks.text.as_deref(), Some("TLS, Proxy, Recording"));
+        assert!(!marks.text_cut || marks.help.as_deref() == Some("TLS, Proxy, Recording"));
+        says(&rt, "server-name", "Shop");
+        // Bank has nothing on, and no Routes.
         let bank = trigger(&rt, "Bank").description;
         assert_eq!(bank.as_deref(), Some("Stopped · 127.0.0.1:0"));
     }
 }
 
 #[test]
-fn a_long_host_is_cut_and_the_icons_stay() {
+fn a_long_name_and_a_long_host_are_cut_and_nothing_lies_over_them() {
     let folder = Folder::new();
-    let mut shop = environment("Shop");
+    let mut shop = environment("The shop of the second warehouse in the north");
     shop["hostname"] = "a-long-name.of-a-machine.in-the-warehouse.example.test".into();
     shop["tlsOptions"] = json!({ "enabled": true });
     let file = folder.environment("shop.json", &shop);
     let rt = sized(&folder, vec![file], SMALLEST);
-    let host = keyed(&rt, "host");
-    assert!(host.text_cut && host.help.is_some(), "{:?}", host.rect);
     let column = keyed(&rt, "environment-list").rect;
-    assert!(host.rect[0] + host.rect[2] <= column[0] + column[2]);
-    for icon in ["Stopped", "TLS"] {
-        assert_eq!(keyed(&rt, icon).rect[2], 14.0, "{icon}");
+    for key in ["server-name", "host"] {
+        let words = keyed(&rt, key);
+        assert!(words.text_cut && words.help.is_some(), "{key}");
+        assert!(words.rect[0] + words.rect[2] <= column[0] + column[2]);
     }
+    let (marks, count) = (keyed(&rt, "marks"), keyed(&rt, "count"));
+    assert!(!marks.text_cut && !count.text_cut);
+    let menu = found(&rt, "the button of the menu", |e| {
+        e.path.contains("environment-list") && e.path.contains("/actions-")
+    });
+    assert!(marks.rect[0] + marks.rect[2] <= menu.rect[0], "{marks:?}");
+}
+
+#[test]
+fn the_button_of_a_row_starts_and_stops_and_keeps_the_focus() {
+    let folder = Folder::new();
+    let shop = folder.environment("shop.json", &environment("Shop"));
+    let bank = folder.environment("bank.json", &environment("Bank"));
+    let mut rt = open_files(&folder, &[&shop, &bank]);
+    click(&mut rt, "button", "Shop");
+    let row = format!("{:?}", named(&rt.state, "Bank").id);
+    let focused = |rt: &Runtime<Window>| keyed_in(rt, &row, "run").focused;
+
+    click(&mut rt, "button", "Start Bank");
+    wait(&mut rt, "the start", |w| {
+        matches!(named(w, "Bank").server, Server::Running { .. })
+    });
+    // What was shown stays.
+    assert_eq!(
+        rt.state.workspace.selected,
+        Some(named(&rt.state, "Shop").id)
+    );
+    assert_eq!(
+        keyed(&rt, "running").text.as_deref(),
+        Some("1 of 2 running")
+    );
+    let key = keyed_in(&rt, &row, "run").path;
+    rt.update(move |_, tx| tx.focus(key, true));
+    step(&mut rt);
+    let environment = named(&rt.state, "Bank").id;
+    rt.update(move |window, _| {
+        let environments = &mut window.workspace.environments;
+        for entry in environments.iter_mut().filter(|e| e.id == environment) {
+            entry.needs_restart = true;
+        }
+    });
+    settle(&mut rt);
+    click(&mut rt, "button", "Restart Bank");
+    wait(&mut rt, "the restart", |w| {
+        let bank = named(w, "Bank");
+        matches!(bank.server, Server::Running { .. }) && !bank.needs_restart
+    });
+    assert!(focused(&rt));
+    press(&mut rt, Key::Enter, Mods::NONE);
+    wait(&mut rt, "the stop", |w| {
+        named(w, "Bank").server == Server::Stopped
+    });
+    assert!(focused(&rt));
+    control(&rt, "button", "Start Bank");
+}
+
+#[test]
+fn a_row_shows_that_a_slow_start_or_stop_works_and_does_not_move() {
+    let folder = Folder::new();
+    let mut rt = open(&folder);
+    settle(&mut rt);
+    let places = |rt: &Runtime<Window>| {
+        ["trigger", "server-name", "state", "run", "count"]
+            .map(|key| keyed_in(rt, "environment-list", key).rect)
+            .map(|[x, y, _, height]| [x, y, height])
+    };
+    let before = places(&rt);
+    for (server, doing) in [
+        (Server::Starting, "Starting Shop"),
+        (Server::Stopping, "Stopping Shop"),
+    ] {
+        rt.update(|window: &mut Window, _| {
+            window.workspace.environments[0].server = Server::Stopped;
+        });
+        settle(&mut rt);
+        let still = keyed_in(&rt, "environment-list", "dot").effective_fill;
+        rt.update(move |window: &mut Window, tx| {
+            tx.animated();
+            window.workspace.environments[0].server = server;
+        });
+        let spinner = |rt: &Runtime<Window>| keyed_in(rt, "/run/", "working").opacity;
+        for frame in 0..60 {
+            rt.frame(1.0 / 60.0);
+            assert_eq!(places(&rt), before, "{doing} in frame {frame}");
+            let dot = keyed_in(&rt, "environment-list", "dot").effective_fill;
+            assert_ne!(dot, still, "the dot changes at once");
+            if frame == 20 {
+                assert!(spinner(&rt) < 0.05, "{doing}: {}", spinner(&rt));
+            }
+        }
+        assert!(spinner(&rt) > 0.9, "{doing}: {}", spinner(&rt));
+        let button = control(&rt, "button", doing);
+        assert!(button.busy && button.disabled);
+    }
+}
+
+#[test]
+fn one_button_starts_restarts_or_stops_all() {
+    let folder = Folder::new();
+    let shop = folder.environment("shop.json", &environment("Shop"));
+    let bank = folder.environment("bank.json", &environment("Bank"));
+    let mut rt = open_files(&folder, &[&shop, &bank]);
+    let all = |rt: &Runtime<Window>| keyed(rt, "all").accessible_name;
+    let every = |is: fn(&Server) -> bool| {
+        move |w: &Window| w.workspace.environments.iter().all(|e| is(&e.server))
+    };
+    assert_eq!(all(&rt).as_deref(), Some("Start all"));
+    click(&mut rt, "button", "Start all");
+    wait(
+        &mut rt,
+        "the start",
+        every(|s| matches!(s, Server::Running { .. })),
+    );
+    assert_eq!(all(&rt).as_deref(), Some("Stop all"));
+    rt.update(|window, _| window.workspace.environments[0].needs_restart = true);
+    step(&mut rt);
+    assert_eq!(all(&rt).as_deref(), Some("Restart all"));
+    rt.update(|window, _| window.workspace.environments[0].needs_restart = false);
+    step(&mut rt);
+    click(&mut rt, "button", "Stop all");
+    wait(&mut rt, "the stop", every(|s| *s == Server::Stopped));
+    assert_eq!(all(&rt).as_deref(), Some("Start all"));
+}
+
+/// The names in the sidebar from top to bottom.
+fn listed(rt: &Runtime<Window>) -> Vec<String> {
+    let names = rt.elements().into_iter().filter(|e| {
+        e.path.contains("environment-list") && e.key.as_deref() == Some("server-name") && !e.exiting
+    });
+    names.filter_map(|e| e.text).collect()
+}
+
+fn shops(numbers: &[u8]) -> Vec<String> {
+    let name = |number| format!("Shop {number}");
+    numbers.iter().map(name).collect()
+}
+
+/// Files of `count` Environments on the ports from 4001.
+fn many(folder: &Folder, count: u16) -> Vec<PathBuf> {
+    let file = |number: u16| {
+        let mut file = environment(&format!("Shop {number}"));
+        file["port"] = (4000 + number).into();
+        folder.environment(&format!("shop-{number}.json"), &file)
+    };
+    (1..=count).map(file).collect()
+}
+
+/// A window with nine Environments, of which the third and the eighth run and the sixth failed.
+fn nine(folder: &Folder) -> Runtime<Window> {
+    let mut rt = sized(folder, many(folder, 9), (1100.0, 900.0));
+    rt.update(|window, _| {
+        for (at, server) in [
+            (2, Server::Running { port: 4003 }),
+            (5, Server::Failed("Busy".to_owned())),
+            (7, Server::Running { port: 4008 }),
+        ] {
+            window.workspace.environments[at].server = server;
+        }
+    });
+    settle(&mut rt);
+    rt
+}
+
+#[test]
+fn up_to_eight_environments_are_in_their_own_order_without_a_field_to_find_one() {
+    let folder = Folder::new();
+    let rt = sized(&folder, many(&folder, 8), (1100.0, 900.0));
+    assert_eq!(listed(&rt), shops(&[1, 2, 3, 4, 5, 6, 7, 8]));
+    for key in ["find", "stopped"] {
+        let key = Some(key);
+        assert!(rt.elements().iter().all(|e| e.key.as_deref() != key));
+    }
+}
+
+#[test]
+fn of_many_environments_the_stopped_ones_are_last_in_one_line_each() {
+    let folder = Folder::new();
+    let mut rt = nine(&folder);
+    assert_eq!(listed(&rt), shops(&[3, 6, 8, 1, 2, 4, 5, 7, 9]));
+    let (last, first) = (trigger(&rt, "Shop 8"), trigger(&rt, "Shop 1"));
+    let title = keyed(&rt, "stopped");
+    assert!(gap(&last, &title) >= 0.0 && gap(&title, &first) >= 0.0);
+    assert_eq!(first.rect[3], 28.0);
+    let row = format!("{:?}", named(&rt.state, "Shop 1").id);
+    assert_eq!(keyed_in(&rt, &row, "marks").text.as_deref(), Some("4001"));
+
+    // Each moves to the place of the next one in its group, past those between them in the file.
+    for (name, choice, order) in [
+        ("Shop 3", "Move down", [6, 3, 8, 1, 2, 4, 5, 7, 9]),
+        ("Shop 5", "Move up", [6, 3, 8, 1, 2, 5, 4, 7, 9]),
+    ] {
+        click(&mut rt, "button", &format!("Actions for {name}"));
+        click(&mut rt, "menuitem", choice);
+        assert_eq!(listed(&rt), shops(&order), "{name}");
+    }
+    click(&mut rt, "button", "Actions for Shop 1");
+    let up = control(&rt, "menuitem", "Move up");
+    assert!(up.disabled, "the first of the stopped ones");
+}
+
+#[test]
+fn many_environments_are_found_by_name_and_port() {
+    let folder = Folder::new();
+    let mut rt = nine(&folder);
+    tap(&mut rt, "find");
+    for (words, left) in [
+        ("shop 4", &[4][..]),
+        ("4008", &[8]),
+        ("400", &[3, 6, 8, 1, 2, 4, 5, 7, 9]),
+    ] {
+        type_text(&mut rt, words);
+        assert_eq!(listed(&rt), shops(left), "{words}");
+        // Escape empties the field and stays in it.
+        press(&mut rt, Key::Escape, Mods::NONE);
+        assert_eq!(listed(&rt).len(), 9);
+    }
+    type_text(&mut rt, "bank");
+    assert!(shown(&rt).contains("No Mock Server matches."));
+}
+
+#[test]
+fn a_file_that_cannot_be_opened_says_why_in_one_line_and_can_be_tried_again() {
+    let folder = Folder::new();
+    let shop = folder.environment("shop.json", &environment("Shop"));
+    let broken = folder.0.join("broken.json");
+    std::fs::write(&broken, "{ \"name\" \"Bank\" }").expect("written");
+    let mut rt = sized(&folder, vec![shop, broken], (1100.0, 720.0));
+    let row = trigger(&rt, "broken.json");
+    let failure = keyed(&rt, "failure");
+    assert!(failure.rect[3] <= 17.0 && failure.text_cut, "{failure:?}");
+    let whole = failure.help.expect("the whole reason");
+    assert!(row.description.is_some_and(|said| said.contains(&whole)));
+
+    folder.environment("broken.json", &environment("Bank"));
+    click(&mut rt, "button", "Try again to open broken.json");
+    wait(&mut rt, "the second try", |w| {
+        let mut entries = w.workspace.environments.iter();
+        entries.all(|e| e.document().is_some())
+    });
+    trigger(&rt, "Bank");
 }
 
 #[test]
@@ -1168,10 +1415,8 @@ fn a_row_says_why_its_server_did_not_start_in_the_words_of_the_notice() {
     shop["port"] = port.into();
     let file = folder.environment("shop.json", &shop);
     let mut rt = open_files(&folder, &[&file]);
-    assert!(rt.elements().iter().all(|e| {
-        let key = e.key.as_deref();
-        key != Some("failure") && key != Some("attention")
-    }));
+    let quiet = |e: &ElementInfo| e.key.as_deref() != Some("failure");
+    assert!(rt.elements().iter().all(quiet));
     overview(&mut rt);
     click(&mut rt, "button", "Start");
     wait(&mut rt, "the failure", |w| {
@@ -1184,18 +1429,18 @@ fn a_row_says_why_its_server_did_not_start_in_the_words_of_the_notice() {
         e.path.contains("start-failed") && e.text.as_deref() == Some(&*reason)
     });
     assert!(notice.rect[3] > 0.0);
-    // The icon still says the state.
-    let icon = keyed_in(&rt, "environment-list", "Did not start");
-    assert_eq!(icon.help.as_deref(), Some("Did not start"));
+    let state = keyed_in(&rt, "environment-list", "state");
+    assert_eq!(state.text.as_deref(), Some("Did not start"));
 
-    // A file that changed meanwhile is said too.
+    // A file that changed meanwhile is worse: edits are not saved. Both can be read.
     std::fs::remove_file(&file).expect("removed");
     wait(&mut rt, "the notice", |w| named(w, "Shop").disk.is_some());
     settle(&mut rt);
-    let (failure, changed) = (keyed(&rt, "failure"), keyed(&rt, "attention"));
-    assert_eq!(failure.text.as_deref(), Some(&*reason));
-    assert_eq!(changed.text.as_deref(), Some("File deleted or moved"));
-    assert!(gap(&failure, &changed) >= 0.0);
+    let unsaved = "Not saved: the file was deleted or moved.";
+    let failure = keyed(&rt, "failure");
+    assert_eq!(failure.text.as_deref(), Some(unsaved));
+    let said = trigger(&rt, "Shop").description.expect("a description");
+    assert!(said.contains(unsaved) && said.contains(&reason), "{said}");
 }
 
 #[test]
@@ -1415,7 +1660,12 @@ fn the_icons_of_buttons_and_tabs_are_centred_on_their_words() {
         let mut rt = sized(&folder, vec![file.clone()], size);
         overview(&mut rt);
         settle(&mut rt);
-        for button in ["new", "open", "start-stop", "add-route"] {
+        for button in [
+            "add-environment",
+            "import-environment",
+            "start-stop",
+            "add-route",
+        ] {
             let elements = rt.elements();
             let inside = |e: &&ElementInfo| e.path.contains(&format!("/{button}/"));
             let icon = elements.iter().filter(inside).find(|e| is_icon(e));
@@ -1425,8 +1675,10 @@ fn the_icons_of_buttons_and_tabs_are_centred_on_their_words() {
             assert_on_one_line(&line, button);
         }
         let titles = keyed(&rt, "environments-title").rect;
-        let more = keyed(&rt, "more").rect;
-        assert!(more[0] + more[2] <= titles[0] + titles[2], "{more:?}");
+        let [add, import] =
+            ["add-environment", "import-environment"].map(|key| keyed(&rt, key).rect);
+        assert_eq!(add[2], import[2]);
+        assert!(import[0] + import[2] <= titles[0] + titles[2], "{import:?}");
 
         let elements = rt.elements();
         let tabs = elements.iter().filter(|e| e.path.contains("/views/"));
@@ -1486,7 +1738,13 @@ fn a_menu_hangs_under_the_button_that_opens_it() {
         overview(&mut rt);
         let environment = format!("actions-{:?}", named(&rt.state, "Shop").id);
         let route = format!("actions-{HELLO}");
-        for button in ["more", &environment, "add-route", &route] {
+        for button in [
+            "add-environment",
+            "import-environment",
+            &environment,
+            "add-route",
+            &route,
+        ] {
             tap(&mut rt, button);
             assert_menu_under(&mut rt, button);
             let focused = button.to_owned();

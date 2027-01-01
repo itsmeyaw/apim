@@ -142,6 +142,14 @@ fn an_environments_menu_copies_shows_moves_and_closes_it() {
         .collect();
     assert_eq!(shown_files, [bank_file]);
 
+    // Of the one whose menu it is, which is not the selected one.
+    choose_for(&mut rt, "Bank", "Export as OpenAPI (YAML)…");
+    let name = rt.file_dialog().and_then(|(_, o)| o.file_name.clone());
+    assert_eq!(name.as_deref(), Some("bank.openapi.yaml"));
+    rt.resolve_file_dialog(None::<PathBuf>)
+        .expect("an open dialog");
+    step(&mut rt);
+
     choose_for(&mut rt, "Shop", "Move down");
     assert_eq!(names(&rt), ["Bank", "Shop"]);
     // The order is there again at the next start.
@@ -193,7 +201,7 @@ fn a_specification_from_a_url_is_previewed_and_added_to_an_environment() {
     let folder = Folder::new();
     let (mut rt, file) = open(&folder, &shop(&[route(1, "get", "hello", 1)]));
     let reimport = |rt: &mut Runtime<Window>, url: &str| {
-        click(rt, "button", "Import, export and settings");
+        click(rt, "button", "Actions for Shop");
         click(rt, "menuitem", "Reimport OpenAPI…");
         type_text(rt, url);
         click(rt, "button", "Preview");
@@ -232,8 +240,8 @@ fn a_specification_from_a_url_is_previewed_and_added_to_an_environment() {
 fn a_new_environment_is_made_from_a_url_only() {
     let folder = Folder::new();
     let (mut rt, _) = open(&folder, &shop(&[]));
-    click(&mut rt, "button", "Import, export and settings");
-    click(&mut rt, "menuitem", "Import OpenAPI from a URL…");
+    click(&mut rt, "button", "Import");
+    click(&mut rt, "menuitem", "OpenAPI from a URL…");
     let go = |rt: &Runtime<Window>| {
         let found = rt.elements().into_iter();
         let go = found.filter(|e| e.accessible_name.as_deref() == Some("Import…"));
@@ -271,7 +279,7 @@ fn import_and_reimport_take_the_examples_and_keep_what_was_edited() {
     hello["responses"][0]["body"] = json!("mine");
     let (mut rt, file) = open(&folder, &shop(&[hello]));
 
-    click(&mut rt, "button", "Import, export and settings");
+    click(&mut rt, "button", "Actions for Shop");
     click(&mut rt, "menuitem", "Reimport OpenAPI…");
     type_text(&mut rt, &serve(EXAMPLES));
     click(&mut rt, "button", "Preview");

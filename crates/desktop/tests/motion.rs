@@ -216,8 +216,7 @@ fn a_choice_made_in_the_middle_of_a_move_goes_on_from_there() {
     let folder = Folder::new();
     let settings = || {
         let mut rt = open(&folder);
-        rt.click("more");
-        pick(&mut rt, "Settings…");
+        rt.click("app-settings");
         rest(&mut rt);
         rt
     };
@@ -362,9 +361,7 @@ fn a_menu_opens_at_once_and_fades_out_and_a_dialog_fades_in_where_it_is() {
     let film = self::film(&mut rt, LONG);
     moved(&film, "route-menu-menu leaves");
 
-    rt.click("more");
-    rest(&mut rt);
-    pick(&mut rt, "Settings…");
+    rt.click("app-settings");
     let film = self::film(&mut rt, LONG);
     let dialog = moved(&film, "preferences-dialog-layer");
     assert!(dialog[0].abs() < 0.1 && dialog[1].abs() < 0.1 && dialog[2] < -0.5);

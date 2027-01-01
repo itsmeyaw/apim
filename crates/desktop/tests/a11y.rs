@@ -140,14 +140,16 @@ fn the_dialogs_have_names_and_keep_the_keyboard() {
     let mut rt = open(&folder);
     let close = |rt: &mut Runtime<Window>| press(rt, Key::Escape, Mods::NONE);
 
-    click(&mut rt, "button", "Import, export and settings");
-    click(&mut rt, "menuitem", "Settings…");
+    click(&mut rt, "button", "Settings");
     audit(&mut rt, "settings");
     walk(&mut rt, "settings");
     close(&mut rt);
 
-    for item in ["Import OpenAPI from a URL…", "Reimport OpenAPI…"] {
-        click(&mut rt, "button", "Import, export and settings");
+    for (button, item) in [
+        ("Import", "OpenAPI from a URL…"),
+        ("Actions for Shop", "Reimport OpenAPI…"),
+    ] {
+        click(&mut rt, "button", button);
         click(&mut rt, "menuitem", item);
         audit(&mut rt, item);
         walk(&mut rt, item);
@@ -202,9 +204,11 @@ fn the_questions_menus_and_notices_have_names() {
     walk(&mut rt, "all repairs");
     escape(&mut rt);
 
-    click(&mut rt, "button", "Import, export and settings");
-    audit(&mut rt, "files menu");
-    escape(&mut rt);
+    for button in ["Add", "Import"] {
+        click(&mut rt, "button", button);
+        audit(&mut rt, button);
+        escape(&mut rt);
+    }
     click(&mut rt, "button", "Actions for Shop");
     audit(&mut rt, "Environment menu");
     escape(&mut rt);
@@ -235,7 +239,8 @@ fn the_questions_menus_and_notices_have_names() {
     audit(&mut rt, "quit without saving");
     walk(&mut rt, "quit without saving");
     escape(&mut rt);
-    click(&mut rt, "button", "Close Shop");
+    click(&mut rt, "button", "Actions for Shop");
+    click(&mut rt, "menuitem", "Close");
     audit(&mut rt, "close without saving");
     walk(&mut rt, "close without saving");
 }

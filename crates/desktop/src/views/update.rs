@@ -1,16 +1,14 @@
-//! Updates of the app: the button beside the version, the dialog and its setting.
+//! Updates of the app: the link in place of the version, the dialog and its setting.
 
 use rune::{El, Tx, col, row, text};
-use rune_kit::{
-    Button, ButtonVariant, ControlSize, Dialog, IconButton, IconButtonVariant, Kit, Progress,
-};
+use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, Kit, Progress};
 
 use crate::Window;
 use crate::state::{Action, Install, Release, Step, Update, UpdateAction};
 use crate::theme::{Theme, space};
 use crate::update::RELEASES;
 use crate::views::preferences::set;
-use crate::views::widgets::{copy_line, explained, lucide};
+use crate::views::widgets::{copy_line, explained};
 use crate::views::{scrolling_within, section, send};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -33,49 +31,27 @@ fn button(
         .key(key)
 }
 
-/// The button beside the version that opens the dialog while an update waits, after what is to be
-/// said of it in words.
-pub(super) fn waiting(update: &Update, theme: &Theme) -> Vec<El> {
-    let Some(said) = update.said() else {
-        return Vec::new();
-    };
+/// What takes the place of the version while an update waits, and opens the dialog about it.
+pub(super) fn waiting(update: &Update, theme: &Theme) -> Option<El> {
+    let said = update.said()?;
     let k = &theme.kit;
-    let show = press(|| UpdateAction::Show);
-    // The line has 3 points above and below the button. They can be pressed too, and hold the ring.
-    let ring = k.c.border_focus;
-    let reach = |button: El| {
-        let button = button.key("update-show").hit_slop(3.0);
-        button.focus_ring(2.0, 1.0, ring)
+    let words = match &update.step {
+        Step::Downloading(_, Some(percent)) => format!("Downloading {percent}%"),
+        Step::Downloading(_, None) => "Downloading…".to_owned(),
+        Step::Installing(_) => "Installing…".to_owned(),
+        Step::Ready(_) => "Restart to update".to_owned(),
+        Step::Available(release) => format!("Update to {}", release.version),
+        _ => format!("Update to {}", update.waiting.as_ref()?.version),
     };
-    if matches!(update.step, Step::Ready(_)) {
-        let restart = Button::new("Restart to update")
-            .icon(&lucide::ROTATE_CW)
-            .variant(ButtonVariant::Submit)
-            .control_size(ControlSize::Small)
-            .help(said)
-            .on_press(show)
-            .build(k);
-        return vec![reach(restart)];
-    }
-    let progress = match &update.step {
-        Step::Downloading(_, Some(percent)) => Some(format!("{percent}%")),
-        Step::Downloading(_, None) => Some("Downloading…".to_owned()),
-        Step::Installing(_) => Some("Installing…".to_owned()),
-        _ => None,
-    };
-    let button = IconButton::new(&lucide::DOWNLOAD)
-        .variant(IconButtonVariant::Contrast)
+    let accent = k.c.text_accent;
+    let button = Button::new(words)
+        .variant(ButtonVariant::GhostMuted)
         .control_size(ControlSize::Small)
+        .skin_with(move |skin| skin.ink(accent))
         .help(said)
-        .on_press(show)
+        .on_press(press(|| UpdateAction::Show))
         .build(k);
-    let progress = progress.map(|words| {
-        text(words)
-            .key("update-share")
-            .font(k.ty.small)
-            .color(k.c.text_muted)
-    });
-    progress.into_iter().chain([reach(button)]).collect()
+    Some(button.key("update-show"))
 }
 
 /// Who updates a copy that the app must not replace, and the command or address for that.

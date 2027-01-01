@@ -107,7 +107,8 @@ fn several_environments_run_at_once() {
     }
     assert!(shown(&rt).contains("2 of 2 running"));
 
-    click(&mut rt, "button", "Close Bank");
+    click(&mut rt, "button", "Actions for Bank");
+    click(&mut rt, "menuitem", "Close");
     wait(&mut rt, "the close", |w| {
         w.workspace.environments.len() == 1
     });
@@ -326,7 +327,8 @@ fn open_environments_are_remembered_and_unreadable_ones_stay_listed() {
             .all(|e| e.document().is_some())
     });
 
-    click(&mut rt, "button", "Close Shop");
+    click(&mut rt, "button", "Actions for Shop");
+    click(&mut rt, "menuitem", "Close");
     wait(&mut rt, "the close", |w| {
         w.workspace.environments.len() == 1
     });
@@ -467,9 +469,9 @@ fn every_control_has_a_name_and_the_keyboard_reaches_it() {
         reached.extend(focused.and_then(|e| e.accessible_name));
     }
     for name in [
-        "Open…",
+        "Add",
         "Shop",
-        "Close Shop",
+        "Start Shop",
         "Start",
         "Routes",
         "GET /hello",

@@ -111,7 +111,9 @@ pub struct Window {
     /// Drags in the Route list.
     sortable: SortableState,
     repairs_open: bool,
-    /// The menu of the Environment column, while it is open.
+    /// What the field above the Environments finds, while there are many.
+    find: TextEdit,
+    /// The menu of Add or Import, while it is open.
     files_menu: Option<MenuAt>,
     /// The Environment whose menu is open, and where.
     environment_menu: Option<(EnvironmentId, MenuAt)>,
@@ -158,6 +160,7 @@ impl Window {
             callback_side: Side::default(),
             sortable: SortableState::default(),
             repairs_open: false,
+            find: TextEdit::default(),
             files_menu: None,
             environment_menu: None,
             specification: None,

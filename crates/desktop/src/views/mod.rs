@@ -461,46 +461,6 @@ fn scrolling_within(column: El, k: &Kit) -> El {
 /// keeps its words in line with everything above it.
 const ROW_PADDING: f32 = space::NEAR;
 
-/// What stands in a row for a named thing: its `name`, with `lines` about it under it, which are
-/// read out as its description, `said`. None of them wraps.
-fn entry(
-    name: &str,
-    title: El,
-    (lines, said): (Vec<El>, String),
-    action: impl Fn() -> Action + 'static,
-    theme: &Theme,
-) -> El {
-    let k = &theme.kit;
-    let title = title
-        .font(k.ty.ui_medium)
-        .color(k.c.text_base)
-        .truncate()
-        .help_when_truncated(name.to_owned())
-        .w_full();
-    col()
-        .role("button")
-        .label(name.to_owned())
-        .description(said)
-        .w_full()
-        .px(ROW_PADDING)
-        .py(space::NEAR)
-        .gap(space::TIGHT)
-        .radius(k.radius.md)
-        .focusable(true)
-        .press_on_return()
-        .on_press(send(action))
-        .child(title)
-        .children(lines.into_iter().map(El::a11y_hidden))
-}
-
-/// A line under the name of an [`entry`].
-fn detail(words: String, theme: &Theme) -> El {
-    text(words)
-        .font(theme.kit.ty.caption())
-        .color(theme.kit.c.text_muted)
-        .truncate()
-}
-
 /// The fill of a row, the same in every list.
 fn marked(row: El, selected: bool, theme: &Theme) -> El {
     let c = &theme.kit.c;
