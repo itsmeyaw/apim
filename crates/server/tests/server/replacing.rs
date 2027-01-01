@@ -34,7 +34,6 @@ fn slow_buckets() -> Value {
     ] })
 }
 
-#[expect(clippy::expect_used, reason = "a test helper fails the test")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 async fn an_update_during_a_slow_purge_is_kept_and_others_are_still_answered() {
     let routes = |body: &str| {
@@ -100,14 +99,14 @@ fn edition(body: &str) -> Environment {
 
 #[expect(clippy::expect_used, reason = "a test helper fails the test")]
 async fn overlapped(held: Held) -> (Reply, Reply) {
-    let hold = Arc::new(AtomicBool::new(false));
+    let armed = Arc::new(AtomicBool::new(false));
     let (entered, mut holding) = tokio::sync::mpsc::unbounded_channel();
     let (release, released) = mpsc::channel::<()>();
     let released = Mutex::new(released);
-    let armed = Arc::clone(&hold);
+    let disarm = Arc::clone(&armed);
     let events = move |event| {
         let replacing = matches!(event, Event::Error { route: Some(_), .. });
-        if replacing && armed.swap(false, Ordering::SeqCst) {
+        if replacing && disarm.swap(false, Ordering::SeqCst) {
             entered.send(()).expect("the test listens");
             let released = released.lock().expect("lock");
             tokio::task::block_in_place(|| released.recv()).expect("released");
@@ -117,7 +116,7 @@ async fn overlapped(held: Held) -> (Reply, Reply) {
     let server = Arc::new(server.await.expect("starts"));
     let address = server.address();
 
-    hold.store(true, Ordering::SeqCst);
+    armed.store(true, Ordering::SeqCst);
     let request = match held {
         Held::StatePurge => Some(admin(&server, "POST", "state/purge", "")),
         Held::DataBucketPurge => Some(admin(&server, "POST", "data-buckets/purge", "")),
