@@ -483,7 +483,8 @@ impl Walk {
             },
         };
         let replacement = default(kind);
-        let now = format!("{problem}, so it is now {}", said(&replacement, kind));
+        let why = allowed(kind).unwrap_or_else(|| problem.clone());
+        let now = format!("{why}, so it is now {}", said(&replacement, kind));
         self.report(path, &problem, &now);
         *value = replacement;
     }
@@ -598,6 +599,20 @@ pub(crate) fn new_short_id() -> String {
             char::from_digit(digit, 36)
         })
         .collect()
+}
+
+/// What a value of `kind` may be, in words for a person, where that is one of a few.
+fn allowed(kind: Kind) -> Option<String> {
+    let (names, other) = match kind {
+        Kind::OneOf(names, _) => (names, names.contains(&"").then_some("empty")),
+        Kind::Nullable(names) => (names, Some("not set")),
+        _ => return None,
+    };
+    let names = names.iter().filter(|name| !name.is_empty());
+    let mut words: Vec<String> = names.map(|name| format!("\"{name}\"")).collect();
+    words.extend(other.map(str::to_owned));
+    let last = words.pop()?;
+    Some(format!("must be {} or {last}", words.join(", ")))
 }
 
 /// A default as a person reads it.

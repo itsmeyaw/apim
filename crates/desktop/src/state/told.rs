@@ -26,8 +26,8 @@ impl Told {
             .strip_prefix('"')
             .and_then(|rest| rest.split_once("\" "))
             .and_then(|(path, what)| {
-                let what = match what.split_once("], so it is now ") {
-                    Some((allowed, now)) if allowed.starts_with("must be one of [") => {
+                let what = match what.split_once(", so it is now ") {
+                    Some((allowed, now)) if allowed.starts_with("must be \"") => {
                         format!("was not valid, so it is now {now}")
                     }
                     _ => what.to_owned(),
