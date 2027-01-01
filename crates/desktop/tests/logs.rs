@@ -1559,6 +1559,118 @@ fn a_list_that_is_scrolled_keeps_its_place_through_a_burst_a_filter_and_the_limi
     stays(&rt, read, "a filter");
 }
 
+/// The last row that is in the list as a whole.
+fn last_in_sight(rt: &Runtime<Window>) -> Option<String> {
+    let [_, y, _, height] = place(rt, "log-list");
+    let rows = rt.elements().into_iter().filter(|e| {
+        let inside = e.rect[1] >= y && e.rect[1] + e.rect[3] <= y + height;
+        !e.exiting && e.role == "option" && inside
+    });
+    let last = rows.max_by(|a, b| a.rect[1].total_cmp(&b.rect[1]))?;
+    last.accessible_name
+}
+
+/// What has the keyboard, by its key or that of the field it is in, and whether that shows.
+fn keyboard(rt: &Runtime<Window>) -> Option<(String, bool)> {
+    let mut elements = rt.elements().into_iter();
+    let at = elements.find(|e| !e.exiting && e.focused)?;
+    let key = if at.path.contains("/log-filter/") {
+        "log-filter".to_owned()
+    } else {
+        at.key.unwrap_or_default()
+    };
+    Some((key, at.focus_visible))
+}
+
+#[test]
+fn when_the_focused_request_falls_out_the_nearest_one_left_has_the_keyboard() {
+    let folder = Folder::new();
+    let (mut rt, port) = reading(&folder);
+    keep_at_most(&mut rt, 30);
+    let send = |rt: &mut Runtime<Window>, name: &str, count: usize| {
+        for number in 0..count {
+            get(port, &format!("/{name}-{number}"));
+        }
+        let last = format!("/{name}-{}", count - 1);
+        wait(rt, "the last", |w| newest(w) == Some(&last));
+        frames(rt);
+    };
+    // The list stays at its top, so the nearest one is the last in sight.
+    let top = under_top(&rt, "GET /old-39 404");
+    send(&mut rt, "new", 35);
+    assert_eq!(under_top(&rt, "GET /new-34 404"), top);
+    let last = last_in_sight(&rt);
+    assert!(last.is_some());
+    assert_eq!(focused(&rt), last);
+    assert!(keyboard(&rt).is_some_and(|(_, shows)| shows));
+    assert_eq!(title(&rt), "/old-35", "what is read stays");
+    assert!(shown(&rt).contains("No Route answered"));
+
+    // Also when nothing that was listed is left.
+    burst(port, 60);
+    send(&mut rt, "more", 1);
+    assert_eq!(focused(&rt), last_in_sight(&rt));
+    assert_eq!(title(&rt), "/old-35");
+
+    // At the end of the list that is the oldest left.
+    let [x, y, ..] = place(&rt, "log-list");
+    rt.wheel(x + 20.0, y + 20.0, -99999.0);
+    frames(&mut rt);
+    let oldest = |w: &Window| {
+        let logs = &w.workspace.selected_environment()?.logs;
+        Some(format!("entry-{}", logs.rows.last()?.id))
+    };
+    let key = oldest(&rt.state).unwrap_or_default();
+    rt.update(move |_, tx| tx.focus(key, true));
+    frames(&mut rt);
+    send(&mut rt, "one", 1);
+    assert_eq!(keyboard(&rt).map(|(key, _)| key), oldest(&rt.state));
+    assert_eq!(title(&rt), "/old-35");
+
+    // The filter is left when it finds nothing any more.
+    filter(&mut rt, "more");
+    frames(&mut rt);
+    let key = row(&rt, "GET /more-0 404").key.unwrap_or_default();
+    rt.update(move |_, tx| tx.focus(key, true));
+    frames(&mut rt);
+    for number in 0..31 {
+        get(port, &format!("/other-{number}"));
+    }
+    wait(&mut rt, "an empty list", |w| listed(w) == 0);
+    frames(&mut rt);
+    assert_eq!(keyboard(&rt), Some(("log-filter".to_owned(), true)));
+}
+
+#[test]
+fn new_requests_take_the_keyboard_from_nothing_else() {
+    let folder = Folder::new();
+    let (mut rt, port) = reading(&folder);
+    keep_at_most(&mut rt, 30);
+    rt.update(|_, tx| tx.focus("log-filter", true));
+    frames(&mut rt);
+    burst(port, 60);
+    get(port, "/last");
+    wait(&mut rt, "the last", |w| newest(w) == Some("/last"));
+    frames(&mut rt);
+    assert_eq!(keyboard(&rt), Some(("log-filter".to_owned(), true)));
+}
+
+#[test]
+fn a_cleared_list_leaves_the_keyboard_on_its_menu() {
+    let folder = Folder::new();
+    let (mut rt, _) = reading(&folder);
+    // As the Admin API does it, with the keyboard still in the list.
+    rt.update(|window, tx| window.dispatch(Action::Logs(LogsAction::Clear), tx));
+    frames(&mut rt);
+    assert_eq!(keyboard(&rt), Some(("logs-actions".to_owned(), true)));
+
+    let (mut rt, _) = reading(&folder);
+    clear(&mut rt);
+    frames(&mut rt);
+    let key = keyboard(&rt).map(|(key, _)| key);
+    assert_eq!(key.as_deref(), Some("logs-actions"));
+}
+
 #[test]
 fn after_clear_the_list_starts_at_its_top_again() {
     let folder = Folder::new();

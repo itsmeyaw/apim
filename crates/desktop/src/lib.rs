@@ -227,6 +227,20 @@ impl Window {
         self.workspace.document()?.response.as_ref()
     }
 
+    /// Applies `action`. The keyboard stays in Logs if it takes the focused request away.
+    fn change(&mut self, action: Action, tx: &mut Tx) -> Vec<Effect> {
+        let takes = matches!(
+            action,
+            Action::Logs(LogsAction::Arrived(..) | LogsAction::Clear | LogsAction::Purged(_))
+        );
+        let focused = views::focused_request(self, tx).filter(|_| takes);
+        let effects = self.workspace.apply(action);
+        if let Some(request) = focused {
+            views::keep_focus(self, &request, tx);
+        }
+        effects
+    }
+
     /// Applies `action` and carries out what follows from it.
     pub fn dispatch(&mut self, action: Action, tx: &mut Tx) {
         motion::pace(&action, tx);
@@ -240,7 +254,7 @@ impl Window {
         let elsewhere = matches!(action, Action::Logs(_)) && !arrived;
         let before = (self.place(), self.workspace.view, self.route().cloned());
         let response = self.response().cloned();
-        let effects = self.workspace.apply(action);
+        let effects = self.change(action, tx);
         let place = self.place();
         if elsewhere {
             self.log_side = Side::Same;

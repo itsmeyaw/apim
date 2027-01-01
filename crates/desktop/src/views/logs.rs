@@ -425,6 +425,55 @@ fn item(window: &Window, index: usize, theme: &Theme) -> El {
     space.child(marked(content, selected, theme))
 }
 
+/// The listed request that has the keyboard.
+pub(crate) fn focused_request(window: &Window, tx: &Tx) -> Option<String> {
+    let id = tx.focused()?.strip_prefix("entry-")?;
+    let logs = &window.workspace.selected_environment()?.logs;
+    logs.rows
+        .iter()
+        .any(|row| row.id == id)
+        .then(|| id.to_owned())
+}
+
+/// Gives the keyboard to another request if the one with this `id` fell out of the list: the last
+/// one in sight, as the oldest fall out and the list is not to scroll by itself. Without one it
+/// goes to what is over the list.
+pub(crate) fn keep_focus(window: &Window, id: &str, tx: &mut Tx) {
+    let Some(environment) = window.workspace.selected_environment() else {
+        return;
+    };
+    let logs = &environment.logs;
+    if logs.rows.iter().any(|row| row.id == id) {
+        return;
+    }
+    let ring = tx.focus_visible();
+    if logs.rows.is_empty() {
+        let over = if logs.is_empty() {
+            "logs-actions"
+        } else {
+            "log-filter"
+        };
+        tx.focus(over, ring);
+        return;
+    }
+    tx.read_scroll_offset(LIST, move |window: &mut Window, at, tx| {
+        let environment = window.workspace.selected_environment();
+        let (Some(at), Some(environment)) = (at, environment) else {
+            return;
+        };
+        let end = at.offset[1] + at.viewport[1];
+        let rows = environment.logs.rows.iter();
+        let in_sight = rows.scan(ROW, |bottom, row| {
+            let shown = *bottom <= end;
+            *bottom += ROW_HEIGHT;
+            shown.then_some(row)
+        });
+        if let Some(row) = in_sight.last() {
+            tx.focus(format!("entry-{}", row.id), ring);
+        }
+    });
+}
+
 fn list(window: &Window, logs: &Logs, theme: &Theme) -> El {
     let k = &theme.kit;
     let prefix = path_prefix(window.workspace.document());
