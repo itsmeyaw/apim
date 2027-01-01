@@ -8,6 +8,7 @@ mod files;
 mod har;
 mod lifecycle;
 mod proxy;
+mod replacing;
 mod responses;
 mod routing;
 mod rules;

@@ -3,7 +3,7 @@
 use std::io;
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::Duration;
 
 use mockaw_core::{Environment, TlsOptions, file_within};
@@ -225,6 +225,9 @@ fn load_tls(
 /// What the connections of one Mock Server share. The Admin API can replace the Environment.
 pub(crate) struct Live {
     current: RwLock<Arc<Shared>>,
+    /// Held from reading `current` to writing it, so that one replacement cannot undo another.
+    /// Requests read `current` without it.
+    replacing: Mutex<()>,
     /// Whether the port is served over TLS.
     tls: bool,
     counters: Counters,
@@ -246,6 +249,12 @@ impl Live {
         Arc::clone(&self.current.read().unwrap_or_else(PoisonError::into_inner))
     }
 
+    /// Keeps other replacements of the Environment waiting. Never held over an `await`, and never
+    /// taken twice.
+    fn replacing(&self) -> MutexGuard<'_, ()> {
+        crate::lock_off_worker(&self.replacing)
+    }
+
     /// What it was started with, except for the Routes that are disabled now.
     fn options(&self) -> Options {
         Options {
@@ -257,11 +266,13 @@ impl Live {
     /// Serves `environment` from the next request on, on the same port. Data Buckets that it
     /// does not change keep what they hold.
     pub(crate) fn update(&self, environment: Environment) -> io::Result<()> {
+        let _replacing = self.replacing();
         self.replace(environment, &self.options(), true, self.globals())
     }
 
     /// Renders every Data Bucket again.
     pub(crate) fn reset_data_buckets(&self) -> io::Result<()> {
+        let _replacing = self.replacing();
         self.rebuild(self.globals())
     }
 
@@ -269,11 +280,13 @@ impl Live {
         Arc::clone(&self.current().templates.globals)
     }
 
+    /// The caller holds `replacing`, as for [`Live::replace`].
     fn rebuild(&self, globals: Arc<Globals>) -> io::Result<()> {
         let environment = self.current().environment.clone();
         self.replace(environment, &self.options(), false, globals)
     }
 
+    /// The caller holds `replacing`, and has held it since it read what it passes from `current`.
     fn replace(
         &self,
         mut environment: Environment,
@@ -302,6 +315,7 @@ impl Live {
     /// they see none of the old ones and keep those they set. A request still being answered
     /// keeps the old variables, so what it writes does not come back.
     pub(crate) fn start_over(&self) -> io::Result<()> {
+        let _replacing = self.replacing();
         self.counters.clear();
         self.rebuild(Arc::default())?;
         self.clear_transactions();
@@ -312,9 +326,10 @@ impl Live {
     /// that count from the start. As in Mockoon, the Data Buckets are built while the global
     /// variables are still there.
     pub(crate) fn purge_state(&self) -> io::Result<()> {
+        let _replacing = self.replacing();
         let current = self.current();
         self.counters.clear();
-        self.reset_data_buckets()?;
+        self.rebuild(self.globals())?;
         // After the Data Buckets, as they may set some.
         current.templates.globals.clear();
         self.clear_transactions();
@@ -338,6 +353,13 @@ pub struct MockServer {
 impl MockServer {
     /// Listens on the Environment's hostname and port (0 takes a free one) and serves it on the
     /// current tokio runtime. Invalid Routes are reported to `events` and left out.
+    ///
+    /// `events` must not change this Mock Server or wait for something that does, be it
+    /// [`MockServer::update`], [`MockServer::reset`] or a request to its Admin API: it may be
+    /// called during such a change, and a second change waits for the first to end.
+    ///
+    /// Use a runtime of several threads. On one thread, a slow change made there holds up every
+    /// request.
     pub async fn start(
         environment: Environment,
         options: Options,
@@ -400,6 +422,7 @@ impl MockServer {
         let live = Arc::new(Live {
             tls: acceptor.is_some(),
             current: RwLock::new(shared),
+            replacing: Mutex::default(),
             counters,
             callbacks: Callbacks::default(),
             address,
@@ -432,6 +455,7 @@ impl MockServer {
             disabled_routes,
             ..self.live.options.clone()
         };
+        let _replacing = self.live.replacing();
         self.live
             .replace(environment, &options, true, self.live.globals())
     }
@@ -464,6 +488,7 @@ impl MockServer {
     }
 
     /// Stops, then starts `environment` with the same options, events, token and Transactions.
+    /// What [`MockServer::start`] says of `events` still holds.
     pub async fn restart(
         self,
         environment: Environment,

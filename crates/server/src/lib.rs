@@ -35,6 +35,8 @@ mod tls;
 mod transaction;
 mod websocket;
 
+use std::sync::{Mutex, MutexGuard, PoisonError, TryLockError};
+
 pub use admin::AdminApi;
 pub use client::{FetchError, HttpClient, fetch_text, http_client, resolve_url};
 pub use events::{Event, RouteRef};
@@ -66,6 +68,18 @@ pub(crate) fn off_worker<T>(work: impl FnOnce() -> T) -> T {
         tokio::task::block_in_place(work)
     } else {
         work()
+    }
+}
+
+/// Locks a lock that guards no data of its own. What holds it can take seconds, so a worker waits
+/// [`off_worker`].
+pub(crate) fn lock_off_worker(lock: &Mutex<()>) -> MutexGuard<'_, ()> {
+    match lock.try_lock() {
+        Ok(free) => free,
+        Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+        Err(TryLockError::WouldBlock) => {
+            off_worker(|| lock.lock().unwrap_or_else(PoisonError::into_inner))
+        }
     }
 }
 
