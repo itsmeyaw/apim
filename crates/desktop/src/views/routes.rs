@@ -298,7 +298,7 @@ fn path(document: &Document, route: &Route, ink: Color, theme: &Theme) -> El {
 
 /// The columns of a Route in the overview after its method and path.
 fn columns(route: &Route, off: bool, k: &Kit) -> [El; 2] {
-    // It may have several lines.
+    // Line breaks in it become spaces, as a row has room for one line.
     let about: Vec<&str> = route.documentation.split_whitespace().collect();
     let about = about.join(" ");
     let documentation = text(about.clone())
