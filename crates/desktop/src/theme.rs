@@ -453,6 +453,11 @@ pub(crate) fn naming(k: &Kit) -> TextStyle {
     }
 }
 
+/// An address, a path or a header that is typed into a field of one line.
+pub(crate) fn in_field(k: &Kit) -> TextStyle {
+    k.ty.mono.lh(k.ty.ui_compact.line_height)
+}
+
 /// The text of an editor.
 pub(crate) fn code() -> TextStyle {
     TextStyle::new(13.0, 400.0).mono().lh(20.0)
