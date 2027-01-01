@@ -7,49 +7,55 @@ use mockaw_core::Method;
 use mockaw_server::{Headers, Transaction};
 use rune::{Color, El, Icon, Key, KeyEvent, TextStyle, Tx, col, row, text};
 use rune_kit::code_editor::CodeEditor;
-use rune_kit::{Button, ButtonVariant, Kit, MenuItem};
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit, MenuItem};
 use serde_json::Value;
 
 use crate::Window;
 use crate::form::BodyField;
+use crate::motion::{self, side};
 use crate::state::{
     Action, Document, Entry, HarExport, LogRow, Logs, LogsAction, Notice, OpenEnvironment, Server,
     local_time,
 };
-use crate::theme::{Theme, size, space, syntax};
+use crate::theme::{Theme, leading, naming, size, space, syntax};
 use crate::views::commands::Command;
-use crate::views::routes::METHOD_WIDTH;
 use crate::views::widgets::{
-    Confirm, Copy, MenuAt, OpenMenu, at, caret, confirm, copy, copy_line, explain, framed, input,
-    lucide, mark, menu, toggle, with_icon, with_keys,
+    Copy, MenuAt, OpenMenu, at, caret, copy, copy_icon_of, copy_line, input, lucide, menu, more,
+    parts, with_keys,
 };
 use crate::views::{
-    ROW_PADDING, Widths, beside, centered, column_title, library, marked, muted, scroll_bar,
-    scrolling, send, socket_log, title,
+    ROW_PADDING, Widths, beside, centered, library, marked, muted, pane_header, pane_title,
+    scrolling, scrolling_within, send, socket_log,
 };
 
-/// The width of the view from which the toolbar has room for icons.
-const TOOLBAR_WITH_ICONS: f32 = 740.0;
 const LIST: &str = "log-list";
-const ROW_HEIGHT: f32 = 44.0;
+/// A row of two lines.
+const ROW: f32 = 44.0;
+/// A row and the space to the next one.
+const ROW_HEIGHT: f32 = ROW + space::TIGHT;
+/// The column of the method and the time, which holds `OPTIONS` and `14:32:08`.
+const FIRST: f32 = 56.0;
 /// The most points of width for the names of headers, which holds all but the longest.
 const NAMES: f32 = 208.0;
-/// Points of height; longer bodies scroll inside.
-const BODY_HEIGHT: f32 = 300.0;
+/// No less than the width of a letter of the systems' fonts for code.
+const LETTER: f32 = 7.3;
+/// What a tab keeps of the height; all of the detail scrolls instead.
+const TAB_LEAST: f32 = 192.0;
+/// The kit's space between the edge of an editor and its text, which here has no edge.
+const EDITOR_PADDING: f32 = 10.0;
 
 fn logs_action(action: LogsAction) -> Action {
     Action::Logs(action)
 }
 
-pub(super) fn button(
-    (label, icon): (&str, &'static Icon),
+fn button(
+    label: &str,
     key: &str,
     variant: ButtonVariant,
     action: impl Fn() -> LogsAction + 'static,
     theme: &Theme,
 ) -> El {
     Button::new(label)
-        .icon(icon)
         .variant(variant)
         .on_press(send(move || logs_action(action())))
         .build(&theme.kit)
@@ -59,17 +65,6 @@ pub(super) fn button(
 fn method_color(method: &str, theme: &Theme) -> Color {
     let method = Value::from(method.to_ascii_lowercase());
     theme.method(serde_json::from_value(method).unwrap_or(Method::All))
-}
-
-fn status_color(status: u16, theme: &Theme) -> Color {
-    let c = &theme.kit.c;
-    match status {
-        200..300 => c.success.fg,
-        400..500 => c.warning.fg,
-        // 0: a Callback that got no answer.
-        0 | 500.. => c.danger.fg,
-        _ => c.text_muted,
-    }
 }
 
 fn target(transaction: &Transaction) -> String {
@@ -88,82 +83,97 @@ fn took(transaction: &Transaction) -> String {
     }
 }
 
-/// The method and the path of a row.
-fn first_line(transaction: &Transaction, theme: &Theme) -> El {
-    let k = &theme.kit;
-    let method = text(transaction.method.clone())
-        .font(k.ty.small_medium)
-        .color(method_color(&transaction.method, theme))
-        .min_w(METHOD_WIDTH);
-    let path = text(target(transaction))
-        .font(k.ty.mono)
-        .color(k.c.text_base)
-        .truncate();
-    row()
-        .w_full()
-        .gap(space::NEAR)
-        .items_center()
-        .child(method)
-        .child(col().grow(1.0).min_w(0.0).child(path))
+/// What a row says: what was asked for and how it was answered, then when and what became of it.
+pub(super) struct Lines<'a> {
+    pub(super) method: (&'a str, Color),
+    pub(super) path: String,
+    pub(super) status: Option<El>,
+    pub(super) time: String,
+    pub(super) became: (String, Color),
 }
 
-/// What became of a request: in full, its icon and that one's colour, and the words beside it, if
-/// the icon alone does not say it plainly.
-fn outcome(
+/// The two lines of a row.
+pub(super) fn lines(said: Lines<'_>, k: &Kit) -> [El; 2] {
+    let Lines {
+        method: (method, color),
+        path,
+        status,
+        time,
+        became,
+    } = said;
+    let line = || row().w_full().gap(space::NEAR).items_center();
+    let method = text(method.to_owned())
+        .font(naming(k))
+        .color(color)
+        .min_w(FIRST);
+    let path = text(path.clone())
+        .font(k.ty.mono)
+        .color(k.c.text_base)
+        .truncate()
+        .help_when_truncated(path);
+    let time = text(time)
+        .font(k.ty.small)
+        .color(k.c.text_muted)
+        .min_w(FIRST);
+    let (words, color) = became;
+    let words = text(words.clone())
+        .key("outcome")
+        .font(k.ty.small)
+        .color(color)
+        .truncate()
+        .help_when_truncated(words);
+    let rest = |words| col().grow(1.0).min_w(0.0).child(words);
+    [
+        line().child(method).child(rest(path)).children(status),
+        line().child(time).child(rest(words)),
+    ]
+}
+
+/// The Route that answered and the number and name of its Response, as far as they are still there.
+fn answer<'a>(
+    document: Option<&'a Document>,
     transaction: &Transaction,
-    theme: &Theme,
-) -> (String, &'static Icon, Color, Option<String>) {
-    let c = &theme.kit.c;
-    if let Some(name) = &transaction.callback {
-        let said = format!("Sent by the Callback {name}");
-        let words = format!("Callback {name}");
-        (said, &lucide::WEBHOOK, c.info.fg, Some(words))
-    } else if transaction.proxied {
-        let said = "Answered by the proxy target".to_owned();
-        let words = "Proxied".to_owned();
-        (said, &lucide::SHIELD, c.info.fg, Some(words))
-    } else if let Some(route) = &transaction.route {
-        let said = format!("Answered by the Route {}", route.path);
-        (said, &lucide::ROUTE, c.text_muted, None)
-    } else {
-        let said = "No Route answered".to_owned();
-        let words = "No Route".to_owned();
-        (said, &lucide::ROUTE_OFF, c.text_muted, Some(words))
+) -> Option<(&'a str, Option<(usize, &'a str)>)> {
+    let matched = transaction.route.as_ref()?;
+    let mut routes = document?.environment.routes.iter();
+    let route = routes.find(|route| route.uuid == matched.route_uuid)?;
+    let mut responses = route.responses.iter().enumerate();
+    let response = responses.find(|(_, r)| r.uuid == matched.response_uuid);
+    let response = response.map(|(index, r)| (index + 1, r.label.as_str()));
+    Some((route.uuid.as_str(), response))
+}
+
+/// The name of the Response that was sent, or the words of its status.
+fn answered_with(answer: Option<(usize, &str)>, transaction: &Transaction) -> String {
+    match answer {
+        Some((_, label)) if !label.is_empty() => label.to_owned(),
+        _ => transaction.status_message().to_owned(),
     }
 }
 
-/// When a request came and what became of it.
-fn second_line(transaction: &Transaction, theme: &Theme) -> El {
-    let k = &theme.kit;
-    let small = |words: String, color: Color| text(words).font(k.ty.small).color(color);
-    let time = local_time(transaction.time, "%H:%M:%S%.3f");
-    let status = match transaction.status {
-        0 => "Failed".to_owned(),
-        status => status.to_string(),
-    };
-    let took = took(transaction);
-    let (said, glyph, color, words) = outcome(transaction, theme);
-    let words = words.map(|words| {
-        let words = small(words, color)
-            .truncate()
-            .help_when_truncated(said.clone());
-        col().grow(1.0).min_w(0.0).child(words)
-    });
-    let outcome = row()
-        .grow(1.0)
-        .min_w(0.0)
-        .gap(space::TIGHT)
-        .items_center()
-        .child(mark(glyph, &said, color).key("outcome"))
-        .children(words);
-    row()
-        .w_full()
-        .gap(space::NEAR)
-        .items_center()
-        .child(small(time, k.c.text_muted))
-        .child(small(status, status_color(transaction.status, theme)))
-        .child(small(took, k.c.text_muted))
-        .child(outcome)
+/// What became of a request: in full, and in the few words of its row.
+fn outcome(document: Option<&Document>, transaction: &Transaction) -> (String, String) {
+    if let Some(name) = &transaction.callback {
+        let said = format!("Sent by the Callback {name}");
+        (said, format!("Callback {name}"))
+    } else if transaction.proxied {
+        let said = "Answered by the proxy target".to_owned();
+        (said, "Proxied".to_owned())
+    } else if let Some(route) = &transaction.route {
+        let said = format!("Answered by the Route {}", route.path);
+        let words = match answer(document, transaction) {
+            Some((_, response)) => answered_with(response, transaction),
+            None => "Route deleted".to_owned(),
+        };
+        (said, words)
+    } else {
+        ("No Route answered".to_owned(), "No Route".to_owned())
+    }
+}
+
+/// Whether nothing of the Mock Server took the request.
+fn nobody(transaction: &Transaction) -> bool {
+    transaction.route.is_none() && transaction.callback.is_none() && !transaction.proxied
 }
 
 /// Asks where to write a HAR file.
@@ -204,94 +214,175 @@ fn menu_item(
         })
 }
 
-/// The menu at `window.logs_menu`.
-fn show_menu(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
-    let Some((only, at)) = &window.logs_menu else {
-        return;
-    };
-    let export = |label: &str, sensitive: bool| {
-        let only = only.clone();
+/// The two ways to export every kept request, or the one in the row `only`.
+fn exports([plain, sensitive]: [&str; 2], only: Option<&str>) -> Vec<MenuItem> {
+    let item = |label: &str, sensitive: bool| {
+        let only = only.map(str::to_owned);
         menu_item(label, &lucide::FILE_OUTPUT, move |window, tx| {
             export(window, only.as_deref(), sensitive, tx);
         })
     };
-    let exports = vec![
-        export("Export as HAR…", false),
-        export("Export HAR with sensitive data…", true),
-    ];
-    // Only in a row's own menu, not under a button that exports.
-    let copy = match (only.clone(), at) {
-        (Some(id), MenuAt::Pointer(_)) => {
-            let copy = menu_item("Copy as cURL", &lucide::COPY, move |window, tx| {
-                // Its detail says what came of it.
-                window.dispatch(logs_action(LogsAction::Select(id.clone())), tx);
-                window.dispatch(logs_action(LogsAction::CopyAsCurl), tx);
-            });
-            Some(vec![copy])
-        }
-        _ => None,
+    vec![item(plain, false), item(sensitive, true)]
+}
+
+/// The deletion at the end of the menu: the first choice arms it, the second carries it out.
+fn clear_item(window: &Window) -> MenuItem {
+    const KEY: &str = "clear-logs";
+    if window.workspace.armed(KEY) {
+        return menu_item("Confirm clear", &lucide::TRASH_2, |window, tx| {
+            window.dispatch(logs_action(LogsAction::Clear), tx);
+        })
+        .danger(true);
+    }
+    MenuItem::new("Clear")
+        .icon(&lucide::TRASH_2)
+        .danger(true)
+        .close_on_select(false)
+        .on_select_tx(|window: &mut Window, tx: &mut Tx| {
+            window.dispatch(Action::Arm(KEY.to_owned()), tx);
+        })
+}
+
+/// What can be done with all requests.
+fn all_items(window: &Window, logs: &Logs) -> Vec<Vec<MenuItem>> {
+    let on = logs.recording;
+    let (label, icon) = if on {
+        ("Stop recording", &lucide::SQUARE)
+    } else {
+        ("Record requests as Routes", &lucide::CIRCLE_DOT)
+    };
+    let record = menu_item(label, icon, move |window, tx| {
+        window.dispatch(logs_action(LogsAction::Record(!on)), tx);
+    })
+    .help(
+        "While on, new requests that no Route answers become Routes where possible. Turning it on \
+         also starts a stopped Mock Server.",
+    );
+    let mut groups = vec![vec![record]];
+    if logs.kept > 0 {
+        let names = ["Export all as HAR…", "Export all with sensitive data…"];
+        groups.extend([exports(names, None), vec![clear_item(window)]]);
+    }
+    groups
+}
+
+/// What can be done with the request in the row `id`, besides what has a button beside the menu.
+fn one_items(logs: &Logs, id: &str, at: &MenuAt) -> Vec<Vec<MenuItem>> {
+    let mut rows = logs.rows.iter().chain(logs.selected());
+    let found = rows.find(|row| row.id == id).and_then(LogRow::transaction);
+    let Some(transaction) = found else {
+        return Vec::new();
+    };
+    // The detail says what comes of it, so it shows that request.
+    let act = |label: &str, icon: &'static Icon, action: fn() -> LogsAction| {
+        let id = id.to_owned();
+        menu_item(label, icon, move |window, tx| {
+            window.dispatch(logs_action(LogsAction::Select(id.clone())), tx);
+            window.dispatch(logs_action(action()), tx);
+        })
+    };
+    let in_row = matches!(at, MenuAt::Pointer(_));
+    let curl = in_row.then(|| act("Copy as cURL", &lucide::COPY, || LogsAction::CopyAsCurl));
+    // A Callback was sent by the Mock Server: no Route takes it.
+    let create = (transaction.callback.is_none() && (in_row || !nobody(transaction)))
+        .then(|| act("Create a Route", &lucide::PLUS, || LogsAction::CreateRoute));
+    let acts: Vec<MenuItem> = curl.into_iter().chain(create).collect();
+    let names = ["Export as HAR…", "Export HAR with sensitive data…"];
+    [acts, exports(names, Some(id))]
+        .into_iter()
+        .filter(|group| !group.is_empty())
+        .collect()
+}
+
+/// The menu at `window.logs_menu`.
+fn show_menu(window: &Window, logs: &Logs, theme: &Theme, layer: &mut Vec<El>) {
+    let Some((only, at)) = &window.logs_menu else {
+        return;
+    };
+    let (label, groups) = match only {
+        Some(id) => ("Request actions", one_items(logs, id, at)),
+        None => ("Actions for all requests", all_items(window, logs)),
     };
     let open = OpenMenu {
         key: "logs-menu",
-        label: "Request actions",
+        label,
         at,
         close: |window| window.logs_menu = None,
     };
-    let groups = copy.into_iter().chain([exports]).collect();
     menu(open, groups, &theme.kit, layer);
 }
 
-/// A button that opens the menu that exports, for all requests or the one in the row `only`.
-fn export_button(
-    (label, icon): (&str, Option<&'static Icon>),
-    (key, name): (&str, &str),
-    only: Option<String>,
-    theme: &Theme,
-) -> El {
+/// The button that opens the menu for all requests, or for the one in the row `only`.
+fn more_button((key, name): (&str, &str), only: Option<String>, k: &Kit) -> El {
     let at = MenuAt::Button(key.to_owned());
-    with_icon(Button::new(label), icon)
-        .variant(ButtonVariant::Neutral)
-        .on_press(move |window: &mut Window| {
-            window.logs_menu = Some((only.clone(), at.clone()));
-        })
-        .build(&theme.kit)
-        .label(name.to_owned())
-        .key(key)
+    let open = move |window: &mut Window, _: &mut Tx| {
+        window.logs_menu = Some((only.clone(), at.clone()));
+    };
+    more(name.to_owned(), open, k).key(key)
+}
+
+/// What a screen reader calls the row of a request, what it says of it, and its two lines.
+fn http_row(
+    document: Option<&Document>,
+    transaction: &Transaction,
+    theme: &Theme,
+) -> (String, String, [El; 2]) {
+    let k = &theme.kit;
+    let (said, words) = outcome(document, transaction);
+    let color = if nobody(transaction) {
+        k.c.warning.fg
+    } else {
+        k.c.text_muted
+    };
+    // 0: a Callback that got no answer.
+    let (status, ink) = match transaction.status {
+        0 => ("Failed".to_owned(), k.c.danger.fg),
+        status => (status.to_string(), k.c.text_base),
+    };
+    let said_in_row = Lines {
+        method: (
+            &transaction.method,
+            method_color(&transaction.method, theme),
+        ),
+        path: target(transaction),
+        status: Some(text(status).font(k.ty.mono).color(ink)),
+        time: local_time(transaction.time, "%H:%M:%S"),
+        became: (words, color),
+    };
+    let lines = lines(said_in_row, k);
+    let label = format!(
+        "{} {} {}",
+        transaction.method, transaction.path, transaction.status
+    );
+    (label, said, lines)
 }
 
 /// The row at `index` of the list.
 fn item(window: &Window, index: usize, theme: &Theme) -> El {
-    let logs = window.workspace.selected_environment().map(|e| &e.logs);
+    let space = col().w_full().h(ROW_HEIGHT);
+    let environment = window.workspace.selected_environment();
+    let logs = environment.map(|e| &e.logs);
     let Some((logs, listed)) = logs.and_then(|logs| Some((logs, logs.rows.get(index)?))) else {
-        return col().w_full().h(ROW_HEIGHT);
+        return space;
     };
     let selected = logs.selected().is_some_and(|row| row.id == listed.id);
-    let (label, said, first, second) = match &listed.entry {
-        Entry::Http(t) => (
-            format!("{} {} {}", t.method, t.path, t.status),
-            outcome(t, theme).0,
-            first_line(t, theme),
-            second_line(t, theme),
-        ),
-        Entry::Socket(socket) => {
-            let (label, first, second) = socket_log::row_lines(socket, theme);
-            (label, String::new(), first, second)
-        }
+    let (label, said, lines) = match &listed.entry {
+        Entry::Http(transaction) => http_row(window.workspace.document(), transaction, theme),
+        Entry::Socket(socket) => socket_log::row_lines(socket, theme),
     };
     let id = listed.id.clone();
     let content = col()
+        .key(format!("entry-{id}"))
         .w_full()
-        .h(ROW_HEIGHT)
+        .h(ROW)
         .px(ROW_PADDING)
         .justify_center()
-        .gap(2.0)
         .role("option")
         .label(label)
         .description(said)
         .focusable(true)
         .on_press(send(move || logs_action(LogsAction::Select(id.clone()))))
-        .child(first)
-        .child(second);
+        .children(lines);
     let content = match listed.entry {
         Entry::Http(_) => {
             let id = listed.id.clone();
@@ -301,7 +392,7 @@ fn item(window: &Window, index: usize, theme: &Theme) -> El {
         }
         Entry::Socket(_) => content,
     };
-    marked(content, selected, theme)
+    space.child(marked(content, selected, theme))
 }
 
 fn list(window: &Window, logs: &Logs, theme: &Theme) -> El {
@@ -330,6 +421,7 @@ fn list(window: &Window, logs: &Logs, theme: &Theme) -> El {
             .grow(1.0)
             .min_h(0.0)
             .px(space::EDGE - ROW_PADDING)
+            .pb(space::NEAR)
             .focus_group()
             .child(rows),
         k,
@@ -354,7 +446,7 @@ fn filter_field(window: &Window, k: &Kit) -> El {
         },
     )
     .label("Filter the requests")
-    .placeholder("Filter by path, status, header, body…")
+    .placeholder("Filter")
     .leading_icon(&lucide::SEARCH)
     .leading_icon_size(size::ICON)
     .clear_button()
@@ -369,92 +461,122 @@ fn filter_field(window: &Window, k: &Kit) -> El {
 
 fn filter_with_keys(window: &Window, k: &Kit) -> El {
     at(filter_field(window, k), "input", |input| {
-        with_keys(input.help("Jump here"), Command::Filter)
+        with_keys(input.help("Path, status, header or body"), Command::Filter)
     })
 }
 
-/// How many are listed, in words.
-fn count(logs: &Logs) -> String {
-    let sockets = logs
-        .rows
-        .iter()
-        .any(|row| matches!(row.entry, Entry::Socket(_)));
-    let noun = if sockets { "entries" } else { "requests" };
-    match logs.rows.len() {
-        1 if sockets => "1 entry".to_owned(),
-        1 => "1 request".to_owned(),
-        count => format!("{count} {noun}"),
-    }
+/// The button that opens the menu for all requests.
+fn more_for_all(k: &Kit) -> El {
+    let name = ("logs-actions", "Record, export or clear the requests");
+    more_button(name, None, k)
 }
 
-fn toolbar(window: &Window, logs: &Logs, width: f32, theme: &Theme) -> El {
+/// The words of a button, its name and what it does.
+type End = (&'static str, &'static str, fn() -> LogsAction);
+
+/// A line under the filter that says what is so, with a button that ends it.
+fn state_line(key: &str, words: String, (button, name, action): End, theme: &Theme) -> El {
     let k = &theme.kit;
-    // As on the tabs above, icons go before words are cut.
-    let roomy = width >= TOOLBAR_WITH_ICONS;
-    let icon = |glyph: &'static Icon| roomy.then_some(glyph);
-    // The switch says whether it records; the Environment's row keeps the mark.
-    let record = toggle(
-        "Record",
-        "record",
-        logs.recording,
-        |on| logs_action(LogsAction::Record(on)),
-        k,
-    );
-    let words = "While on, new requests that no Route answers become Routes where possible. Turning \
-                 it on also starts a stopped Mock Server.";
-    let record = explain(record, "record", words);
-    let some = !logs.rows.is_empty() || !logs.filter.is_empty();
-    let clear = some.then(|| {
-        let button = Confirm {
-            key: "clear-logs".to_owned(),
-            label: Some(("Clear", icon(&lucide::TRASH_2))),
-            name: "Clear the requests",
-        };
-        confirm(window, button, || logs_action(LogsAction::Clear), k)
-    });
-    let export = some.then(|| {
-        let label = ("Export all", icon(&lucide::FILE_OUTPUT));
-        export_button(label, ("export-all", "Export all requests"), None, theme)
-    });
+    let mut quiet = k.clone();
+    (quiet.ty.ui_medium, quiet.ty.small_medium) = (k.ty.small, k.ty.small);
+    quiet.c.text_base = k.c.text_accent;
+    let button = Button::new(button)
+        .variant(ButtonVariant::Ghost)
+        .control_size(ControlSize::Small)
+        .on_press(send(move || logs_action(action())))
+        .build(&quiet)
+        .label(name.to_owned())
+        .key(format!("{key}-end"));
     row()
+        .key(key.to_owned())
         .w_full()
-        .px(space::EDGE)
-        .py(space::FIELD)
-        .gap(space::APART)
+        .pl(space::EDGE)
+        .pr(space::NEAR)
+        .pb(space::TIGHT)
         .items_center()
+        .gap(space::NEAR)
         .child(
             col()
+                .w(0.0)
                 .grow(1.0)
-                .min_w(0.0)
-                .child(filter_with_keys(window, k)),
+                .child(muted(words, theme).font(k.ty.small)),
         )
-        .child(muted(count(logs), theme).font(k.ty.small).key("log-count"))
-        .child(record)
-        .children(clear)
-        .children(export)
+        .child(button)
+}
+
+/// The filter, the menu and the requests.
+fn column(window: &Window, logs: &Logs, theme: &Theme) -> El {
+    let k = &theme.kit;
+    let filter = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .child(filter_with_keys(window, k));
+    let tools = row()
+        .w_full()
+        .h(size::HEADER)
+        .px(space::NEAR)
+        .gap(space::TIGHT)
+        .items_center()
+        .child(filter)
+        .child(more_for_all(k));
+    let recording = logs.recording.then(|| {
+        let words = "Recording requests as Routes".to_owned();
+        let stop: End = ("Stop", "Stop recording", || LogsAction::Record(false));
+        state_line("recording", words, stop, theme)
+    });
+    let filtered = (!logs.filter.trim().is_empty()).then(|| {
+        let words = format!("{} of {}", logs.rows.len(), logs.kept);
+        let clear: End = ("Clear", "Clear the filter", || {
+            LogsAction::Filter(String::new())
+        });
+        state_line("log-count", words, clear, theme)
+    });
+    let rows = if logs.rows.is_empty() {
+        muted("Nothing matches the filter", theme).px(space::EDGE)
+    } else {
+        list(window, logs, theme)
+    };
+    col()
+        .key("log-column")
+        .w_full()
+        .h_full()
+        .child(tools)
+        .children(recording)
+        .children(filtered)
+        .child(rows)
 }
 
 /// Where the field of a body lives.
 type Edit = fn(&mut Window) -> Option<&mut BodyField>;
 
-/// The heading of a part of a request or an answer, which folds it. Also says whether it is open.
-fn heading(window: &Window, title: &str, key: &'static str, theme: &Theme) -> (El, bool) {
+/// The title of a part of a request or an answer and its key.
+type Part = (&'static str, &'static str);
+
+/// The heading of a part, which folds it, with how much is in it and a button that copies it. Also
+/// says whether it is open.
+fn heading(
+    window: &Window,
+    (title, key): Part,
+    much: String,
+    copy: Option<El>,
+    theme: &Theme,
+) -> (El, bool) {
     let k = &theme.kit;
     let open = !window.folded.contains(key);
-    let heading = row()
+    let fold = row()
         .key(format!("fold-{key}"))
         .role("button")
-        .label(title.to_owned())
+        .label(format!("{title} ({much})"))
         .expanded(open)
-        .min_h(24.0)
+        .h(size::SMALL)
         // No wider than its words, so that it does not look like a field. Its edge is outside the
         // mark, which stays in line with what is under it.
         .px(space::TIGHT)
         .mx(-space::TIGHT)
         .gap(space::TIGHT)
         .items_center()
-        .radius(k.radius.md)
-        .hover(k.c.layer_02)
+        .radius(k.radius.sm)
+        .hover(k.c.hover)
         .focusable(true)
         .press_on_return()
         .on_press(move |window: &mut Window| {
@@ -463,58 +585,60 @@ fn heading(window: &Window, title: &str, key: &'static str, theme: &Theme) -> (E
             }
         })
         .child(caret(open, k))
-        .child(column_title(title, theme));
+        .child(text(title).font(k.ty.ui_medium).color(k.c.text_base))
+        .child(text(much).font(k.ty.small).color(k.c.text_muted));
+    let heading = row()
+        .w_full()
+        .items_center()
+        .justify_between()
+        .child(fold)
+        .children(copy);
     (heading, open)
 }
 
 /// Names and their values, which can be selected and copied.
-pub(super) fn pairs(
-    window: &Window,
-    title: &str,
-    key: &'static str,
-    pairs: Vec<(String, String)>,
-    theme: &Theme,
-) -> Option<El> {
+fn pairs(window: &Window, part: Part, pairs: Vec<(String, String)>, theme: &Theme) -> Option<El> {
     let k = &theme.kit;
+    let (title, key) = part;
     if pairs.is_empty() {
         return None;
     }
-    let title = format!("{title} ({})", pairs.len());
-    let (heading, open) = heading(window, &title, key, theme);
+    let lines = pairs.iter().map(|(name, value)| format!("{name}: {value}"));
+    let lines = lines.collect::<Vec<_>>().join("\n");
+    let from = part_name(window, key);
+    let copied = from.clone();
+    let press = send(move || Action::Copy {
+        from: from.clone(),
+        text: lines.clone(),
+    });
+    let name = format!("Copy the {}", title.to_lowercase());
+    let copy = copy_icon_of(window, &name, &copied, press, k).key(format!("copy-{key}"));
+    let (heading, open) = heading(window, part, pairs.len().to_string(), Some(copy), theme);
+    // The values start after the longest name.
+    let longest = pairs.iter().map(|(name, _)| name.chars().count()).max();
+    let longest = u16::try_from(longest.unwrap_or(0)).unwrap_or(u16::MAX);
+    let names = (f32::from(longest) * LETTER).min(NAMES);
     let pairs = if open { pairs } else { Vec::new() };
     let lines = pairs.into_iter().map(|(name, value)| {
+        let name = text(name).font(k.ty.mono).color(k.c.text_muted).wrap();
+        let value = text(value)
+            .font(k.ty.mono)
+            .color(k.c.text_base)
+            .wrap()
+            .selectable(true);
         row()
             .w_full()
-            .gap(space::FIELD)
-            .child(
-                col()
-                    .w(0.0)
-                    .grow(1.0)
-                    .max_w(NAMES)
-                    .child(text(name).font(k.ty.mono).color(k.c.text_muted).wrap()),
-            )
-            .child(
-                col().w(0.0).grow(2.0).child(
-                    text(value)
-                        .font(k.ty.mono)
-                        .color(k.c.text_base)
-                        .wrap()
-                        .selectable(true),
-                ),
-            )
+            .gap(space::APART)
+            .child(col().w(names).child(name))
+            .child(col().w(0.0).grow(1.0).child(value))
     });
+    let lines = col().w_full().children(lines);
     let block = col().key(key).w_full().gap(space::TIGHT);
-    Some(block.child(row().w_full().child(heading)).children(lines))
+    Some(block.child(heading).children(open.then_some(lines)))
 }
 
-pub(super) fn headers(
-    window: &Window,
-    title: &str,
-    key: &'static str,
-    headers: &Headers,
-    theme: &Theme,
-) -> Option<El> {
-    pairs(window, title, key, headers.pairs().collect(), theme)
+pub(super) fn headers(window: &Window, part: Part, headers: &Headers, theme: &Theme) -> Option<El> {
+    pairs(window, part, headers.pairs().collect(), theme)
 }
 
 /// How long a body is, in words.
@@ -526,37 +650,50 @@ fn size(bytes: usize) -> String {
     }
 }
 
-/// The title of a part and its key.
-type Part = (&'static str, &'static str);
+/// What tells that `part` of the selected entry was copied.
+fn part_name(window: &Window, part: &str) -> String {
+    let logs = window.workspace.selected_environment().map(|e| &e.logs);
+    logs.map_or_else(String::new, |logs| logs.part(part))
+}
 
-/// The heading of a body, with what was done to it and a way to copy it. Also says whether the body
-/// is open.
-fn body_head(
+/// A body that can be read, without an edge: its text is in line with its title.
+fn shown_body(title: &str, key: &str, field: &BodyField, edit: Edit, k: &Kit) -> Option<El> {
+    // Without the edge and the surface of a field.
+    let mut bare = k.clone();
+    bare.elevation = bare.elevation.clone().with_input([]);
+    bare.c.bg_base = Color::TRANSPARENT;
+    (bare.c.hover, bare.c.surface_hover) = (Color::TRANSPARENT, Color::TRANSPARENT);
+    let editor = CodeEditor::new(field.edit.as_ref()?)
+        .language(field.language)
+        .label(title)
+        .line_numbers(false)
+        .rows(1)
+        .wrap(true)
+        .read_only(true)
+        .highlight_active_line(false)
+        .highlight_matching_brackets(false)
+        .indent_with_tab(false)
+        .style(k.ty.mono)
+        .syntax_theme(syntax(k).0)
+        .on_edit_opt(move |window: &mut Window| edit(window).and_then(|field| field.edit.as_mut()))
+        .build(&bare)
+        .key(format!("editor-{key}"));
+    Some(col().mx(-EDITOR_PADDING).child(editor))
+}
+
+pub(super) fn body(
     window: &Window,
-    (title, key): Part,
-    field: &BodyField,
+    part: Part,
+    field: Option<&BodyField>,
     edit: Edit,
     theme: &Theme,
-) -> (El, bool) {
-    let words = format!("{title} ({})", size(field.bytes));
-    let (heading, open) = heading(window, &words, key, theme);
-    let mut head = row()
-        .w_full()
-        .gap(space::NEAR)
-        .items_center()
-        .child(heading)
-        .child(col().grow(1.0));
-    if field.decompressed {
-        head = head.child(muted("Decompressed", theme));
-    }
-    if field.edit.is_some() {
-        let logs = window.workspace.selected_environment().map(|e| &e.logs);
-        let from = logs.map_or_else(String::new, |logs| logs.part(key));
-        let look = Copy {
-            label: "Copy",
-            variant: ButtonVariant::Ghost,
-            from: &from.clone(),
-        };
+) -> Option<El> {
+    let k = &theme.kit;
+    let (title, key) = part;
+    let field = field?;
+    let copy = field.edit.is_some().then(|| {
+        let from = part_name(window, key);
+        let copied = from.clone();
         let press = move |window: &mut Window, tx: &mut Tx| {
             let text = edit(window).and_then(|field| field.edit.as_ref());
             if let Some(text) = text.map(|edit| edit.text.clone()) {
@@ -564,24 +701,14 @@ fn body_head(
                 window.dispatch(Action::Copy { from, text }, tx);
             }
         };
-        let copy = copy(window, look, press, &theme.kit)
-            .label(format!("Copy the {}", title.to_lowercase()))
-            .key(format!("copy-{key}"));
-        head = head.child(copy);
+        let name = format!("Copy the {}", title.to_lowercase());
+        copy_icon_of(window, &name, &copied, press, k).key(format!("copy-{key}"))
+    });
+    let mut much = size(field.bytes);
+    if field.decompressed {
+        much.push_str(", decompressed");
     }
-    (head, open)
-}
-
-pub(super) fn body(
-    window: &Window,
-    (title, key): Part,
-    field: Option<&BodyField>,
-    edit: Edit,
-    theme: &Theme,
-) -> Option<El> {
-    let k = &theme.kit;
-    let field = field?;
-    let (head, open) = body_head(window, (title, key), field, edit, theme);
+    let (heading, open) = heading(window, part, much, copy, theme);
     // Said while folded too, as the size in the heading is not the body's.
     let cut = field.cut.then(|| {
         text("Only the first 64 KiB are kept")
@@ -589,105 +716,66 @@ pub(super) fn body(
             .color(k.c.warning.fg)
             .wrap()
     });
-    let content = open.then(|| match &field.edit {
-        None => muted(format!("Binary content, {} bytes", field.bytes), theme),
-        Some(shown) => {
-            let editor = CodeEditor::new(shown)
-                .language(field.language)
-                .label(title)
-                .line_numbers(true)
-                .wrap(true)
-                .read_only(true)
-                .highlight_active_line(false)
-                .highlight_matching_brackets(false)
-                .indent_with_tab(false)
-                .max_height(BODY_HEIGHT)
-                .syntax_theme(syntax(k).0)
-                .scroll_bar_styled(scroll_bar(k))
-                .on_edit_opt(move |window: &mut Window| {
-                    edit(window).and_then(|field| field.edit.as_mut())
-                })
-                .build(k)
-                .key(format!("editor-{key}"));
-            framed(editor, k)
-        }
+    let content = open.then(|| {
+        shown_body(title, key, field, edit, k)
+            .unwrap_or_else(|| muted(format!("Binary content, {} bytes", field.bytes), theme))
     });
     let block = col().key(key).w_full().gap(space::TIGHT);
-    Some(block.child(head).children(cut).children(content))
+    Some(block.child(heading).children(cut).children(content))
 }
 
-/// What answered, and a way to its Route while that is there.
-fn answered_by(
+/// A way to the Route that answered, while that is there.
+fn go_to_route(
     document: Option<&Document>,
     transaction: &Transaction,
     theme: &Theme,
-) -> (El, Option<El>) {
-    let line = |words: String| muted(words, theme).key("answered-by");
-    let Some(matched) = &transaction.route else {
-        if let Some(name) = &transaction.callback {
-            return (line(format!("Sent by the Callback {name}")), None);
-        }
-        let words = if transaction.proxied {
-            "Answered by the proxy target"
-        } else {
-            "No Route answered"
-        };
-        return (line(words.to_owned()), None);
-    };
-    let route = document.and_then(|d| {
-        let routes = &d.environment.routes;
-        routes.iter().find(|r| r.uuid == matched.route_uuid)
-    });
-    let number = route.and_then(|route| {
-        let responses = route.responses.iter();
-        responses
-            .enumerate()
-            .find(|(_, r)| r.uuid == matched.response_uuid)
-    });
-    let mut words = format!("Route {}", matched.path);
-    if let Some((index, response)) = number {
-        words = format!("{words}, Response {}", index + 1);
-        if !response.label.is_empty() {
-            words = format!("{words} ({})", response.label);
-        }
-    }
-    if route.is_none() {
-        words.push_str(" (deleted)");
-    }
-    let go = route.map(|_| {
-        let (route, response) = (matched.route_uuid.clone(), matched.response_uuid.clone());
-        let action = move || LogsAction::GoToRoute {
-            route: route.clone(),
-            response: response.clone(),
-        };
-        button(
-            ("Go to Route", &lucide::ARROW_RIGHT),
-            "go-to-route",
-            ButtonVariant::Neutral,
-            action,
-            theme,
-        )
-    });
-    (line(words), go)
+) -> Option<El> {
+    answer(document, transaction)?;
+    let matched = transaction.route.as_ref()?;
+    let (route, response) = (matched.route_uuid.clone(), matched.response_uuid.clone());
+    Some(route_button(
+        ("Go to Route", "go-to-route"),
+        (route, response),
+        theme,
+    ))
 }
 
-/// The status, the time and how long it took.
-fn summary(transaction: &Transaction, theme: &Theme) -> El {
-    let proxied = if transaction.proxied {
-        " · Proxied"
-    } else {
-        ""
+/// A button that shows a Route and its Response, by their UUIDs.
+pub(super) fn route_button(
+    (label, key): (&str, &str),
+    (route, response): (String, String),
+    theme: &Theme,
+) -> El {
+    let action = move || LogsAction::GoToRoute {
+        route: route.clone(),
+        response: response.clone(),
     };
+    button(label, key, ButtonVariant::Neutral, action, theme)
+}
+
+/// What came of a request, as one sentence or two, and the same in more detail.
+fn summary(document: Option<&Document>, transaction: &Transaction) -> (String, String) {
     let status = match transaction.status {
-        0 => transaction.status_message().to_owned(),
-        status => format!("{status} {}", transaction.status_message()),
+        0 => format!("{} after", transaction.status_message()),
+        status => format!("{status} {} in", transaction.status_message()),
     };
-    let words = format!(
-        "{status} · {} · {}{proxied}",
-        local_time(transaction.time, "%Y-%m-%d %H:%M:%S%.3f"),
-        took(transaction),
-    );
-    muted(words, theme).key("summary")
+    let time = local_time(transaction.time, "%H:%M:%S");
+    let (mut who, _) = outcome(document, transaction);
+    let mut more = local_time(transaction.time, "%Y-%m-%d %H:%M:%S%.3f");
+    if let Some(matched) = &transaction.route {
+        more = format!("{more}, Route {}", matched.path);
+        who = match answer(document, transaction) {
+            Some((_, response)) => {
+                if let Some((number, _)) = response {
+                    more = format!("{more}, Response {number}");
+                }
+                format!("Answered by {}", answered_with(response, transaction))
+            }
+            None => "Answered by a Route that was deleted".to_owned(),
+        };
+    }
+    let took = took(transaction);
+    (format!("{status} {took} at {time}. {who}."), more)
 }
 
 /// What the last action on a Transaction came to.
@@ -699,7 +787,7 @@ fn notice_line(notice: &Notice, theme: &Theme) -> El {
             response: response.clone(),
         };
         button(
-            ("Open the Route", &lucide::ARROW_RIGHT),
+            "Open the Route",
             "open-route",
             ButtonVariant::Ghost,
             action,
@@ -738,72 +826,143 @@ fn parameters(
         _ => Vec::new(),
     };
     [
-        pairs(window, "Route parameters", "route-params", params, theme),
-        pairs(window, "Query parameters", "query-params", query, theme),
+        pairs(window, ("Route parameters", "route-params"), params, theme),
+        pairs(window, ("Query parameters", "query-params"), query, theme),
     ]
     .into_iter()
     .flatten()
 }
 
-/// The request and the answer: their headers, parameters and bodies.
-fn exchange(window: &Window, transaction: &Transaction, theme: &Theme) -> Vec<El> {
-    let form = &window.form.logs;
-    let request_headers = headers(
+/// The headers of the request, its parameters and its body.
+fn request(window: &Window, transaction: &Transaction, theme: &Theme) -> Vec<El> {
+    let part = ("Headers", "request-headers");
+    let headers = headers(window, part, &transaction.request_headers, theme);
+    let body = body(
         window,
-        "Request headers",
-        "request-headers",
-        &transaction.request_headers,
-        theme,
-    );
-    let request_body = body(
-        window,
-        ("Request body", "request-body"),
-        form.request_body.as_ref(),
+        ("Body", "request-body"),
+        window.form.logs.request_body.as_ref(),
         |window| window.form.logs.request_body.as_mut(),
         theme,
     );
-    let response_headers = headers(
-        window,
-        "Response headers",
-        "response-headers",
-        &transaction.response_headers,
-        theme,
-    );
-    let response_body = body(
-        window,
-        ("Response body", "response-body"),
-        form.response_body.as_ref(),
-        |window| window.form.logs.response_body.as_mut(),
-        theme,
-    );
-    request_headers
-        .into_iter()
+    std::iter::once(headers.unwrap_or_else(|| muted("No headers", theme)))
         .chain(parameters(window, transaction, theme))
-        .chain(request_body)
-        .chain(response_headers)
-        .chain(response_body)
+        .chain([body.unwrap_or_else(|| muted("No body", theme))])
         .collect()
 }
 
-/// The top of a detail: what was asked for, what came of it and what can be done with it.
-pub(super) fn head(request: String, lines: [El; 2], actions: Vec<El>, theme: &Theme) -> El {
+/// The headers of the answer and its body.
+fn response(window: &Window, transaction: &Transaction, theme: &Theme) -> Vec<El> {
+    let part = ("Headers", "response-headers");
+    let headers = headers(window, part, &transaction.response_headers, theme);
+    let body = body(
+        window,
+        ("Body", "response-body"),
+        window.form.logs.response_body.as_ref(),
+        |window| window.form.logs.response_body.as_mut(),
+        theme,
+    );
+    vec![
+        headers.unwrap_or_else(|| muted("No headers", theme)),
+        body.unwrap_or_else(|| muted("No body", theme)),
+    ]
+}
+
+/// The `parts` of a side of the exchange, which scroll under what is above them.
+pub(super) fn scrolled(parts: Vec<El>, k: &Kit) -> El {
+    let parts = col()
+        .w_full()
+        .pb(space::EDGE)
+        .gap(space::GROUP)
+        .children(parts);
+    let column = col().h(0.0).grow(1.0).min_h(TAB_LEAST).child(parts);
+    scrolling_within(column, k)
+}
+
+/// The two tabs of an exchange, in their order.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd)]
+pub(crate) enum Half {
+    #[default]
+    Request,
+    Response,
+}
+
+/// The request and the answer, one of them at a time. Which one stays when another request is
+/// selected.
+fn exchange(window: &Window, transaction: &Transaction, theme: &Theme) -> El {
     let k = &theme.kit;
-    let request = text(request)
-        .key("request-line")
-        .font(TextStyle {
-            size: 14.0,
-            weight: 600.0,
-            line_height: 21.0,
-            ..k.ty.mono
-        })
+    // A Callback that got no answer has only the one side.
+    if transaction.status == 0 {
+        return scrolled(request(window, transaction, theme), k);
+    }
+    let half = window.log_half;
+    let pick = |window: &mut Window, index: usize, _: &mut Tx| {
+        let half = if index == 0 {
+            Half::Request
+        } else {
+            Half::Response
+        };
+        window.log_side = side(window.log_half, half);
+        window.log_half = half;
+    };
+    let tabs = parts(
+        ("exchange-tabs", "Request and response"),
+        &[("Request", None), ("Response", None)],
+        Some(usize::from(half == Half::Response)),
+        pick,
+        k,
+    );
+    let (key, shown) = match half {
+        Half::Request => ("request", request(window, transaction, theme)),
+        Half::Response => ("response", response(window, transaction, theme)),
+    };
+    let frame = col().key("exchange").w_full().grow(1.0);
+    col()
+        .w_full()
+        .grow(1.0)
+        .gap(space::FIELD)
+        .child(row().child(tabs))
+        .child(motion::tab(frame, window.log_side, key, scrolled(shown, k)))
+}
+
+/// The top of a detail: what was asked for, what came of it in a few words and, as a tooltip, in
+/// more, and what can be done with it.
+pub(super) fn head(
+    (method, color): (&str, Color),
+    path: String,
+    (summary, more): (String, String),
+    actions: Vec<El>,
+    theme: &Theme,
+) -> El {
+    /// A little larger than in the list, as it is the title of the pane.
+    const LARGE: f32 = 14.0;
+    let k = &theme.kit;
+    let font = TextStyle {
+        size: LARGE,
+        ..naming(k)
+    };
+    let path = text(path)
+        .key("request-path")
+        .font(font)
         .color(k.c.text_strong)
         .wrap()
         .selectable(true);
+    let request = row()
+        .key("request-line")
+        .w_full()
+        .gap(space::NEAR)
+        .items_start()
+        .child(text(method.to_owned()).font(font).color(color))
+        .child(col().grow(1.0).w(0.0).child(path));
+    let summary = muted(summary, theme)
+        .key("summary")
+        .help(more.clone())
+        .description(more);
     let actions = (!actions.is_empty()).then(|| {
         row()
             .key("actions")
             .pt(space::NEAR)
             .gap(space::NEAR)
+            .items_center()
             .flex_wrap()
             .children(actions)
     });
@@ -812,7 +971,7 @@ pub(super) fn head(request: String, lines: [El; 2], actions: Vec<El>, theme: &Th
         .w_full()
         .gap(space::TIGHT)
         .child(request)
-        .children(lines)
+        .child(row().child(summary))
         .children(actions)
 }
 
@@ -823,22 +982,15 @@ fn transaction_detail(
     transaction: &Transaction,
     theme: &Theme,
 ) -> Vec<El> {
-    let (answered, go) = answered_by(environment.document(), transaction, theme);
-    // The likely next step is the solid button: to the Route that answered, or to make one.
-    let variant = if go.is_some() {
-        ButtonVariant::Ghost
-    } else {
-        ButtonVariant::Submit
-    };
-    // A Callback was sent by the Mock Server: no Route takes it.
-    let create = transaction.callback.is_none().then(|| {
-        button(
-            ("Create a Route", &lucide::PLUS),
-            "create-route",
-            variant,
-            || LogsAction::CreateRoute,
-            theme,
-        )
+    let k = &theme.kit;
+    let document = environment.document();
+    // The likely next step: to the Route that answered, or to make one. Else that is in the menu.
+    let next = go_to_route(document, transaction, theme).or_else(|| {
+        nobody(transaction).then(|| {
+            let create = || LogsAction::CreateRoute;
+            let submit = ButtonVariant::Submit;
+            button("Create a Route", "create-route", submit, create, theme)
+        })
     });
     let logs = &environment.logs;
     let look = Copy {
@@ -847,20 +999,22 @@ fn transaction_detail(
         from: &logs.part("curl"),
     };
     let curl = send(|| logs_action(LogsAction::CopyAsCurl));
-    let curl = copy(window, look, curl, &theme.kit).key("copy-curl");
+    let curl = copy(window, look, curl, k).key("copy-curl");
     let selected = logs.selected().map(|row| row.id.clone());
-    let export = export_button(
-        ("Export…", Some(&lucide::FILE_OUTPUT)),
-        ("export-one", "Export this request as HAR"),
-        selected,
+    let more = more_button(("request-actions", "More for this request"), selected, k);
+    let head = head(
+        (
+            &transaction.method,
+            method_color(&transaction.method, theme),
+        ),
+        target(transaction),
+        summary(document, transaction),
+        next.into_iter().chain([curl, more]).collect(),
         theme,
     );
-    let request = format!("{} {}", transaction.method, target(transaction));
-    let lines = [summary(transaction, theme), answered];
-    let actions = go.into_iter().chain(create).chain([curl, export]).collect();
-    std::iter::once(head(request, lines, actions, theme))
+    std::iter::once(head)
         .chain(logs.notice.as_ref().map(|n| notice_line(n, theme)))
-        .chain(exchange(window, transaction, theme))
+        .chain([exchange(window, transaction, theme)])
         .collect()
 }
 
@@ -879,9 +1033,7 @@ fn detail(window: &Window, environment: &OpenEnvironment, theme: &Theme) -> El {
             .h_full()
             .min_w(0.0)
             .px(space::EDGE)
-            .pb(space::EDGE)
-            // The first line is in line with the first row of the list.
-            .pt(space::TIGHT)
+            .pt(space::APART)
             .gap(space::GROUP)
             .children(parts),
         &theme.kit,
@@ -895,8 +1047,7 @@ fn first_step(window: &Window, environment: &OpenEnvironment, theme: &Theme) -> 
     match environment.server {
         Server::Stopped | Server::Failed(_) => {
             let start = Button::new("Start")
-                .icon(&lucide::PLAY)
-                .variant(ButtonVariant::Neutral)
+                .variant(ButtonVariant::Submit)
                 .on_press(send(move || Action::Start(id)))
                 .build(k)
                 .label("Start the Mock Server")
@@ -915,18 +1066,45 @@ fn first_step(window: &Window, environment: &OpenEnvironment, theme: &Theme) -> 
                 .label("Copy the command")
                 .key("copy-command");
             let line = row()
-                .gap(space::FIELD)
-                .padding(space::NEAR)
-                .pl(space::FIELD)
+                .gap(space::NEAR)
                 .items_center()
-                .radius(k.radius.md)
-                .fill(k.c.layer_01)
                 .child(col().min_w(0.0).shrink().child(shown))
                 .child(copy);
             Some(line)
         }
         Server::Starting | Server::Stopping => None,
     }
+}
+
+/// What is shown before the first request.
+fn no_requests(window: &Window, environment: &OpenEnvironment, theme: &Theme) -> El {
+    let k = &theme.kit;
+    let hint = if environment.server.is_up() || environment.server == Server::Starting {
+        "Send one to see it here."
+    } else {
+        "Start the Mock Server and send it one."
+    };
+    let title = text("No requests yet")
+        .font(leading())
+        .color(k.c.text_strong);
+    let words = col()
+        .gap(space::TIGHT)
+        .child(title)
+        .child(muted(hint, theme));
+    let block = col()
+        .gap(space::FIELD)
+        .items_start()
+        .child(words)
+        .children(first_step(window, environment, theme));
+    col()
+        .key("no-requests")
+        .w_full()
+        .h_full()
+        .child(pane_header(
+            pane_title("Logs", theme),
+            vec![more_for_all(k)],
+        ))
+        .child(centered().h(0.0).grow(1.0).child(block))
 }
 
 pub(super) fn view(
@@ -937,37 +1115,13 @@ pub(super) fn view(
     layer: &mut Vec<El>,
 ) -> El {
     let logs = &environment.logs;
-    let content = if logs.rows.is_empty() && logs.filter.is_empty() && logs.selected().is_none() {
-        let hint = if environment.server.is_up() || environment.server == Server::Starting {
-            "Requests to the Mock Server appear here."
-        } else {
-            "Start the Mock Server and send it a request."
-        };
-        centered()
-            .key("no-requests")
-            .child(title("No requests yet", theme))
-            .child(muted(hint, theme))
-            .children(first_step(window, environment, theme))
+    show_menu(window, logs, theme, layer);
+    let empty = logs.rows.is_empty() && logs.filter.is_empty() && logs.selected().is_none();
+    let content = if empty {
+        no_requests(window, environment, theme)
     } else {
-        let mut rows = col()
-            .key("log-column")
-            .w_full()
-            .h_full()
-            .child(list(window, logs, theme));
-        if logs.rows.is_empty() {
-            rows = col()
-                .key("log-column")
-                .w_full()
-                .h_full()
-                .child(muted("Nothing matches the filter", theme).px(space::EDGE));
-        }
-        beside(rows, detail(window, environment, theme), widths, theme)
+        let detail = detail(window, environment, theme);
+        beside(column(window, logs, theme), detail, widths, theme)
     };
-    show_menu(window, theme, layer);
-    col()
-        .key("logs")
-        .w_full()
-        .h_full()
-        .child(toolbar(window, logs, widths.panel, theme))
-        .child(col().w_full().grow(1.0).min_h(0.0).child(content))
+    col().key("logs").w_full().h_full().child(content)
 }

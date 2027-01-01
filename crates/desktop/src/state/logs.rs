@@ -119,6 +119,8 @@ pub struct Logs {
     socket_number: u64,
     /// The listed ones, newest first. Empty while the list is not shown.
     pub rows: Vec<LogRow>,
+    /// How many there are to list, also those that the filter hides.
+    pub kept: usize,
     /// Counts the changes to `rows`.
     pub version: u64,
     /// Kept even after the list drops it, so that it can still be read.
@@ -140,6 +142,7 @@ impl Default for Logs {
             sockets: VecDeque::new(),
             socket_number: 0,
             rows: Vec::new(),
+            kept: 0,
             version: 0,
             selected: None,
             recording: false,
@@ -228,6 +231,7 @@ impl Logs {
     /// Lists what is kept now.
     fn refresh(&mut self) {
         let kept = self.kept();
+        self.kept = kept.len();
         let filtered = !self.filter.trim().is_empty();
         let mut known = std::mem::take(&mut self.matches);
         self.rows.clear();

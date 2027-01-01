@@ -45,12 +45,6 @@ pub(crate) fn with_icon(button: Button, icon: Option<&'static Icon>) -> Button {
     }
 }
 
-/// An icon in a row that says what is so, which its tooltip `name`s. The row itself says it to
-/// screen readers.
-pub(crate) fn mark(glyph: &'static Icon, name: &str, color: Color) -> El {
-    beside(glyph, color).help(name).key(name)
-}
-
 /// The size of a [`caret`].
 pub(crate) const CARET: f32 = 12.0;
 

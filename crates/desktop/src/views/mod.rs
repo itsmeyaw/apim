@@ -47,6 +47,7 @@ use crate::theme::{Theme, size, space};
 use crate::{Place, Window};
 
 pub(crate) use library::ask_destination;
+pub(crate) use logs::Half;
 pub(crate) use route::{About, Tab, reveal as reveal_response};
 pub(crate) use strip::reveal as reveal_tab;
 
@@ -369,6 +370,14 @@ fn pane_header(title: El, actions: Vec<El>) -> El {
         .items_center()
         .child(title.grow(1.0).min_w(0.0))
         .children(actions)
+}
+
+/// The title in a [`pane_header`].
+fn pane_title(words: &str, theme: &Theme) -> El {
+    let k = &theme.kit;
+    text(words.to_owned())
+        .font(k.ty.ui_medium)
+        .color(k.c.text_strong)
 }
 
 /// The quiet heading of a group of rows in a list, with the button that adds one.

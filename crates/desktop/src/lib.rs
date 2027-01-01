@@ -35,14 +35,14 @@ use crate::background::Background;
 use crate::form::Form;
 use crate::motion::{Side, side};
 use crate::state::{
-    Action, Effect, EnvironmentId, HarExport, LibraryAction, ThemeChoice, UpdateAction, View,
-    WatchMode, Workspace,
+    Action, Effect, EnvironmentId, HarExport, LibraryAction, LogsAction, ThemeChoice, UpdateAction,
+    View, WatchMode, Workspace,
 };
 use crate::views::commands::{self, COMMANDS};
 use crate::views::openapi::Source;
 use crate::views::palette::Palette;
 use crate::views::preferences::PreferenceFields;
-use crate::views::{About, MenuAt, Tab};
+use crate::views::{About, Half, MenuAt, Tab};
 
 const TITLE: &str = "Mockaw";
 const SIZE: (f32, f32) = (1100.0, 720.0);
@@ -133,6 +133,9 @@ pub struct Window {
     tabs_move: motion::Tabs,
     /// The menu of the Logs view: the row it is about, or all requests, and where it opened.
     logs_menu: Option<(Option<String>, MenuAt)>,
+    /// Which side of an exchange the Logs view shows, whichever request is selected.
+    log_half: Half,
+    log_side: Side,
     /// An export with sensitive data that still waits to be confirmed.
     confirm_export: Option<HarExport>,
     /// The parts of a request and its answer that are folded, whichever request is shown.
@@ -177,6 +180,8 @@ impl Window {
             tabs_menu: None,
             tabs_move: motion::Tabs::default(),
             logs_menu: None,
+            log_half: Half::default(),
+            log_side: Side::default(),
             confirm_export: None,
             folded: HashSet::new(),
             menubar: MenubarState::default(),
@@ -214,10 +219,16 @@ impl Window {
             _ => motion::Tabs::Jump,
         };
         let selects = matches!(action, Action::SelectRoute(_));
+        // What is shown of another request did not come from a tab. New ones leave it as it is.
+        let arrived = matches!(action, Action::Logs(LogsAction::Arrived(..)));
+        let elsewhere = matches!(action, Action::Logs(_)) && !arrived;
         let before = (self.place(), self.workspace.view, self.route().cloned());
         let response = self.response().cloned();
         let effects = self.workspace.apply(action);
         let place = self.place();
+        if elsewhere {
+            self.log_side = Side::Same;
+        }
         if place != before.0 {
             self.view_side = side(before.0, place);
         } else if place == Place::Route && selects {
@@ -227,6 +238,7 @@ impl Window {
         if (place, self.workspace.view) != (before.0, before.1) {
             self.response_side = Side::Same;
             self.callback_side = Side::Same;
+            self.log_side = Side::Same;
         }
         if let Some(route) = self
             .route()
