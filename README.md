@@ -80,7 +80,8 @@ cargo run --release -p mockaw-desktop
 ```
 
 `scripts/quality.sh` is the check every change passes. `scripts/package.sh` builds the release
-packages of the system it runs on.
+packages of the system it runs on; [docs/dmg-window.md](docs/dmg-window.md) is about the window of the
+Mac disk image.
 
 ## Licence
 
