@@ -23,10 +23,10 @@ mod text;
 mod toggle;
 
 pub(super) use blank::{Way, blank, says, ways};
-pub(super) use code::{BOX, Code, editor, format_json, framed};
+pub(super) use code::{BOX, Code, editor, format_json};
 pub(super) use combo::{Combo, combo, query};
 pub(super) use confirm::{Confirm, confirm, delete_choice};
-pub(super) use copy::{Copy, copy, copy_icon, copy_line};
+pub(super) use copy::{Copy, copy, copy_icon, copy_icon_of, copy_line};
 pub(super) use dialog::{NARROW, WIDE, WIDER, dialog, pressable, question, route_words};
 pub(super) use file::{PathField, path_field};
 pub(super) use headers::headers;

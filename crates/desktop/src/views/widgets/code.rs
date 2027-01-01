@@ -104,16 +104,6 @@ pub(crate) fn editor(shown: &Code<'_>, lens: impl Lens, k: &Kit) -> El {
         }))
 }
 
-/// Gives an editor the edge that fields have; its own is under its gutter.
-pub(crate) fn framed(editor: El, k: &Kit) -> El {
-    /// The width of the edge, which is drawn inside the frame.
-    const EDGE: f32 = 1.0;
-    let radius = k.radius.md;
-    let inside = col().w_full().clip_rounded(radius - EDGE).child(editor);
-    let frame = col().w_full().padding(EDGE).radius(radius);
-    k.elevate(frame, k.elevation.input()).child(inside)
-}
-
 /// A longer text is not checked before the press, which would hold up typing: 64 KiB take a few
 /// milliseconds to lay out, 5 MB take half a second.
 const CHECKED: usize = 64 * 1024;

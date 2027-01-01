@@ -207,7 +207,13 @@ fn a_crud_route_and_logs_explain_themselves() {
     view(&mut rt, "Logs");
     // state/logs.rs `record_new` leaves out known Routes and state/recorded.rs `target` and
     // `recorded` refuse some requests; `set_recording` starts only a stopped Mock Server.
-    explains(&mut rt, "", "record", "become Routes where possible");
+    ui::tap(&mut rt, "logs-actions");
+    let item = rt.elements().into_iter().find(|e| {
+        let help = e.help.as_deref().unwrap_or_default();
+        e.role == "menuitem" && help.contains("become Routes where possible")
+    });
+    assert!(item.is_some(), "{}", shown(&rt));
+    press(&mut rt, Key::Escape, Mods::NONE);
     view(&mut rt, "Proxy");
     // server/src/proxy.rs `target_path`: the prefix may be taken off.
     let words = "less a removed path prefix";
@@ -271,10 +277,13 @@ fn switched_off_buttons_say_why() {
     }
     press(&mut rt, Key::Escape, Mods::NONE);
     view(&mut rt, "Data");
-    focus(&mut rt, "bucket", "up");
-    assert!(tooltip(&rt).0.contains("already first"));
-    focus(&mut rt, "bucket", "down");
-    assert!(tooltip(&rt).0.contains("already last"));
+    // The only one cannot move.
+    ui::tap(&mut rt, "thing-actions");
+    for why in ["It is already first.", "It is already last."] {
+        let mut elements = rt.elements().into_iter();
+        let item = elements.find(|e| e.role == "menuitem" && e.help.as_deref() == Some(why));
+        assert!(item.is_some_and(|item| item.disabled), "{why}");
+    }
 }
 
 const UNCHECKED: &str = "The TLS certificate of the target is not checked";
@@ -393,5 +402,8 @@ fn a_data_bucket_shows_how_a_template_reads_it() {
     let mut rt = open(&folder);
     view(&mut rt, "Data");
     // server/src/template/helpers/state.rs `data_at`; a Helper takes `(dataRaw 'id')`, not braces.
-    assert!(shown(&rt).contains("{{data 'abcd'}}, or (dataRaw 'abcd') inside another Helper"));
+    let text = shown(&rt);
+    for words in ["{{data 'abcd'}}", "Inside another Helper: (dataRaw 'abcd')"] {
+        assert!(text.contains(words), "{words}: {text}");
+    }
 }

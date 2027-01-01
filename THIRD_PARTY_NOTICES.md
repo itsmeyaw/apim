@@ -239,7 +239,7 @@ musl (MIT) and mimalloc (MIT). Their licence texts, versions and sources are in
 ## Lucide
 
 The icons in `crates/desktop/src/views/widgets/lucide.rs` are from [Lucide](https://lucide.dev)
-1.98.0, drawn with another width of line. Of these, `arrow-right`, `check`, `chevron-down`,
+1.98.0, drawn with another width of line. Of these, `check`, `chevron-down`,
 `chevron-right`, `chevron-up`, `circle-x`, `database`, `download`, `ellipsis`, `external-link`,
 `link`, `lock`, `minus`, `monitor`, `plus`, `power`, `radio`, `search`, `square`, `trash-2`,
 `triangle-alert` and `x` come from

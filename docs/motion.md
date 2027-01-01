@@ -14,6 +14,7 @@ Motion shows where something came from. If it does not show that, leave it out.
 | The tabs beside one that was closed with the pointer | Their old place. The closed one is gone at once. | 0.2 s |
 | The buttons of a row and of a tab, when it is hovered | Nowhere: they fade in, and are gone at once. | 0.1 s |
 | The mark of the selected choice, the knob of a switch | Its old place. | 0.2 s |
+| The mark of recording in the row of a Mock Server | Nowhere: it fades in where it is, and out. | 0.2 s in, 0.06 s out |
 | A dialog | Nowhere: it fades in where it is, and out. | 0.2 s in, 0.06 s out |
 | A menu or a list of choices | Nowhere: it opens at once and fades out. | 0.06 s |
 | A tooltip | What it names: Rune's own short fade, which goes away with less motion. | Rune's own |

@@ -448,6 +448,11 @@ pub(crate) fn naming(k: &Kit) -> TextStyle {
     }
 }
 
+/// An address, a path or a header that is typed into a field of one line.
+pub(crate) fn in_field(k: &Kit) -> TextStyle {
+    k.ty.mono.lh(k.ty.ui_compact.line_height)
+}
+
 /// The text of an editor.
 pub(crate) fn code() -> TextStyle {
     TextStyle::new(13.0, 400.0).mono().lh(20.0)
@@ -571,13 +576,14 @@ mod tests {
     }
 
     /// The surfaces text is drawn on.
-    fn surfaces(theme: &Theme) -> [Color; 5] {
+    fn surfaces(theme: &Theme) -> [Color; 6] {
         let c = &theme.kit.c;
         [
             c.bg_base,
             c.bg_deep,
             c.layer_01,
             c.layer_02,
+            c.surface_raised,
             c.surface_raised_hover,
         ]
     }
@@ -658,7 +664,7 @@ mod tests {
     }
 
     /// Views that still have distances of their own. Whoever works on one takes it off.
-    const NOT_YET: [&str; 1] = ["logs.rs"];
+    const NOT_YET: [&str; 0] = [];
 
     /// The calls in `source` that set a distance to a number other than 0.
     fn literal_distances(source: &str) -> Vec<String> {

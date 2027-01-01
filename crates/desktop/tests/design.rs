@@ -638,17 +638,25 @@ fn the_solid_button_in_logs_is_the_likely_next_step() {
     });
 
     click(&mut rt, "option", "GET /hello 200");
-    let [go, curl, create] = ["go-to-route", "copy-curl", "create-route"].map(|k| keyed(&rt, k));
-    assert!(go.rect[0] < create.rect[0] && create.rect[0] < curl.rect[0]);
+    let actions = ["go-to-route", "copy-curl", "request-actions"].map(|k| keyed(&rt, k));
+    assert_on_one_line(&actions, "the actions");
+    let [go, curl, _] = actions;
+    assert!(go.rect[0] < curl.rect[0]);
+    // To make another Route of it is not likely, so that is in the menu.
     assert!(
-        painted(&go) && !painted(&create),
-        "{:?}",
-        create.effective_fill
+        !rt.elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("create-route"))
     );
+    assert_eq!(font(&keyed(&rt, "request-path")), (14.0, 500.0, 20.0));
     let line = keyed(&rt, "request-line");
-    assert_eq!((font(&line).0, font(&line).1), (14.0, 600.0));
-    assert_eq!(gap(&line, &keyed(&rt, "summary")), 4.0);
-    assert_eq!(gap(&keyed(&rt, "summary"), &keyed(&rt, "answered-by")), 4.0);
+    let summary = keyed(&rt, "summary");
+    assert_eq!(gap(&line, &summary), 4.0);
+    let said = summary.text.unwrap_or_default();
+    assert!(said.starts_with("200 OK in "), "{said}");
+    assert!(said.ends_with(". Answered by OK."), "{said}");
+    let more = summary.help.unwrap_or_default();
+    assert!(more.ends_with(", Route /hello, Response 1"), "{more}");
 
     click(&mut rt, "option", "GET /nope 404");
     let create = keyed(&rt, "create-route");
@@ -739,7 +747,7 @@ fn empty_logs_show_a_request_to_copy_or_the_start_button() {
     let empty = keyed(&rt, "no-requests");
     let start = keyed(&rt, "start-from-logs");
     assert!(start.rect[1] > empty.rect[1]);
-    assert_eq!(font(&worded(&rt, "No requests yet")), (13.0, 600.0, 20.0));
+    assert_eq!(font(&worded(&rt, "No requests yet")), (19.0, 530.0, 26.0));
 
     tap(&mut rt, "start-from-logs");
     wait(&mut rt, "the start", |w| {
@@ -1147,7 +1155,7 @@ fn what_stands_in_a_column_shares_one_left_edge() {
         let list = ["Callbacks", "Notify"];
         assert_in_line(&texts(&rt, "setup-list", &list), "Callbacks");
         view(&mut rt, "Settings");
-        let words = ["Mock Server", "Name", "Host", "Port", "Path prefix", "TLS"];
+        let words = ["Name", "Host", "Path prefix"];
         assert_in_line(&texts(&rt, "/main/", &words), "Environment settings");
         overview(&mut rt);
         let mut routes = texts(&rt, "/main/", &["Shop", "GET", "POST", "CRUD"]);
@@ -1270,6 +1278,28 @@ fn trigger(rt: &Runtime<Window>, name: &str) -> ElementInfo {
     })
 }
 
+const TLS: &str = "TLS";
+const PROXY: &str = "Proxy Mode";
+const RECORDING: &str = "Recording requests as Routes";
+
+/// The icons of what is `on` are right after the words `before` them, whole and in this order, and
+/// each says what it is.
+fn assert_marked(rt: &Runtime<Window>, row: &str, before: &ElementInfo, on: &[&str]) {
+    let middle = |e: &ElementInfo| e.rect[1] + e.rect[3] / 2.0;
+    let mut end = before.rect[0] + before.rect[2] + 8.0;
+    for name in [TLS, PROXY, RECORDING] {
+        let is = |e: &ElementInfo| e.path.contains(row) && e.key.as_deref() == Some(name);
+        let mark = rt.elements().into_iter().find(is);
+        assert_eq!(mark.is_some(), on.contains(&name), "{name}");
+        let Some(mark) = mark else { continue };
+        assert!(is_icon(&mark), "{mark:?}");
+        assert!((mark.rect[0] - end).abs() < 0.6, "{name} is not at {end}");
+        assert!((middle(&mark) - middle(before)).abs() <= 1.0, "{name}");
+        assert_eq!(mark.help.as_deref(), Some(name));
+        end = mark.rect[0] + mark.rect[2] + 4.0;
+    }
+}
+
 #[test]
 fn an_environments_row_says_its_state_its_address_and_what_is_on() {
     let folder = Folder::new();
@@ -1295,7 +1325,7 @@ fn an_environments_row_says_its_state_its_address_and_what_is_on() {
             element
         };
         let name = says(&rt, "server-name", "Shop");
-        assert_on_one_line(&[name, says(&rt, "marks", "TLS, Proxy")], "the name");
+        assert_marked(&rt, &row, &name, &[TLS, PROXY]);
         let count = says(&rt, "count", "3");
         assert_eq!(count.help.as_deref(), Some("3 Routes"));
         let line = [
@@ -1306,15 +1336,17 @@ fn an_environments_row_says_its_state_its_address_and_what_is_on() {
         assert_on_one_line(&line, "the row");
         assert_eq!(
             trigger(&rt, "Shop").description.as_deref(),
-            Some("Stopped · localhost:3000 · 3 Routes · TLS · Proxy")
+            Some("Stopped · localhost:3000 · 3 Routes · TLS · Proxy Mode")
         );
 
         view(&mut rt, "Logs");
-        tap(&mut rt, "record");
+        tap(&mut rt, "logs-actions");
+        click(&mut rt, "menuitem", "Record requests as Routes");
         settle(&mut rt);
-        let marks = keyed_in(&rt, &row, "marks").text;
-        assert_eq!(marks.as_deref(), Some("Recording, TLS, Proxy"));
-        says(&rt, "server-name", "Shop");
+        let name = says(&rt, "server-name", "Shop");
+        assert_marked(&rt, &row, &name, &[TLS, PROXY, RECORDING]);
+        let said = trigger(&rt, "Shop").description.expect("a description");
+        assert!(said.ends_with("· TLS · Proxy Mode · Recording requests as Routes"));
         // Bank has nothing on, and no Routes.
         let bank = trigger(&rt, "Bank").description;
         assert_eq!(bank.as_deref(), Some("Stopped · 127.0.0.1:0"));
@@ -1322,41 +1354,80 @@ fn an_environments_row_says_its_state_its_address_and_what_is_on() {
 }
 
 #[test]
-fn a_name_is_whole_before_all_that_is_on_is() {
+fn a_long_name_and_a_long_host_are_cut_before_what_is_on() {
     let folder = Folder::new();
-    let mut shop = environment("Bookshop API");
-    shop["proxyMode"] = true.into();
-    shop["tlsOptions"] = json!({ "enabled": true });
-    let file = folder.environment("shop.json", &shop);
-    let mut rt = sized(&folder, vec![file], SMALLEST);
-    rt.update(|window, _| window.workspace.environments[0].logs.recording = true);
+    let file = |number: u16| {
+        let mut shop = environment("The shop of the second warehouse in the north");
+        shop["hostname"] = "a-long-name.of-a-machine.in-the-warehouse.example.test".into();
+        shop["port"] = (40000 + number).into();
+        shop["proxyMode"] = true.into();
+        shop["tlsOptions"] = json!({ "enabled": true });
+        folder.environment(&format!("shop-{number}.json"), &shop)
+    };
+    // The last one is listed as stopped, in a single line.
+    let mut rt = sized(&folder, (1..=9).map(file).collect(), SMALLEST);
+    rt.update(|window, _| {
+        window.workspace.columns.environments = 232.0;
+        for environment in window.workspace.environments.iter_mut().take(8) {
+            environment.server = Server::Running { port: 1 };
+            environment.logs.recording = true;
+        }
+    });
     settle(&mut rt);
-    let (name, marks) = (keyed(&rt, "server-name"), keyed(&rt, "marks"));
-    assert!(!name.text_cut, "{name:?}");
-    assert!(marks.text_cut && marks.rect[2] >= 64.0, "{marks:?}");
-    assert_eq!(marks.help.as_deref(), Some("Recording, TLS, Proxy"));
+    let id = |at: usize| format!("{:?}", rt.state.workspace.environments[at].id);
+    let (first, low) = (id(0), id(8));
+    for key in ["server-name", "host"] {
+        let words = keyed_in(&rt, &first, key);
+        assert!(words.text_cut && words.help.is_some(), "{key}");
+    }
+    assert!(!keyed_in(&rt, &first, "count").text_cut);
+    let port = keyed_in(&rt, &low, "port");
+    assert!(!port.text_cut && port.text.as_deref() == Some("40009"));
+    let name = keyed_in(&rt, &first, "server-name");
+    for (row, before, on) in [
+        (&first, name, &[TLS, PROXY, RECORDING][..]),
+        (&low, port, &[TLS, PROXY]),
+    ] {
+        assert_marked(&rt, row, &before, on);
+        let last = keyed_in(&rt, row, on[on.len() - 1]);
+        let menu = found(&rt, "the button of the menu", |e| {
+            e.path.contains(row) && e.key.as_ref().is_some_and(|k| k.starts_with("actions-"))
+        });
+        assert!(last.rect[0] + last.rect[2] <= menu.rect[0]);
+    }
 }
 
 #[test]
-fn a_long_name_and_a_long_host_are_cut_and_nothing_lies_over_them() {
+fn the_mark_of_recording_fades_in_its_place_and_moves_nothing() {
     let folder = Folder::new();
-    let mut shop = environment("The shop of the second warehouse in the north");
-    shop["hostname"] = "a-long-name.of-a-machine.in-the-warehouse.example.test".into();
+    let mut shop = environment("Shop");
     shop["tlsOptions"] = json!({ "enabled": true });
     let file = folder.environment("shop.json", &shop);
-    let rt = sized(&folder, vec![file], SMALLEST);
-    let column = keyed(&rt, "environment-list").rect;
-    for key in ["server-name", "host"] {
-        let words = keyed(&rt, key);
-        assert!(words.text_cut && words.help.is_some(), "{key}");
-        assert!(words.rect[0] + words.rect[2] <= column[0] + column[2]);
+    let mut rt = sized(&folder, vec![file], SMALLEST);
+    settle(&mut rt);
+    let still = |rt: &Runtime<Window>| {
+        ["server-name", TLS].map(|key| keyed_in(rt, "environment-list", key).rect)
+    };
+    let before = still(&rt);
+    for on in [true, false] {
+        rt.update(move |window, tx| {
+            tx.animated();
+            window.workspace.environments[0].logs.recording = on;
+        });
+        let mut seen = Vec::new();
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+            assert_eq!(still(&rt), before);
+            let mark = rt.elements().into_iter().find(|e| {
+                e.path.contains("environment-list") && e.key.as_deref() == Some(RECORDING)
+            });
+            seen.push(mark.map_or(0.0, |e| e.opacity));
+        }
+        let partly = seen.iter().any(|opacity| (0.05..0.95).contains(opacity));
+        assert!(partly, "recording: {on}, {seen:?}");
+        let last = seen.last().copied().unwrap_or_default();
+        assert!(if on { last > 0.95 } else { last < 0.05 }, "{seen:?}");
     }
-    let (marks, count) = (keyed(&rt, "marks"), keyed(&rt, "count"));
-    assert!(!marks.text_cut && !count.text_cut);
-    let menu = found(&rt, "the button of the menu", |e| {
-        e.path.contains("environment-list") && e.path.contains("/actions-")
-    });
-    assert!(marks.rect[0] + marks.rect[2] <= menu.rect[0], "{marks:?}");
 }
 
 #[test]
@@ -1535,7 +1606,7 @@ fn of_many_environments_the_stopped_ones_are_last_in_one_line_each() {
     assert!(gap(&last, &title) >= 0.0 && gap(&title, &first) >= 0.0);
     assert_eq!(first.rect[3], 28.0);
     let row = format!("{:?}", named(&rt.state, "Shop 1").id);
-    assert_eq!(keyed_in(&rt, &row, "marks").text.as_deref(), Some("4001"));
+    assert_eq!(keyed_in(&rt, &row, "port").text.as_deref(), Some("4001"));
 
     // Each moves to the place of the next one in its group, past those between them in the file.
     for (name, choice, order) in [
@@ -1596,8 +1667,8 @@ fn a_second_press_at_the_same_place_is_for_the_same_server() {
         }
         if runs {
             // Its group does not say it, so the row does.
-            let marks = keyed_in(&rt, &row, "marks").text;
-            assert_eq!(marks.as_deref(), Some("Running"));
+            let state = keyed_in(&rt, &row, "port").text;
+            assert_eq!(state.as_deref(), Some("Running"));
         }
         rt.pointer_move(700.0, 500.0);
         settle(&mut rt);
@@ -2279,7 +2350,7 @@ fn a_menu_hangs_under_the_button_that_opens_it() {
             assert!(keyed(&rt, button).focused, "{button} lost the focus");
         }
         let mut rt = logs(&folder, &file, size);
-        for button in ["export-all", "export-one"] {
+        for button in ["logs-actions", "request-actions"] {
             tap(&mut rt, button);
             assert_menu_under(&mut rt, button);
         }
@@ -2291,9 +2362,7 @@ fn the_line_between_the_requests_and_the_detail_reaches_the_bottom_of_the_panel(
     let folder = Folder::new();
     let file = folder.environment("shop.json", &environment("Shop"));
     let mut rt = logs(&folder, &file, (1400.0, 900.0));
-    for part in ["request-headers", "response-headers", "response-body"] {
-        tap(&mut rt, &format!("fold-{part}"));
-    }
+    tap(&mut rt, "fold-request-headers");
     settle(&mut rt);
     let line = keyed_in(&rt, "list-columns", "split-divider").rect;
     let panel = keyed(&rt, "main").rect;
@@ -2306,26 +2375,29 @@ fn the_mark_of_a_part_of_a_request_is_that_of_a_folder() {
     let folder = Folder::new();
     let file = folder.environment("shop.json", &environment("Shop"));
     for size in [(1400.0, 900.0), SMALLEST] {
-        let rt = logs(&folder, &file, size);
+        let mut rt = logs(&folder, &file, size);
+        tab(&mut rt, "exchange-tabs", "Response");
+        settle(&mut rt);
         let edge = keyed(&rt, "request-line").rect[0];
         let mut titles = Vec::new();
-        for part in ["request-headers", "response-headers", "response-body"] {
+        for part in ["response-headers", "response-body"] {
             let within = format!("/fold-{part}/");
             let elements = rt.elements();
             let inside: Vec<_> = elements
                 .into_iter()
                 .filter(|e| e.path.contains(&within))
                 .collect();
-            assert_eq!(inside.len(), 2, "{part}");
+            assert_eq!(inside.len(), 3, "{part}");
             assert_on_one_line(&inside, part);
-            let [mark, title] = [&inside[0], &inside[1]];
+            let [mark, title, count] = [&inside[0], &inside[1], &inside[2]];
             assert_eq!(mark.rect[2..], [12.0, 12.0]);
             assert!((mark.rect[0] - edge).abs() < 0.5, "{part}: {mark:?}");
             assert!(title.text.is_some());
             titles.push((part, title.clone()));
             // What lights up is about as wide as the words.
             let lit = keyed(&rt, &format!("fold-{part}")).rect;
-            assert!(lit[2] <= title.rect[2] + 28.0, "{part}: {lit:?}");
+            let words = title.rect[2] + count.rect[2];
+            assert!(lit[2] <= words + 32.0, "{part}: {lit:?}");
         }
         assert_in_line(&titles, "the parts");
         assert!((titles[0].1.rect[0] - edge - 16.0).abs() < 0.5);
@@ -2333,38 +2405,44 @@ fn the_mark_of_a_part_of_a_request_is_that_of_a_folder() {
 }
 
 #[test]
-fn the_toolbar_of_the_logs_fits_and_drops_icons_before_words() {
+fn the_requests_have_rows_of_two_lines_in_two_columns() {
     let folder = Folder::new();
     let file = folder.environment("shop.json", &environment("Shop"));
-    for (size, icons) in [((1400.0, 900.0), 2), (SMALLEST, 0)] {
+    for size in [(1400.0, 900.0), SMALLEST] {
         let mut rt = logs(&folder, &file, size);
-        let parts = [
-            "log-filter",
-            "log-count",
-            "record",
-            "clear-logs",
-            "export-all",
-        ];
-        let line = parts.map(|part| keyed(&rt, part));
-        assert_on_one_line(&line, "the toolbar");
-        let main = keyed(&rt, "main").rect;
-        let last = line[4].rect;
-        assert!(last[0] + last[2] <= main[0] + main[2] - 15.0, "{last:?}");
-        let elements = rt.elements();
-        let bar = |e: &&ElementInfo| {
-            let middle = middle(e);
-            middle > line[0].rect[1]
-                && middle < line[0].rect[1] + line[0].rect[3]
-                && e.rect[0] > line[1].rect[0]
-                && e.path.contains("/logs/")
-        };
-        let shown = elements.iter().filter(bar);
-        assert_eq!(shown.clone().filter(|e| is_icon(e)).count(), icons);
-        assert!(shown.clone().all(|e| !e.text_cut), "at {size:?}");
-        assert!(line[0].rect[2] >= 260.0, "at {size:?}: {:?}", line[0].rect);
-        click(&mut rt, "button", "Clear the requests");
-        let last = keyed(&rt, "export-all").rect;
-        assert!(last[0] + last[2] <= main[0] + main[2] - 15.0, "{last:?}");
+        assert_on_one_line(
+            &["log-filter", "logs-actions"].map(|part| keyed(&rt, part)),
+            "the filter and the menu",
+        );
+        let rows: Vec<_> = rt
+            .elements()
+            .into_iter()
+            .filter(|e| e.role == "option")
+            .collect();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(gap(&rows[0], &rows[1]), 4.0);
+        for row in &rows {
+            assert_eq!(row.rect[3], 44.0);
+            let within = format!("{}/", row.path);
+            let mut words = rt.elements();
+            words.retain(|e| e.path.starts_with(&within) && e.text.is_some());
+            let [method, path, status, time, became] = &words[..] else {
+                panic!("{words:?}");
+            };
+            assert_eq!(method.rect[0], time.rect[0]);
+            assert_eq!(path.rect[0], became.rect[0]);
+            assert_on_one_line(&[method.clone(), path.clone(), status.clone()], "above");
+            assert_on_one_line(&[time.clone(), became.clone()], "below");
+            assert!(!status.text_cut && !became.text_cut, "at {size:?}");
+        }
+        // What is so is said under the filter, with a way to end it.
+        tap(&mut rt, "logs-actions");
+        click(&mut rt, "menuitem", "Record requests as Routes");
+        settle(&mut rt);
+        let list = keyed(&rt, "log-column").rect;
+        let end = keyed(&rt, "recording-end").rect;
+        assert!(end[0] + end[2] <= list[0] + list[2] - 7.0, "{end:?}");
+        assert!(!worded(&rt, "Recording requests as Routes").text_cut);
     }
 }
 
@@ -2414,4 +2492,71 @@ fn what_does_not_fit_has_a_scroll_bar_that_stays() {
     let few = folder.environment("few.json", &environment("Shop"));
     let rt = sized(&folder, vec![few], (1400.0, 1000.0));
     assert!(thumb(&rt, "").is_none());
+}
+
+#[test]
+fn what_is_under_the_tabs_of_a_callback_and_a_request_is_as_far_as_in_a_route() {
+    let folder = Folder::new();
+    let mut shop = environment("Shop");
+    let header = json!([{ "key": "X-One", "value": "1" }]);
+    shop["callbacks"] = json!([
+        { "uuid": OTHER, "name": "Posted", "method": "post", "uri": "http://a.test/hook",
+          "body": "hi", "headers": header },
+        { "uuid": HELLO, "name": "Fetched", "method": "get", "uri": "http://a.test/hook" },
+    ]);
+    let file = folder.environment("shop.json", &shop);
+    let mut rt = logs(&folder, &file, (1100.0, 720.0));
+    let under = |rt: &Runtime<Window>, tabs: &str, first: &str| {
+        let space = gap(&keyed(rt, tabs), &keyed(rt, first));
+        assert_eq!(space, 12.0, "{first} under {tabs}");
+    };
+    for (name, first) in [
+        ("Request", "fold-request-headers"),
+        ("Response", "fold-response-headers"),
+    ] {
+        tab(&mut rt, "exchange-tabs", name);
+        settle(&mut rt);
+        under(&rt, "exchange-tabs", first);
+    }
+    view(&mut rt, "Callbacks");
+    click(&mut rt, "listitem", "Posted");
+    settle(&mut rt);
+    under(&rt, "callback-tabs", "gutter-numbers");
+    tab(&mut rt, "callback-tabs", "Headers");
+    settle(&mut rt);
+    under(&rt, "callback-tabs", "header-Callback-0-Name");
+    tab(&mut rt, "callback-tabs", "Body");
+    click(&mut rt, "listitem", "Fetched");
+    settle(&mut rt);
+    under(&rt, "callback-tabs", "no-body");
+}
+
+#[test]
+fn the_parts_of_a_request_have_the_same_room_and_its_summary_stays_in_the_padding() {
+    let folder = Folder::new();
+    let mut shop = environment("Shop");
+    let name = "A Response with a name that is a good deal longer than one line of the pane";
+    shop["routes"][0]["responses"][0]["label"] = name.into();
+    let file = folder.environment("shop.json", &shop);
+    for size in [(1400.0, 900.0), SMALLEST] {
+        let mut rt = logs(&folder, &file, size);
+        tab(&mut rt, "exchange-tabs", "Response");
+        settle(&mut rt);
+        let first = |part: &str| {
+            let heading = keyed(&rt, &format!("fold-{part}"));
+            let within = format!("/{part}/");
+            let below = heading.rect[1] + heading.rect[3];
+            let words = rt.elements().into_iter().filter(|e| {
+                let text = e.text.as_deref().unwrap_or_default();
+                e.path.contains(&within) && !text.is_empty() && e.rect[1] >= below
+            });
+            let top = words.map(|e| e.rect[1]).fold(f32::INFINITY, f32::min);
+            (top - below).round()
+        };
+        assert_eq!(first("response-headers"), 4.0, "at {size:?}");
+        assert_eq!(first("response-body"), 4.0, "at {size:?}");
+        let pane = keyed(&rt, "head").rect;
+        let summary = keyed(&rt, "summary").rect;
+        assert!(summary[0] + summary[2] <= pane[0] + pane[2], "{summary:?}");
+    }
 }
