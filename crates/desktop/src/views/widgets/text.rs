@@ -3,7 +3,7 @@
 use rune::{El, TextEdit, Tx, col, row};
 use rune_kit::{Field, Kit, TextInput};
 
-use super::Lens;
+use super::{Lens, at};
 use crate::Window;
 use crate::theme::space;
 
@@ -25,8 +25,12 @@ pub(crate) fn input(
 
 /// A control with its name above it.
 pub(crate) fn labelled(label: &str, control: El, k: &Kit) -> El {
-    let field = Field::new().label(label).control(control).build(k);
-    field.gap(space::TIGHT)
+    named(Field::new().label(label).control(control), k)
+}
+
+/// A `field` whose name is as light as the rest: what is typed below leads, not that.
+pub(crate) fn named(field: Field, k: &Kit) -> El {
+    at(field.build(k), "text", |name| name.font(k.ty.ui)).gap(space::TIGHT)
 }
 
 /// Two fields side by side, each as wide as the other.
