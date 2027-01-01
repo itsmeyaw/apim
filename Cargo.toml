@@ -54,7 +54,6 @@ branches_sharing_code = "warn"
 redundant_clone = "warn"
 
 [profile.release]
-opt-level = "s"
 lto = "fat"
 codegen-units = 1
 strip = "symbols"
