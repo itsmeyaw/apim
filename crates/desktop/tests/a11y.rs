@@ -187,6 +187,8 @@ fn the_questions_menus_and_notices_have_names() {
         "proxyMode",
         "proxyHost",
         "proxyRemovePrefix",
+        "hostname",
+        "endpointPrefix",
     ] {
         lost.remove(field);
     }

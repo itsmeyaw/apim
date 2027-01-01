@@ -212,7 +212,7 @@ fn a_dismissed_problem_that_happens_again_is_shown_again() {
     wait(&mut rt, "the report", |w| reported(w) == ["/f0"]);
     assert!(shown(&rt).contains("The Mock Server reported problems"));
 
-    click(&mut rt, "button", "Close");
+    click(&mut rt, "button", "Dismiss");
     assert!(!shown(&rt).contains("The Mock Server reported problems"));
 
     fail(port, 0);
@@ -230,7 +230,7 @@ fn the_limit_on_problems_counts_those_listed_now() {
         reported(w).len() == MAX_PROBLEMS
     });
 
-    click(&mut rt, "button", "Close");
+    click(&mut rt, "button", "Dismiss");
     fail(port, MAX_PROBLEMS);
     let last = format!("/f{MAX_PROBLEMS}");
     wait(&mut rt, "the one that had no room", |w| {
@@ -372,7 +372,7 @@ fn what_was_repaired_on_open_is_shown_until_dismissed() {
     assert!(shown(&rt).contains("Invalid values were replaced on open"));
     assert!(shown(&rt).contains("port"));
 
-    click(&mut rt, "button", "Close");
+    click(&mut rt, "button", "Dismiss");
     assert!(!shown(&rt).contains("Invalid values were replaced on open"));
 }
 

@@ -602,7 +602,15 @@ fn the_button_for_all_repairs_is_inside_their_notice() {
     let text = std::fs::read_to_string(&file).expect("the file");
     let mut damaged: Value = serde_json::from_str(&text).expect("JSON");
     let fields = damaged.as_object_mut().expect("an object");
-    for field in ["latency", "hostname", "cors", "proxyMode", "proxyHost"] {
+    for field in [
+        "latency",
+        "hostname",
+        "cors",
+        "proxyMode",
+        "proxyHost",
+        "proxyRemovePrefix",
+        "endpointPrefix",
+    ] {
         fields.remove(field);
     }
     std::fs::write(&file, damaged.to_string()).expect("written");
@@ -1077,6 +1085,24 @@ fn the_settings_are_in_two_columns_with_one_left_edge_each() {
         let field = keyed(&rt, "watch-trigger").rect;
         assert_eq!(servers - app - field[2], 32.0);
     }
+}
+
+#[test]
+fn a_notice_is_inside_the_panel_with_its_words_in_line_with_the_title() {
+    let folder = Folder::new();
+    let file = folder.environment("shop.json", &environment("Shop"));
+    let mut rt = open_files(&folder, &[&file]);
+    std::fs::remove_file(&file).expect("removed");
+    wait(&mut rt, "the notice", |w| named(w, "Shop").disk.is_some());
+    overview(&mut rt);
+    settle(&mut rt);
+    let (panel, notice) = (keyed(&rt, "main").rect, keyed(&rt, "not-saved").rect);
+    assert_eq!(notice[0] - panel[0], 8.0);
+    assert_eq!(panel[0] + panel[2] - notice[0] - notice[2], 8.0);
+    let words = worded(&rt, "The file was deleted or moved");
+    let name = keyed(&rt, "environment-name");
+    assert_eq!(words.rect[0], name.rect[0]);
+    assert!(notice[1] >= name.rect[1] + name.rect[3]);
 }
 
 #[test]

@@ -28,6 +28,7 @@ mod update;
 pub(crate) mod widgets;
 
 pub(crate) use widgets::{MenuAt, pretty};
+use widgets::{blank, says};
 
 use std::path::Path;
 
@@ -279,9 +280,10 @@ fn panel_content(
     theme: &Theme,
     layer: &mut Vec<El>,
 ) -> El {
-    let messages = notices::messages(window, theme);
+    let messages: Vec<El> = notices::messages(window, theme).into_iter().collect();
     let Some(environment) = window.workspace.selected_environment() else {
-        return area.children(messages).child(library::welcome(theme));
+        let bands = bands(messages, false);
+        return area.children(bands).child(library::welcome(theme));
     };
     let place = window.place();
     // All there is to say about a Mock Server is above the list of its Routes.
@@ -290,10 +292,26 @@ fn panel_content(
     let frame = col().key("view").w_full().grow(1.0).min_h(0.0).clip_x();
     let shown = col().w_full().h_full().child(shown);
     let shown = motion::tab(frame, window.view_side, format!("{place:?}"), shown);
-    area.children(header)
-        .children(messages)
-        .children(notices::environment(window, environment, theme))
-        .child(shown)
+    let about = notices::environment(window, environment, theme);
+    let bands = bands(
+        messages.into_iter().chain(about).collect(),
+        header.is_some(),
+    );
+    area.children(header).children(bands).child(shown)
+}
+
+/// The `notices`, if there are any. Their words are in line with the titles of the panel.
+fn bands(notices: Vec<El>, under_header: bool) -> Option<El> {
+    (!notices.is_empty()).then(|| {
+        col()
+            .key("notices")
+            .w_full()
+            .px(space::NEAR)
+            .pt(if under_header { 0.0 } else { space::NEAR })
+            .pb(space::NEAR)
+            .gap(space::NEAR)
+            .children(notices)
+    })
 }
 
 fn content(
@@ -545,34 +563,25 @@ fn sentence(reason: &str) -> String {
 fn failed(environment: &OpenEnvironment, reason: &str, theme: &Theme) -> El {
     let k = &theme.kit;
     let id = environment.id;
-    centered()
-        .key("failed")
-        .child(title("This file cannot be opened", theme))
-        .child(muted(environment.path.display().to_string(), theme))
-        .child(
-            text(sentence(reason))
-                .font(k.ty.ui)
-                .color(k.c.danger.fg)
-                .wrap()
-                .selectable(true),
-        )
-        .child(
-            row()
-                .pt(space::NEAR)
-                .gap(space::NEAR)
-                .child(
-                    Button::new("Try again")
-                        .variant(ButtonVariant::Neutral)
-                        .on_press(send(move || Action::Retry(id)))
-                        .build(k)
-                        .key("retry"),
-                )
-                .child(
-                    Button::new("Close")
-                        .variant(ButtonVariant::Ghost)
-                        .on_press(send(move || Action::Close(id)))
-                        .build(k)
-                        .key("close-failed"),
-                ),
-        )
+    let path = muted(environment.path.display().to_string(), theme).selectable(true);
+    let why = text(sentence(reason))
+        .font(k.ty.ui)
+        .color(k.c.danger.fg)
+        .wrap()
+        .selectable(true);
+    let again = Button::new("Try again")
+        .variant(ButtonVariant::Submit)
+        .on_press(send(move || Action::Retry(id)))
+        .build(k)
+        .key("retry");
+    let close = Button::new("Close")
+        .variant(ButtonVariant::Neutral)
+        .on_press(send(move || Action::Close(id)))
+        .build(k)
+        .key("close-failed");
+    blank([
+        says("This file cannot be opened", [path, why], theme),
+        row().gap(space::NEAR).child(again).child(close),
+    ])
+    .key("failed")
 }

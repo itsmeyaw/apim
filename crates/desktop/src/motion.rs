@@ -14,7 +14,7 @@ const SOON: Spring = Spring::new(0.1, 0.0);
 const GO: Spring = Spring::new(0.06, 0.0);
 /// The points between where something comes from and where it stays.
 const STEP: f32 = 12.0;
-/// The same for a notice, which is as wide as the window and so moves less.
+/// The same for a notice, which is as wide as the panel and so moves less.
 const LESS: f32 = 6.0;
 
 /// The seconds a restart takes before its button shows that it works.

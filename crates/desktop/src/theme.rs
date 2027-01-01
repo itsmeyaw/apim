@@ -4,10 +4,10 @@
 use mockaw_core::Method;
 use rune::{Color, Shadow, TextStyle};
 use rune_kit::{
-    ButtonMetrics, CalloutMetrics, CheckboxColors, CheckboxMetrics, ControlSize, DialogMetrics,
-    FieldMetrics, Glyphs, IconButtonMetrics, Kit, MenuMetrics, PaletteFocus, PaletteSeed,
-    PopupRowMetrics, Radius, SegmentedLook, SegmentedMetrics, SelectMetrics, StateColors,
-    SwitchLook, legible_on_all,
+    ButtonMetrics, CheckboxColors, CheckboxMetrics, ControlSize, DialogMetrics, FieldMetrics,
+    Glyphs, IconButtonMetrics, Kit, MenuMetrics, PaletteFocus, PaletteSeed, PopupRowMetrics,
+    Radius, SegmentedLook, SegmentedMetrics, SelectMetrics, StateColors, SwitchLook,
+    legible_on_all,
 };
 
 use rune_kit::syntax::{Syntax, SyntaxTheme};
@@ -410,13 +410,6 @@ fn picking(kit: &mut Kit) {
         height: size::CONTROL,
         selected_fill: selected,
         ..PopupRowMetrics::kit(kit)
-    });
-    kit.metrics.callout = Some(CalloutMetrics {
-        padding_x: space::APART,
-        padding_y: space::NEAR,
-        gap: space::NEAR,
-        border_width: 0.0,
-        ..CalloutMetrics::kit(kit)
     });
     kit.metrics.menu = Some(MenuMetrics {
         selected_fill: selected,
