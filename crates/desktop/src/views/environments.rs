@@ -1,9 +1,11 @@
 //! The column of open Environments and their Mock Servers.
 
+use std::ops::Range;
+
 use mockaw_core::openapi::Format;
 use rune::{
-    Color, El, FileDialogOptions, Icon, Key, KeyEvent, LiveRegion, ScrollFade, Tx, col, el, row,
-    text,
+    Color, El, FileDialogOptions, Icon, Key, KeyEvent, LiveRegion, ScrollFade, TextDecoration, Tx,
+    col, el, row, text,
 };
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, MenuItem};
 
@@ -176,17 +178,19 @@ fn run_button(environment: &OpenEnvironment, name: &str, selected: bool, k: &Kit
 
 /// How a row is shown.
 #[derive(Clone, Copy)]
-struct Look {
+struct Look<'a> {
     selected: bool,
     /// It has a single line, with the port beside the name.
     low: bool,
     /// Its menu is open.
     menu: bool,
+    /// What is looked for, in lower case.
+    wanted: &'a str,
 }
 
 /// The buttons at the end of a row. That of the menu shows on hover and on focus away from the
 /// selected row; it is always there for the keyboard and for assistive technology.
-fn buttons(environment: &OpenEnvironment, name: &str, look: Look, k: &Kit) -> El {
+fn buttons(environment: &OpenEnvironment, name: &str, look: Look<'_>, k: &Kit) -> El {
     let id = environment.id;
     let key = format!("actions-{id:?}");
     let at = MenuAt::Button(key.clone());
@@ -291,9 +295,9 @@ fn said(environment: &OpenEnvironment, k: &Kit) -> String {
 }
 
 /// The first line of a row. The buttons stand over its end, and leave the lines under it whole.
-fn title(environment: &OpenEnvironment, name: &str, low: bool, k: &Kit) -> El {
+fn title(environment: &OpenEnvironment, name: &str, look: Look<'_>, k: &Kit) -> El {
     let (state, color) = status(environment, k);
-    let port = environment.document().filter(|_| low).map(|d| {
+    let port = environment.document().filter(|_| look.low).map(|d| {
         // One that was started stays here while the list is in use, and nothing else says so.
         if environment.server == Server::Stopped {
             d.environment.port.to_string()
@@ -318,6 +322,12 @@ fn title(environment: &OpenEnvironment, name: &str, low: bool, k: &Kit) -> El {
         .truncate()
         .min_w(0.0)
         .shrink()
+        .text_decorations(found(name, look.wanted).map(|found| {
+            TextDecoration::underline(found)
+                .color(k.c.border_focus)
+                .thickness(2.0)
+                .offset(3.0)
+        }))
         .help_when_truncated(name.to_owned());
     row()
         .w_full()
@@ -330,7 +340,7 @@ fn title(environment: &OpenEnvironment, name: &str, low: bool, k: &Kit) -> El {
         .children(beside)
 }
 
-fn entry(environment: &OpenEnvironment, look: Look, k: &Kit) -> El {
+fn entry(environment: &OpenEnvironment, look: Look<'_>, k: &Kit) -> El {
     let Look { selected, low, .. } = look;
     let id = environment.id;
     let name = environment.name();
@@ -354,7 +364,7 @@ fn entry(environment: &OpenEnvironment, look: Look, k: &Kit) -> El {
         .focusable(true)
         .press_on_return()
         .on_press(send(move || Action::Select(id)))
-        .child(title(environment, &name, low, k).a11y_hidden())
+        .child(title(environment, &name, look, k).a11y_hidden())
         .children(lines.into_iter().map(El::a11y_hidden));
     let buttons = buttons(environment, &name, look, k)
         .ml(-BUTTONS - ROW_PADDING)
@@ -618,6 +628,22 @@ fn matches(environment: &OpenEnvironment, words: &str) -> bool {
         || port.is_some_and(|port| port.to_string().contains(words))
 }
 
+/// Where a name first has `wanted` in it, which is in lower case.
+fn found(name: &str, wanted: &str) -> Option<Range<usize>> {
+    name.char_indices().find_map(|(start, _)| {
+        let mut left = wanted;
+        for (at, letter) in name[start..].char_indices() {
+            for lower in letter.to_lowercase() {
+                left = left.strip_prefix(lower)?;
+            }
+            if left.is_empty() {
+                return Some(start..start + at + letter.len_utf8());
+            }
+        }
+        None
+    })
+}
+
 /// The rows, or that none of them matches.
 fn rows(window: &Window, k: &Kit) -> Vec<El> {
     let workspace = &window.workspace;
@@ -634,6 +660,7 @@ fn rows(window: &Window, k: &Kit) -> Vec<El> {
             selected: workspace.selected == Some(e.id),
             low,
             menu: menu == Some(e.id),
+            wanted: if many { &words } else { "" },
         };
         entry(e, look, k)
     };
@@ -721,4 +748,23 @@ pub(super) fn view(window: &Window, theme: &Theme, layer: &mut Vec<El>) -> El {
         menu(open, actions(window, *id), k, layer);
     }
     column
+}
+
+#[cfg(test)]
+mod tests {
+    use super::found;
+
+    #[test]
+    fn what_was_looked_for_is_found_in_a_name_whatever_its_case() {
+        for (name, wanted, at) in [
+            ("Bookshop API", "shop", Some(4..8)),
+            ("Bookshop API", "api", Some(9..12)),
+            ("Ääh Öl", "öl", Some(6..9)),
+            ("sshop", "shop", Some(1..5)),
+            ("Bookshop", "", None),
+            ("Bookshop", "shops", None),
+        ] {
+            assert_eq!(found(name, wanted), at, "{wanted} in {name}");
+        }
+    }
 }
