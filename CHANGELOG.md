@@ -1,9 +1,8 @@
 # Changelog
 
-What a user of Mockaw notices, newest first. `scripts/cut-release.sh` writes the sections
-([docs/releasing.md](docs/releasing.md)).
+What a user of Mockaw notices, newest first ([how it is made](docs/releasing.md)).
 
-## Unreleased
+## [0.1.0](https://github.com/itsmeyaw/mockaw/releases/tag/v0.1.0) - 2027-01-01
 
 The first release of Mockaw: mock HTTP APIs on your own computer, with the environment files of
 Mockoon.

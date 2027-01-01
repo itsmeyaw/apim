@@ -1,6 +1,6 @@
 # Builds every package and checks it. On a tag `v*` the last job publishes the release and the
 # container image, after an approval; on anything else the packages only stay as artifacts of the run.
-# cut-release.yml makes the tag and starts this (docs/releasing.md).
+# release-plz.yml makes the tag and starts this (docs/releasing.md).
 name: Release
 
 on:
@@ -10,10 +10,7 @@ on:
   pull_request:
     paths:
       - .github/workflows/release.yml
-      - .github/workflows/cut-release.yml
-      - cliff.toml
       - scripts/changes.sh
-      - scripts/cut-release*
       - packaging/**
       - scripts/appimagetool.sh
       - scripts/release-gate*
@@ -78,12 +75,11 @@ jobs:
       - run: rustup toolchain install
       - uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
         with:
-          tool: cargo-about@0.9.3,git-cliff@2.14.2
+          tool: cargo-about@0.9.3
       - run: scripts/notices.sh
       # The check of the `gate` job, which runs only on a tag.
       - run: scripts/release-gate-test.sh
       - run: scripts/update-feed-test.sh
-      - run: scripts/cut-release-test.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: notices
@@ -253,13 +249,7 @@ jobs:
           mv ../SHA256SUMS .
           sha256sum -c SHA256SUMS
           cd ../..
-          # Before a version is cut, its changes are still under "Unreleased".
           changes=$(scripts/changes.sh "$VERSION")
-          [[ -n $changes ]] || changes=$(scripts/changes.sh Unreleased)
-          if [[ -z $changes && $GITHUB_REF_TYPE == tag ]]; then
-            echo "::error::CHANGELOG.md says nothing about $VERSION"
-            exit 1
-          fi
           printf '%s\n' "$changes" >release/changes.md
           {
             printf '## What is new\n\n%s\n\n## Download\n\n' "$changes"
@@ -279,10 +269,15 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  # Every check, on the commit that is released: GitHub starts none for the release pull request.
+  ci:
+    if: github.ref_type == 'tag'
+    uses: ./.github/workflows/ci.yml
+
   # Stops the release unless the `release` environment asks for an approval. Only reads.
   gate:
     if: github.ref_type == 'tag'
-    needs: assemble
+    needs: [assemble, ci]
     runs-on: ubuntu-latest
     permissions:
       contents: read
