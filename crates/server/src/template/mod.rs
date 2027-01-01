@@ -15,7 +15,7 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::ops::Range;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use mockaw_core::{Environment, Header};
 use tokio::sync::watch;
@@ -314,14 +314,7 @@ impl Templates {
 
     /// Keeps other changes of Data Buckets waiting. Never held over an `await`.
     pub(crate) fn writing(&self) -> MutexGuard<'_, ()> {
-        // It guards no data of its own.
-        let wait = || self.writers.lock().unwrap_or_else(PoisonError::into_inner);
-        match self.writers.try_lock() {
-            Ok(free) => free,
-            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
-            // Another Template can take long with it.
-            Err(TryLockError::WouldBlock) => crate::off_worker(wait),
-        }
+        crate::lock_off_worker(&self.writers)
     }
 
     pub(crate) fn render<'a>(&self, source: &'a str, scope: Scope<'_>) -> Rendered<'a> {
