@@ -84,8 +84,13 @@ fn place(path: &str, environment: &Environment) -> Option<String> {
                 format!("Route {} /{}", method_label(found), found.endpoint)
             }
             "responses" => {
+                // As Logs name it.
+                let number = called("Response", None, index);
                 let response = route?.responses.get(index);
-                called("Response", response.map(|r| &*r.label), index)
+                match response.map_or("", |response| response.label.trim()) {
+                    "" => number,
+                    label => format!("{number} ({label})"),
+                }
             }
             "data" => {
                 let bucket = environment.data.get(index);
@@ -223,8 +228,8 @@ mod tests {
             "\"responseMode\" of Route GET /search was not valid, so it is now not set",
             "\"statusCode\" of Route POST /orders, Response 1 must be less than or equal to 999, \
              so it is now 200",
-            "\"target\" of Route POST /orders, Response Out of stock, Rule 1 was not valid, so it \
-             is now \"body\"",
+            "\"target\" of Route POST /orders, Response 2 (Out of stock), Rule 1 was not valid, \
+             so it is now \"body\"",
         ] {
             assert!(
                 told.iter().any(|told| told.words == words),

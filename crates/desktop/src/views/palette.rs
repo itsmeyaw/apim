@@ -155,8 +155,8 @@ fn fit(hit: &Hit, typed: &str) -> Option<(Fit, u32)> {
         Fit::Letters
     };
     let score = match fit {
-        Fit::Name | Fit::Letters => fuzzy::score(&letters, &name),
-        Fit::Label | Fit::Words => fuzzy::score(&letters, &hit.label),
+        Fit::Letters => fuzzy::score(&letters, &name),
+        Fit::Words | Fit::Label | Fit::Name => fuzzy::score(&letters, &hit.label),
     };
     (score > 0 || fit != Fit::Letters).then_some((fit, score))
 }
