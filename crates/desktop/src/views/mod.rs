@@ -487,6 +487,12 @@ fn scrolling_within(column: El, k: &Kit) -> El {
     scrolling(column.mx(out).mr(-space::NEAR).mt(out), k)
 }
 
+/// Lets the keyboard get to a `list` that only has words, to scroll it.
+fn read(list: El, label: &str, k: &Kit) -> El {
+    let list = list.role("group").label(label).focusable(true);
+    k.focus_ring(list.radius(k.radius.sm), RING, -RING)
+}
+
 /// [`scrolling`] for rows in a padded box: their words are in line with those above them, and what
 /// marks a row is in the padding of the box.
 fn scrolling_rows(column: El, k: &Kit) -> El {

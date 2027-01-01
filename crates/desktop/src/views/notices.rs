@@ -13,12 +13,14 @@ use crate::state::{
 };
 use crate::theme::{Theme, size, space};
 use crate::views::environments::failure;
-use crate::views::widgets::{Confirm, confirm, halves, lucide};
+use crate::views::widgets::{Confirm, confirm, lucide};
 use crate::views::{library, send};
 use crate::{Listing, Place, Window};
 
 /// Longer lists are cut, so that the notice leaves room for the rest of the panel.
 const SHOWN: usize = 6;
+/// As many replaced values; the others are in a dialog.
+const REPAIRS: usize = 3;
 
 fn lines(all: &[String]) -> Vec<String> {
     let mut told = HashSet::new();
@@ -326,21 +328,28 @@ fn on_disk(window: &Window, environment: &OpenEnvironment, disk: &Disk, theme: &
     notice.build(None, theme)
 }
 
-/// The values that were replaced, in two columns.
+/// The first values that were replaced, one under the other, and the way to the others.
 fn repaired(repairs: &[Told], theme: &Theme) -> Vec<El> {
-    let shown = repairs.iter().take(SHOWN).map(|told| {
+    let shown = repairs.iter().take(REPAIRS).map(|told| {
         let full = told.full.clone();
         about(told.words.clone(), theme)
             .help(full.clone())
             .description(full)
     });
-    let more = and_more(repairs.len().saturating_sub(SHOWN));
-    let mut lines = shown.chain(more.map(|more| about(more, theme)));
-    let mut pairs = Vec::new();
-    while let Some(left) = lines.next() {
-        pairs.push(halves(left, lines.next().unwrap_or_else(col)));
-    }
-    pairs
+    let more = and_more(repairs.len().saturating_sub(REPAIRS)).map(|more| {
+        let all = ("show-repairs", "Show all repairs");
+        row()
+            .key("more")
+            .gap(space::NEAR)
+            .items_center()
+            .child(
+                text(more)
+                    .font(theme.kit.ty.caption())
+                    .color(theme.kit.c.text_base),
+            )
+            .child(show(Listing::Repairs, all, theme))
+    });
+    shown.chain(more).collect()
 }
 
 pub(super) fn environment(
@@ -362,16 +371,8 @@ pub(super) fn environment(
     notices.extend(reported(window, environment, theme));
     if !environment.repairs.is_empty() {
         let words = "Invalid values were replaced on open. The file has not been changed.";
-        let all = (environment.repairs.len() > SHOWN).then(|| {
-            show(
-                Listing::Repairs,
-                ("show-repairs", "Show all repairs"),
-                theme,
-            )
-        });
         let notice = Notice {
             more: repaired(&environment.repairs, theme),
-            actions: all.into_iter().collect(),
             ..Notice::warning("repairs", words, theme)
         };
         let dismiss = dismiss(move || Action::DismissRepairs(id), theme);

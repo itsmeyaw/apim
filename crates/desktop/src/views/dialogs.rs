@@ -13,7 +13,7 @@ use crate::theme::{Theme, size, space};
 use crate::views::notices::problems;
 use crate::views::routes::method_label;
 use crate::views::widgets::{NARROW, WIDER, dialog, lucide, pressable, question};
-use crate::views::{commands, logs, muted, scrolling_rows, scrolling_within, send};
+use crate::views::{commands, logs, muted, read, scrolling_rows, scrolling_within, send};
 use crate::{Listing, Window};
 
 /// Two choices at the foot of a dialog; the first is the safe one and has the focus.
@@ -141,20 +141,18 @@ fn listing(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
     let keys = (0..all.len()).rev();
     let lines = all.into_iter().zip(keys);
     let lines = lines.map(|(one, key)| told(one, theme).key(format!("told-{key}")));
+    let list = col()
+        .key("listed")
+        .max_h(360.0)
+        .gap(space::NEAR)
+        .children(lines)
+        .children(only);
     let all = Dialog::new("listing", title)
         .width(WIDER)
         .body_padded(true)
         .open(true)
         .on_close(|window: &mut Window| window.listing = None)
-        .child(scrolling_within(
-            col()
-                .key("listed")
-                .max_h(360.0)
-                .gap(space::NEAR)
-                .children(lines)
-                .children(only),
-            &theme.kit,
-        ));
+        .child(scrolling_within(read(list, title, &theme.kit), &theme.kit));
     dialog(all, theme, layer);
 }
 

@@ -9,7 +9,7 @@ use crate::theme::{Theme, space};
 use crate::update::RELEASES;
 use crate::views::preferences::set;
 use crate::views::widgets::{self, NARROW, copy_line, explained};
-use crate::views::{hint, scrolling_within, section, send};
+use crate::views::{hint, read, scrolling_within, section, send};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -118,13 +118,11 @@ fn listed(notes: &str) -> String {
 
 fn notes(release: &Release, k: &Kit) -> Option<El> {
     let notes = release.notes.as_ref()?;
-    Some(scrolling_within(
-        col()
-            .key("update-notes")
-            .max_h(220.0)
-            .child(words(listed(notes), k)),
-        k,
-    ))
+    let notes = col()
+        .key("update-notes")
+        .max_h(220.0)
+        .child(words(listed(notes), k));
+    Some(scrolling_within(read(notes, "What is new", k), k))
 }
 
 /// What a restart takes away, to be agreed to.

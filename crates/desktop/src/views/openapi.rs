@@ -9,7 +9,7 @@ use crate::state::{Action, Addition, EnvironmentId, LibraryAction, OpenEnvironme
 use crate::theme::{Theme, space};
 use crate::views::status::CODES;
 use crate::views::widgets::{WIDE, dialog, input, labelled, route_words};
-use crate::views::{library, scrolling_within};
+use crate::views::{library, read, scrolling_within};
 
 /// The question where to read a specification from.
 pub(crate) struct Source {
@@ -239,14 +239,12 @@ fn preview(window: &Window, reimporting: &Reimporting, theme: &Theme, layer: &mu
     let lines = lines
         .enumerate()
         .map(|(index, new)| added(index, new, theme));
-    let list = scrolling_within(
-        col()
-            .key("reimport-list")
-            .max_h(320.0)
-            .gap(space::NEAR)
-            .children(lines),
-        k,
-    );
+    let list = col()
+        .key("reimport-list")
+        .max_h(320.0)
+        .gap(space::NEAR)
+        .children(lines);
+    let list = scrolling_within(read(list, "What will be added", k), k);
     let footer = preview_footer(found.is_some(), theme);
     let preview = Dialog::new("openapi-reimport", "Reimport OpenAPI")
         .description(words)

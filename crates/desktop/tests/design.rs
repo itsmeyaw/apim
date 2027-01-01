@@ -10,7 +10,9 @@ use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 
 use common::{Folder, get, named, port, shown, wait, window};
-use mockaw_desktop::state::{Action, Edit, Install, Release, Server, Step, View};
+use mockaw_desktop::state::{
+    Action, Candidate, Edit, Install, LibraryAction, Offer, Release, Server, Step, Told, View,
+};
 use mockaw_desktop::{Launch, Places, Window};
 use rune::{Color, ElementInfo, Env, Key, Mods, Runtime};
 use serde_json::{Value, json};
@@ -924,6 +926,218 @@ fn searching_a_status_for_40_lists_400_first() {
     assert_eq!(first.as_deref(), Some("400 Bad Request"));
     // What only holds the letters in that order is still found, further down.
     assert!(options.len() > 10, "{}", options.len());
+}
+
+/// A window of `size` whose Environment had `count` values replaced.
+fn repaired(folder: &Folder, count: usize, size: (f32, f32)) -> Runtime<Window> {
+    let file = folder.environment("shop.json", &environment("Shop"));
+    let mut rt = sized(folder, vec![file], size);
+    overview(&mut rt);
+    rt.update(move |window, _| {
+        let told = (0..count).map(|n| Told {
+            words: format!("\"latency\" of Route GET /r{n} was missing and is now 0"),
+            full: format!("The message {n} of core"),
+        });
+        window.workspace.environments[0].repairs = told.collect();
+    });
+    settle(&mut rt);
+    rt
+}
+
+fn lines(rt: &Runtime<Window>, within: &str) -> Vec<ElementInfo> {
+    let elements = rt.elements().into_iter();
+    let lines = elements.filter(|e| e.path.contains(within) && e.text.is_some());
+    lines.collect()
+}
+
+#[test]
+fn the_first_repairs_are_in_one_column_and_all_of_them_in_a_dialog() {
+    let folder = Folder::new();
+    for size in [(1100.0, 720.0), SMALLEST] {
+        for count in [2, 3, 5, 30] {
+            let mut rt = repaired(&folder, count, size);
+            let told = |rt: &Runtime<Window>, within: &str| {
+                let mut all = lines(rt, within);
+                all.retain(|e| e.text.as_deref().is_some_and(|t| t.starts_with('"')));
+                all
+            };
+            let all = told(&rt, "/repairs/");
+            assert_eq!(all.len(), count.min(3));
+            for pair in all.windows(2) {
+                assert_eq!(pair[0].rect[0], pair[1].rect[0]);
+                assert_eq!(pair[0].rect[2], pair[1].rect[2]);
+                assert_eq!(gap(&pair[0], &pair[1]), 4.0);
+            }
+            let notice = keyed(&rt, "repairs").rect;
+            assert_eq!(all[0].rect[2], notice[2] - 16.0, "the whole width");
+            assert_eq!(all[1].help.as_deref(), Some("The message 1 of core"));
+            assert!(thumb(&rt, "/repairs/").is_none());
+
+            let button = rt.find_by_role("button", "Show all repairs").is_ok();
+            assert_eq!(button, count > 3);
+            if count <= 3 {
+                assert!(!shown(&rt).contains(" more\""));
+                continue;
+            }
+            let more = worded(&rt, &format!("and {} more", count - 3)).rect;
+            let button = keyed(&rt, "show-repairs").rect;
+            assert_eq!(more[0], all[0].rect[0]);
+            assert_eq!((button[0] - more[0] - more[2]).round(), 8.0);
+
+            tap(&mut rt, "show-repairs");
+            settle(&mut rt);
+            let all = told(&rt, "/listed/");
+            assert_eq!(all.len(), count);
+            for line in &all {
+                assert_eq!(line.rect[0], all[0].rect[0]);
+            }
+            assert!(shown(&rt).contains(&format!("The message {} of core", count - 1)));
+            assert_eq!(thumb(&rt, "listing-dialog/").is_some(), count == 30);
+        }
+    }
+}
+
+#[test]
+fn a_long_list_in_a_dialog_is_scrolled_with_the_keyboard() {
+    let folder = Folder::new();
+    let mut rt = repaired(&folder, 30, SMALLEST);
+    tap(&mut rt, "show-repairs");
+    settle(&mut rt);
+    let first = |rt: &Runtime<Window>| lines(rt, "/listed/")[0].rect;
+    let title = |rt: &Runtime<Window>| {
+        let all = lines(rt, "listing-dialog/").into_iter();
+        let mut titles = all.filter(|e| e.text.as_deref() == Some("Values replaced on open"));
+        titles.next().expect("the title").rect
+    };
+    let (before, above) = (first(&rt), title(&rt));
+    for _ in 0..3 {
+        if keyed(&rt, "listed").focused {
+            break;
+        }
+        press(&mut rt, Key::Tab, Mods::NONE);
+    }
+    assert!(keyed(&rt, "listed").focused);
+    press(&mut rt, Key::PageDown, Mods::NONE);
+    settle(&mut rt);
+    assert!(first(&rt)[1] < before[1] - 100.0);
+    assert_eq!(title(&rt), above);
+    press(&mut rt, Key::End, Mods::NONE);
+    settle(&mut rt);
+    let (end, list) = (
+        worded(&rt, "The message 29").rect,
+        keyed(&rt, "listed").rect,
+    );
+    assert!(end[1] + end[3] <= list[1] + list[3]);
+    // At its end, the wheel moves nothing under the dialog either.
+    let under = worded(&rt, "/hello").rect;
+    rt.wheel(list[0] + 40.0, list[1] + 40.0, -5000.0);
+    settle(&mut rt);
+    assert_eq!(worded(&rt, "/hello").rect, under);
+    assert_eq!(title(&rt), above);
+}
+
+/// That the whole `dialog` is in the smallest window, and only its `list` scrolls.
+fn assert_fits(rt: &Runtime<Window>, dialog: &str, list: &str, button: Option<&str>) {
+    let [x, y, width, height] = keyed(rt, &format!("{dialog}-dialog")).rect;
+    assert!(
+        y >= 0.0 && y + height <= SMALLEST.1,
+        "{dialog} {y} {height}"
+    );
+    let within = format!("{dialog}-dialog/");
+    assert!(thumb(rt, &within).is_some(), "{dialog}");
+    let list = keyed(rt, list).rect;
+    assert!(list[1] > y && list[1] + list[3] <= y + height, "{dialog}");
+    if let Some(button) = button {
+        let button = keyed(rt, button).rect;
+        assert!(list[1] + list[3] <= button[1], "{dialog}");
+        assert!(button[1] + button[3] <= y + height, "{dialog}");
+        assert!(button[0] + button[2] <= x + width, "{dialog}");
+    }
+}
+
+#[test]
+fn a_dialog_with_a_long_list_keeps_its_title_and_buttons_in_the_smallest_window() {
+    let folder = Folder::new();
+    let file = folder.environment("shop.json", &environment("Shop"));
+    let others = (0..30).map(|n| folder.environment(&format!("{n}.json"), &environment("Other")));
+    let files = std::iter::once(file).chain(others).collect();
+    let mut rt = sized(&folder, files, SMALLEST);
+
+    rt.update(|window, _| {
+        let id = window.workspace.selected;
+        let mut all = window.workspace.environments.iter_mut();
+        let shop = all.find(|e| Some(e.id) == id).expect("selected");
+        let problems = (0..20).map(|n| format!("The Template of Route /r{n} has an error"));
+        shop.problems = problems.collect();
+    });
+    settle(&mut rt);
+    tap(&mut rt, "show-problems");
+    settle(&mut rt);
+    assert_fits(&rt, "listing", "listed", None);
+    let told = lines(&rt, "/listed/");
+    assert!(told.len() >= 20);
+    for line in &told {
+        assert_eq!(line.rect[0], told[0].rect[0]);
+    }
+    press(&mut rt, Key::Escape, Mods::NONE);
+    settle(&mut rt);
+
+    ui::show_route(&mut rt);
+    ui::from_menu(&mut rt, "route-more", "Duplicate to Environment…");
+    settle(&mut rt);
+    assert_fits(&rt, "duplicate-to", "targets", Some("dialog-keep"));
+    press(&mut rt, Key::Escape, Mods::NONE);
+    settle(&mut rt);
+}
+
+#[test]
+fn what_is_copied_or_added_scrolls_between_the_title_and_the_buttons() {
+    let folder = Folder::new();
+    let file = folder.environment("shop.json", &environment("Shop"));
+    let mut rt = sized(&folder, vec![file], SMALLEST);
+    let candidate = |n: usize| Candidate {
+        source: format!("/mockoon/{n}.json").into(),
+        file_name: format!("{n}.json"),
+        name: format!("Theirs {n}"),
+        uuid: n.to_string(),
+        problem: None,
+        disabled_routes: Vec::new(),
+        collapsed_folders: Vec::new(),
+        chosen: true,
+    };
+    let offer = Offer {
+        searching: false,
+        candidates: (0..30).map(candidate).collect(),
+    };
+    rt.update(|window, _| window.workspace.offer = Some(offer));
+    settle(&mut rt);
+    assert_fits(&rt, "mockoon", "candidates", Some("offer-copy"));
+    press(&mut rt, Key::Escape, Mods::NONE);
+    settle(&mut rt);
+
+    let paths = (0..30).map(|n| {
+        let answer = json!({ "get": { "responses": { "200": { "description": "" } } } });
+        (format!("/new{n}"), answer)
+    });
+    let paths: serde_json::Map<String, Value> = paths.collect();
+    let info = json!({ "title": "More", "version": "1" });
+    let from = folder.0.join("openapi.json");
+    let specification = json!({ "openapi": "3.0.0", "info": info, "paths": paths });
+    std::fs::write(&from, specification.to_string()).expect("written");
+    let id = rt.state.workspace.selected.expect("selected");
+    let action = LibraryAction::Reimport(id, from.display().to_string());
+    rt.update(move |window, tx| window.dispatch(Action::Library(action), tx));
+    wait(&mut rt, "the specification", |w| {
+        let reimport = w.workspace.reimport.as_ref();
+        reimport.is_some_and(|r| r.found.is_some())
+    });
+    settle(&mut rt);
+    assert_fits(
+        &rt,
+        "openapi-reimport",
+        "reimport-list",
+        Some("reimport-add"),
+    );
 }
 
 #[test]
