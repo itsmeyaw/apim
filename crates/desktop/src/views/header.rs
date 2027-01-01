@@ -1,39 +1,17 @@
 //! The top of the overview: the selected Environment's name, its address and its Mock Server.
 
-use rune::{Color, El, Icon, el, row, text};
-use rune_kit::{Button, ButtonVariant, Kit, Spinner};
+use rune::{El, Icon, row, text};
+use rune_kit::{Button, ButtonVariant, Kit};
 
 use crate::Window;
-use crate::motion;
 use crate::state::{Action, OpenEnvironment, Server};
 use crate::theme::{Theme, space};
 use crate::views::commands::Command;
-use crate::views::widgets::{copy_icon, explain, lucide, with_keys};
+use crate::views::widgets::{copy_icon, explain, lucide, with_keys, working};
 use crate::views::{pane_header, send};
 
 /// The size of the icons of the Kit's buttons.
 const BUTTON_ICON: f32 = 16.0;
-
-/// The Restart button's icon, which gives way to a spinner when a restart takes long.
-fn restart_icon(restarting: bool, color: Color, k: &Kit) -> El {
-    let size = BUTTON_ICON;
-    let shown = if restarting {
-        Spinner::new()
-            .size(size)
-            .color(color)
-            .essential(true)
-            .build(k)
-            .key("restarting")
-            .enter_delay(motion::BUSY_AFTER)
-    } else {
-        rune::icon(&lucide::ROTATE_CW, size)
-            .color(color)
-            .key("restart-icon")
-            .exit_delay(motion::BUSY_AFTER)
-    };
-    el().size(size, size)
-        .child(shown.transition(motion::fades()))
-}
 
 /// The key of the button that starts and stops. It is one button all the time, so that it keeps the
 /// focus.
@@ -82,7 +60,9 @@ fn server_buttons(environment: &OpenEnvironment, theme: &Theme) -> Vec<El> {
             };
             let kit = k.clone();
             let restart = button("Restart", variant, Action::Restart)
-                .leading_with(move |color| restart_icon(restarting, color, &kit))
+                .leading_with(move |color| {
+                    working(&lucide::ROTATE_CW, BUTTON_ICON, restarting, color, &kit)
+                })
                 .aria_disabled(restarting)
                 .build(k)
                 .key("restart");

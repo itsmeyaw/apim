@@ -368,7 +368,7 @@ fn started(rt: &mut Runtime<Window>) -> u16 {
 fn places(rt: &Runtime<Window>) -> BTreeMap<String, [f32; 4]> {
     let elements = rt.elements().into_iter();
     elements
-        .filter(|e| !e.exiting && !e.path.contains("restart-icon"))
+        .filter(|e| !e.exiting && !e.path.contains("at-rest"))
         // The row's status mark is named for what it says.
         .map(|e| (e.path.replace("/Restarting", "/Running"), e.rect))
         .collect()
@@ -416,7 +416,7 @@ fn a_restart_moves_nothing_and_shows_that_it_works_after_a_while() {
             slow: false,
         };
     });
-    let spinner = |rt: &Runtime<Window>| keyed(rt, "restarting").opacity;
+    let spinner = |rt: &Runtime<Window>| keyed(rt, "working").opacity;
     for frame in 0..60 {
         rt.frame(1.0 / 60.0);
         assert_unmoved(&before, &rt, &format!("in frame {frame} of a long restart"));

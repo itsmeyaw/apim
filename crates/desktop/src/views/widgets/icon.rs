@@ -1,7 +1,7 @@
 //! Buttons that show a glyph, named for screen readers and by a tooltip.
 
-use rune::{Color, El, Icon, Tx, icon};
-use rune_kit::{Button, IconButton, IconButtonVariant, Kit};
+use rune::{Color, El, Icon, Tx, el, icon};
+use rune_kit::{Button, IconButton, IconButtonVariant, Kit, Spinner};
 
 use super::lucide;
 use crate::Window;
@@ -13,6 +13,26 @@ use crate::views::send;
 /// An icon beside words that say the same.
 pub(crate) fn beside(glyph: &'static Icon, color: Color) -> El {
     icon(glyph, size::ICON).color(color).a11y_hidden()
+}
+
+/// The icon of a button, which gives way to a spinner when what the button does takes long.
+pub(crate) fn working(glyph: &'static Icon, size: f32, busy: bool, color: Color, k: &Kit) -> El {
+    let shown = if busy {
+        Spinner::new()
+            .size(size)
+            .color(color)
+            .essential(true)
+            .build(k)
+            .key("working")
+            .enter_delay(motion::BUSY_AFTER)
+    } else {
+        icon(glyph, size)
+            .color(color)
+            .key("at-rest")
+            .exit_delay(motion::BUSY_AFTER)
+    };
+    el().size(size, size)
+        .child(shown.transition(motion::fades()))
 }
 
 /// A button with an icon beside its words, where there is room for one.

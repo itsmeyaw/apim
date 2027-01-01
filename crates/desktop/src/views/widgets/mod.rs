@@ -26,7 +26,9 @@ pub(super) use copy::{Copy, copy, copy_icon, copy_line};
 pub(super) use file::{PathField, path_field};
 pub(super) use headers::headers;
 pub(super) use help::{at, explain, with_keys};
-pub(super) use icon::{CARET, act, at_end, beside, caret, mark, more, on_hover, with_icon};
+pub(super) use icon::{
+    CARET, act, at_end, beside, caret, mark, more, on_hover, with_icon, working,
+};
 pub(crate) use json::pretty;
 pub(crate) use menu::MenuAt;
 pub(super) use menu::{OpenMenu, menu};
