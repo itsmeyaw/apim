@@ -34,6 +34,9 @@ times are the ones given to the spring. What is left after them is too little to
   come from the side its tab is on.
 - Folders and other folds. What was folded is under its title at once.
 - Rows that are added, deleted or moved without dragging them.
+- The row of a Mock Server that starts or stops, while the pointer is over the list or the keyboard is
+  used in it. Only when both have left does it go to its group, so a second press at the same place
+  is for the same Mock Server.
 - New requests in Logs, the state of a Mock Server and its buttons. The dot of its row changes its
   colour at once.
   The button that was pressed stays as wide while the Mock Server starts or stops.

@@ -292,8 +292,15 @@ fn said(environment: &OpenEnvironment, k: &Kit) -> String {
 
 /// The first line of a row. The buttons stand over its end, and leave the lines under it whole.
 fn title(environment: &OpenEnvironment, name: &str, low: bool, k: &Kit) -> El {
-    let port = environment.document().filter(|_| low);
-    let port = port.map(|d| d.environment.port.to_string());
+    let (state, color) = status(environment, k);
+    let port = environment.document().filter(|_| low).map(|d| {
+        // One that was started stays here while the list is in use, and nothing else says so.
+        if environment.server == Server::Stopped {
+            d.environment.port.to_string()
+        } else {
+            state.to_owned()
+        }
+    });
     let marks = marks(environment).into_iter().map(str::to_owned);
     let beside: Vec<String> = port.into_iter().chain(marks).collect();
     let beside = (!beside.is_empty()).then(|| {
@@ -312,7 +319,6 @@ fn title(environment: &OpenEnvironment, name: &str, low: bool, k: &Kit) -> El {
         .min_w(0.0)
         .shrink()
         .help_when_truncated(name.to_owned());
-    let (_, color) = status(environment, k);
     row()
         .w_full()
         .h(size::SMALL)
@@ -642,6 +648,37 @@ fn rows(window: &Window, k: &Kit) -> Vec<El> {
     rows
 }
 
+/// Notes whether the list is in use with the pointer or, `by` 1, with the keyboard.
+fn in_use(window: &mut Window, by: usize, is: bool) {
+    window.list_in_use[by] = is;
+    let any = window.list_in_use.contains(&true);
+    window.workspace.hold_list(any);
+}
+
+fn list(rows: Vec<El>) -> El {
+    col()
+        .key("environment-list")
+        .role("list")
+        .label("Open Environments")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .pl(space::NEAR)
+        .py(space::NEAR)
+        .gap(space::TIGHT)
+        .scroll_fade(ScrollFade::strength(space::GROUP))
+        .on_hover_change(|window: &mut Window, over, _| in_use(window, 0, over))
+        // A click leaves the focus behind, which is not in use until a key is pressed.
+        .on_focus_within_change(|window: &mut Window, within, tx| {
+            in_use(window, 1, within && tx.focus_visible());
+        })
+        .on_key(|window: &mut Window, _, _| {
+            in_use(window, 1, true);
+            false
+        })
+        .children(rows)
+}
+
 pub(super) fn view(window: &Window, theme: &Theme, layer: &mut Vec<El>) -> El {
     let k = &theme.kit;
     let workspace = &window.workspace;
@@ -665,25 +702,13 @@ pub(super) fn view(window: &Window, theme: &Theme, layer: &mut Vec<El>) -> El {
         let words = muted("No Mock Server matches.", theme);
         words.px(space::EDGE).py(space::NEAR)
     });
-    let list = col()
-        .key("environment-list")
-        .role("list")
-        .label("Open Environments")
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .pl(space::NEAR)
-        .py(space::NEAR)
-        .gap(space::TIGHT)
-        .scroll_fade(ScrollFade::strength(space::GROUP))
-        .children(rows);
     let column = col()
         .key("environments")
         .w_full()
         .h_full()
         .child(top)
         .children(none)
-        .child(scrolling(list, k))
+        .child(scrolling(list(rows), k))
         .child(foot(workspace, theme));
     library::menu(window, theme, layer);
     if let Some((id, at)) = &window.environment_menu {

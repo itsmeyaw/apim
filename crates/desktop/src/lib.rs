@@ -113,6 +113,8 @@ pub struct Window {
     repairs_open: bool,
     /// What the field above the Environments finds, while there are many.
     find: TextEdit,
+    /// Whether the list of Environments is in use with the pointer, and with the keyboard.
+    list_in_use: [bool; 2],
     /// The menu of Add or Import, while it is open.
     files_menu: Option<MenuAt>,
     /// The Environment whose menu is open, and where.
@@ -161,6 +163,7 @@ impl Window {
             sortable: SortableState::default(),
             repairs_open: false,
             find: TextEdit::default(),
+            list_in_use: [false; 2],
             files_menu: None,
             environment_menu: None,
             specification: None,

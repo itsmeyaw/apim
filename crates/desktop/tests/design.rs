@@ -1364,6 +1364,92 @@ fn of_many_environments_the_stopped_ones_are_last_in_one_line_each() {
     assert!(up.disabled, "the first of the stopped ones");
 }
 
+/// A window with nine Environments that can all run.
+fn nine_stopped(folder: &Folder) -> Runtime<Window> {
+    let file = |number| {
+        let name = format!("Shop {number}");
+        folder.environment(&format!("shop-{number}.json"), &environment(&name))
+    };
+    sized(folder, (1..=9).map(file).collect(), (1100.0, 900.0))
+}
+
+/// Waits until the fourth of them runs or is stopped, and none of the others has changed.
+fn wait_for_fourth(rt: &mut Runtime<Window>, runs: bool) {
+    wait(rt, "the fourth Mock Server", |w| {
+        match named(w, "Shop 4").server {
+            Server::Running { .. } => runs,
+            Server::Stopped => !runs,
+            _ => false,
+        }
+    });
+    let mut all = rt.state.workspace.environments.iter();
+    assert!(all.all(|e| e.name() == "Shop 4" || e.server == Server::Stopped));
+}
+
+const ALL_STOPPED: [u8; 9] = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+const FOURTH_RUNS: [u8; 9] = [4, 1, 2, 3, 5, 6, 7, 8, 9];
+
+#[test]
+fn a_second_press_at_the_same_place_is_for_the_same_server() {
+    let folder = Folder::new();
+    let mut rt = nine_stopped(&folder);
+    let row = format!("{:?}", named(&rt.state, "Shop 4").id);
+    for (runs, order, after) in [
+        (true, ALL_STOPPED, FOURTH_RUNS),
+        (false, FOURTH_RUNS, ALL_STOPPED),
+    ] {
+        let [x, y, width, height] = keyed_in(&rt, &row, "run").rect;
+        let (x, y) = (x + width / 2.0, y + height / 2.0);
+        for now in [runs, !runs, runs] {
+            rt.pointer_move(x, y);
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            wait_for_fourth(&mut rt, now);
+            assert_eq!(listed(&rt), shops(&order));
+        }
+        if runs {
+            // Its group does not say it, so the row does.
+            let marks = keyed_in(&rt, &row, "marks").text;
+            assert_eq!(marks.as_deref(), Some("Running"));
+        }
+        rt.pointer_move(700.0, 500.0);
+        settle(&mut rt);
+        assert_eq!(listed(&rt), shops(&after));
+    }
+}
+
+#[test]
+fn a_row_stays_in_its_group_while_the_keyboard_is_used_in_the_list() {
+    let folder = Folder::new();
+    let mut rt = nine_stopped(&folder);
+    let row = format!("{:?}", named(&rt.state, "Shop 4").id);
+    click(&mut rt, "button", "Start Shop 4");
+    wait_for_fourth(&mut rt, true);
+    rt.pointer_move(700.0, 500.0);
+    settle(&mut rt);
+    assert_eq!(listed(&rt), shops(&FOURTH_RUNS));
+    // The focus is still where the click left it.
+    for runs in [false, true, false] {
+        press(&mut rt, Key::Enter, Mods::NONE);
+        wait_for_fourth(&mut rt, runs);
+        assert_eq!(listed(&rt), shops(&FOURTH_RUNS));
+        assert!(keyed_in(&rt, &row, "run").focused);
+    }
+    tap(&mut rt, "find");
+    settle(&mut rt);
+    assert_eq!(listed(&rt), shops(&ALL_STOPPED));
+
+    // Also when it is started from elsewhere.
+    for _ in 0..3 {
+        press(&mut rt, Key::Tab, Mods::NONE);
+    }
+    let focused = rt.elements().into_iter().find(|e| e.focused);
+    assert!(focused.is_some_and(|e| e.path.contains("environment-list")));
+    rt.update(|window, _| window.workspace.environments[3].server = Server::Starting);
+    settle(&mut rt);
+    assert_eq!(listed(&rt), shops(&ALL_STOPPED));
+}
+
 #[test]
 fn many_environments_are_found_by_name_and_port() {
     let folder = Folder::new();

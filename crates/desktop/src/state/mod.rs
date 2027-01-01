@@ -362,6 +362,8 @@ pub struct Workspace {
     start_when_loaded: Vec<PathBuf>,
     next_id: u64,
     deletions: u64,
+    /// The Environments that stay listed as the stopped ones while the list is in use.
+    held: Option<HashSet<EnvironmentId>>,
 }
 
 /// A name for a new Environment from the name of its file, as Mockoon makes one.
@@ -395,8 +397,20 @@ impl Workspace {
     /// a stopped Mock Server are apart, after all others.
     pub fn listed(&self) -> (Vec<&OpenEnvironment>, Vec<&OpenEnvironment>) {
         let many = self.environments.len() > FEW;
-        let first = |e: &&OpenEnvironment| !(many && e.is_stopped());
+        let first = |e: &&OpenEnvironment| match &self.held {
+            Some(stopped) => !stopped.contains(&e.id),
+            None => !(many && e.is_stopped()),
+        };
         self.environments.iter().partition(first)
+    }
+
+    /// While the list is in use, no row changes its group: the next press would hit another one.
+    pub fn hold_list(&mut self, in_use: bool) {
+        if !in_use {
+            self.held = None;
+        } else if self.held.is_none() {
+            self.held = Some(self.listed().1.iter().map(|e| e.id).collect());
+        }
     }
 
     /// The Environment listed after this one, or before it, which it changes places with.
