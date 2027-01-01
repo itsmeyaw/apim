@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 
 use mockaw_core::Method;
-use mockaw_server::{Headers, Transaction};
+use mockaw_server::{Headers, Transaction, callback_path};
 use rune::{Color, El, Icon, Key, KeyEvent, TextStyle, Tx, col, row, text};
 use rune_kit::code_editor::CodeEditor;
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, MenuItem};
@@ -89,15 +89,15 @@ fn took(transaction: &Transaction) -> String {
 pub(super) struct Lines<'a> {
     pub(super) method: (&'a str, Color),
     pub(super) path: String,
-    /// The path prefix of the Environment, which the row leaves out as a Route does.
-    pub(super) prefix: &'a str,
+    /// What the row shows of the path, if not all of it.
+    pub(super) short: Option<String>,
     pub(super) status: Option<El>,
     pub(super) time: String,
     pub(super) became: (String, Color),
 }
 
-/// `target` without the path prefix of the Environment, if it has that.
-fn without_prefix(target: &str, prefix: &str) -> Option<String> {
+/// `target` without the path prefix of the Environment, if it has that. Routes are named so too.
+pub(super) fn without_prefix(target: &str, prefix: &str) -> Option<String> {
     if prefix.trim_matches('/').is_empty() {
         return None;
     }
@@ -110,7 +110,7 @@ pub(super) fn lines(said: Lines<'_>, k: &Kit) -> [El; 2] {
     let Lines {
         method: (method, color),
         path,
-        prefix,
+        short,
         status,
         time,
         became,
@@ -120,7 +120,6 @@ pub(super) fn lines(said: Lines<'_>, k: &Kit) -> [El; 2] {
         .font(naming(k))
         .color(color)
         .min_w(FIRST);
-    let short = without_prefix(&path, prefix);
     let shown = text(short.clone().unwrap_or_else(|| path.clone()))
         .font(k.ty.mono)
         .color(k.c.text_base)
@@ -362,13 +361,19 @@ fn http_row(
         0 => ("Failed".to_owned(), k.c.danger.fg),
         status => (status.to_string(), k.c.text_base),
     };
+    let path = target(transaction);
+    let short = if transaction.callback.is_some() {
+        callback_path(&path)
+    } else {
+        without_prefix(&path, path_prefix(document))
+    };
     let said_in_row = Lines {
         method: (
             &transaction.method,
             method_color(&transaction.method, theme),
         ),
-        path: target(transaction),
-        prefix: path_prefix(document),
+        path,
+        short,
         status: Some(text(status).font(k.ty.mono).color(ink)),
         time: local_time(transaction.time, "%H:%M:%S"),
         became: (words, color),
@@ -1177,5 +1182,25 @@ mod tests {
             assert_eq!(without_prefix(target, "api/v1"), None, "{target}");
         }
         assert_eq!(without_prefix("/orders", ""), None);
+    }
+
+    #[test]
+    fn a_row_of_a_callback_shows_the_path_of_its_address() {
+        for (address, shown) in [
+            ("http://localhost:4000/hooks/orders", "/hooks/orders"),
+            ("https://a.test/hook?id=1#top", "/hook?id=1"),
+        ] {
+            assert_eq!(callback_path(address).as_deref(), Some(shown), "{address}");
+        }
+        for address in [
+            "http://a.test",
+            "http://a.test/",
+            "http://a.test?id=1",
+            "a.test/hook",
+            "ftp://a.test/hook",
+            "",
+        ] {
+            assert_eq!(callback_path(address), None, "{address}");
+        }
     }
 }

@@ -6,7 +6,9 @@ use rune::El;
 use crate::Window;
 use crate::state::{Document, SocketEntry, SocketEvent, local_time};
 use crate::theme::Theme;
-use crate::views::logs::{Lines, body, head, headers, lines, route_button, scrolled};
+use crate::views::logs::{
+    Lines, body, head, headers, lines, route_button, scrolled, without_prefix,
+};
 
 fn target(entry: &SocketEntry) -> String {
     let connection = &entry.connection;
@@ -30,10 +32,11 @@ pub(super) fn row_lines(
     {
         words = format!("{words}: {start}");
     }
+    let path = target(entry);
     let said = Lines {
         method: ("WS", theme.method(Method::All)),
-        path: target(entry),
-        prefix,
+        short: without_prefix(&path, prefix),
+        path,
         status: None,
         time: local_time(entry.time, "%H:%M:%S"),
         became: (words, k.c.text_muted),

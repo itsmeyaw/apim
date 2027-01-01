@@ -1364,11 +1364,38 @@ fn a_long_header_without_a_space_stays_in_the_pane() {
     assert!(value[3] > 40.0, "it has more than one line: {value:?}");
 }
 
+/// Types `words` into the filter.
+fn filter(rt: &mut Runtime<Window>, words: &str) {
+    let filter = Action::Logs(LogsAction::Filter(words.to_owned()));
+    rt.update(move |window, tx| window.dispatch(filter, tx));
+}
+
+/// The path or address at the top of the detail.
+fn title(rt: &Runtime<Window>) -> String {
+    let mut elements = rt.elements().into_iter();
+    let title = elements.find(|e| !e.exiting && e.key.as_deref() == Some("request-path"));
+    title.and_then(|e| e.text).unwrap_or_default()
+}
+
+/// What the row `name` shows that starts with `start`, and its tooltip.
+fn words(rt: &Runtime<Window>, name: &str, start: &str) -> Option<(String, Option<String>)> {
+    let within = format!("{}/", row(rt, name).path);
+    let mut elements = rt.elements().into_iter();
+    let found = elements.find(|e| {
+        let text = e.text.as_deref().unwrap_or_default();
+        e.path.starts_with(&within) && text.starts_with(start)
+    });
+    found.map(|e| (e.text.unwrap_or_default(), e.help))
+}
+
 #[test]
 fn a_row_leaves_out_the_path_prefix_and_everything_else_keeps_it() {
     let folder = Folder::new();
-    let mut mock = environment("Mock", 0, &[route(1, "get", "orders", json!({}))]);
+    let mut mock = callbacks_and_a_web_socket(free_port());
     mock["endpointPrefix"] = "api/v1".into();
+    mock["routes"][1]["endpoint"] = "orders".into();
+    let hook = format!("http://127.0.0.1:{}/hooks/orders?id=1", free_port());
+    mock["callbacks"][0]["uri"] = hook.as_str().into();
     let file = folder.environment("mock.json", &mock);
     let mut rt = started(&folder, &[&file], &["Mock"]);
     let clipboard = rune::clipboard::memory();
@@ -1379,36 +1406,41 @@ fn a_row_leaves_out_the_path_prefix_and_everything_else_keeps_it() {
     show_logs(&mut rt);
     wait(&mut rt, "the requests", |w| listed(w) == 2);
 
-    let words = |rt: &Runtime<Window>, name: &str| {
-        let within = format!("{}/", row(rt, name).path);
-        let mut elements = rt.elements().into_iter();
-        let path = elements.find(|e| {
-            let text = e.text.as_deref().unwrap_or_default();
-            e.path.starts_with(&within) && text.starts_with('/')
-        });
-        path.map(|e| (e.text.unwrap_or_default(), e.help))
-    };
-    let (shown, whole) = words(&rt, "GET /api/v1/orders 200").expect("a path");
+    let (shown, whole) = words(&rt, "GET /api/v1/orders 200", "/").expect("a path");
     assert_eq!(shown.as_str(), "/orders?page=2");
     assert_eq!(whole.as_deref(), Some("/api/v1/orders?page=2"));
-    let (shown, _) = words(&rt, "GET /api/v10/x 404").expect("a path");
+    let (shown, _) = words(&rt, "GET /api/v10/x 404", "/").expect("a path");
     assert_eq!(shown.as_str(), "/api/v10/x", "only the same letters");
 
     click(&mut rt, "option", "GET /api/v1/orders 200");
-    let mut elements = rt.elements().into_iter();
-    let title = elements.find(|e| !e.exiting && e.key.as_deref() == Some("request-path"));
-    let title = title.and_then(|e| e.text).unwrap_or_default();
-    assert_eq!(title.as_str(), "/api/v1/orders?page=2");
+    assert_eq!(title(&rt), "/api/v1/orders?page=2");
     click(&mut rt, "button", "Copy as cURL");
     let copied = clipboard.text().map_or_else(String::new, |t| t.to_string());
     assert!(copied.contains("/api/v1/orders?page=2"), "{copied}");
 
     for (words, found) in [("/orders", 1), ("/api/v1/orders", 1), ("/api/v1", 2)] {
-        rt.state
-            .workspace
-            .apply(Action::Logs(LogsAction::Filter(words.to_owned())));
+        filter(&mut rt, words);
         assert_eq!(listed(&rt.state), found, "{words}");
     }
+
+    // A Callback shows the path of its address, if there is one.
+    get(port, "/api/v1/go");
+    filter(&mut rt, "callback");
+    wait(&mut rt, "the Callbacks", |w| listed(w) == 2);
+    rt.frame(1.0 / 60.0);
+    let (shown, whole) = words(&rt, &format!("GET {hook} 0"), "/").expect("a path");
+    assert_eq!(shown.as_str(), "/hooks/orders?id=1");
+    assert_eq!(whole.as_deref(), Some(hook.as_str()));
+    let bare = mock["callbacks"][1]["uri"].as_str().unwrap_or_default();
+    let (shown, _) = words(&rt, &format!("GET {bare} 0"), "http").expect("an address");
+    assert_eq!(shown.as_str(), bare);
+    click(&mut rt, "option", &format!("GET {hook} 0"));
+    assert_eq!(title(&rt), hook);
+    click(&mut rt, "button", "Copy as cURL");
+    let copied = clipboard.text().map_or_else(String::new, |t| t.to_string());
+    assert!(copied.contains(&hook), "{copied}");
+    filter(&mut rt, &hook);
+    assert_eq!(listed(&rt.state), 1);
 }
 
 #[test]

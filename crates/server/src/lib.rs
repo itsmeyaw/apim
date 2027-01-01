@@ -38,6 +38,7 @@ mod websocket;
 use std::sync::{Mutex, MutexGuard, PoisonError, TryLockError};
 
 pub use admin::AdminApi;
+pub use callback::callback_path;
 pub use client::{FetchError, HttpClient, fetch_text, http_client, resolve_url};
 pub use events::{Event, RouteRef};
 pub use har::{Har, har, har_file_name};
