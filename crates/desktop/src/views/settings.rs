@@ -4,14 +4,15 @@ use mockaw_core::{Environment, TlsType};
 use rune::{El, TextEdit, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant};
 
+use super::headers::page;
 use crate::Window;
-use crate::state::{Action, Edit, Setting, TlsChange};
-use crate::theme::{Theme, space};
+use crate::state::{Action, Edit, Setting, TlsChange, View};
+use crate::theme::{self, Theme, space};
+use crate::views::hint;
 use crate::views::widgets::{
-    Choice, Lens, Number, PathField, copy_line, explain, halves, input, labelled, lens, number,
-    number_lens, options, path_field, select, toggle,
+    Choice, Lens, Number, PathField, copy_line, explain, explained, halves, input, labelled, lens,
+    number, number_lens, options, path_field, select, toggle,
 };
-use crate::views::{hint, scrolling, section};
 
 fn setting(setting: Setting) -> Action {
     Action::Edit(Edit::Setting(setting))
@@ -28,16 +29,24 @@ struct Text<'a> {
     hint: &'a str,
     edit: &'a TextEdit,
     change: fn(String) -> Action,
+    /// Whether it is written as code is.
+    code: bool,
 }
 
 fn typed(field: &Text<'_>, lens: impl Lens, theme: &Theme) -> El {
     let k = &theme.kit;
     let change = field.change;
+    let style = if field.code {
+        theme::in_field(k)
+    } else {
+        k.ty.ui_compact
+    };
     let built = input(field.edit, lens, move |window: &mut Window, text, tx| {
         window.dispatch(change(text), tx);
     })
     .label(field.label.to_owned())
     .placeholder(field.hint.to_owned())
+    .text_style(style)
     .width(None)
     .build(k)
     .key(field.key.to_owned());
@@ -52,6 +61,7 @@ fn name_and_host(window: &Window, theme: &Theme) -> [El; 2] {
         hint: "",
         edit: &fields.name,
         change: |name| setting(Setting::Name(name)),
+        code: false,
     };
     let host = Text {
         key: "hostname",
@@ -59,6 +69,7 @@ fn name_and_host(window: &Window, theme: &Theme) -> [El; 2] {
         hint: "All interfaces",
         edit: &fields.hostname,
         change: |host| setting(Setting::Hostname(host)),
+        code: true,
     };
     let name = typed(
         &name,
@@ -72,10 +83,16 @@ fn name_and_host(window: &Window, theme: &Theme) -> [El; 2] {
     );
     let words = "Empty listens on all available interfaces, so other computers may connect. \
                  127.0.0.1 keeps it to this computer.";
-    [name, explain(host, "input", words)]
+    let host = explain(host, "input", words);
+    let hint = hint("127.0.0.1 keeps it to this computer.", theme);
+    [
+        name,
+        col().w_full().gap(space::TIGHT).child(host).child(hint),
+    ]
 }
 
-fn numbers(window: &Window, theme: &Theme) -> El {
+/// The port, and the latency of every Response.
+fn numbers(window: &Window, theme: &Theme) -> [El; 2] {
     let k = &theme.kit;
     let fields = &window.form.environment;
     let port = Number {
@@ -90,9 +107,10 @@ fn numbers(window: &Window, theme: &Theme) -> El {
         |port| Edit::Setting(Setting::Port(u16::try_from(port).unwrap_or(u16::MAX))),
         k,
     )
-    .key("port");
+    .key("port")
+    .w_full();
     let latency = Number {
-        label: "Latency of every response",
+        label: "Latency of every Response",
         state: &fields.latency,
         limits: (0, u32::MAX),
         unit: "ms",
@@ -103,17 +121,19 @@ fn numbers(window: &Window, theme: &Theme) -> El {
         |latency| Edit::Setting(Setting::Latency(latency)),
         k,
     )
-    .key("environment-latency");
+    .key("environment-latency")
+    .w_full();
     let words = "Delays the answers of HTTP and CRUD Routes, and proxied ones. A Response adds its own \
                  latency.";
     let latency = explain(latency, "input", words);
-    halves(
+    [
         labelled("Port", port, k),
-        labelled("Latency of every response", latency, k),
-    )
+        labelled("Latency of every Response", latency, k),
+    ]
 }
 
-fn server(window: &Window, environment: &Environment, theme: &Theme) -> El {
+/// The fields about the Mock Server, from the top.
+fn server(window: &Window, environment: &Environment, theme: &Theme) -> Vec<El> {
     let k = &theme.kit;
     let fields = &window.form.environment;
     let prefix = Text {
@@ -122,6 +142,7 @@ fn server(window: &Window, environment: &Environment, theme: &Theme) -> El {
         hint: "None",
         edit: &fields.prefix,
         change: |prefix| setting(Setting::Prefix(prefix)),
+        code: true,
     };
     let prefix = typed(
         &prefix,
@@ -140,8 +161,16 @@ fn server(window: &Window, environment: &Environment, theme: &Theme) -> El {
     let words = "When on, an OPTIONS request that no Route takes gets status 200 and CORS headers.";
     let cors = explain(cors, "cors", words);
     let [name, host] = name_and_host(window, theme);
-    let fields = vec![name, host, numbers(window, theme), prefix, cors];
-    section("Mock Server", None, fields, theme).key("server")
+    let [port, latency] = numbers(window, theme);
+    // The host is twice as wide as the port.
+    let share = |field: El, shares: f32| col().w(0.0).grow(shares).child(field);
+    let address = row()
+        .w_full()
+        .gap(space::FIELD)
+        .items_start()
+        .child(share(host, 2.0))
+        .child(share(port, 1.0));
+    vec![name, address, halves(prefix, latency), cors]
 }
 
 /// One TLS file, with its name above it.
@@ -159,7 +188,7 @@ fn file(
         change,
     };
     let k = &theme.kit;
-    labelled(label, path_field(&field, lens, k), k)
+    labelled(label, path_field(&field, lens, k), k).key(format!("{key}-field"))
 }
 
 fn certificate_files(window: &Window, kind: TlsType, theme: &Theme) -> Vec<El> {
@@ -236,7 +265,7 @@ fn passphrase(window: &Window, theme: &Theme) -> El {
         .items_center()
         .child(col().grow(1.0).min_w(0.0).child(field))
         .child(show);
-    labelled("Passphrase", line, k)
+    labelled("Passphrase", line, k).key("passphrase-field")
 }
 
 /// Where the certificate made by the app is, when it is the one that will be served.
@@ -278,20 +307,22 @@ fn self_signed(window: &Window, environment: &Environment, theme: &Theme) -> Opt
     )
 }
 
-fn security(window: &Window, environment: &Environment, theme: &Theme, layer: &mut Vec<El>) -> El {
+/// Whether to serve over HTTPS and, if so, with what.
+fn security(
+    window: &Window,
+    environment: &Environment,
+    theme: &Theme,
+    layer: &mut Vec<El>,
+) -> Vec<El> {
     let k = &theme.kit;
     let options_ = &environment.tls_options;
-    let enabled = toggle(
-        "Serve over HTTPS",
-        "tls",
-        options_.enabled,
-        |on| tls(TlsChange::Enabled(on)),
-        k,
-    );
-    let mut fields = vec![enabled];
+    let change = |on| tls(TlsChange::Enabled(on));
     if !options_.enabled {
-        return section("TLS", None, fields, theme).key("tls-section");
+        let about = "Without files of your own, with a self-signed certificate.";
+        let words = ("Serve over HTTPS", about);
+        return vec![explained(words, "tls", false, change, theme).key("serve")];
     }
+    let mut fields = vec![toggle("Serve over HTTPS", "tls", true, change, k).key("serve")];
     let kinds = options(&[("CERT", "PEM certificate and key"), ("PFX", "PFX file")]);
     let choice = Choice {
         key: "tls-type",
@@ -304,11 +335,11 @@ fn security(window: &Window, environment: &Environment, theme: &Theme, layer: &m
         tls(TlsChange::Kind(kind))
     };
     let kind = select(window, &choice, choose, k, layer);
-    fields.push(labelled("Certificate format", kind, k).max_w(260.0));
+    fields.push(halves(labelled("Certificate format", kind, k), col()).key("format"));
     fields.extend(certificate_files(window, options_.kind, theme));
     fields.push(passphrase(window, theme));
     fields.extend(self_signed(window, environment, theme));
-    section("TLS", None, fields, theme).key("tls-section")
+    fields
 }
 
 pub(super) fn view(
@@ -319,19 +350,15 @@ pub(super) fn view(
 ) -> El {
     let server = server(window, environment, theme);
     let security = security(window, environment, theme, layer);
+    let group = |key: &str, fields: Vec<El>| {
+        let group = col().key(key.to_owned()).w_full();
+        group.gap(space::FIELD).children(fields)
+    };
     let column = col()
         .w_full()
         .max_w(560.0)
-        .gap(space::GROUP)
-        .child(server)
-        .child(security);
-    scrolling(
-        col()
-            .key("settings")
-            .w_full()
-            .h_full()
-            .padding(space::EDGE)
-            .child(column),
-        &theme.kit,
-    )
+        .gap(space::FIELD)
+        .child(group("server", server))
+        .child(group("security", security));
+    page(View::Settings, "settings", vec![column], theme)
 }

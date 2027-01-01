@@ -379,6 +379,34 @@ fn the_proxy_view_edits_the_target_and_its_headers() {
     assert!(shown(&rt).contains("Nothing is proxied"));
 }
 
+/// Picks `item` of the menu of the Data Bucket or the Callback that is shown.
+fn act(rt: &mut Runtime<Window>, item: &str) {
+    tap(rt, "thing-actions");
+    click(rt, "menuitem", item);
+}
+
+#[test]
+fn a_secondary_press_on_a_row_of_setup_shows_it_and_opens_its_menu() {
+    let folder = Folder::new();
+    let (mut rt, file) = open(&folder, &everything());
+    view(&mut rt, "Settings");
+    let mut rows = rt.elements().into_iter();
+    let key = format!("callbacks-{FIRST}");
+    let row = rows.find(|e| e.key.as_deref() == Some(&key));
+    let [x, y, ..] = row.expect("the Callback").rect;
+    rt.secondary_down(x + 20.0, y + 10.0);
+    rt.secondary_up(x + 20.0, y + 10.0);
+    step(&mut rt);
+    assert_eq!(
+        rt.state.workspace.view,
+        mockaw_desktop::state::View::Callbacks
+    );
+    click(&mut rt, "menuitem", "Duplicate");
+    saved(&mut rt, &file, |f| {
+        f["callbacks"][1]["name"] == "Notify (copy)"
+    });
+}
+
 #[test]
 fn the_data_view_adds_formats_copies_moves_and_deletes_buckets() {
     let folder = Folder::new();
@@ -400,15 +428,16 @@ fn the_data_view_adds_formats_copies_moves_and_deletes_buckets() {
     let why = format.and_then(|button| button.help.as_deref());
     assert_eq!(why, Some("EOF while parsing an object at line 1 column 1"));
 
-    tap(&mut rt, "duplicate");
-    tap(&mut rt, "up");
+    act(&mut rt, "Duplicate");
+    act(&mut rt, "Move up");
     let written = saved(&mut rt, &file, |f| f["data"][2]["name"] == "Fresh (copy)");
     assert_eq!(written["data"][3]["name"], "Fresh");
     assert_ne!(written["data"][2]["id"], written["data"][3]["id"]);
 
     // The CRUD Route uses the first one.
     click(&mut rt, "listitem", "Things");
-    confirm(&mut rt, "Delete Data Bucket");
+    act(&mut rt, "Delete");
+    click(&mut rt, "menuitem", "Confirm delete");
     let written = saved(&mut rt, &file, |f| {
         f["routes"][2]["responses"][0]["databucketID"] == ""
     });
@@ -445,7 +474,8 @@ fn the_callbacks_view_adds_edits_and_deletes_callbacks() {
 
     // The first Response of the first Route sends the first one.
     click(&mut rt, "listitem", "Tell");
-    confirm(&mut rt, "Delete Callback");
+    act(&mut rt, "Delete");
+    click(&mut rt, "menuitem", "Confirm delete");
     saved(&mut rt, &file, |f| {
         f["routes"][0]["responses"][0]["callbacks"] == json!([])
     });

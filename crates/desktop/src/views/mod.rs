@@ -11,7 +11,6 @@ mod header;
 mod headers;
 mod library;
 mod logs;
-mod master;
 mod notices;
 pub(crate) mod openapi;
 pub(crate) mod palette;
@@ -334,7 +333,8 @@ fn content(
         View::Proxy => proxy::view(window, document, theme),
         View::Settings => settings::view(window, &document.environment, theme, layer),
     };
-    beside(setup::list(view, document, theme), page, widths, theme)
+    let list = setup::list(window, view, document, theme, layer);
+    beside(list, page, widths, theme)
 }
 
 /// A `list` and what is `shown` of it. The line between them is at the same place everywhere.

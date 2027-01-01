@@ -2,16 +2,16 @@
 
 use mockaw_core::{Callback, Method};
 use rune::{El, Tx, col, el, row};
-use rune_kit::SelectOption;
+use rune_kit::{Kit, SelectOption};
 
 use super::body::{self, Body, Changes, Keys};
-use super::master;
+use super::setup::{documentation, thing_header};
 use crate::Window;
 use crate::motion::{self, side};
-use crate::state::{Action, CallbackChange, Document, Edit, HeaderList};
-use crate::theme::{Theme, space};
-use crate::views::widgets::{Choice, headers, input, lens, parts, quiet, select};
-use crate::views::{muted, scrolling};
+use crate::state::{Action, CallbackChange, Document, Edit, HeaderList, View};
+use crate::theme::{self, Theme, space};
+use crate::views::widgets::{Choice, headers, input, lens, parts, select};
+use crate::views::{centered, muted, scrolling};
 
 /// The Environment and the size of the editor's box.
 type Shown<'a> = (&'a Document, Option<[f32; 2]>);
@@ -55,41 +55,19 @@ fn request_picks_host(uri: &str) -> bool {
     !fixed && mockaw_server::reads_request(uri)
 }
 
-/// The name, documentation and address fields.
-fn fields(window: &Window, theme: &Theme) -> (El, El, El) {
-    let k = &theme.kit;
-    let name = input(
-        &window.form.callback.name,
-        |window: &mut Window| Some(&mut window.form.callback.name),
-        |window: &mut Window, text, tx| window.dispatch(change(CallbackChange::Name(text)), tx),
-    )
-    .label("Callback name")
-    .placeholder("Name")
-    .width(None);
-    let name = quiet(name, window.form.callback.name.text.is_empty(), k).key("callback-name");
-    let documentation = input(
-        &window.form.callback.documentation,
-        |window: &mut Window| Some(&mut window.form.callback.documentation),
-        |window: &mut Window, text, tx| {
-            window.dispatch(change(CallbackChange::Documentation(text)), tx);
-        },
-    )
-    .label("Documentation")
-    .placeholder("Documentation")
-    .width(None)
-    .build(k)
-    .key("callback-documentation");
-    let uri = input(
+/// Where the request goes.
+fn address(window: &Window, k: &Kit) -> El {
+    input(
         &window.form.callback.uri,
         |window: &mut Window| Some(&mut window.form.callback.uri),
         |window: &mut Window, text, tx| window.dispatch(change(CallbackChange::Uri(text)), tx),
     )
     .label("URL")
     .placeholder("URL to call, Templates allowed")
+    .text_style(theme::in_field(k))
     .width(None)
     .build(k)
-    .key("callback-uri");
-    (name, documentation, uri)
+    .key("callback-uri")
 }
 
 /// Whether the Callback is sent with a body.
@@ -176,23 +154,14 @@ fn part(
     motion::tab(frame, window.callback_side, key, content)
 }
 
-fn detail(
+/// The request that the Callback sends: its method and URL, and its body or its headers.
+fn request(
     window: &Window,
     (document, room): Shown<'_>,
     callback: &Callback,
     theme: &Theme,
     layer: &mut Vec<El>,
 ) -> El {
-    let callbacks = &document.environment.callbacks;
-    let index = callbacks.iter().position(|c| c.uuid == callback.uuid);
-    let place = (callback.uuid.as_str(), index.unwrap_or(0), callbacks.len());
-    let edits = (
-        (|down| Edit::Callback(CallbackChange::Step(down))) as fn(bool) -> Edit,
-        Edit::Callback(CallbackChange::Duplicate),
-        Edit::DeleteCallback,
-    );
-    let actions = master::actions(window, "Callback", place, edits, theme);
-    let (name, documentation, uri) = fields(window, theme);
     let warning = request_picks_host(&callback.uri).then(|| {
         let words = "This URL's Template reads the request, so a client may choose where the \
                      Callback goes. Use it only with clients you trust.";
@@ -200,13 +169,17 @@ fn detail(
             .key("open-destination")
             .color(theme.kit.c.warning.fg)
     });
-    let top = master::named(name, actions);
     let request = row()
         .w_full()
         .gap(space::NEAR)
         .items_center()
         .child(method_select(window, callback, theme, layer))
-        .child(col().grow(1.0).min_w(0.0).child(uri));
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .child(address(window, &theme.kit)),
+        );
     let shown = window.callback_headers;
     let controls = (!shown && has_body(callback)).then(|| {
         let text = lens(|window: &mut Window| Some(&mut window.form.callback.body));
@@ -214,16 +187,63 @@ fn detail(
         body::controls(window, &body, text, theme, layer)
     });
     let content = part(window, (document, room), callback, theme, layer);
-    let parts = row()
+    let bar = row()
         .w_full()
+        .pt(space::NEAR)
         .items_center()
         .child(tabs(callback, shown, theme))
         .child(el().grow(1.0))
         .children(controls);
-    let mut lines = vec![top, documentation, request];
-    lines.extend(warning);
-    lines.push(parts);
-    scrolling(master::page("callback", lines, content), &theme.kit)
+    let lines = col()
+        .w_full()
+        .px(space::EDGE)
+        .pt(space::FIELD)
+        .gap(space::NEAR)
+        .child(request)
+        .children(warning)
+        .child(bar);
+    // What is under the tabs goes from edge to edge.
+    col()
+        .w_full()
+        .grow(1.0)
+        .gap(space::NEAR)
+        .child(lines)
+        .child(content)
+}
+
+fn detail(
+    window: &Window,
+    (document, room): Shown<'_>,
+    callback: &Callback,
+    theme: &Theme,
+    layer: &mut Vec<El>,
+) -> El {
+    let fields = &window.form.callback;
+    let header = thing_header(
+        (View::Callbacks, document),
+        ("callback-name", &fields.name),
+        |window: &mut Window| Some(&mut window.form.callback.name),
+        |text| change(CallbackChange::Name(text)),
+        theme,
+    );
+    let documentation = documentation(
+        "callback-documentation",
+        &fields.documentation,
+        |window: &mut Window| Some(&mut window.form.callback.documentation),
+        |text| change(CallbackChange::Documentation(text)),
+        theme,
+    );
+    let content = request(window, (document, room), callback, theme, layer);
+    scrolling(
+        col()
+            .key("callback")
+            .w_full()
+            .h_full()
+            .child(header)
+            .child(documentation)
+            .child(content),
+        &theme.kit,
+    )
 }
 
 pub(super) fn view(
@@ -233,12 +253,12 @@ pub(super) fn view(
     theme: &Theme,
     layer: &mut Vec<El>,
 ) -> El {
-    let detail = document
-        .selected_callback()
-        .map(|callback| detail(window, (document, room), callback, theme, layer));
-    let empty = "A Callback is a request sent after a Response. Add one, then choose it in the \
-                 Callbacks tab of a Response.";
-    master::view(detail, empty, theme)
+    let Some(callback) = document.selected_callback() else {
+        let empty = "A Callback is a request sent after a Response. Add one, then choose it in the \
+                     Callbacks tab of a Response.";
+        return centered().child(muted(empty, theme));
+    };
+    detail(window, (document, room), callback, theme, layer)
 }
 
 #[cfg(test)]

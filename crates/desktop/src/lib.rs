@@ -131,6 +131,8 @@ pub struct Window {
     tabs_menu: Option<MenuAt>,
     /// What the tabs of the open Routes do after the last thing done.
     tabs_move: motion::Tabs,
+    /// The menu of the Data Bucket or the Callback that is shown, while it is open.
+    setup_menu: Option<MenuAt>,
     /// The menu of the Logs view: the row it is about, or all requests, and where it opened.
     logs_menu: Option<(Option<String>, MenuAt)>,
     /// Which side of an exchange the Logs view shows, whichever request is selected.
@@ -179,6 +181,7 @@ impl Window {
             preferences: None,
             tabs_menu: None,
             tabs_move: motion::Tabs::default(),
+            setup_menu: None,
             logs_menu: None,
             log_half: Half::default(),
             log_side: Side::default(),
