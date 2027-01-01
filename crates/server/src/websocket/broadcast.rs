@@ -2,25 +2,34 @@
 //! of it gets.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use mockaw_core::Route;
 use tokio::sync::broadcast::{Receiver, Sender};
 
 use super::push::{self, Push};
 use super::session::ticks;
-use crate::handler::Shared;
 use crate::request_data::RequestData;
 use crate::server::Live;
+use crate::template::Globals;
 
 /// Messages a slow client may fall behind before it misses some.
 const BACKLOG: usize = 16;
 
+/// Where a Route is in its Responses.
+#[derive(Clone)]
+struct Position {
+    /// The global variables it counts under. A reset, and only a reset, makes new ones. Weak, so
+    /// that an idle channel does not keep the old ones.
+    globals: Weak<Globals>,
+    /// The number of the next message, as Rules count them.
+    number: u64,
+}
+
 struct Channel {
     route: Arc<Route>,
-    /// The number of the next message, as Rules count them. Kept while no client listens, until
-    /// a reset.
-    number: Arc<Mutex<u64>>,
+    /// Where the last ticker left off. A running one has its own.
+    position: Position,
     sender: Sender<Push>,
     /// Whether a ticker feeds `sender`.
     running: bool,
@@ -36,16 +45,6 @@ impl Broadcasts {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Every Route sends its first Response next. Clients and tickers stay.
-    pub(super) fn start_over(&self) {
-        for channel in self.lock().values() {
-            *channel
-                .number
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner) = 1;
-        }
-    }
-
     /// Listens to a Route, starting its ticker if this is its only client. Mockoon makes every
     /// message for the request of the first client; so does the ticker, until all have left.
     pub(super) fn join(
@@ -57,7 +56,10 @@ impl Broadcasts {
         let mut channels = self.lock();
         let new = || Channel {
             route: Arc::clone(route),
-            number: Arc::new(Mutex::new(1)),
+            position: Position {
+                globals: Weak::new(),
+                number: 1,
+            },
             sender: Sender::new(BACKLOG),
             running: false,
         };
@@ -75,7 +77,7 @@ impl Broadcasts {
         let ticker = Ticker {
             live: Arc::clone(live),
             route: Arc::clone(route),
-            number: Arc::clone(&channel.number),
+            position: channel.position.clone(),
             sender: channel.sender.clone(),
             request: request(),
         };
@@ -87,14 +89,14 @@ impl Broadcasts {
 struct Ticker {
     live: Arc<Live>,
     route: Arc<Route>,
-    number: Arc<Mutex<u64>>,
+    position: Position,
     sender: Sender<Push>,
     request: RequestData,
 }
 
 impl Ticker {
     /// Until no client listens, or the Route changes.
-    async fn run(self) {
+    async fn run(mut self) {
         let mut ticks = ticks(&self.route);
         loop {
             tokio::select! {
@@ -118,7 +120,8 @@ impl Ticker {
         }
     }
 
-    /// Marks the channel as without a ticker, unless a client has just joined it.
+    /// Marks the channel as without a ticker, unless a client has just joined it, and leaves the
+    /// position there for the next one.
     fn stop(&self, anyway: bool) -> bool {
         let mut channels = self.live.sockets.broadcasts.lock();
         if !anyway && self.sender.receiver_count() > 0 {
@@ -127,30 +130,22 @@ impl Ticker {
         let channel = channels.get_mut(&self.route.uuid);
         if let Some(channel) = channel.filter(|c| c.sender.same_channel(&self.sender)) {
             channel.running = false;
+            channel.position = self.position.clone();
         }
         true
     }
 
     /// Rendered once, for all clients.
-    async fn message(&self) -> Result<Option<Push>, RouteChanged> {
-        let (shared, chosen) = self.choose()?;
-        let route = shared.routes.unchanged(&self.route).ok_or(RouteChanged)?;
-        let Some(response) = chosen.and_then(|chosen| route.response(chosen)) else {
-            return Ok(None);
-        };
-        Ok(push::render(&shared, route, response, &self.request).await)
-    }
-
-    /// The Response of the next message, counting it, and the state it is made with.
-    fn choose(&self) -> Result<(Arc<Shared>, Option<usize>), RouteChanged> {
-        // Locked while the Response is chosen, so that a reset is not overwritten. The state is
-        // read under the lock, so that no number from after a reset meets the state before it.
-        let mut number = self.number.lock().unwrap_or_else(PoisonError::into_inner);
+    async fn message(&mut self) -> Result<Option<Push>, RouteChanged> {
         let shared = self.live.current();
         let route = shared.routes.unchanged(&self.route).ok_or(RouteChanged)?;
-        let chosen = push::choose(&shared, route, &self.request, *number);
-        *number += u64::from(chosen.is_some());
-        Ok((shared, chosen))
+        // The state read here decides whether there was a reset.
+        let globals = Arc::downgrade(&shared.templates.globals);
+        if !self.position.globals.ptr_eq(&globals) {
+            self.position = Position { globals, number: 1 };
+        }
+        let number = &mut self.position.number;
+        Ok(push::next(&shared, route, &self.request, number).await)
     }
 }
 

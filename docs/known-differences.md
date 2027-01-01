@@ -347,7 +347,7 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
   without the TLS passphrase and the credentials of the proxy URL. `get_requests` gives the newest
   requests a mock received, with secret headers hidden; each mock keeps 100. `reset_mock` puts a
   mock back to how it was at its start and clears its requests. A connection that stays open keeps
-  its count of its own messages and replies; a `BROADCAST` Route sends its first Response next. `set_response`
+  its count of its own messages and replies; a `BROADCAST` Route counts from the start again. `set_response`
   changes one Response in the file, or with `add: true` adds a Route, and the running mock answers
   that way at once.
 - `set_response` refuses a change that adds something `validate --strict` reports. What the file

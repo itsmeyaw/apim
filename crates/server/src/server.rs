@@ -304,8 +304,6 @@ impl Live {
     pub(crate) fn start_over(&self) -> io::Result<()> {
         self.counters.clear();
         self.rebuild(Arc::default())?;
-        // After the new state, so that no first message is made with the old one.
-        self.sockets.start_over();
         self.clear_transactions();
         Ok(())
     }
@@ -440,8 +438,8 @@ impl MockServer {
 
     /// Puts everything back to how it was at the start: no Transactions or global variables, new
     /// Data Buckets and Routes that count from the start. The Environment stays as it was last
-    /// given. Clients stay connected: a `BROADCAST` Route goes on with its first Response, while
-    /// the count of the messages of one connection (`UNICAST`, replies) stays.
+    /// given. Clients stay connected: a `BROADCAST` Route counts from the start again, while the
+    /// count of the messages of one connection (`UNICAST`, replies) stays.
     pub fn reset(&self) -> io::Result<()> {
         self.live.start_over()
     }

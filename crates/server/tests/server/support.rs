@@ -63,8 +63,8 @@ pub(crate) fn positions() -> [(Value, Vec<Value>); 2] {
     [(json!("SEQUENTIAL"), sequence), (Value::Null, ruled)]
 }
 
-/// Whether `message` is the one of the first Response after a reset. Its count is then 1, or 2 if
-/// a message was being made during the reset; without a reset it would be far higher.
+/// Whether `message` is the one of the first Response after a reset. Its count is then low;
+/// without a reset it would be far higher.
 #[expect(clippy::expect_used, reason = "a test helper fails the test")]
 pub(crate) fn is_first_again(message: &str) -> bool {
     let (place, count) = message.split_once(' ').expect("two words");
