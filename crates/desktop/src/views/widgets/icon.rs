@@ -84,6 +84,8 @@ pub(crate) fn on_hover(button: El, selected: bool) -> El {
 pub(crate) const INSET: f32 = (size::CONTROL - size::SMALL) / 2.0;
 /// Over which the words of a row fade before the buttons that lie on them.
 const FADE: f32 = 16.0;
+/// How round their ground is, to leave the inner edge of the row's focus ring whole.
+const ROUND: f32 = 4.0;
 
 /// The small `buttons` at the end of a row, shown as [`on_hover`] says. They lie over what the row
 /// ends with, on its own colour `under` them. `fades` if words can reach that far, which then end
@@ -98,6 +100,7 @@ pub(crate) fn late(buttons: Vec<El>, under: Color, fades: bool, selected: bool) 
     let buttons = row()
         .pin(None, Some(INSET), Some(INSET), None)
         .fill(under)
+        .corners([0.0, ROUND, ROUND, 0.0])
         .children(fade)
         .children(buttons);
     on_hover(buttons, selected)

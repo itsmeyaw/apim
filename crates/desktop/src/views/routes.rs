@@ -21,7 +21,7 @@ use crate::views::widgets::{
     INSET, MenuAt, OpenMenu, Way, at, at_end, beside, blank, caret, copy_icon, input, late, lens,
     lucide, menu, more_in_row, says, ways, with_keys,
 };
-use crate::views::{ROW_PADDING, muted, scrolling, send};
+use crate::views::{RING, ROW_PADDING, muted, scrolling, send};
 use crate::{MenuTarget, Renaming, RowMenu, Window};
 
 /// Points a Route moves to the right for each Folder around it.
@@ -124,9 +124,7 @@ fn with_buttons(window: &Window, line: Line<'_>, theme: &Theme) -> El {
         .px(ROW_PADDING)
         .items_center()
         .radius(k.radius.md)
-        // The list draws its own under the fill, which has these corners.
-        .focus_ring_for(row_key(line.uuid), 2.0, -2.0, k.c.border_focus)
-        .focus_ring_radius(0.0)
+        .focus_ring_for(row_key(line.uuid), RING, -RING, k.c.border_focus)
         .child(buttons);
     // The list only says which row is selected, it does not paint it.
     let row = if line.selected || open {
@@ -135,7 +133,13 @@ fn with_buttons(window: &Window, line: Line<'_>, theme: &Theme) -> El {
         row.group_fill(hovered)
             .group_focus_within(row_key(line.uuid))
     };
-    col().w_full().hover_group().child(row)
+    let row = col().w_full().hover_group().child(row);
+    // The list draws a square ring of its own under all this. It must not show at the corners.
+    col()
+        .w_full()
+        .group_fill(k.c.bg_base)
+        .group_focus_within(row_key(line.uuid))
+        .child(row)
 }
 
 /// The name field of the Folder being renamed. Every keystroke renames; Escape takes it back.

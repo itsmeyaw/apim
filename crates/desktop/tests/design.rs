@@ -1339,6 +1339,102 @@ fn assert_always_warned(rt: &mut Runtime<Window>, uuid: &str, narrow: bool) {
     }
 }
 
+/// Puts the focus on `key` as the keyboard does. Its row then has a whole ring with round corners:
+/// nothing is drawn on it later and the edge of the list does not cut it.
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+fn assert_ringed(rt: &mut Runtime<Window>, key: &str, when: &str) {
+    const WIDTH: f32 = 2.0;
+    let target = key.to_owned();
+    rt.update(move |_, tx| tx.focus(target, true));
+    settle(rt);
+    let row = keyed(rt, key);
+    assert!(row.focused, "{key} {when}");
+    let nodes = rt.spatial_nodes();
+    // Where each thing is drawn, and where it is cut, from the first to the last.
+    let drawn = rt.instances.iter().map(|i| {
+        let node = (i.spatial_id() != 0).then(|| nodes.get(usize::from(i.spatial_id())));
+        let node = node.flatten();
+        let [dx, dy] = node.map_or([0.0, 0.0], |n| n.offset);
+        let [x, y, w, h] = i.rect;
+        let own = [
+            i.clip[0] + dx,
+            i.clip[1] + dy,
+            i.clip[2] + dx,
+            i.clip[3] + dy,
+        ];
+        let outer = node.map_or(own, |n| n.clip);
+        let cut = [
+            own[0].max(outer[0]),
+            own[1].max(outer[1]),
+            own[2].min(outer[2]),
+            own[3].min(outer[3]),
+        ];
+        (i, [x + dx, y + dy, x + dx + w, y + dy + h], cut)
+    });
+    let drawn: Vec<_> = drawn.collect();
+    let [x, y, w, h] = row.rect;
+    let edge = [x, y, x + w, y + h];
+    let near = |a: [f32; 4], b: [f32; 4]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 0.5);
+    let last = drawn.iter().rposition(|(i, at, _)| {
+        near(*at, edge) && (i.params[0] - WIDTH).abs() < 0.1 && i.border[3] > 0.9
+    });
+    let last = last.expect(when);
+    let (ring, _, cut) = drawn[last];
+    assert!(near(ring.radii, [6.0; 4]), "{key} {when}: {:?}", ring.radii);
+    let whole = cut[0] <= x && cut[1] <= y && cut[2] >= x + w && cut[3] >= y + h;
+    assert!(whole, "{key} {when}: {edge:?} is cut at {cut:?}");
+    for (i, at, _) in &drawn[last + 1..] {
+        let inside = at[0] >= x + WIDTH
+            && at[1] >= y + WIDTH
+            && at[2] <= x + w - WIDTH
+            && at[3] <= y + h - WIDTH;
+        let apart = at[0] >= x + w || at[1] >= y + h || at[2] <= x || at[3] <= y;
+        let seen = i.fill[3] > 0.01;
+        assert!(inside || apart || !seen, "{key} {when}: {at:?} is on it");
+    }
+}
+
+#[test]
+fn the_ring_of_a_focused_row_is_whole_in_every_list() {
+    let folder = Folder::new();
+    let mut rt = open(&folder);
+    let listening = started(&mut rt);
+    get(listening, "/hello").expect("an answer");
+    get(listening, "/nope").expect("an answer");
+    let item = |uuid: &str| format!("route-list-item-{uuid}");
+    for uuid in [HELLO, OTHER] {
+        rt.pointer_move(1.0, 1.0);
+        assert_ringed(&mut rt, &item(uuid), "in the overview");
+        let [x, y, _, _] = keyed(&rt, &item(uuid)).rect;
+        rt.pointer_move(x + 20.0, y + 10.0);
+        assert_ringed(&mut rt, &item(uuid), "in the overview, hovered");
+    }
+    view(&mut rt, "Routes");
+    // One of them is the one that is shown.
+    for uuid in [HELLO, OTHER] {
+        assert_ringed(&mut rt, &item(uuid), "beside a Route");
+    }
+    assert_ringed(&mut rt, "trigger", "in the sidebar");
+    view(&mut rt, "Data");
+    // The second is the one that is shown.
+    for name in ["Headers", "Things"] {
+        let row = control(&rt, "listitem", name).key.expect("a key");
+        assert_ringed(&mut rt, &row, "in Setup");
+    }
+    view(&mut rt, "Logs");
+    wait(&mut rt, "the requests", |w| {
+        let shown = w.workspace.selected_environment();
+        shown.is_some_and(|e| e.logs.rows.len() == 2)
+    });
+    settle(&mut rt);
+    let rows = rt.elements().into_iter().filter(|e| e.role == "option");
+    let rows: Vec<_> = rows.filter_map(|e| e.key).collect();
+    assert_eq!(rows.len(), 2);
+    for row in rows {
+        assert_ringed(&mut rt, &row, "in Logs");
+    }
+}
+
 #[test]
 fn nothing_covers_the_warning_that_a_route_is_a_duplicate() {
     let folder = Folder::new();
