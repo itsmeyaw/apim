@@ -33,6 +33,18 @@ fn shop(routes: u32) -> Value {
     })
 }
 
+/// The [`shop`] after another program took some of its Routes out of the file.
+fn without(routes: u32, gone: &[u32]) -> Value {
+    let mut shop = shop(routes);
+    let gone: Vec<Value> = gone.iter().map(|&n| json!(route(n))).collect();
+    for list in ["rootChildren", "routes"] {
+        if let Some(all) = shop[list].as_array_mut() {
+            all.retain(|one| !gone.contains(&one["uuid"]));
+        }
+    }
+    shop
+}
+
 fn open(folder: &Folder, routes: u32) -> Runtime<Window> {
     let shop = folder.environment("shop.json", &shop(routes));
     let mut rt = window(folder, &[&shop]);
@@ -294,4 +306,38 @@ fn open_tabs_are_remembered() {
     let mut rt = window(&folder, &[]);
     wait(&mut rt, "the file", loaded);
     assert_eq!(tabs(&rt), are(&[1], Some(1)));
+}
+
+/// Waits until the list that the app keeps says what `holds` looks for.
+fn remembered(rt: &mut Runtime<Window>, folder: &Folder, holds: impl Fn(&Value) -> bool) {
+    let list = folder.0.join("environments.json");
+    wait(rt, "the list", |_| {
+        fs::read_to_string(&list)
+            .is_ok_and(|text| serde_json::from_str(&text).is_ok_and(|value| holds(&value)))
+    });
+}
+
+#[test]
+fn a_route_deleted_while_the_app_was_closed_gives_way_to_the_tab_beside_it() {
+    for (gone, left, shown) in [
+        (&[2][..], &[1, 3][..], Some(3)),
+        (&[2, 3], &[1], Some(1)),
+        (&[1], &[2, 3], Some(2)),
+        (&[1, 2, 3], &[], None),
+    ] {
+        let folder = Folder::new();
+        let mut rt = open(&folder, 4);
+        show(&mut rt, [1, 2, 3, 2]);
+        let two = json!(route(2));
+        remembered(&mut rt, &folder, |list| {
+            let shown = list["selectedRoutes"].as_object();
+            shown.is_some_and(|all| all.values().any(|one| *one == two))
+        });
+        drop(rt);
+
+        folder.environment("shop.json", &without(4, gone));
+        let mut rt = window(&folder, &[]);
+        wait(&mut rt, "the file", loaded);
+        assert_eq!(tabs(&rt), are(left, shown), "without {gone:?}");
+    }
 }

@@ -993,14 +993,10 @@ impl Workspace {
                     document.collapsed = collapsed.iter().cloned().collect();
                     document.refresh();
                 }
-                if let Some(open) = self.remembered.open_routes.get(&entry.path) {
-                    let known = open.iter().filter(|uuid| document.knows(uuid));
-                    document.open = known.cloned().collect();
-                }
-                // Versions without tabs remembered only this one, which gets its tab here.
-                if let Some(route) = self.remembered.selected_routes.get(&entry.path) {
-                    document.select_route(route);
-                }
+                // Versions without tabs remembered only the one shown, which gets its tab here.
+                let open = self.remembered.open_routes.get(&entry.path);
+                let shown = self.remembered.selected_routes.get(&entry.path);
+                document.restore_tabs(open.map_or(&[], Vec::as_slice), shown);
                 entry.content = Content::Loaded(Box::new(document));
                 let asked = self.start_when_loaded.iter().position(|p| *p == entry.path);
                 if let Some(asked) = asked {

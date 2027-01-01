@@ -192,22 +192,26 @@ impl Document {
         {
             self.callback.clone_from(&old.callback);
         }
-        self.open.clone_from(&old.open);
-        self.route.clone_from(&old.route);
-        for uuid in &old.open {
-            if !self.knows(uuid) {
-                self.close_route(uuid);
-            }
-        }
-        let Some(route) = self.route.clone() else {
-            return;
-        };
-        self.select_route(&route);
+        self.restore_tabs(&old.open, old.route.as_ref());
         let responses = self.selected_route().map(|r| &r.responses);
         let held =
             responses.is_some_and(|all| all.iter().any(|r| Some(&r.uuid) == old.response.as_ref()));
         if held {
             self.response.clone_from(&old.response);
+        }
+    }
+
+    /// Opens the tabs that were `open` and shows `route`. Those whose Routes are gone are closed.
+    pub(super) fn restore_tabs(&mut self, open: &[String], route: Option<&String>) {
+        self.open = open.to_vec();
+        self.route = route.cloned();
+        for uuid in open {
+            if !self.knows(uuid) {
+                self.close_route(uuid);
+            }
+        }
+        if let Some(route) = self.route.take() {
+            self.select_route(&route);
         }
     }
 
