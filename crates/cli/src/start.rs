@@ -316,7 +316,13 @@ impl Args {
         Ok((environment, written))
     }
 
-    async fn serve(&self, index: usize, environment: Environment) -> Result<Served, String> {
+    /// `stamp` is that of the file before `environment` was read from it.
+    async fn serve(
+        &self,
+        index: usize,
+        environment: Environment,
+        stamp: Stamp,
+    ) -> Result<Served, String> {
         let log = Arc::new(Log::new(
             &environment,
             !self.disable_log_to_file,
@@ -331,7 +337,7 @@ impl Args {
         kept.admin_token = server.admin_token().map(str::to_owned);
         Ok(Served {
             index,
-            stamp: stamp(&self.data[index]),
+            stamp,
             log,
             environment,
             kept,
@@ -459,16 +465,18 @@ pub(crate) async fn run(args: &Args) -> Result<(), String> {
     let mut environments = Vec::with_capacity(args.data.len());
     let mut written = Vec::new();
     for index in 0..args.data.len() {
+        // Before the file is read, so that an edit from then on is seen as a change.
+        let stamp = stamp(&args.data[index]);
         let (environment, text) = args.load(index, true).await?;
-        environments.push(environment);
+        environments.push((environment, stamp));
         written.extend(text.map(|text| (args.data[index].clone(), text)));
     }
     // Only now, so that Ctrl+C still ends a question or a download above.
     let stopped = stop_requested().map_err(|error| format!("cannot handle signals: {error}"))?;
     let mut stopped = std::pin::pin!(stopped);
     let mut servers = Vec::with_capacity(environments.len());
-    for (index, environment) in environments.into_iter().enumerate() {
-        servers.push(args.serve(index, environment).await?);
+    for (index, (environment, stamp)) in environments.into_iter().enumerate() {
+        servers.push(args.serve(index, environment, stamp).await?);
     }
     validate::warn_of_problems(written);
     let mut poll = interval(Duration::from_millis(args.polling_interval));

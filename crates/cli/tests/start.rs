@@ -668,6 +668,52 @@ fn a_change_that_cannot_be_served_keeps_what_was_served() {
     assert_eq!(get(server.started(), "/api/test").1, "repaired");
 }
 
+#[test]
+fn a_watched_file_edited_while_another_one_loads_is_served_again() {
+    let folder = folder("watch-startup");
+    write(&folder, "env.json", &environment("edited", "before"));
+    write(&folder, "same.json", &environment("same", "same"));
+    let (ask, asked) = channel();
+    let (answer, answered) = channel::<()>();
+    let remote = environment("remote", "remote").to_string();
+    let url = file_server(move |_| {
+        assert!(ask.send(()).is_ok());
+        assert!(answered.recv_timeout(PATIENCE).is_ok());
+        remote.clone()
+    })("env.json");
+    let args = "-p 0 0 0 -X --disable-admin-api --watch --polling-interval 50";
+    let mut args: Vec<_> = args.split(' ').collect();
+    args.splice(0..0, ["start", "-d", "env.json", "same.json", &url]);
+    let server = Running::new(&folder, &args);
+
+    // The URL is asked for once the files before it have been read.
+    asked.recv_timeout(PATIENCE).expect("asked");
+    write(
+        &folder,
+        "env.json",
+        &environment("edited", "after the change"),
+    );
+    answer.send(()).expect("answers");
+    for _ in 0..3 {
+        server.started();
+    }
+
+    // Only the edited file is ever served again.
+    let restarted = || loop {
+        let line = server.line();
+        assert_eq!(line["environmentName"], "edited", "{line}");
+        let message = line["message"].as_str().expect("message");
+        if let Some(port) = message.strip_prefix("Server started on port ") {
+            return port.parse().expect("a port");
+        }
+    };
+    assert_eq!(get(restarted(), "/api/test").1, "after the change");
+    // By now the other files have been looked at too.
+    assert_eq!(server.line()["message"], "Transaction recorded");
+    write(&folder, "env.json", &environment("edited", "and once more"));
+    assert_eq!(get(restarted(), "/api/test").1, "and once more");
+}
+
 #[cfg(unix)]
 #[test]
 fn log_files_are_only_their_owners_to_read() {
