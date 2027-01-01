@@ -17,22 +17,13 @@ use crate::views::widgets::{Confirm, confirm, lucide};
 use crate::views::{library, send};
 use crate::{Listing, Place, Window};
 
-/// Longer lists are cut, so that the notice leaves room for the rest of the panel.
-const SHOWN: usize = 6;
-/// As many replaced values; the others are in a dialog.
-const REPAIRS: usize = 3;
+/// So many of a longer list leave room for the rest of the panel; all of it is in a dialog.
+const SHOWN: usize = 3;
 
-fn lines(all: &[String]) -> Vec<String> {
+/// `all` without what was said before. The same words say nothing a second time.
+pub(super) fn unrepeated(all: &[String]) -> Vec<&String> {
     let mut told = HashSet::new();
-    // The same words say nothing a second time.
-    let mut shown: Vec<&String> = all.iter().filter(|line| told.insert(*line)).collect();
-    let cut = shown.len().saturating_sub(SHOWN);
-    shown.truncate(SHOWN);
-    shown.into_iter().cloned().chain(and_more(cut)).collect()
-}
-
-fn and_more(cut: usize) -> Option<String> {
-    (cut > 0).then(|| format!("and {cut} more"))
+    all.iter().filter(|line| told.insert(*line)).collect()
 }
 
 /// A band inside the panel that says what is wrong.
@@ -152,9 +143,16 @@ fn small(k: &Kit) -> Kit {
 
 /// Problems that belong to no Environment.
 pub(super) fn messages(window: &Window, theme: &Theme) -> Option<El> {
-    let messages = &window.workspace.messages;
-    (!messages.is_empty()).then(|| {
-        let notice = Notice::danger("messages", lines(messages).join("\n"), theme);
+    let all = unrepeated(&window.workspace.messages);
+    (!all.is_empty()).then(|| {
+        let shown: Vec<&str> = all.iter().take(SHOWN).map(|line| line.as_str()).collect();
+        let button = ("show-messages", "Show all messages");
+        let notice = Notice {
+            more: and_more(all.len(), Listing::Messages, button, theme)
+                .into_iter()
+                .collect(),
+            ..Notice::danger("messages", shown.join("\n"), theme)
+        };
         notice.build(Some(dismiss(|| Action::DismissMessages, theme)), theme)
     })
 }
@@ -328,27 +326,31 @@ fn on_disk(window: &Window, environment: &OpenEnvironment, disk: &Disk, theme: &
     notice.build(None, theme)
 }
 
+/// How many of `count` are not shown, and the button for all of them.
+fn and_more(
+    count: usize,
+    listing: Listing,
+    button: (&'static str, &str),
+    theme: &Theme,
+) -> Option<El> {
+    let cut = count.checked_sub(SHOWN).filter(|&cut| cut > 0)?;
+    let words = text(format!("and {cut} more"))
+        .font(theme.kit.ty.caption())
+        .color(theme.kit.c.text_base);
+    let line = row().key("more").gap(space::NEAR).items_center();
+    Some(line.child(words).child(show(listing, button, theme)))
+}
+
 /// The first values that were replaced, one under the other, and the way to the others.
 fn repaired(repairs: &[Told], theme: &Theme) -> Vec<El> {
-    let shown = repairs.iter().take(REPAIRS).map(|told| {
+    let shown = repairs.iter().take(SHOWN).map(|told| {
         let full = told.full.clone();
         about(told.words.clone(), theme)
             .help(full.clone())
             .description(full)
     });
-    let more = and_more(repairs.len().saturating_sub(REPAIRS)).map(|more| {
-        let all = ("show-repairs", "Show all repairs");
-        row()
-            .key("more")
-            .gap(space::NEAR)
-            .items_center()
-            .child(
-                text(more)
-                    .font(theme.kit.ty.caption())
-                    .color(theme.kit.c.text_base),
-            )
-            .child(show(Listing::Repairs, all, theme))
-    });
+    let button = ("show-repairs", "Show all repairs");
+    let more = and_more(repairs.len(), Listing::Repairs, button, theme);
     shown.chain(more).collect()
 }
 

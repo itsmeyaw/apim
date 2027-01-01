@@ -92,6 +92,7 @@ enum Place {
 /// What a notice has too little room for.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Listing {
+    Messages,
     Repairs,
     Problems,
 }

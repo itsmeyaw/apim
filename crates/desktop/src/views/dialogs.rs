@@ -10,7 +10,7 @@ use rune_kit::{
 use crate::motion;
 use crate::state::{Action, MAX_PROBLEMS, OpenEnvironment, Told};
 use crate::theme::{Theme, size, space};
-use crate::views::notices::problems;
+use crate::views::notices::{problems, unrepeated};
 use crate::views::routes::method_label;
 use crate::views::widgets::{NARROW, WIDER, dialog, lucide, pressable, question};
 use crate::views::{commands, logs, muted, read, scrolling_rows, scrolling_within, send};
@@ -103,12 +103,19 @@ fn closing(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
 
 /// The list that is open, if there is still something in it.
 pub(super) fn listed(window: &Window) -> Option<(&'static str, Vec<Told>)> {
-    let listing = window.listing?;
-    let environment = window.workspace.selected_environment()?;
-    let (title, all) = match listing {
-        Listing::Repairs => ("Values replaced on open", environment.repairs.clone()),
+    let environment = window.workspace.selected_environment();
+    let (title, all) = match window.listing? {
+        Listing::Messages => {
+            let told = unrepeated(&window.workspace.messages).into_iter();
+            let told = told.map(|words| Told {
+                words: words.clone(),
+                full: words.clone(),
+            });
+            ("Messages", told.collect())
+        }
+        Listing::Repairs => ("Values replaced on open", environment?.repairs.clone()),
         Listing::Problems => {
-            let problems = problems(window, environment);
+            let problems = problems(window, environment?);
             let newest_first = problems.into_iter().rev();
             let told = newest_first.map(|full| Told::problem(full)).collect();
             ("Problems of the Mock Server", told)

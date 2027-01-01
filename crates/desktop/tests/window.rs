@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use std::{fs, thread};
 
 use common::{Folder, get, launch, named, port, shop, shown, wait, window};
-use mockaw_desktop::state::{Content, MAX_PROBLEMS, Server};
+use mockaw_desktop::state::{Action, Content, MAX_PROBLEMS, Server};
 use mockaw_desktop::{Launch, Places, Window};
 use rune::{Key, KeyEvent, Mods, Runtime};
 use serde_json::json;
@@ -531,4 +531,54 @@ fn every_control_has_a_name_and_the_keyboard_reaches_it() {
     }
     rt.key(KeyEvent::from(Key::Enter));
     wait(&mut rt, "the start", running("Shop"));
+}
+
+#[test]
+fn the_first_messages_are_told_and_all_of_them_are_in_a_dialog() {
+    let folder = Folder::new();
+    let file = folder.environment("shop.json", &shop("Shop", 0));
+    // They are also told where no Environment is open.
+    for files in [vec![], vec![&*file]] {
+        let data = Folder::new();
+        let mut rt = window(&data, &files);
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+        let fail = |rt: &mut Runtime<Window>, number: u32| {
+            let failed = Action::Failed(format!("Failure {number}."));
+            rt.update(move |window, tx| window.dispatch(failed, tx));
+            rt.frame(1.0 / 60.0);
+        };
+        // The same words say nothing a second time.
+        for number in [1, 1, 2, 3] {
+            fail(&mut rt, number);
+        }
+        assert!(shown(&rt).contains("Failure 3."));
+        assert!(rt.find_by_role("button", "Show all messages").is_err());
+
+        fail(&mut rt, 4);
+        fail(&mut rt, 5);
+        let text = shown(&rt);
+        assert!(
+            text.contains("Failure 3.") && text.contains("and 2 more"),
+            "{text}"
+        );
+        assert!(!text.contains("Failure 4."), "{text}");
+
+        click(&mut rt, "button", "Show all messages");
+        rt.frame(1.0 / 60.0);
+        let text = shown(&rt);
+        for number in 1..=5 {
+            assert!(text.contains(&format!("Failure {number}.")), "{text}");
+        }
+        rt.key(KeyEvent {
+            key: Key::Escape,
+            mods: Mods::NONE,
+        });
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+        click(&mut rt, "button", "Dismiss");
+        assert!(!shown(&rt).contains("Failure"));
+    }
 }
