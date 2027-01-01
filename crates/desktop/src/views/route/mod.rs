@@ -17,8 +17,8 @@ use crate::state::{Action, Document, Edit, RouteField, clean_path};
 use crate::theme::{Theme, naming, size, space};
 use crate::views::routes::{method_label, open_menu};
 use crate::views::widgets::{
-    Choice, MenuAt, Number, Part, act, at, copy_icon, explain, icon_button, input, lucide, more,
-    number, number_lens, options, parts, quiet, quiet_select,
+    Choice, MenuAt, Number, Part, act, at, copy_icon, documentation, explain, icon_button, input,
+    lucide, more, number, number_lens, options, parts, quiet, quiet_select,
 };
 use crate::views::{centered, column_title, muted, scrolling, send};
 use crate::{MenuTarget, Window};
@@ -310,21 +310,13 @@ fn interval(window: &Window, route: &Route, theme: &Theme) -> [Option<El>; 2] {
 /// The documentation of the Route, and the streaming of a WebSocket.
 fn about(window: &Window, route: &Route, theme: &Theme, layer: &mut Vec<El>) -> El {
     let k = &theme.kit;
-    let documentation = input(
+    let documentation = documentation(
+        "documentation",
         &window.form.route.documentation,
         |window: &mut Window| Some(&mut window.form.route.documentation),
-        |window: &mut Window, text, tx| {
-            window.dispatch(route_edit(RouteField::Documentation(text)), tx);
-        },
-    )
-    .label("Documentation")
-    .placeholder("Add documentation")
-    .height(size::SMALL)
-    .width(None);
-    // It needs no edge while it is empty: what stands in it asks to be typed over.
-    let mut second = k.clone();
-    second.c.text_base = k.c.text_muted;
-    let documentation = quiet(documentation, false, &second).key("documentation");
+        |text| route_edit(RouteField::Documentation(text)),
+        k,
+    );
     let streams = (route.kind == RouteType::Ws).then(|| {
         let mode = streaming_mode(window, route, |window, choice, change| {
             quiet_select(window, choice, change, (k, layer))

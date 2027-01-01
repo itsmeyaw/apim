@@ -149,27 +149,6 @@ pub(super) fn thing_header(
     pane_header(col().child(field), vec![more])
 }
 
-/// What a Data Bucket or a Callback is for, in its own words, under its name.
-pub(super) fn documentation(
-    key: &str,
-    edit: &TextEdit,
-    lens: impl Lens,
-    change: fn(String) -> Action,
-    theme: &Theme,
-) -> El {
-    let k = &theme.kit;
-    let field = input(edit, lens, move |window: &mut Window, text, tx| {
-        window.dispatch(change(text), tx);
-    })
-    .label("Documentation")
-    .placeholder("Documentation")
-    .width(None);
-    let mut faint = k.clone();
-    faint.c.text_base = k.c.text_muted;
-    let field = quiet(field, edit.text.is_empty(), &faint).key(key.to_owned());
-    col().w_full().px(space::NEAR).child(field)
-}
-
 fn line(
     key: String,
     name: &str,

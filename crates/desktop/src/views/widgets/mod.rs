@@ -41,7 +41,7 @@ pub(crate) use menu::MenuAt;
 pub(super) use menu::{OpenMenu, menu};
 pub(super) use number::{Number, number, number_lens};
 pub(super) use parts::{Part, parts};
-pub(super) use quiet::{quiet, quiet_select};
+pub(super) use quiet::{documentation, quiet, quiet_select};
 pub(super) use select::{Choice, options, select};
 pub(super) use text::{halves, input, labelled, named};
 pub(super) use toggle::{explained, toggle};

@@ -5,12 +5,12 @@ use rune::{El, TextStyle, Tx, col, el, row};
 use rune_kit::{Kit, SelectOption};
 
 use super::body::{self, Body, Changes, Keys};
-use super::setup::{documentation, thing_header};
+use super::setup::thing_header;
 use crate::Window;
 use crate::motion::{self, side};
 use crate::state::{Action, CallbackChange, Document, Edit, HeaderList, View};
 use crate::theme::{self, Theme, space};
-use crate::views::widgets::{Choice, at, headers, input, lens, parts, select};
+use crate::views::widgets::{Choice, at, documentation, headers, input, lens, parts, select};
 use crate::views::{centered, muted, scrolling};
 
 fn change(change: CallbackChange) -> Action {
@@ -244,7 +244,7 @@ fn detail(
         &fields.documentation,
         |window: &mut Window| Some(&mut window.form.callback.documentation),
         |text| change(CallbackChange::Documentation(text)),
-        theme,
+        &theme.kit,
     );
     let content = request(window, document, callback, theme, layer);
     scrolling(
@@ -253,7 +253,13 @@ fn detail(
             .w_full()
             .h_full()
             .child(header)
-            .child(documentation)
+            .child(
+                col()
+                    .w_full()
+                    .pl(space::NEAR)
+                    .pr(space::APART)
+                    .child(documentation),
+            )
             .child(content),
         &theme.kit,
     )

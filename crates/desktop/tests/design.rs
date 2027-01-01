@@ -3244,6 +3244,63 @@ fn the_mark_of_a_part_of_a_request_is_that_of_a_folder() {
 }
 
 #[test]
+fn documentation_looks_the_same_wherever_it_is_written() {
+    let folder = Folder::new();
+    for words in ["", "What it is for"] {
+        let mut shop = with_rules();
+        shop["routes"][0]["documentation"] = words.into();
+        shop["data"] = json!([{ "id": "abcd", "name": "Things", "documentation": words }]);
+        shop["callbacks"] = json!([
+            { "uuid": OTHER, "id": "cb01", "name": "Notify", "documentation": words }
+        ]);
+        let file = folder.environment("shop.json", &shop);
+        let mut rt = sized(&folder, vec![file], (1100.0, 720.0));
+        let looks = |rt: &mut Runtime<Window>, key: &str| {
+            let mut look = Vec::new();
+            for state in ["at rest", "hovered", "focused"] {
+                let [x, y, w, h] = keyed(rt, key).rect;
+                match state {
+                    "hovered" => rt.pointer_move(x + w / 2.0, y + h / 2.0),
+                    "focused" => rt.click(key),
+                    _ => rt.pointer_move(1.0, 1.0),
+                }
+                settle(rt);
+                let field = keyed(rt, key);
+                let inner = rt
+                    .elements()
+                    .into_iter()
+                    .filter(|e| e.path.starts_with(&field.path));
+                let inner: Vec<_> = inner
+                    .map(|e| {
+                        (
+                            e.rect,
+                            e.effective_fill,
+                            e.border_color,
+                            e.text,
+                            e.text_color,
+                        )
+                    })
+                    .collect();
+                look.push((state, inner));
+            }
+            look
+        };
+        let route = looks(&mut rt, "documentation");
+        for (place, key) in [
+            ("Data", "bucket-documentation"),
+            ("Callbacks", "callback-documentation"),
+        ] {
+            view(&mut rt, place);
+            settle(&mut rt);
+            let other = looks(&mut rt, key);
+            for (mine, its) in route.iter().zip(&other) {
+                assert_eq!(mine, its, "{place}, {words:?}");
+            }
+        }
+    }
+}
+
+#[test]
 fn what_resizes_the_sidebar_is_as_high_as_the_window() {
     let folder = Folder::new();
     let file = folder.environment("shop.json", &with_rules());

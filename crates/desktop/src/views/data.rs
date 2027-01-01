@@ -4,11 +4,11 @@ use mockaw_core::DataBucket;
 use rune::{El, col, el, row, text};
 use rune_kit::Kit;
 
-use super::setup::{documentation, thing_header};
+use super::setup::thing_header;
 use crate::Window;
 use crate::state::{Action, BucketChange, Document, Edit, View};
 use crate::theme::{Theme, space};
-use crate::views::widgets::{Code, copy_icon, editor, format_json, lens};
+use crate::views::widgets::{Code, copy_icon, documentation, editor, format_json, lens};
 use crate::views::{centered, muted};
 
 fn change(change: BucketChange) -> Action {
@@ -72,7 +72,7 @@ fn detail(window: &Window, document: &Document, bucket: &DataBucket, theme: &The
         &fields.documentation,
         |window: &mut Window| Some(&mut window.form.bucket.documentation),
         |text| change(BucketChange::Documentation(text)),
-        theme,
+        &theme.kit,
     );
     let value = lens(|window: &mut Window| Some(&mut window.form.bucket.value));
     let format = format_json(
@@ -108,7 +108,13 @@ fn detail(window: &Window, document: &Document, bucket: &DataBucket, theme: &The
         .w_full()
         .h_full()
         .child(header)
-        .child(documentation)
+        .child(
+            col()
+                .w_full()
+                .pl(space::NEAR)
+                .pr(space::APART)
+                .child(documentation),
+        )
         .child(content)
 }
 
