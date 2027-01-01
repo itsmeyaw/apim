@@ -241,12 +241,11 @@ fn dialogs(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
 pub(crate) fn dialog_open(window: &Window) -> bool {
     let workspace = &window.workspace;
     let unwritten = |e: &OpenEnvironment| e.save.problem.is_some();
-    let repairs = workspace.selected_environment();
     window.preferences.is_some()
         || window.specification.is_some()
         || window.palette.is_some()
         || window.duplicating
-        || window.repairs_open && repairs.is_some_and(|e| !e.repairs.is_empty())
+        || dialogs::listed(window).is_some()
         || workspace.offer.is_some()
         || workspace.reimport.is_some()
         || workspace.update.open

@@ -13,7 +13,7 @@ use crate::state::{
     UpdateAction, View, Workspace,
 };
 use crate::views::palette::Palette;
-use crate::views::{environments, library, openapi, preferences};
+use crate::views::{dialogs, environments, library, openapi, preferences};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Command {
@@ -226,7 +226,7 @@ pub(crate) fn modal_open(window: &Window) -> bool {
         || window.duplicating
         || window.specification.is_some()
         || workspace.reimport.is_some()
-        || window.repairs_open
+        || dialogs::listed(window).is_some()
         || workspace.update.open
         || workspace.offer.is_some()
         || workspace

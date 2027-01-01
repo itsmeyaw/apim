@@ -33,21 +33,14 @@ pub(super) const METHOD_WIDTH: f32 = 52.0;
 const LIST: &str = "route-list";
 const SCROLLED: &str = "route-list-scroll";
 
+pub(super) use crate::state::method_label;
+
 /// The new Routes a menu offers, in Mockoon's order.
 const KINDS: [(&str, RouteType, &rune::Icon); 3] = [
     ("CRUD Route", RouteType::Crud, &lucide::DATABASE),
     ("HTTP Route", RouteType::Http, &lucide::ZAP),
     ("WebSocket Route", RouteType::Ws, &lucide::RADIO),
 ];
-
-/// What a Route is called where its method is shown.
-pub(super) fn method_label(route: &Route) -> String {
-    match route.kind {
-        RouteType::Http => route.method.as_str().to_uppercase(),
-        RouteType::Crud => "CRUD".to_owned(),
-        RouteType::Ws => "WS".to_owned(),
-    }
-}
 
 fn open_menu(window: &mut Window, target: MenuTarget, at: MenuAt) {
     window.menu = Some(RowMenu { target, at });

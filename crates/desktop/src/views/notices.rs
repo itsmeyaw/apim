@@ -7,13 +7,15 @@ use rune_kit::{
     Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, StateColors,
 };
 
-use crate::Window;
 use crate::motion;
-use crate::state::{Action, Disk, DiskAction, EnvironmentId, OpenEnvironment, Problem, View};
+use crate::state::{
+    Action, Disk, DiskAction, EnvironmentId, MAX_PROBLEMS, OpenEnvironment, Problem, Told, View,
+};
 use crate::theme::{Theme, size, space};
 use crate::views::environments::failure;
 use crate::views::widgets::{Confirm, confirm, halves, lucide};
 use crate::views::{library, send};
+use crate::{Listing, Place, Window};
 
 /// Longer lists are cut, so that the notice leaves room for the rest of the panel.
 const SHOWN: usize = 6;
@@ -24,8 +26,11 @@ fn lines(all: &[String]) -> Vec<String> {
     let mut shown: Vec<&String> = all.iter().filter(|line| told.insert(*line)).collect();
     let cut = shown.len().saturating_sub(SHOWN);
     shown.truncate(SHOWN);
-    let more = (cut > 0).then(|| format!("and {cut} more"));
-    shown.into_iter().cloned().chain(more).collect()
+    shown.into_iter().cloned().chain(and_more(cut)).collect()
+}
+
+fn and_more(cut: usize) -> Option<String> {
+    (cut > 0).then(|| format!("and {cut} more"))
 }
 
 /// A band inside the panel that says what is wrong.
@@ -33,6 +38,8 @@ struct Notice {
     key: &'static str,
     colors: StateColors,
     words: String,
+    /// The message that `words` stands for. With it, `words` are cut to one line.
+    full: Option<String>,
     /// What else there is to say, under the words.
     more: Vec<El>,
     actions: Vec<El>,
@@ -44,6 +51,7 @@ impl Notice {
             key,
             colors: theme.kit.c.danger,
             words: words.into(),
+            full: None,
             more: Vec::new(),
             actions: Vec::new(),
         }
@@ -56,16 +64,21 @@ impl Notice {
         }
     }
 
-    /// One action is beside the words. More of them are under all that is said.
+    /// One action is beside the words, and so are all of them beside a single line. Else they are
+    /// under all that is said.
     fn build(self, dismiss: Option<El>, theme: &Theme) -> El {
         let k = &theme.kit;
         let words = text(self.words)
             .font(k.ty.ui)
             .color(self.colors.fg)
-            .wrap()
             .selectable(true)
             .w_full();
-        let (beside, below) = if self.actions.len() == 1 {
+        let single = self.full.is_some();
+        let words = match self.full {
+            Some(full) => words.truncate().help(full.clone()).description(full),
+            None => words.wrap(),
+        };
+        let (beside, below) = if single || self.actions.len() == 1 {
             (self.actions, None)
         } else {
             let some = !self.actions.is_empty();
@@ -167,12 +180,55 @@ fn not_saved(window: &Window, environment: &OpenEnvironment, theme: &Theme) -> O
     Some(notice.build(None, theme))
 }
 
-fn show_repairs(theme: &Theme) -> El {
-    Button::new("Show all repairs")
+fn show(listing: Listing, (key, label): (&'static str, &str), theme: &Theme) -> El {
+    Button::new(label)
         .variant(ButtonVariant::Neutral)
-        .on_press(|window: &mut Window| window.repairs_open = true)
+        .on_press(move |window: &mut Window| window.listing = Some(listing))
         .build(&small(&theme.kit))
-        .key("show-repairs")
+        .key(key)
+}
+
+/// What the Mock Server of `environment` reported and its Logs, if they are shown, do not list.
+pub(super) fn problems<'a>(window: &Window, environment: &'a OpenEnvironment) -> Vec<&'a String> {
+    if window.place() == Place::Logs {
+        environment.problems_not_in_logs()
+    } else {
+        environment.problems.iter().collect()
+    }
+}
+
+/// The newest problem of the Mock Server in one line, and the ways to the others.
+fn reported(window: &Window, environment: &OpenEnvironment, theme: &Theme) -> Option<El> {
+    let problems = problems(window, environment);
+    let (newest, others) = problems.split_last()?;
+    let told = Told::problem(newest);
+    let more = (!others.is_empty()).then(|| {
+        // Older ones may have made room for these.
+        let full = problems.len() >= MAX_PROBLEMS;
+        let label = format!("Show {}{} more", others.len(), if full { "+" } else { "" });
+        show(Listing::Problems, ("show-problems", &label), theme)
+    });
+    let requests = window.place() != Place::Logs && !environment.logs.store.list().is_empty();
+    let logs = requests.then(|| {
+        Button::new("Show Logs")
+            .variant(ButtonVariant::Neutral)
+            .on_press(send(|| Action::Show(View::Logs)))
+            .build(&small(&theme.kit))
+            .key("show-logs")
+    });
+    let notice = Notice {
+        full: Some(told.full),
+        actions: more.into_iter().chain(logs).collect(),
+        ..Notice::warning("problems", one_line(&told.words), theme)
+    };
+    let id = environment.id;
+    let dismiss = dismiss(move || Action::DismissProblems(id), theme);
+    Some(notice.build(Some(dismiss), theme))
+}
+
+/// What is said of an error in a Template can have more lines.
+fn one_line(words: &str) -> String {
+    words.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Opens the settings of the Environment with the cursor where its port is typed.
@@ -270,16 +326,20 @@ fn on_disk(window: &Window, environment: &OpenEnvironment, disk: &Disk, theme: &
 }
 
 /// The values that were replaced, in two columns.
-fn repaired(repairs: &[String], theme: &Theme) -> Vec<El> {
-    let lines = lines(repairs);
-    let pairs = lines.chunks(2).map(|pair| {
-        let half = |at: usize| {
-            pair.get(at)
-                .map_or_else(col, |line| about(line.clone(), theme))
-        };
-        halves(half(0), half(1))
+fn repaired(repairs: &[Told], theme: &Theme) -> Vec<El> {
+    let shown = repairs.iter().take(SHOWN).map(|told| {
+        let full = told.full.clone();
+        about(told.words.clone(), theme)
+            .help(full.clone())
+            .description(full)
     });
-    pairs.collect()
+    let more = and_more(repairs.len().saturating_sub(SHOWN));
+    let mut lines = shown.chain(more.map(|more| about(more, theme)));
+    let mut pairs = Vec::new();
+    while let Some(left) = lines.next() {
+        pairs.push(halves(left, lines.next().unwrap_or_else(col)));
+    }
+    pairs
 }
 
 pub(super) fn environment(
@@ -298,18 +358,16 @@ pub(super) fn environment(
         };
         notices.push(notice.build(None, theme));
     }
-    if !environment.problems.is_empty() {
-        let problems = lines(&environment.problems);
-        let notice = Notice {
-            more: vec![about(problems.join("\n"), theme)],
-            ..Notice::warning("problems", "The Mock Server reported problems", theme)
-        };
-        let dismiss = dismiss(move || Action::DismissProblems(id), theme);
-        notices.push(notice.build(Some(dismiss), theme));
-    }
+    notices.extend(reported(window, environment, theme));
     if !environment.repairs.is_empty() {
         let words = "Invalid values were replaced on open. The file has not been changed.";
-        let all = (environment.repairs.len() > SHOWN).then(|| show_repairs(theme));
+        let all = (environment.repairs.len() > SHOWN).then(|| {
+            show(
+                Listing::Repairs,
+                ("show-repairs", "Show all repairs"),
+                theme,
+            )
+        });
         let notice = Notice {
             more: repaired(&environment.repairs, theme),
             actions: all.into_iter().collect(),

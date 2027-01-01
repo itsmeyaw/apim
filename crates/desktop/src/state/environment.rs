@@ -1,11 +1,13 @@
 //! One entry of the list of open Environments.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use mockaw_core::{RouteType, TlsOptions};
 
 use super::preferences::Served;
-use super::{Disk, Document, EnvironmentId, Logs, MAX_PROBLEMS, Save, curl};
+use super::told::callback_failure;
+use super::{Disk, Document, EnvironmentId, Logs, MAX_PROBLEMS, Save, Told, curl};
 
 #[derive(Debug)]
 pub struct OpenEnvironment {
@@ -31,7 +33,7 @@ pub struct OpenEnvironment {
     /// What was selected when this was opened.
     pub(super) before: Option<EnvironmentId>,
     /// What was replaced by a default when the file was opened.
-    pub repairs: Vec<String>,
+    pub repairs: Vec<Told>,
     /// What the Mock Server reported since it was last started.
     pub problems: Vec<String>,
     pub logs: Logs,
@@ -148,15 +150,34 @@ impl OpenEnvironment {
         }
     }
 
-    /// Whether `problem` would be listed: it is not yet, and there is room.
+    /// Whether `problem` is not listed yet.
     pub(super) fn takes_problem(&self, problem: &str) -> bool {
-        self.problems.len() < MAX_PROBLEMS && !self.problems.iter().any(|listed| listed == problem)
+        !self.problems.iter().any(|listed| listed == problem)
     }
 
+    /// Lists `problem` as the newest. The oldest makes room for it.
     pub(super) fn add_problem(&mut self, problem: String) {
         if self.takes_problem(&problem) {
+            if self.problems.len() >= MAX_PROBLEMS {
+                self.problems.remove(0);
+            }
             self.problems.push(problem);
         }
+    }
+
+    /// The problems that Logs do not hold as failed Callbacks, also if their filter hides those.
+    pub fn problems_not_in_logs(&self) -> Vec<&String> {
+        let kept = self.logs.store.list();
+        let failed: HashSet<String> = kept
+            .iter()
+            .filter(|transaction| transaction.status == 0)
+            .filter_map(|transaction| {
+                let reason = transaction.response_body.as_ref()?.text().0;
+                Some(callback_failure(transaction.callback.as_ref()?, &reason))
+            })
+            .collect();
+        let missing = self.problems.iter().filter(|told| !failed.contains(*told));
+        missing.collect()
     }
 
     /// The Environment's name, or the file's while there is none to show.

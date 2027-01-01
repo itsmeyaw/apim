@@ -10,7 +10,7 @@ use std::{fs, thread};
 use common::{Folder, get, launch, named, port, shop, shown, wait, window};
 use mockaw_desktop::state::{Content, MAX_PROBLEMS, Server};
 use mockaw_desktop::{Launch, Places, Window};
-use rune::{Key, KeyEvent, Runtime};
+use rune::{Key, KeyEvent, Mods, Runtime};
 use serde_json::json;
 
 fn loaded(window: &Window) -> bool {
@@ -161,7 +161,7 @@ fn a_route_that_cannot_be_served_is_reported_on_its_environment() {
         running("Shop")(w) && !named(w, "Shop").problems.is_empty()
     });
 
-    assert!(shown(&rt).contains("The Mock Server reported problems"));
+    assert!(noticed(&rt));
 }
 
 /// A running Environment `Shop` with Routes `f0` to `f20`, whose answers cannot be rendered, so
@@ -198,6 +198,14 @@ fn fail(port: u16, number: usize) {
     );
 }
 
+/// Whether there is a notice about what the Mock Server reported.
+fn noticed(rt: &Runtime<Window>) -> bool {
+    let elements = rt.elements();
+    elements
+        .iter()
+        .any(|e| e.key.as_deref() == Some("problems"))
+}
+
 /// The Routes of the problems listed now.
 fn reported(window: &Window) -> Vec<&str> {
     let problems = &named(window, "Shop").problems;
@@ -210,14 +218,14 @@ fn a_dismissed_problem_that_happens_again_is_shown_again() {
     let (_folder, mut rt, port) = failing();
     fail(port, 0);
     wait(&mut rt, "the report", |w| reported(w) == ["/f0"]);
-    assert!(shown(&rt).contains("The Mock Server reported problems"));
+    assert!(noticed(&rt));
 
     click(&mut rt, "button", "Dismiss");
-    assert!(!shown(&rt).contains("The Mock Server reported problems"));
+    assert!(!noticed(&rt));
 
     fail(port, 0);
     wait(&mut rt, "the report again", |w| reported(w) == ["/f0"]);
-    assert!(shown(&rt).contains("The Mock Server reported problems"));
+    assert!(noticed(&rt));
 }
 
 #[test]
@@ -226,16 +234,29 @@ fn the_limit_on_problems_counts_those_listed_now() {
     for number in 0..=MAX_PROBLEMS {
         fail(port, number);
     }
+    let last = format!("/f{MAX_PROBLEMS}");
+    // The oldest made room for the newest.
     wait(&mut rt, "the reports", |w| {
-        reported(w).len() == MAX_PROBLEMS
+        reported(w).len() == MAX_PROBLEMS && reported(w).last() == Some(&&*last)
     });
+    assert!(!reported(&rt.state).contains(&"/f0"));
+    click(
+        &mut rt,
+        "button",
+        &format!("Show {}+ more", MAX_PROBLEMS - 1),
+    );
+    let all = shown(&rt);
+    assert!(all.contains("Only the newest"), "{all}");
+    assert!(all.contains("/f1: Error"), "{all}");
+    rt.key(KeyEvent {
+        key: Key::Escape,
+        mods: Mods::NONE,
+    });
+    rt.frame(1.0 / 60.0);
 
     click(&mut rt, "button", "Dismiss");
-    fail(port, MAX_PROBLEMS);
-    let last = format!("/f{MAX_PROBLEMS}");
-    wait(&mut rt, "the one that had no room", |w| {
-        reported(w) == [&last]
-    });
+    fail(port, 0);
+    wait(&mut rt, "one again", |w| reported(w) == ["/f0"]);
 }
 
 #[test]

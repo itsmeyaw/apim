@@ -417,6 +417,12 @@ impl Workspace {
     }
 
     fn change_list(&mut self, action: LogsAction) {
+        // Who empties the list has seen the failed Callbacks in it.
+        if matches!(action, LogsAction::Clear)
+            && let Some(entry) = self.selected.and_then(|id| self.environment_mut(id))
+        {
+            entry.problems = entry.problems_not_in_logs().into_iter().cloned().collect();
+        }
         let Some(logs) = self.selected_logs() else {
             return;
         };

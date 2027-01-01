@@ -88,6 +88,13 @@ enum Place {
     Route,
 }
 
+/// What a notice has too little room for.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Listing {
+    Repairs,
+    Problems,
+}
+
 /// The state of the window.
 pub struct Window {
     pub workspace: Workspace,
@@ -110,7 +117,8 @@ pub struct Window {
     callback_side: Side,
     /// Drags in the Route list.
     sortable: SortableState,
-    repairs_open: bool,
+    /// The list that is shown in full over the window.
+    listing: Option<Listing>,
     /// The menu of the Environment column, while it is open.
     files_menu: Option<MenuAt>,
     /// The Environment whose menu is open, and where.
@@ -157,7 +165,7 @@ impl Window {
             callback_headers: false,
             callback_side: Side::default(),
             sortable: SortableState::default(),
-            repairs_open: false,
+            listing: None,
             files_menu: None,
             environment_menu: None,
             specification: None,

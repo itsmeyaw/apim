@@ -714,6 +714,77 @@ fn callbacks_and_web_sockets_are_listed_within_the_limit() {
     });
 }
 
+#[test]
+fn a_failed_callback_is_told_in_one_line_and_in_logs_only_by_their_list() {
+    let folder = Folder::new();
+    // Not a free port, which another test may take.
+    let mut mock = callbacks_and_a_web_socket(1);
+    // This one never gets as far as Logs.
+    let mut broken = mock["callbacks"][0].clone();
+    broken["uuid"] = "44444444-4444-4444-8444-444444444443".into();
+    broken["name"] = "broken".into();
+    broken["uri"] = "{{".into();
+    mock["callbacks"]
+        .as_array_mut()
+        .expect("a list")
+        .push(broken);
+    let sent = json!([{ "uuid": "44444444-4444-4444-8444-444444444443", "latency": 0 }]);
+    mock["routes"][1]["responses"][0]["callbacks"] = sent;
+    mock["callbacks"][0]["uri"] = "http://127.0.0.1:1/".into();
+    let file = folder.environment("mock.json", &mock);
+    let mut rt = started(&folder, &[&file], &["Mock"]);
+    let port = port(&rt.state, "Mock");
+    let problems = |w: &Window| named(w, "Mock").problems.len();
+    let notice = |rt: &Runtime<Window>| {
+        let mut all = rt.elements().into_iter();
+        all.find(|e| e.path.contains("/problems/") && e.help.is_some() && e.text.is_some())
+    };
+
+    get(port, "/go");
+    wait(&mut rt, "both failures", |w| problems(w) == 2);
+    let line = notice(&rt).expect("the notice");
+    let words = line.text.as_deref().unwrap_or_default();
+    assert!(words.starts_with("Callback "), "{words}");
+    assert!(words.contains(" failed: "), "{words}");
+    assert!(!words.contains("os error"), "{words}");
+    let full = line.help.as_deref().unwrap_or_default();
+    assert!(
+        full.starts_with("Error while executing callback: "),
+        "{full}"
+    );
+
+    click(&mut rt, "button", "Show 1 more");
+    let text = shown(&rt);
+    for name in ["Callback answered failed", "Callback unheard failed"] {
+        assert!(text.contains(name), "{name}: {text}");
+    }
+    rt.key(KeyEvent {
+        key: Key::Escape,
+        mods: Mods::NONE,
+    });
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+
+    click(&mut rt, "button", "Show Logs");
+    wait(&mut rt, "the list", |w| listed(w) == 3);
+    rt.frame(1.0 / 60.0);
+    assert!(notice(&rt).is_none());
+
+    // What no row of the list says is told here too.
+    get(port, "/heard");
+    wait(&mut rt, "the third", |w| problems(w) == 3);
+    rt.frame(1.0 / 60.0);
+    let line = notice(&rt).expect("the notice");
+    let words = line.text.as_deref().unwrap_or_default();
+    assert!(words.starts_with("Callback broken failed: "), "{words}");
+    assert!(rt.find_by_role("button", "Show Logs").is_err());
+
+    // An emptied list does not bring back what was in it.
+    rt.update(|window, tx| window.dispatch(Action::Logs(LogsAction::Clear), tx));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(problems(&rt.state), 1);
+}
+
 /// Answers the save dialog with `file`, or cancels it. Returns the name it offered.
 #[expect(clippy::expect_used, reason = "a test helper fails the test")]
 fn save_as(rt: &mut Runtime<Window>, file: Option<&Path>) -> String {

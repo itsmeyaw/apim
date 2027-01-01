@@ -1,4 +1,4 @@
-//! What lies over the window: questions before edits are lost, the whole list of repairs and the
+//! What lies over the window: questions before edits are lost, the whole lists of notices and the
 //! notice that undoes a deletion.
 
 use rune::{El, col, row, text};
@@ -7,13 +7,14 @@ use rune_kit::{
     headless,
 };
 
-use crate::Window;
 use crate::motion;
-use crate::state::{Action, OpenEnvironment};
+use crate::state::{Action, MAX_PROBLEMS, OpenEnvironment, Told};
 use crate::theme::{Theme, size, space};
+use crate::views::notices::problems;
 use crate::views::routes::method_label;
 use crate::views::widgets::{NARROW, WIDER, dialog, lucide, pressable, question};
-use crate::views::{commands, logs, scrolling_rows, scrolling_within, send};
+use crate::views::{commands, logs, muted, scrolling_rows, scrolling_within, send};
+use crate::{Listing, Window};
 
 /// Two choices at the foot of a dialog; the first is the safe one and has the focus.
 fn choices(
@@ -100,29 +101,55 @@ fn closing(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
     question(dialog, theme, layer);
 }
 
-fn repairs(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
-    let environment = window.workspace.selected_environment();
-    let repairs = environment.map_or(&[][..], |e| &e.repairs);
+/// The list that is open, if there is still something in it.
+pub(super) fn listed(window: &Window) -> Option<(&'static str, Vec<Told>)> {
+    let listing = window.listing?;
+    let environment = window.workspace.selected_environment()?;
+    let (title, all) = match listing {
+        Listing::Repairs => ("Values replaced on open", environment.repairs.clone()),
+        Listing::Problems => {
+            let problems = problems(window, environment);
+            let newest_first = problems.into_iter().rev();
+            let told = newest_first.map(|full| Told::problem(full)).collect();
+            ("Problems of the Mock Server", told)
+        }
+    };
+    (!all.is_empty()).then_some((title, all))
+}
+
+/// A message, and under it all that it says, if that is more.
+fn told(told: Told, theme: &Theme) -> El {
     let k = &theme.kit;
-    let lines = repairs.iter().map(|line| {
-        text(line.clone())
-            .font(k.ty.ui)
-            .color(k.c.text_base)
-            .wrap()
-            .selectable(true)
-            .w_full()
+    let line = |words: String, color| text(words).color(color).wrap().selectable(true).w_full();
+    let more = told.full != told.words;
+    col()
+        .w_full()
+        .child(line(told.words, k.c.text_base).font(k.ty.ui))
+        .children(more.then(|| line(told.full, k.c.text_muted).font(k.ty.caption())))
+}
+
+fn listing(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
+    let Some((title, all)) = listed(window) else {
+        return;
+    };
+    let full = matches!(window.listing, Some(Listing::Problems)) && all.len() >= MAX_PROBLEMS;
+    let only = full.then(|| {
+        let words = format!("Only the newest {MAX_PROBLEMS} are kept.");
+        muted(words, theme).font(theme.kit.ty.caption())
     });
-    let all = Dialog::new("repairs-all", "Values replaced on open")
+    let lines = all.into_iter().map(|one| told(one, theme));
+    let all = Dialog::new("listing", title)
         .width(WIDER)
         .body_padded(true)
-        .open(window.repairs_open && !repairs.is_empty())
-        .on_close(|window: &mut Window| window.repairs_open = false)
+        .open(true)
+        .on_close(|window: &mut Window| window.listing = None)
         .child(scrolling_within(
             col()
-                .key("all-repairs")
+                .key("listed")
                 .max_h(360.0)
                 .gap(space::NEAR)
-                .children(lines),
+                .children(lines)
+                .children(only),
             &theme.kit,
         ));
     dialog(all, theme, layer);
@@ -313,7 +340,7 @@ fn exporting(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
 
 pub(super) fn views(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
     toasts(window, theme, layer);
-    repairs(window, theme, layer);
+    listing(window, theme, layer);
     duplicate_to(window, theme, layer);
     closing(window, theme, layer);
     quitting(window, theme, layer);

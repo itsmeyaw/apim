@@ -171,9 +171,13 @@ fn a_problem_is_listed_once_and_the_limit_counts_those_listed_now() {
     for number in 1..MAX_PROBLEMS {
         workspace.apply(report(&number.to_string()));
     }
-    assert!(!workspace.changes_the_window(&report("b")));
+    // The oldest makes room for a new one.
+    assert!(workspace.changes_the_window(&report("b")));
     workspace.apply(report("b"));
-    assert_eq!(workspace.environments[0].problems.len(), MAX_PROBLEMS);
+    let problems = &workspace.environments[0].problems;
+    assert_eq!(problems.len(), MAX_PROBLEMS);
+    assert!(!problems.contains(&"a".to_owned()));
+    assert_eq!(problems.last().map(String::as_str), Some("b"));
 
     workspace.apply(Action::DismissProblems(id));
     assert!(workspace.changes_the_window(&report("a")));

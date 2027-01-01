@@ -499,7 +499,7 @@ fn all_repairs_can_be_read() {
     ui::show_route(&mut rt);
     let repairs = rt.state.workspace.environments[0].repairs.clone();
     assert!(repairs.len() > 4, "{repairs:?}");
-    let last = repairs.last().expect("one").clone();
+    let last = repairs.last().expect("one").words.clone();
 
     // As it stands in the JSON of the accessibility tree.
     let last = json!(last).to_string();

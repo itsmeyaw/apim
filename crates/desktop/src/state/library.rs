@@ -5,9 +5,11 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 use mockaw_core::openapi::Format;
-use mockaw_core::{Environment, Method, Opened, Route, RouteType};
+use mockaw_core::{Environment, Method, Opened, Route};
 
-use super::{Content, Document, Effect, EnvironmentId, HarExport, ImportStep, View, Workspace};
+use super::{
+    Content, Document, Effect, EnvironmentId, HarExport, ImportStep, View, Workspace, method_label,
+};
 
 /// An Environment of Mockoon's that can be copied.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -162,14 +164,9 @@ pub struct Found {
 
 impl Addition {
     fn new(route: &Route, response: Option<u16>) -> Self {
-        let label = match route.kind {
-            RouteType::Http => route.method.as_str().to_uppercase(),
-            RouteType::Crud => "CRUD".to_owned(),
-            RouteType::Ws => "WS".to_owned(),
-        };
         Self {
             method: route.method,
-            route: (label, format!("/{}", route.endpoint)),
+            route: (method_label(route), format!("/{}", route.endpoint)),
             response,
         }
     }

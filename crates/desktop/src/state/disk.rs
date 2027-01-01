@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use mockaw_core::Opened;
 
+use super::told::repairs;
 use super::{Content, Document, Effect, EnvironmentId, Problem, Server, WatchMode, Workspace};
 
 /// Tells one content of a file from another: its length and a hash.
@@ -127,7 +128,7 @@ impl Workspace {
     }
 
     /// Replaces the Environment with what the file holds, keeping the selection.
-    fn take(&mut self, id: EnvironmentId, stamp: Stamp, theirs: Opened) -> Vec<Effect> {
+    fn take(&mut self, id: EnvironmentId, stamp: Stamp, mut theirs: Opened) -> Vec<Effect> {
         let undo = self.undo.take().filter(|undo| undo.id != id);
         self.undo = undo;
         let Some(entry) = self.environment_mut(id) else {
@@ -136,7 +137,7 @@ impl Workspace {
         entry.disk = None;
         entry.save.problem = None;
         entry.save.saved = entry.save.revision;
-        entry.repairs.clone_from(&theirs.explained);
+        entry.repairs = repairs(&mut theirs);
         let mut document = Document::new(theirs);
         if let Content::Loaded(old) = &entry.content {
             document.carry_over(old);

@@ -385,8 +385,11 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
 
 - A file that is missing or cannot be read stays in the list of open Environments with its error.
   Mockoon drops it from the list.
-- What was repaired on open is worded for a person: `"latency" was missing and is now 0`.
-  `validate` prints Mockoon's wording.
+- What was repaired on open is worded for a person and names the Route and Response:
+  `"responseMode" of Route GET /search was not valid, so it is now not set`. `validate` prints
+  Mockoon's wording.
+- A failed Callback is told in few words; its tooltip has the message of the server. Logs do not
+  repeat it above their list.
 - A running Mock Server has a Restart button and a Stop button. Mockoon has one button that becomes
   "restart" only after a change that needs it.
 - A disabled Route has an icon that says so, besides being dimmed.

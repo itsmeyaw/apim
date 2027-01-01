@@ -16,6 +16,7 @@ mod recorded;
 mod save;
 mod server;
 mod sockets;
+mod told;
 mod update;
 
 use std::collections::{BTreeMap, HashSet};
@@ -41,9 +42,10 @@ pub use parts::{BucketChange, CallbackChange, RuleChange, SendChange, TlsChange}
 pub use preferences::{Settings, ThemeChoice, WatchMode};
 pub use save::{Problem, Save};
 pub use sockets::{SocketEntry, SocketEvent};
+pub use told::{Told, method_label};
 pub use update::{Install, Release, Step, Update, UpdateAction, UpdateEffect, UpdateFound};
 
-/// How many server problems one Environment lists at a time.
+/// How many server problems one Environment lists at a time: the newest.
 pub const MAX_PROBLEMS: usize = 20;
 
 /// How long after the last edit a file is written, as Mockoon waits.
@@ -951,7 +953,7 @@ impl Workspace {
         let entry = &mut self.environments[position];
         match result {
             Ok(mut opened) => {
-                entry.repairs = mem::take(&mut opened.explained);
+                entry.repairs = told::repairs(&mut opened);
                 let mut document = Document::new(*opened);
                 if let Some(disabled) = self.remembered.disabled_routes.get(&entry.path) {
                     document.disabled = disabled.iter().cloned().collect();
