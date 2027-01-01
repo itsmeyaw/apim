@@ -476,6 +476,19 @@ pub(crate) fn leading() -> TextStyle {
     TextStyle::new(15.0, LEADS).lh(24.0)
 }
 
+/// What a pane says that has nothing to show.
+pub(crate) fn heading() -> TextStyle {
+    TextStyle {
+        tracking: -0.19,
+        ..TextStyle::new(19.0, LEADS).lh(26.0)
+    }
+}
+
+/// The keys of a command, at the end of its row.
+pub(crate) fn keys() -> TextStyle {
+    TextStyle::new(11.0, 440.0).lh(16.0)
+}
+
 #[derive(Clone)]
 pub(crate) struct Theme {
     pub(crate) kit: Kit,

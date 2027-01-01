@@ -14,8 +14,8 @@ use crate::state::{
 };
 use crate::theme::{Theme, space};
 use crate::views::commands::{self, Command};
-use crate::views::widgets::{self, OpenMenu, lucide};
-use crate::views::{centered, environments, hint, muted, openapi, scrolling_within, send, title};
+use crate::views::widgets::{self, OpenMenu, Way, blank, logo, lucide, says, ways};
+use crate::views::{hint, muted, openapi, scrolling_within, send};
 
 fn library(
     action: impl Fn() -> LibraryAction + 'static,
@@ -342,62 +342,50 @@ fn copy_button(words: String, chosen: usize, k: &Kit) -> El {
     }
 }
 
+/// The size of the app's mark on the first screen.
+const MARK: f32 = 48.0;
+
+/// What can be done while nothing is open.
+const WAYS: [Way; 4] = [
+    Way {
+        key: "new-first",
+        icon: &lucide::PLUS,
+        name: "New Environment…",
+        about: "Starts empty, in a file you choose",
+        command: Command::NewEnvironment,
+    },
+    Way {
+        key: "open-first",
+        icon: &lucide::FOLDER_OPEN,
+        name: "Open a file…",
+        about: "An Environment File or an OpenAPI specification",
+        command: Command::OpenEnvironment,
+    },
+    Way {
+        key: "example-first",
+        icon: &lucide::FLASK_CONICAL,
+        name: "Try the example",
+        about: "A small API that is ready to run",
+        command: Command::AddExample,
+    },
+    Way {
+        key: "mockoon-first",
+        icon: &lucide::FILE_INPUT,
+        name: "Copy from Mockoon…",
+        about: "Mockoon’s own files stay unchanged",
+        command: Command::CopyFromMockoon,
+    },
+];
+
 /// The first screen, and the screen after the last Environment was closed.
 pub(super) fn welcome(theme: &Theme) -> El {
-    let k = &theme.kit;
-    let button = |label: &str, key: &str, icon, variant, run: fn(&mut Window, &mut Tx)| {
-        Button::new(label)
-            .icon(icon)
-            .variant(variant)
-            .on_press(run)
-            .build(k)
-            .w(200.0)
-            .key(key)
-    };
-    let buttons = col()
-        .gap(space::NEAR)
-        .items_center()
-        .child(button(
-            "New Environment…",
-            "new-first",
-            &lucide::PLUS,
-            ButtonVariant::Submit,
-            environments::choose_new_file,
-        ))
-        .child(button(
-            "Open a file…",
-            "open-first",
-            &lucide::FOLDER_OPEN,
-            ButtonVariant::Neutral,
-            environments::choose_files,
-        ))
-        .child(button(
-            "Try the example",
-            "example-first",
-            &lucide::FLASK_CONICAL,
-            ButtonVariant::Neutral,
-            |window, tx| window.dispatch(Action::Library(LibraryAction::Example), tx),
-        ))
-        .child(button(
-            "Copy from Mockoon…",
-            "mockoon-first",
-            &lucide::FILE_INPUT,
-            ButtonVariant::Ghost,
-            |window, tx| {
-                let find = Action::Library(LibraryAction::FindMockoon(None));
-                window.dispatch(find, tx);
-            },
-        ));
-    centered()
-        .key("nothing-open")
-        .child(title("No Environment is open", theme))
-        .child(muted(
-            "An Environment is one mock API with its Routes and Responses.",
-            theme,
-        ))
-        .child(buttons.py(space::NEAR))
-        .child(muted(
-            "You can also drop files on this window: Environment Files and OpenAPI specifications.",
-            theme,
-        ))
+    let about = "An Environment is one mock API with its Routes and Responses. It is a file, and \
+                 runs on a port of your computer.";
+    blank([
+        logo(MARK),
+        says("No Environment is open", [muted(about, theme)], theme),
+        ways(&WAYS, theme),
+        muted("You can also drop files on this window.", theme),
+    ])
+    .key("nothing-open")
 }
