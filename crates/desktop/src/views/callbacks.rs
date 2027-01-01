@@ -1,7 +1,7 @@
 //! The Callbacks of the Environment: the list, and the request the selected one sends.
 
 use mockaw_core::{Callback, Method};
-use rune::{El, ScrollSpec, col, row};
+use rune::{El, col, row};
 use rune_kit::{SegmentedControl, SelectOption};
 
 use super::body::{self, Body, Changes, Keys};
@@ -11,7 +11,7 @@ use crate::motion::{self, side};
 use crate::state::{Action, CallbackChange, Document, Edit, HeaderList};
 use crate::theme::{Theme, space};
 use crate::views::widgets::{Choice, headers, input, lens, select};
-use crate::views::{counted, muted, scrolling};
+use crate::views::{counted, muted, scrolling, scrolling_within};
 
 /// The Environment and the size of the editor's box.
 type Shown<'a> = (&'a Document, Option<[f32; 2]>);
@@ -167,8 +167,8 @@ fn part(
     let column = col().grow(1.0);
     let (key, content) = if window.callback_headers {
         let headers = headers(window, HeaderList::Callback, &theme.kit);
-        let column = scrolling(column).h(0.0).min_h(160.0);
-        ("headers", column.child(headers))
+        let column = column.h(0.0).min_h(160.0).child(headers);
+        ("headers", scrolling_within(column, &theme.kit))
     } else {
         let body = request_body(window, shown, callback, theme, layer);
         ("body", column.child(body))
@@ -215,22 +215,22 @@ fn detail(
         .child(col().grow(1.0).min_w(0.0).child(uri));
     let shown = window.callback_headers;
     let content = part(window, (document, room), callback, theme, layer);
-    col()
-        .key("callback")
-        .w_full()
-        .h_full()
-        .px(space::EDGE)
-        .py(space::FIELD)
-        .gap(space::NEAR)
-        .scroll(ScrollSpec {
-            stick_bottom: false,
-        })
-        .child(top)
-        .child(documentation)
-        .child(request)
-        .children(warning)
-        .child(row().child(tabs(callback, shown, theme)))
-        .child(content)
+    scrolling(
+        col()
+            .key("callback")
+            .w_full()
+            .h_full()
+            .px(space::EDGE)
+            .py(space::FIELD)
+            .gap(space::NEAR)
+            .child(top)
+            .child(documentation)
+            .child(request)
+            .children(warning)
+            .child(row().child(tabs(callback, shown, theme)))
+            .child(content),
+        &theme.kit,
+    )
 }
 
 pub(super) fn view(

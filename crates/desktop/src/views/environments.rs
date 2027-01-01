@@ -1,6 +1,6 @@
 //! The column of open Environments.
 
-use rune::{Color, El, FileDialogOptions, Icon, ScrollSpec, Tx, col, row, text};
+use rune::{Color, El, FileDialogOptions, Icon, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, MenuItem, glyphs};
 
 use crate::Window;
@@ -8,7 +8,9 @@ use crate::state::{Action, Content, Disk, EnvironmentId, Listed, OpenEnvironment
 use crate::theme::{Theme, space};
 use crate::views::commands::Command;
 use crate::views::widgets::{MenuAt, OpenMenu, at_end, lucide, mark, menu, more, with_keys};
-use crate::views::{self, ROW_PADDING, column_title, detail, library, marked, reveal, send};
+use crate::views::{
+    self, ROW_PADDING, column_title, detail, library, marked, reveal, scrolling, send,
+};
 
 pub(super) fn choose_files(_: &mut Window, tx: &mut Tx) {
     let options = FileDialogOptions {
@@ -364,7 +366,7 @@ pub(super) fn view(window: &Window, theme: &Theme, layer: &mut Vec<El>) -> El {
         .h_full()
         .fill(k.c.layer_01)
         .child(title(theme))
-        .child(
+        .child(scrolling(
             col()
                 .key("environment-list")
                 .role("list")
@@ -374,11 +376,9 @@ pub(super) fn view(window: &Window, theme: &Theme, layer: &mut Vec<El>) -> El {
                 .min_h(0.0)
                 .px(space::EDGE - ROW_PADDING)
                 .gap(2.0)
-                .scroll(ScrollSpec {
-                    stick_bottom: false,
-                })
                 .children(entries),
-        );
+            k,
+        ));
     library::menu(window, theme, layer);
     if let Some((id, at)) = &window.environment_menu {
         let open = OpenMenu {

@@ -16,7 +16,7 @@ use crate::views::widgets::{
     Combo, Confirm, Number, act, at_end, combo, confirm, explain, headers, input, labelled, lens,
     lucide, number, number_lens, query,
 };
-use crate::views::{counted, muted, scrolling};
+use crate::views::{counted, muted, scrolling_within};
 
 /// What is shown of the selected Response.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -400,12 +400,8 @@ fn typed_body(
 }
 
 /// A tab that scrolls on its own.
-fn scrolled(content: El) -> El {
-    scrolling(col())
-        .h(0.0)
-        .grow(1.0)
-        .min_h(160.0)
-        .child(content)
+fn scrolled(content: El, k: &Kit) -> El {
+    scrolling_within(col().h(0.0).grow(1.0).min_h(160.0).child(content), k)
 }
 
 pub(super) fn content(
@@ -419,16 +415,16 @@ pub(super) fn content(
     let (document, route, response) = selected;
     let content = match tab {
         Tab::Body if document.is_crud_default(response) => {
-            scrolled(crud(window, document, response, theme, layer))
+            scrolled(crud(window, document, response, theme, layer), k)
         }
         Tab::Body => col()
             .w_full()
             .grow(1.0)
             .child(typed_body(window, selected, room, theme, layer)),
-        Tab::Headers => scrolled(headers(window, HeaderList::Response, k)),
-        Tab::Rules => scrolled(rules::view(window, route, response, theme, layer)),
-        Tab::Callbacks => scrolled(callbacks::view(window, document, response, theme, layer)),
-        Tab::Settings => scrolled(settings::view(window, route, response, theme, layer)),
+        Tab::Headers => scrolled(headers(window, HeaderList::Response, k), k),
+        Tab::Rules => scrolled(rules::view(window, route, response, theme, layer), k),
+        Tab::Callbacks => scrolled(callbacks::view(window, document, response, theme, layer), k),
+        Tab::Settings => scrolled(settings::view(window, route, response, theme, layer), k),
     };
     let frame = col().key("tab-content").w_full().grow(1.0);
     motion::tab(frame, window.response_side, format!("{tab:?}"), content)

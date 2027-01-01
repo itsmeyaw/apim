@@ -5,7 +5,7 @@ use std::borrow::Cow;
 
 use mockaw_core::Method;
 use mockaw_server::{Headers, Transaction};
-use rune::{Color, El, Icon, Key, KeyEvent, ScrollSpec, TextStyle, Tx, col, row, text};
+use rune::{Color, El, Icon, Key, KeyEvent, TextStyle, Tx, col, row, text};
 use rune_kit::code_editor::CodeEditor;
 use rune_kit::shell::SplitPane;
 use rune_kit::{Button, ButtonVariant, Kit, MenuItem, glyphs};
@@ -25,7 +25,8 @@ use crate::views::widgets::{
     lucide, mark, menu, toggle, with_icon, with_keys,
 };
 use crate::views::{
-    ROW_PADDING, centered, column_title, library, marked, muted, send, socket_log, title,
+    ROW_PADDING, centered, column_title, library, marked, muted, scroll_bar, scrolling, send,
+    socket_log, title,
 };
 
 /// The width of the view from which the toolbar has room for icons.
@@ -305,6 +306,7 @@ fn item(window: &Window, index: usize, theme: &Theme) -> El {
 }
 
 fn list(window: &Window, logs: &Logs, theme: &Theme) -> El {
+    let k = &theme.kit;
     let version = (window.workspace.selected, logs.version);
     let theme = theme.clone();
     let rows = col()
@@ -320,19 +322,19 @@ fn list(window: &Window, logs: &Logs, theme: &Theme) -> El {
             move |window: &Window, index| item(window, index, &theme),
         )
         .virtual_rows_version(version);
-    col()
-        .key(LIST)
-        .role("listbox")
-        .label("Requests")
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .px(space::EDGE - ROW_PADDING)
-        .focus_group()
-        .scroll(ScrollSpec {
-            stick_bottom: false,
-        })
-        .child(rows)
+    scrolling(
+        col()
+            .key(LIST)
+            .role("listbox")
+            .label("Requests")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .px(space::EDGE - ROW_PADDING)
+            .focus_group()
+            .child(rows),
+        k,
+    )
 }
 
 /// Escape empties the filter.
@@ -600,6 +602,7 @@ pub(super) fn body(
                 .highlight_matching_brackets(false)
                 .indent_with_tab(false)
                 .max_height(BODY_HEIGHT)
+                .scroll_bar_styled(scroll_bar(k))
                 .on_edit_opt(move |window: &mut Window| {
                     edit(window).and_then(|field| field.edit.as_mut())
                 })
@@ -868,20 +871,20 @@ fn detail(window: &Window, environment: &OpenEnvironment, theme: &Theme) -> El {
         Entry::Http(t) => transaction_detail(window, environment, t, theme),
         Entry::Socket(s) => socket_log::detail(window, environment.document(), s, theme),
     };
-    col()
-        .key(format!("detail-{}", selected.id))
-        .w_full()
-        .h_full()
-        .min_w(0.0)
-        .px(space::EDGE)
-        .pb(space::EDGE)
-        // The first line is in line with the first row of the list.
-        .pt(space::TIGHT)
-        .gap(space::GROUP)
-        .scroll(ScrollSpec {
-            stick_bottom: false,
-        })
-        .children(parts)
+    scrolling(
+        col()
+            .key(format!("detail-{}", selected.id))
+            .w_full()
+            .h_full()
+            .min_w(0.0)
+            .px(space::EDGE)
+            .pb(space::EDGE)
+            // The first line is in line with the first row of the list.
+            .pt(space::TIGHT)
+            .gap(space::GROUP)
+            .children(parts),
+        &theme.kit,
+    )
 }
 
 /// What to do for a first request: start the Mock Server, or send it this.

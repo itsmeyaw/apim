@@ -33,8 +33,8 @@ use std::path::Path;
 use rune::{Cx, El, KeyPlatform, ScrollSpec, TextStyle, Tx, col, el, row, text};
 use rune_kit::shell::SplitPane;
 use rune_kit::{
-    Button, ButtonVariant, Kit, TooltipAppearance, TooltipStyle, native_menu_bar,
-    root as with_overlays,
+    Button, ButtonVariant, Kit, ScrollBar, ScrollBarStyle, TooltipAppearance, TooltipStyle,
+    native_menu_bar, root as with_overlays,
 };
 
 use crate::Window;
@@ -312,12 +312,28 @@ fn title(words: &str, theme: &Theme) -> El {
     text(words.to_owned()).font(style).color(k.c.text_strong)
 }
 
-/// Lets `column` scroll. A field's edge is drawn just outside it and the box clips at its own, so
-/// that is a little further out.
-fn scrolling(column: El) -> El {
-    column.padding(2.0).mx(-2.0).mt(-2.0).scroll(ScrollSpec {
-        stick_bottom: false,
-    })
+/// The bar of what scrolls. It stays while there is more than fits, whatever the system says, as
+/// nothing else tells that a list goes on. It is as thin as the space beside a selected row.
+fn scroll_bar(k: &Kit) -> ScrollBarStyle {
+    ScrollBarStyle::from_kit(k).width(4.0).always_visible()
+}
+
+/// Lets `column`, with all that is in it, scroll. The bar is over its end, so its padding has to
+/// keep words clear of that.
+fn scrolling(column: El, k: &Kit) -> El {
+    column
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .scroll_bar_styled(scroll_bar(k))
+}
+
+/// [`scrolling`] for a column without padding, in a box that has some: the bar is in the padding of
+/// the box. A field's edge is drawn just outside it and the column clips at its own, so that is a
+/// little further out.
+fn scrolling_within(column: El, k: &Kit) -> El {
+    let column = column.padding(2.0).pr(space::NEAR);
+    scrolling(column.mx(-2.0).mr(-space::NEAR).mt(-2.0), k)
 }
 
 /// The space inside a row of a list. The list is that much nearer to the edge of its column, which

@@ -7,7 +7,7 @@ use mockaw_core::{Environment, Place, ResponseMode, Route, RouteType};
 use rune::{Color, El, Key, KeyEvent, TextEdit, Tx, col, el, row, text};
 use rune_kit::{
     Badge, Button, ButtonVariant, Kit, MenuItem, SortableDropOnto, SortableItem,
-    SortableKeyboardMode, SortableList, SortableMove, glyphs,
+    SortableKeyboardMode, SortableList, SortableMove, glyphs, watch_scroll_viewport,
 };
 
 use crate::motion;
@@ -17,7 +17,7 @@ use crate::views::commands::Command;
 use crate::views::widgets::{
     CARET, MenuAt, OpenMenu, at, beside, caret, input, lens, lucide, mark, menu, more, with_keys,
 };
-use crate::views::{ROW_PADDING, column_title, muted, send};
+use crate::views::{ROW_PADDING, column_title, muted, scrolling, send};
 use crate::{MenuTarget, Renaming, RowMenu, Window};
 
 /// Points a Route moves to the right for each Folder around it.
@@ -30,6 +30,7 @@ const FOLDER_HEIGHT: f32 = 28.0;
 pub(super) const METHOD_WIDTH: f32 = 52.0;
 /// The key of the list; the runtime keys each row `{LIST}-item-{uuid}`.
 const LIST: &str = "route-list";
+const SCROLLED: &str = "route-list-scroll";
 
 /// The new Routes a menu offers, in Mockoon's order.
 const KINDS: [(&str, RouteType); 3] = [
@@ -353,6 +354,7 @@ fn list(window: &Window, document: &Document, theme: &Theme) -> El {
         .virtual_rows_version(version)
         .virtual_selected_row(selected)
         .reveal_selected(true)
+        .scroll_viewport_key(SCROLLED)
         .gap(1.0)
         .motion(motion::COME)
         .keyboard_mode(SortableKeyboardMode::Disabled)
@@ -373,16 +375,22 @@ fn list(window: &Window, document: &Document, theme: &Theme) -> El {
             }
         })
         .build(k);
+    let list = col()
+        .key(SCROLLED)
+        .w_full()
+        .h_full()
+        // In line with the heading and the filter above.
+        .px(space::EDGE - ROW_PADDING)
+        .child(list);
+    let list = watch_scroll_viewport(list, LIST);
     col()
         // Keeps the list's state when the "No Routes" line comes and goes above it.
         .key("list")
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        // In line with the heading and the filter above.
-        .px(space::EDGE - ROW_PADDING)
         .on_key(move_keys)
-        .child(list.h_full())
+        .child(scrolling(list, k))
 }
 
 /// A menu item that sends an [`Action`] and closes the menu.

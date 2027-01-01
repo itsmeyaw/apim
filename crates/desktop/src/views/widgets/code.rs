@@ -9,6 +9,7 @@ use rune_kit::{Button, ButtonVariant, Kit};
 use super::{Lens, explain, pretty};
 use crate::Window;
 use crate::state::Action;
+use crate::views::scroll_bar;
 
 /// The key of the box an editor fills; its size last frame gives the editor's height.
 pub(crate) const BOX: &str = "editor-box";
@@ -48,6 +49,7 @@ pub(crate) fn editor(code: &Code<'_>, lens: impl Lens, k: &Kit) -> El {
         .highlight_active_line(edit.focused)
         .highlight_matching_brackets(edit.focused)
         .height(height)
+        .scroll_bar_styled(scroll_bar(k))
         .on_edit_opt(lens)
         .on_change(move |window: &mut Window, tx: &mut Tx| {
             if let Some(text) = read(window).map(|edit| edit.text.clone()) {

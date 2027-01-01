@@ -7,7 +7,7 @@ mod rules;
 mod settings;
 
 use mockaw_core::{Method, ResponseMode, Route, RouteType, StreamingMode};
-use rune::{El, ScrollSpec, Tx, col, row, text};
+use rune::{El, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, SegmentedControl, SelectOption};
 
 use crate::Window;
@@ -19,7 +19,7 @@ use crate::views::widgets::{
     Choice, Confirm, Number, act, confirm, explain, input, lucide, number, number_lens, options,
     select, toggle, with_keys,
 };
-use crate::views::{Room, centered, muted};
+use crate::views::{Room, centered, muted, scrolling};
 
 pub(crate) use response::Tab;
 
@@ -383,9 +383,6 @@ pub(super) fn view(
         .px(space::EDGE)
         .py(space::FIELD)
         .gap(space::NEAR)
-        .scroll(ScrollSpec {
-            stick_bottom: false,
-        })
         .child(address)
         .child(about(window, route, theme, layer))
         .children(streaming)
@@ -413,5 +410,5 @@ pub(super) fn view(
                 layer,
             ));
     }
-    column
+    scrolling(column, &theme.kit)
 }

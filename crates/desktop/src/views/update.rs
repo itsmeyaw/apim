@@ -1,6 +1,6 @@
 //! Updates of the app: the button beside the version, the dialog and its setting.
 
-use rune::{El, ScrollSpec, Tx, col, row, text};
+use rune::{El, Tx, col, row, text};
 use rune_kit::{
     Button, ButtonVariant, ControlSize, Dialog, IconButton, IconButtonVariant, Kit, Progress,
 };
@@ -11,7 +11,7 @@ use crate::theme::{Theme, space};
 use crate::update::RELEASES;
 use crate::views::preferences::set;
 use crate::views::widgets::{copy_line, explained, lucide};
-use crate::views::{section, send};
+use crate::views::{scrolling_within, section, send};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -133,16 +133,13 @@ fn copyable(window: &Window, line: String, k: &Kit) -> [El; 2] {
 
 fn notes(release: &Release, k: &Kit) -> Option<El> {
     let notes = release.notes.as_ref()?;
-    Some(
+    Some(scrolling_within(
         col()
             .key("update-notes")
-            .w_full()
             .max_h(220.0)
-            .scroll(ScrollSpec {
-                stick_bottom: false,
-            })
             .child(words(notes.clone(), k)),
-    )
+        k,
+    ))
 }
 
 /// What a restart takes away, to be agreed to.

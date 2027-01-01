@@ -1,13 +1,15 @@
 //! A list of named things with the selected one beside it, as the Data and Callbacks views are.
 
-use rune::{El, ScrollSpec, col, el, row, text};
+use rune::{El, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, glyphs};
 
 use crate::Window;
 use crate::state::{Action, Edit};
 use crate::theme::{Theme, space};
 use crate::views::widgets::{Confirm, act, at_end, confirm, lucide};
-use crate::views::{ROW_PADDING, centered, column_title, detail, entry, marked, muted, send};
+use crate::views::{
+    ROW_PADDING, centered, column_title, detail, entry, marked, muted, scrolling, send,
+};
 
 pub(super) struct Item<'a> {
     pub(super) uuid: &'a str,
@@ -68,7 +70,7 @@ fn list(master: &Master<'_>, theme: &Theme) -> El {
         .pt(space::FIELD)
         .gap(space::NEAR)
         .child(title)
-        .child(
+        .child(scrolling(
             col()
                 .key("items")
                 .role("list")
@@ -78,11 +80,9 @@ fn list(master: &Master<'_>, theme: &Theme) -> El {
                 .min_h(0.0)
                 .px(space::EDGE - ROW_PADDING)
                 .gap(2.0)
-                .scroll(ScrollSpec {
-                    stick_bottom: false,
-                })
                 .children(rows),
-        )
+            &theme.kit,
+        ))
 }
 
 /// The list, then what is `shown` of the selected one, or what to do when there is none.

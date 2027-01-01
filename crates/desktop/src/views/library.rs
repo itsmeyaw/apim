@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use mockaw_core::openapi::Format;
 use mockaw_server::is_url;
-use rune::{El, FileDialogOptions, Icon, ScrollSpec, Tx, col, row, text};
+use rune::{El, FileDialogOptions, Icon, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Checkbox, CheckboxColors, Dialog, Kit, MenuItem, glyphs};
 
 use crate::Window;
@@ -15,7 +15,7 @@ use crate::state::{
 use crate::theme::{Theme, space};
 use crate::views::commands::{self, Command};
 use crate::views::widgets::{self, OpenMenu, lucide};
-use crate::views::{centered, environments, hint, muted, openapi, send, title};
+use crate::views::{centered, environments, hint, muted, openapi, scrolling_within, send, title};
 
 fn library(
     action: impl Fn() -> LibraryAction + 'static,
@@ -272,20 +272,19 @@ pub(super) fn offer(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
     } else {
         "Copies them into Mockaw. Mockoon's files stay unchanged."
     };
-    let list = col()
-        .key("candidates")
-        .w_full()
-        .max_h(280.0)
-        .gap(space::FIELD)
-        .scroll(ScrollSpec {
-            stick_bottom: false,
-        })
-        .children(
-            candidates
-                .iter()
-                .enumerate()
-                .map(|(index, c)| candidate(index, c, theme)),
-        );
+    let list = scrolling_within(
+        col()
+            .key("candidates")
+            .max_h(280.0)
+            .gap(space::FIELD)
+            .children(
+                candidates
+                    .iter()
+                    .enumerate()
+                    .map(|(index, c)| candidate(index, c, theme)),
+            ),
+        &theme.kit,
+    );
     let footer = offer_footer(chosen, theme);
     Dialog::new("mockoon", "Copy from Mockoon")
         .description(words)

@@ -1,7 +1,7 @@
 //! The Environment's own settings: its name, where and how its Mock Server listens, and TLS.
 
 use mockaw_core::{Environment, TlsType};
-use rune::{El, ScrollSpec, TextEdit, Tx, col, row, text};
+use rune::{El, TextEdit, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant};
 
 use crate::Window;
@@ -11,7 +11,7 @@ use crate::views::widgets::{
     Choice, Lens, Number, PathField, copy_line, explain, halves, input, labelled, lens, number,
     number_lens, options, path_field, select, toggle,
 };
-use crate::views::{hint, section};
+use crate::views::{hint, scrolling, section};
 
 fn setting(setting: Setting) -> Action {
     Action::Edit(Edit::Setting(setting))
@@ -325,13 +325,13 @@ pub(super) fn view(
         .gap(space::GROUP)
         .child(server)
         .child(security);
-    col()
-        .key("settings")
-        .w_full()
-        .h_full()
-        .padding(space::EDGE)
-        .scroll(ScrollSpec {
-            stick_bottom: false,
-        })
-        .child(column)
+    scrolling(
+        col()
+            .key("settings")
+            .w_full()
+            .h_full()
+            .padding(space::EDGE)
+            .child(column),
+        &theme.kit,
+    )
 }

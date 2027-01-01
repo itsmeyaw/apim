@@ -1,12 +1,12 @@
 //! The headers every Response of the Environment gets.
 
-use rune::{El, ScrollSpec, col};
+use rune::{El, col};
 
 use crate::Window;
 use crate::state::HeaderList;
 use crate::theme::{Theme, space};
-use crate::views::section;
 use crate::views::widgets::headers;
+use crate::views::{scrolling, section};
 
 /// A titled list of headers, with what it is for.
 pub(super) fn listed(
@@ -26,13 +26,13 @@ pub(super) fn view(window: &Window, theme: &Theme) -> El {
         "Environment headers",
         "Added to every response, unless the Response has a header of the same name.",
     );
-    col()
-        .key("environment-headers")
-        .w_full()
-        .h_full()
-        .padding(space::EDGE)
-        .scroll(ScrollSpec {
-            stick_bottom: false,
-        })
-        .child(listed(window, HeaderList::Environment, words, theme))
+    scrolling(
+        col()
+            .key("environment-headers")
+            .w_full()
+            .h_full()
+            .padding(space::EDGE)
+            .child(listed(window, HeaderList::Environment, words, theme)),
+        &theme.kit,
+    )
 }

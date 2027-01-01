@@ -1,7 +1,7 @@
 //! What lies over the window: questions before edits are lost, the whole list of repairs and the
 //! notice that undoes a deletion.
 
-use rune::{El, ScrollSpec, col, row, text};
+use rune::{El, col, row, text};
 use rune_kit::{Button, ButtonVariant, Dialog, Kit, Toast, ToastRegion};
 
 use crate::Window;
@@ -9,7 +9,7 @@ use crate::motion;
 use crate::state::{Action, OpenEnvironment};
 use crate::theme::{Theme, space};
 use crate::views::routes::method_label;
-use crate::views::{commands, logs, scrolling, send};
+use crate::views::{commands, logs, scrolling_within, send};
 
 /// Two choices at the foot of a dialog; the first is the safe one and has the focus.
 fn choices(
@@ -118,17 +118,14 @@ fn repairs(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
         .body_padded(true)
         .open(window.repairs_open && !repairs.is_empty())
         .on_close(|window: &mut Window| window.repairs_open = false)
-        .child(
+        .child(scrolling_within(
             col()
                 .key("all-repairs")
-                .w_full()
                 .max_h(360.0)
                 .gap(space::NEAR)
-                .scroll(ScrollSpec {
-                    stick_bottom: false,
-                })
                 .children(lines),
-        )
+            &theme.kit,
+        ))
         .build(&theme.dialog(), layer);
 }
 
@@ -164,12 +161,14 @@ fn duplicate_to(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
         .body_padded(true)
         .open(true)
         .on_close(|window: &mut Window| window.duplicating = false)
-        .child(
-            scrolling(col().key("targets"))
+        .child(scrolling_within(
+            col()
+                .key("targets")
                 .max_h(320.0)
                 .gap(space::NEAR)
                 .children(targets),
-        )
+            k,
+        ))
         .build(&theme.dialog(), layer);
 }
 

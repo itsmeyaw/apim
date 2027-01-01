@@ -1,13 +1,13 @@
 //! Passing requests that no Route answers on to another server.
 
-use rune::{El, ScrollSpec, Side, col};
+use rune::{El, Side, col};
 
 use super::headers::listed;
 use crate::Window;
 use crate::state::{Action, Document, Edit, HeaderList, Setting};
 use crate::theme::{Theme, space};
-use crate::views::muted;
 use crate::views::widgets::{at, explain, input, labelled, toggle};
+use crate::views::{muted, scrolling};
 
 fn setting(setting: Setting) -> Action {
     Action::Edit(Edit::Setting(setting))
@@ -95,19 +95,19 @@ fn target(window: &Window, document: &Document, theme: &Theme) -> El {
 pub(super) fn view(window: &Window, document: &Document, theme: &Theme) -> El {
     let request = ("Request headers", "Set on requests to the target.");
     let response = ("Response headers", "Set on responses from the target.");
-    col()
-        .key("proxy")
-        .w_full()
-        .h_full()
-        .padding(space::EDGE)
-        .gap(space::GROUP)
-        .items_start()
-        .scroll(ScrollSpec {
-            stick_bottom: false,
-        })
-        .child(target(window, document, theme))
-        .child(listed(window, HeaderList::ProxyRequest, request, theme))
-        .child(listed(window, HeaderList::ProxyResponse, response, theme))
+    scrolling(
+        col()
+            .key("proxy")
+            .w_full()
+            .h_full()
+            .padding(space::EDGE)
+            .gap(space::GROUP)
+            .items_start()
+            .child(target(window, document, theme))
+            .child(listed(window, HeaderList::ProxyRequest, request, theme))
+            .child(listed(window, HeaderList::ProxyResponse, response, theme)),
+        &theme.kit,
+    )
 }
 
 /// Whether Proxy Mode sends to an HTTPS target. Templates are not filled in there.

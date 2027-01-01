@@ -14,7 +14,7 @@ use crate::theme::{Theme, space};
 use crate::views::widgets::{
     Choice, copy_line, explain, explained, halves, labelled, select, toggle,
 };
-use crate::views::{hint, section, update};
+use crate::views::{hint, scrolling_within, section, update};
 
 /// What is in the fields of the dialog.
 pub(crate) struct PreferenceFields {
@@ -318,7 +318,8 @@ pub(super) fn view(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
     let files = vec![watch, storage_folder(window, theme)];
     let body = col()
         .key("preferences")
-        .w_full()
+        .shrink()
+        .min_h(0.0)
         .gap(space::GROUP)
         .child(appearance(window, theme))
         .child(update::setting(window, theme))
@@ -328,10 +329,9 @@ pub(super) fn view(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
         .width(520.0)
         .fit()
         .body_padded(true)
-        .body_scrollable(true)
         .open(true)
         .on_close(|window: &mut Window| window.preferences = None)
-        .child(body)
+        .child(scrolling_within(body, k))
         .footer(done)
         .build(&theme.dialog(), layer);
 }

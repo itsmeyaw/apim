@@ -1608,3 +1608,47 @@ fn the_toolbar_of_the_logs_fits_and_drops_icons_before_words() {
         assert!(last[0] + last[2] <= main[0] + main[2] - 15.0, "{last:?}");
     }
 }
+
+/// The thumb of the scroll bar in `within`, when that bar shows.
+fn thumb(rt: &Runtime<Window>, within: &str) -> Option<ElementInfo> {
+    rt.elements().into_iter().find(|e| {
+        e.path.contains(within)
+            && e.path.ends_with("scroll-bar/thumb-slot/thumb")
+            && e.opacity > 0.99
+            && e.rect[3] > 0.0
+    })
+}
+
+#[test]
+fn what_does_not_fit_has_a_scroll_bar_that_stays() {
+    let folder = Folder::new();
+    let mut many = environment("Shop");
+    many["routes"] = (0..200)
+        .map(|n| {
+            let uuid = format!("00000000-0000-4000-8000-{n:012}");
+            json!({ "uuid": uuid, "method": "get", "endpoint": format!("r{n}"), "responses": [{}] })
+        })
+        .collect();
+    many["rootChildren"] = json!([]);
+    let many = folder.environment("many.json", &many);
+    let mut rt = sized(&folder, vec![many], SMALLEST);
+    // As on a Mac with a trackpad, where the system's own bars hide at rest.
+    rt.set_system_scroll_bars(rune::ScrollBars::WhenScrolling);
+    settle(&mut rt);
+
+    let routes = "route-list-scroll";
+    let top = thumb(&rt, routes).expect("a bar beside the Routes");
+    let [x, y, ..] = keyed(&rt, routes).rect;
+    rt.wheel(x + 20.0, y + 20.0, -2000.0);
+    settle(&mut rt);
+    let lower = thumb(&rt, routes).expect("a bar after scrolling");
+    assert!(lower.rect[1] > top.rect[1] + 20.0, "{top:?} {lower:?}");
+
+    open_settings(&mut rt);
+    assert!(thumb(&rt, "preferences-dialog").is_some());
+
+    // What fits has none.
+    let few = folder.environment("few.json", &environment("Shop"));
+    let rt = sized(&folder, vec![few], (1400.0, 1000.0));
+    assert!(thumb(&rt, "").is_none());
+}

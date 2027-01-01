@@ -1,14 +1,14 @@
 //! Reading an `OpenAPI` specification from a URL, and reimporting one into an open Environment.
 
 use mockaw_server::is_url;
-use rune::{El, FileDialogOptions, ScrollSpec, TextEdit, Tx, col, row, text};
+use rune::{El, FileDialogOptions, TextEdit, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Dialog};
 
 use crate::Window;
 use crate::state::{Action, EnvironmentId, LibraryAction, OpenEnvironment, Reimporting};
 use crate::theme::{Theme, space};
-use crate::views::library;
 use crate::views::widgets::{input, labelled};
+use crate::views::{library, scrolling_within};
 
 /// The question where to read a specification from.
 pub(crate) struct Source {
@@ -216,15 +216,14 @@ fn preview(window: &Window, reimporting: &Reimporting, theme: &Theme, layer: &mu
             .w_full()
             .key(format!("new-{index}"))
     });
-    let list = col()
-        .key("reimport-list")
-        .w_full()
-        .max_h(320.0)
-        .gap(space::TIGHT)
-        .scroll(ScrollSpec {
-            stick_bottom: false,
-        })
-        .children(lines);
+    let list = scrolling_within(
+        col()
+            .key("reimport-list")
+            .max_h(320.0)
+            .gap(space::TIGHT)
+            .children(lines),
+        k,
+    );
     let footer = preview_footer(found.is_some(), theme);
     Dialog::new("openapi-reimport", "Reimport OpenAPI")
         .description(words)
