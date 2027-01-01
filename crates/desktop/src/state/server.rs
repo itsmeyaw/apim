@@ -49,13 +49,8 @@ impl Workspace {
             RouteType::Crud => true,
             RouteType::Ws => false,
         };
-        let address = environment
-            .address()
-            .filter(|_| gets && environment.server.is_up())?;
-        // A browser cannot ask the address that means every interface.
-        let address = address.replace("//0.0.0.0:", "//localhost:");
-        let base = address.trim_end_matches('/');
-        Some(format!("{base}/{}", route.endpoint))
+        let asked = gets && environment.server.is_up();
+        asked.then(|| environment.url_of(route)).flatten()
     }
 
     pub(super) fn server(&mut self, action: &Action) -> Vec<Effect> {
