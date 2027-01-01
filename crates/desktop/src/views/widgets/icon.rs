@@ -1,7 +1,9 @@
 //! Buttons that show a glyph, named for screen readers and by a tooltip.
 
-use rune::{Color, El, Icon, Tx, icon};
-use rune_kit::{Button, IconButton, IconButtonVariant, Kit};
+use std::f32::consts::FRAC_PI_2;
+
+use rune::{Color, El, Icon, Tx, el, icon, row};
+use rune_kit::{Button, ControlSize, IconButton, IconButtonVariant, Kit};
 
 use super::lucide;
 use crate::Window;
@@ -30,7 +32,7 @@ pub(crate) fn mark(glyph: &'static Icon, name: &str, color: Color) -> El {
 }
 
 /// The size of a [`caret`].
-pub(crate) const CARET: f32 = 12.0;
+const CARET: f32 = 12.0;
 
 /// The mark before a title that folds what is under it.
 pub(crate) fn caret(open: bool, k: &Kit) -> El {
@@ -51,6 +53,22 @@ pub(crate) fn more(name: String, open: impl Fn(&mut Window, &mut Tx) + 'static, 
         .build(k)
 }
 
+/// The same in a row of a list: smaller, and lit while its menu is `open`.
+pub(crate) fn more_in_row(
+    name: String,
+    open: bool,
+    press: impl Fn(&mut Window, &mut Tx) + 'static,
+    k: &Kit,
+) -> El {
+    IconButton::new(&lucide::ELLIPSIS)
+        .control_size(ControlSize::Small)
+        .variant(IconButtonVariant::GhostMuted)
+        .help(name)
+        .expanded(open)
+        .on_press(press)
+        .build(k)
+}
+
 /// What of a row, or of a tab, is there when that is hovered or has the focus, or always if it is
 /// `selected`. The row is a `hover_group` and keeps its room. The keyboard and assistive technology
 /// find it at any time.
@@ -60,6 +78,29 @@ pub(crate) fn on_hover(button: El, selected: bool) -> El {
     } else {
         motion::on_hover(button.group_opacity(0.0, 1.0))
     }
+}
+
+/// The room around a small button in a row of one line, which centres it there.
+pub(crate) const INSET: f32 = (size::CONTROL - size::SMALL) / 2.0;
+/// Over which the words of a row fade before the buttons that lie on them.
+const FADE: f32 = 16.0;
+
+/// The small `buttons` at the end of a row, shown as [`on_hover`] says. They lie over what the row
+/// ends with, on its own colour `under` them. `fades` if words can reach that far, which then end
+/// softly. Their place is that in a row of one line; `pin` them again for another.
+pub(crate) fn late(buttons: Vec<El>, under: Color, fades: bool, selected: bool) -> El {
+    let fade = fades.then(|| {
+        el().pin(Some(-FADE), Some(0.0), None, Some(0.0))
+            .w(FADE)
+            .linear_gradient(FRAC_PI_2, [(0.0, under.alpha(0.0)), (1.0, under)])
+            .a11y_hidden()
+    });
+    let buttons = row()
+        .pin(None, Some(INSET), Some(INSET), None)
+        .fill(under)
+        .children(fade)
+        .children(buttons);
+    on_hover(buttons, selected)
 }
 
 /// A button that is `name`d by its tooltip and does `press`. With a reason why it is `off` it stays
