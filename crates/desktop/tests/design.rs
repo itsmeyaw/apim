@@ -235,6 +235,36 @@ fn every_list_in_the_panel_marks_the_row_under_the_pointer_with_the_same_fill() 
 }
 
 #[test]
+fn the_numbers_of_lines_start_where_the_title_over_them_does() {
+    let folder = Folder::new();
+    let mut shop = environment("Shop");
+    let mut rt = None;
+    for lines in [12_u16, 120] {
+        shop["data"][0]["value"] = "1\n".repeat(usize::from(lines) - 1).into();
+        let file = folder.environment("shop.json", &shop);
+        let rt = rt.insert(sized(&folder, vec![file], (1100.0, 720.0)));
+        view(rt, "Data");
+        settle(rt);
+        let [editor, numbers, text] = ["editor-box", "gutter-numbers", "code-pane/input"]
+            .map(|key| found(rt, key, |e| e.path.ends_with(key)).rect);
+        assert_eq!(numbers[3], 20.0 * f32::from(lines), "a number is broken");
+        let digits = lines.to_string();
+        let wide =
+            rune::text::measure(&digits, &[], rune::TextStyle::new(13.0, 400.0).mono(), None);
+        let start = numbers[0] + numbers[2] - wide.0;
+        assert!(start >= editor[0] + 8.0, "{lines} lines start at {start}");
+        if lines < 100 {
+            let title = worded(rt, "In a Template:").rect[0];
+            assert!((start - title).abs() < 1.0, "{start} is not {title}");
+        }
+        assert!(text[0] - numbers[0] - numbers[2] >= 14.0);
+        // The scroll bar lies over nothing.
+        let end = editor[0] + editor[2];
+        assert!(text[0] + text[2] <= end - 6.0, "{text:?} of {end}");
+    }
+}
+
+#[test]
 fn settings_titles_stand_out_and_groups_are_apart() {
     let folder = Folder::new();
     let mut rt = open(&folder);
