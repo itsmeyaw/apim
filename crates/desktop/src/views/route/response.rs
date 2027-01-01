@@ -526,11 +526,7 @@ fn crud(
         .child(operations(route, theme))
 }
 
-fn typed_body<'a>(
-    window: &'a Window,
-    (document, _, response): Selected<'a>,
-    room: Option<[f32; 2]>,
-) -> Body<'a> {
+fn typed_body<'a>(window: &'a Window, (document, _, response): Selected<'a>) -> Body<'a> {
     let environment = &document.environment;
     let content_type = body::content_type([&response.headers, &environment.headers]);
     Body {
@@ -557,7 +553,6 @@ fn typed_body<'a>(
         send_file: response.send_file_as_body,
         data_bucket_id: &response.data_bucket_id,
         environment,
-        room,
     }
 }
 
@@ -572,7 +567,7 @@ pub(super) fn controls(
     let (document, _, response) = selected;
     (tab == Tab::Body && !document.is_crud_default(response)).then(|| {
         let text = lens(|window: &mut Window| Some(&mut window.form.response.body));
-        let body = typed_body(window, selected, None);
+        let body = typed_body(window, selected);
         body::controls(window, &body, text, theme, layer)
     })
 }
@@ -591,7 +586,7 @@ fn scrolled(content: El, k: &Kit) -> El {
 pub(super) fn content(
     window: &Window,
     selected: Selected<'_>,
-    (tab, room, wide): (Tab, Option<[f32; 2]>, bool),
+    (tab, wide): (Tab, bool),
     theme: &Theme,
     layer: &mut Vec<El>,
 ) -> El {
@@ -606,7 +601,7 @@ pub(super) fn content(
                 lens(|window: &mut Window| Some(&mut window.form.response.body)),
                 lens(|window: &mut Window| Some(&mut window.form.response.file_path)),
             );
-            let body = typed_body(window, selected, room);
+            let body = typed_body(window, selected);
             body::content(window, &body, lenses, theme, layer)
         }
         Tab::Headers => scrolled(headers(window, HeaderList::Response, k), k),

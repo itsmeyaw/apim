@@ -51,8 +51,8 @@ pub(crate) use logs::{Half, focused_request, keep_focus};
 pub(crate) use route::{About, Tab, reveal as reveal_response};
 pub(crate) use strip::reveal as reveal_tab;
 
-/// The sizes of the last frame's editor box and Route editor.
-type Room = (Option<[f32; 2]>, Option<[f32; 2]>);
+/// The size of the last frame's Route editor.
+type Room = Option<[f32; 2]>;
 
 /// The space between the sidebar and the panel, which is what is dragged.
 const GRIP: f32 = space::NEAR;
@@ -159,16 +159,11 @@ pub(crate) fn root(window: &Window, cx: &mut Cx<Window>) -> El {
     let mut layer = Vec::new();
     let widths = Widths::new(cx.window_size().0, window.workspace.columns);
     window.list_beside.set(widths.beside);
-    // The code editors need their height in points, and the tabs of a Response their width. Asking
-    // for what the view does not have would lay out the whole window twice when the view changes.
+    // Asking for what the view does not have would lay out the whole window twice when it changes.
     let view = window.workspace.view;
     let route = window.workspace.document().and_then(|d| d.route.as_ref());
     let routes = view == View::Routes && route.is_some();
-    let edits = routes || matches!(view, View::Data | View::Callbacks);
-    let room = (
-        edits.then(|| cx.layout_size(widgets::BOX)).flatten(),
-        routes.then(|| cx.layout_size("route")).flatten(),
-    );
+    let room = routes.then(|| cx.layout_size("route")).flatten();
     let strip = title_strip(window, &widths, &theme, &mut layer);
     // The window's own buttons are above the sidebar, but not in full screen or on other systems.
     let buttons = (cx.titlebar_inset() > 0.0).then(|| titlebar(el().key("window-buttons")));
@@ -348,9 +343,9 @@ fn content(
             };
         }
         View::Logs => return logs::view(window, environment, widths, theme, layer),
-        View::Data => data::view(window, document, room.0, theme),
+        View::Data => data::view(window, document, theme),
         View::Headers => headers::view(window, theme),
-        View::Callbacks => callbacks::view(window, document, room.0, theme, layer),
+        View::Callbacks => callbacks::view(window, document, theme, layer),
         View::Proxy => proxy::view(window, document, theme),
         View::Settings => settings::view(window, &document.environment, theme, layer),
     };

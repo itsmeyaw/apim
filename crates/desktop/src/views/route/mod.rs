@@ -20,7 +20,7 @@ use crate::views::widgets::{
     Choice, MenuAt, Number, Part, act, at, copy_icon, explain, icon_button, input, lucide, more,
     number, number_lens, options, parts, quiet, quiet_select,
 };
-use crate::views::{Room, centered, column_title, muted, scrolling, send};
+use crate::views::{centered, column_title, muted, scrolling, send};
 use crate::{MenuTarget, Window};
 
 pub(crate) use more::About;
@@ -387,7 +387,7 @@ fn tabs(tabs: &[(Tab, Part)], shown: Tab, theme: &Theme) -> El {
 pub(super) fn view(
     window: &Window,
     document: &Document,
-    (room, size): Room,
+    size: Option<[f32; 2]>,
     theme: &Theme,
     layer: &mut Vec<El>,
 ) -> El {
@@ -433,7 +433,7 @@ pub(super) fn view(
             .child(response::content(
                 window,
                 selected,
-                (tab, room, wide),
+                (tab, wide),
                 theme,
                 layer,
             ));

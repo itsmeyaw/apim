@@ -12,8 +12,8 @@ use crate::state::Action;
 use crate::theme::{code, space, syntax};
 use crate::views::scroll_bar;
 
-/// The key of the box an editor fills; its size last frame gives the editor's height.
-pub(crate) const BOX: &str = "editor-box";
+/// The key of the box an editor fills.
+const BOX: &str = "editor-box";
 /// An editor is not made lower than this; the view scrolls instead.
 const LEAST: f32 = 140.0;
 
@@ -23,8 +23,6 @@ pub(crate) struct Code<'a> {
     pub(crate) edit: &'a TextEdit,
     pub(crate) language: &'a str,
     pub(crate) change: fn(String) -> Action,
-    /// The size of [`BOX`].
-    pub(crate) room: Option<[f32; 2]>,
 }
 
 /// The templates in `text`, which the languages know nothing of, in `color`.
@@ -54,6 +52,24 @@ const GUTTER: f32 = 42.0;
 /// scroll bar free.
 const APART: f32 = 6.0;
 
+/// The `editor` of the kit, which takes its height in points, as high as its column instead. To ask
+/// for that height would build and lay out the window twice when a list above it gets longer.
+fn filling(editor: El) -> El {
+    let fills = |el: El| el.grow(1.0).min_h(0.0);
+    let editor = at(fills(editor), "scroll-scroll-area", fills);
+    at(editor, "scroll", |scroll| {
+        // So that a click under the last line is in the text. Looked for in here, as an editor may
+        // have the same key.
+        let scroll = at(fills(scroll), "body", |body| body.grow(1.0).items_stretch());
+        at(scroll, "code-pane", |mut pane| {
+            if let Some(text) = pane.children.pop() {
+                pane.children.push(text.h_full());
+            }
+            pane
+        })
+    })
+}
+
 /// An editor that fills the height that is left in its column, from edge to edge.
 pub(crate) fn editor(shown: &Code<'_>, lens: impl Lens, k: &Kit) -> El {
     let &Code {
@@ -62,9 +78,7 @@ pub(crate) fn editor(shown: &Code<'_>, lens: impl Lens, k: &Kit) -> El {
         edit,
         language,
         change,
-        room,
     } = shown;
-    let height = room.map_or(LEAST, |[_, height]| height.max(LEAST));
     let read = lens.clone();
     let (syntax, template) = syntax(k);
     // The numbers are on the same ground as the text, without a line between them.
@@ -88,7 +102,7 @@ pub(crate) fn editor(shown: &Code<'_>, lens: impl Lens, k: &Kit) -> El {
             0.0
         })
         .padding(APART, space::NEAR)
-        .height(height)
+        .height(LEAST)
         .plain()
         .style(code())
         .syntax_theme(syntax)
@@ -104,6 +118,7 @@ pub(crate) fn editor(shown: &Code<'_>, lens: impl Lens, k: &Kit) -> El {
         .key(key);
     // Only text that wraps is aligned line by line, and the numbers are to end in one line.
     let editor = at(editor, "gutter-numbers", El::wrap);
+    let editor = filling(editor);
     col()
         .key(BOX)
         .w_full()

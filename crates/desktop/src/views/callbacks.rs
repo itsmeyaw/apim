@@ -13,9 +13,6 @@ use crate::theme::{self, Theme, space};
 use crate::views::widgets::{Choice, at, headers, input, lens, parts, select};
 use crate::views::{centered, muted, scrolling};
 
-/// The Environment and the size of the editor's box.
-type Shown<'a> = (&'a Document, Option<[f32; 2]>);
-
 fn change(change: CallbackChange) -> Action {
     Action::Edit(Edit::Callback(change))
 }
@@ -88,7 +85,7 @@ fn has_body(callback: &Callback) -> bool {
 
 fn request_body<'a>(
     window: &'a Window,
-    (document, room): Shown<'a>,
+    document: &'a Document,
     callback: &'a Callback,
 ) -> Body<'a> {
     let content_type = body::content_type([&callback.headers, &[]]);
@@ -116,7 +113,6 @@ fn request_body<'a>(
         send_file: callback.send_file_as_body,
         data_bucket_id: &callback.data_bucket_id,
         environment: &document.environment,
-        room,
     }
 }
 
@@ -139,7 +135,7 @@ fn tabs(callback: &Callback, headers_shown: bool, theme: &Theme) -> El {
 /// The headers or the body, whichever tab is shown.
 fn part(
     window: &Window,
-    shown: Shown<'_>,
+    document: &Document,
     callback: &Callback,
     theme: &Theme,
     layer: &mut Vec<El>,
@@ -159,7 +155,7 @@ fn part(
             lens(|window: &mut Window| Some(&mut window.form.callback.body)),
             lens(|window: &mut Window| Some(&mut window.form.callback.file_path)),
         );
-        let body = request_body(window, shown, callback);
+        let body = request_body(window, document, callback);
         ("body", body::content(window, &body, lenses, theme, layer))
     } else {
         let words = "Only POST, PUT and PATCH Callbacks are sent with a body.";
@@ -176,7 +172,7 @@ fn part(
 /// The request that the Callback sends: its method and URL, and its body or its headers.
 fn request(
     window: &Window,
-    (document, room): Shown<'_>,
+    document: &Document,
     callback: &Callback,
     theme: &Theme,
     layer: &mut Vec<El>,
@@ -202,10 +198,10 @@ fn request(
     let shown = window.callback_headers;
     let controls = (!shown && has_body(callback)).then(|| {
         let text = lens(|window: &mut Window| Some(&mut window.form.callback.body));
-        let body = request_body(window, (document, room), callback);
+        let body = request_body(window, document, callback);
         body::controls(window, &body, text, theme, layer)
     });
-    let content = part(window, (document, room), callback, theme, layer);
+    let content = part(window, document, callback, theme, layer);
     let bar = row()
         .key("bar")
         .w_full()
@@ -230,7 +226,7 @@ fn request(
 
 fn detail(
     window: &Window,
-    (document, room): Shown<'_>,
+    document: &Document,
     callback: &Callback,
     theme: &Theme,
     layer: &mut Vec<El>,
@@ -250,7 +246,7 @@ fn detail(
         |text| change(CallbackChange::Documentation(text)),
         theme,
     );
-    let content = request(window, (document, room), callback, theme, layer);
+    let content = request(window, document, callback, theme, layer);
     scrolling(
         col()
             .key("callback")
@@ -263,19 +259,13 @@ fn detail(
     )
 }
 
-pub(super) fn view(
-    window: &Window,
-    document: &Document,
-    room: Option<[f32; 2]>,
-    theme: &Theme,
-    layer: &mut Vec<El>,
-) -> El {
+pub(super) fn view(window: &Window, document: &Document, theme: &Theme, layer: &mut Vec<El>) -> El {
     let Some(callback) = document.selected_callback() else {
         let empty = "A Callback is a request sent after a Response. Add one, then choose it in the \
                      Callbacks tab of a Response.";
         return centered().child(muted(empty, theme));
     };
-    detail(window, (document, room), callback, theme, layer)
+    detail(window, document, callback, theme, layer)
 }
 
 #[cfg(test)]

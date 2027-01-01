@@ -57,13 +57,7 @@ fn usage(window: &Window, buckets: &[DataBucket], bucket: &DataBucket, k: &Kit) 
         .child(copy_icon(window, "Copy the Template", template, k).key("copy-bucket-use"))
 }
 
-fn detail(
-    window: &Window,
-    document: &Document,
-    bucket: &DataBucket,
-    room: Option<[f32; 2]>,
-    theme: &Theme,
-) -> El {
+fn detail(window: &Window, document: &Document, bucket: &DataBucket, theme: &Theme) -> El {
     let k = &theme.kit;
     let fields = &window.form.bucket;
     let header = thing_header(
@@ -101,7 +95,6 @@ fn detail(
         edit: &fields.value,
         language: "json",
         change: |text| change(BucketChange::Value(text)),
-        room,
     };
     let content = col()
         .w_full()
@@ -119,17 +112,12 @@ fn detail(
         .child(content)
 }
 
-pub(super) fn view(
-    window: &Window,
-    document: &Document,
-    room: Option<[f32; 2]>,
-    theme: &Theme,
-) -> El {
+pub(super) fn view(window: &Window, document: &Document, theme: &Theme) -> El {
     let Some(bucket) = document.selected_bucket() else {
         let empty = "A Data Bucket holds data that Responses, Templates and CRUD Routes can use.";
         return centered().child(muted(empty, theme));
     };
-    detail(window, document, bucket, room, theme)
+    detail(window, document, bucket, theme)
 }
 
 #[cfg(test)]

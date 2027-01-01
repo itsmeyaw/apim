@@ -47,8 +47,6 @@ pub(super) struct Body<'a> {
     pub(super) send_file: bool,
     pub(super) data_bucket_id: &'a str,
     pub(super) environment: &'a Environment,
-    /// The size of the editor's box, once it is known.
-    pub(super) room: Option<[f32; 2]>,
 }
 
 /// The content type a body is served with: the first `Content-Type` of the headers, or else what
@@ -223,7 +221,6 @@ pub(super) fn content(
                 edit: body.text,
                 language: body.language,
                 change: body.changes.text,
-                room: body.room,
             };
             column
                 .child(editor(&code, text_lens, &theme.kit))
