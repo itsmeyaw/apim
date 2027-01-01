@@ -37,6 +37,7 @@ pub use logs::{Entry, HarExport, LogRow, Logs, LogsAction, Notice, local_time};
 pub use mockaw_server::readable;
 pub use parts::{BucketChange, CallbackChange, RuleChange, SendChange, TlsChange};
 pub use preferences::{Settings, ThemeChoice, WatchMode};
+pub use recorded::after_prefix;
 pub use save::{Problem, Save};
 pub use sockets::{SocketEntry, SocketEvent};
 pub use update::{Install, Release, Step, Update, UpdateAction, UpdateEffect, UpdateFound};

@@ -15,7 +15,7 @@ use crate::form::BodyField;
 use crate::motion::{self, side};
 use crate::state::{
     Action, Document, Entry, HarExport, LogRow, Logs, LogsAction, Notice, OpenEnvironment, Server,
-    local_time,
+    after_prefix, local_time,
 };
 use crate::theme::{Theme, naming, size, space, syntax};
 use crate::views::commands::Command;
@@ -87,9 +87,20 @@ fn took(transaction: &Transaction) -> String {
 pub(super) struct Lines<'a> {
     pub(super) method: (&'a str, Color),
     pub(super) path: String,
+    /// The path prefix of the Environment, which the row leaves out as a Route does.
+    pub(super) prefix: &'a str,
     pub(super) status: Option<El>,
     pub(super) time: String,
     pub(super) became: (String, Color),
+}
+
+/// `target` without the path prefix of the Environment, if it has that.
+fn without_prefix(target: &str, prefix: &str) -> Option<String> {
+    if prefix.trim_matches('/').is_empty() {
+        return None;
+    }
+    let (path, query) = target.split_at(target.find('?').unwrap_or(target.len()));
+    after_prefix(path, prefix).map(|rest| format!("/{rest}{query}"))
 }
 
 /// The two lines of a row.
@@ -97,6 +108,7 @@ pub(super) fn lines(said: Lines<'_>, k: &Kit) -> [El; 2] {
     let Lines {
         method: (method, color),
         path,
+        prefix,
         status,
         time,
         became,
@@ -106,11 +118,16 @@ pub(super) fn lines(said: Lines<'_>, k: &Kit) -> [El; 2] {
         .font(naming(k))
         .color(color)
         .min_w(FIRST);
-    let path = text(path.clone())
+    let short = without_prefix(&path, prefix);
+    let shown = text(short.clone().unwrap_or_else(|| path.clone()))
         .font(k.ty.mono)
         .color(k.c.text_base)
-        .truncate()
-        .help_when_truncated(path);
+        .truncate();
+    let path = if short.is_some() {
+        shown.help(path)
+    } else {
+        shown.help_when_truncated(path)
+    };
     let time = text(time)
         .font(k.ty.small)
         .color(k.c.text_muted)
@@ -321,6 +338,10 @@ fn more_button((key, name): (&str, &str), only: Option<String>, k: &Kit) -> El {
     more(name.to_owned(), open, k).key(key)
 }
 
+fn path_prefix(document: Option<&Document>) -> &str {
+    document.map_or("", |document| &document.environment.endpoint_prefix)
+}
+
 /// What a screen reader calls the row of a request, what it says of it, and its two lines.
 fn http_row(
     document: Option<&Document>,
@@ -345,6 +366,7 @@ fn http_row(
             method_color(&transaction.method, theme),
         ),
         path: target(transaction),
+        prefix: path_prefix(document),
         status: Some(text(status).font(k.ty.mono).color(ink)),
         time: local_time(transaction.time, "%H:%M:%S"),
         became: (words, color),
@@ -366,9 +388,10 @@ fn item(window: &Window, index: usize, theme: &Theme) -> El {
         return space;
     };
     let selected = logs.selected().is_some_and(|row| row.id == listed.id);
+    let document = window.workspace.document();
     let (label, said, lines) = match &listed.entry {
-        Entry::Http(transaction) => http_row(window.workspace.document(), transaction, theme),
-        Entry::Socket(socket) => socket_log::row_lines(socket, theme),
+        Entry::Http(transaction) => http_row(document, transaction, theme),
+        Entry::Socket(socket) => socket_log::row_lines(socket, path_prefix(document), theme),
     };
     let id = listed.id.clone();
     let content = col()
@@ -397,7 +420,8 @@ fn item(window: &Window, index: usize, theme: &Theme) -> El {
 
 fn list(window: &Window, logs: &Logs, theme: &Theme) -> El {
     let k = &theme.kit;
-    let version = (window.workspace.selected, logs.version);
+    let prefix = path_prefix(window.workspace.document());
+    let version = (window.workspace.selected, logs.version, prefix);
     let theme = theme.clone();
     let rows = col()
         .w_full()
@@ -1119,4 +1143,32 @@ pub(super) fn view(
         beside(column(window, logs, theme), detail, widths, theme)
     };
     col().key("logs").w_full().h_full().child(content)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_row_leaves_out_only_the_whole_prefix() {
+        for (target, shown) in [
+            ("/api/v1/orders", "/orders"),
+            ("/api/v1/books?path=/api/v1", "/books?path=/api/v1"),
+            ("/api/v1", "/"),
+            ("/api/v1?page=2", "/?page=2"),
+            ("/API/v1/orders", "/orders"),
+        ] {
+            let short = without_prefix(target, "api/v1");
+            assert_eq!(short.as_deref(), Some(shown), "{target}");
+        }
+        for target in [
+            "/api/v10/x",
+            "/api",
+            "/other/api/v1/x",
+            "http://a.test/api/v1/x",
+        ] {
+            assert_eq!(without_prefix(target, "api/v1"), None, "{target}");
+        }
+        assert_eq!(without_prefix("/orders", ""), None);
+    }
 }

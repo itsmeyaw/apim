@@ -18,7 +18,11 @@ fn target(entry: &SocketEntry) -> String {
 }
 
 /// What a screen reader calls the row, what it says of it, and its two lines.
-pub(super) fn row_lines(entry: &SocketEntry, theme: &Theme) -> (String, String, [El; 2]) {
+pub(super) fn row_lines(
+    entry: &SocketEntry,
+    prefix: &str,
+    theme: &Theme,
+) -> (String, String, [El; 2]) {
     let k = &theme.kit;
     let mut words = entry.words();
     if let SocketEvent::Message { text, .. } = &entry.event
@@ -29,6 +33,7 @@ pub(super) fn row_lines(entry: &SocketEntry, theme: &Theme) -> (String, String, 
     let said = Lines {
         method: ("WS", theme.method(Method::All)),
         path: target(entry),
+        prefix,
         status: None,
         time: local_time(entry.time, "%H:%M:%S"),
         became: (words, k.c.text_muted),

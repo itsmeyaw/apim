@@ -31,6 +31,22 @@ pub(super) struct Recorded {
     file: Option<File>,
 }
 
+/// What comes after the `prefix` of an Environment in `path`, without a slash in front, if it is
+/// in there.
+pub fn after_prefix<'a>(path: &'a str, prefix: &str) -> Option<&'a str> {
+    let path = path.trim_start_matches('/');
+    let prefix = prefix.trim_matches('/');
+    if prefix.is_empty() {
+        return Some(path);
+    }
+    let (start, rest) = path.split_at_checked(prefix.len())?;
+    if !start.eq_ignore_ascii_case(prefix) {
+        return None;
+    }
+    rest.strip_prefix('/')
+        .or_else(|| rest.is_empty().then_some(rest))
+}
+
 /// The method and path of the Route that takes the request again.
 pub(super) fn target(
     transaction: &Transaction,
@@ -46,19 +62,8 @@ pub(super) fn target(
     while path.contains("//") {
         path = path.replace("//", "/");
     }
-    let path = path.trim_start_matches('/');
     let prefix = environment.endpoint_prefix.trim_matches('/');
-    let rest = if prefix.is_empty() {
-        Some(path)
-    } else {
-        path.split_at_checked(prefix.len())
-            .filter(|(start, _)| start.eq_ignore_ascii_case(prefix))
-            .and_then(|(_, rest)| {
-                rest.strip_prefix('/')
-                    .or_else(|| rest.is_empty().then_some(rest))
-            })
-    };
-    let rest = rest.ok_or_else(|| {
+    let rest = after_prefix(&path, prefix).ok_or_else(|| {
         format!("The path is outside the prefix /{prefix}, so no Route can take it.")
     })?;
     // Characters that a Route path gives a meaning.
