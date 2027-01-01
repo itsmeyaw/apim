@@ -162,7 +162,7 @@
 {"name":"git.branch","args":"","kind":"string","length":[8,22],"chars":"-abcdefghiklmnopqrstuvwxyz","shapes":["a-a","a-a-a","a-a-a-a"]},
 {"name":"git.commitEntry","args":"","kind":"string","length":[151,224],"chars":"\n\r '+-.0123456789:<>@ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz "},
 {"name":"git.commitMessage","args":"","kind":"string","length":[14,37],"chars":" -018abcdefghiklmnopqrstuvwxyz"},
-{"name":"git.commitDate","args":"","kind":"string","length":[30,30],"chars":" +-0123456789:DTWcdehu","shapes":["Aa Aa 9 9:9:9 9 +9","Aa Aa 9 9:9:9 9 -9"]},
+{"name":"git.commitDate","args":"","kind":"string","length":[29,30],"chars":" +-0123456789:ADFJMNOSTWabcdeghilnoprtuvy","shapes":["Aa Aa 9 9:9:9 9 +9","Aa Aa 9 9:9:9 9 -9"]},
 {"name":"git.commitSha","args":"","kind":"string","length":[40,40],"chars":"0123456789abcdef"},
 {"name":"hacker.abbreviation","args":"","kind":"string","length":[2,5],"chars":"8ABCDEFGHIJLMNOPQRSTUVX","shapes":["A","A9"]},
 {"name":"hacker.adjective","args":"","kind":"string","length":[5,14],"chars":" -018abcdefghiklmnoprstuvwxy","shapes":["9a","a","a a","a-a"]},

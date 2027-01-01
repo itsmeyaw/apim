@@ -293,7 +293,9 @@ for (const [module, methods] of Object.entries(faker)) {
       continue;
     }
     const [given, template] = args[name] ?? [[], ''];
-    const values = Array.from({ length: 5000 }, () => call(...given));
+    // Its text depends on the day, so that of every day of a year is described.
+    const on = (day) => (name === 'git.commitDate' ? [{ refDate: Date.UTC(2026, 0, day) }] : given);
+    const values = Array.from({ length: 5000 }, (_, index) => call(...on((index % 365) + 1)));
     const entry = { name, args: template, ...describe(values) };
     if (name.startsWith('date.between')) delete entry.days;
     if (rare[name]) entry.chars = [...new Set(entry.chars + rare[name])].sort().join('');
