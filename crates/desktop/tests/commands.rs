@@ -165,6 +165,45 @@ fn the_palette_goes_to_what_is_typed() {
 }
 
 #[test]
+fn the_palette_lists_what_has_the_typed_text_in_one_piece_first() {
+    let folder = Folder::new();
+    let mut environment = shop("Shop", 0);
+    let paths = [
+        "o/r/d",
+        "customers/:id/cards",
+        "password/reset",
+        "refunds",
+        "orders",
+    ];
+    let routes = paths.iter().enumerate().map(|(n, path)| {
+        let uuid = format!("00000000-0000-4000-8000-{n:012}");
+        json!({ "uuid": uuid, "method": "get", "endpoint": path, "responses": [{}] })
+    });
+    environment["routes"] = routes.collect();
+    let file = folder.environment("shop.json", &environment);
+    let mut rt = window(&folder, &[&file]);
+    wait(&mut rt, "the file", loaded);
+    step(&mut rt);
+    shortcut(&mut rt, 'p', CMD);
+    type_text(&mut rt, "ord");
+    step(&mut rt);
+    let rows = rt.elements().into_iter().filter(|e| e.role == "option");
+    let routes: Vec<String> = rows
+        .filter_map(|e| e.accessible_name)
+        .filter_map(|name| Some(name.strip_prefix("Route: GET /")?.to_owned()))
+        .collect();
+    assert_eq!(
+        routes,
+        [
+            "orders (Shop)",
+            "password/reset (Shop)",
+            "o/r/d (Shop)",
+            "customers/:id/cards (Shop)"
+        ]
+    );
+}
+
+#[test]
 fn the_palette_finds_one_of_2000_routes() {
     let folder = Folder::new();
     let many: Vec<Value> = (0..2000)

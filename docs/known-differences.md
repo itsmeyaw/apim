@@ -440,8 +440,8 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
 - The shortcuts are Mockoon's, for what Mockaw has. There is no zoom, and no new Environment or
   Route from the clipboard. A focused text field gets its keys first, so for example Cmd or Ctrl
   with an arrow moves the cursor there instead of changing the Environment.
-- The command palette scores as Mockoon's does. It has no list of recently used commands and does
-  not highlight the matched letters. It also jumps to Callbacks. It has no commands to switch proxy
+- The command palette scores as Mockoon's does, but what has the typed text in one piece comes
+  first. It has no list of recently used commands. It also jumps to Callbacks. It has no commands to switch proxy
   or recording, clear the logs, add a header, show a part of the Response, or copy to the clipboard.
 - A new version is downloaded only when the user asks for it, and installed only when they agree to
   the restart. Mockoon downloads it by itself. Looking for it can be switched off (docs/update-key.md
