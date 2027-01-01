@@ -42,7 +42,7 @@ use crate::views::commands::{self, COMMANDS};
 use crate::views::openapi::Source;
 use crate::views::palette::Palette;
 use crate::views::preferences::PreferenceFields;
-use crate::views::{MenuAt, Tab};
+use crate::views::{About, MenuAt, Tab};
 
 const TITLE: &str = "Mockaw";
 const SIZE: (f32, f32) = (1100.0, 720.0);
@@ -95,6 +95,8 @@ pub struct Window {
     pub form: Form,
     background: Option<Background>,
     menu: Option<RowMenu>,
+    /// The menu of a part of the Route editor, while it is open.
+    part_menu: Option<(About, MenuAt)>,
     renaming: Option<Renaming>,
     /// Which lists of choices are open.
     selects: HashMap<String, SelectState>,
@@ -148,6 +150,7 @@ impl Window {
             form: Form::default(),
             background: None,
             menu: None,
+            part_menu: None,
             renaming: None,
             selects: HashMap::new(),
             comboboxes: HashMap::new(),
@@ -190,6 +193,10 @@ impl Window {
         self.workspace.document()?.route.as_ref()
     }
 
+    fn response(&self) -> Option<&String> {
+        self.workspace.document()?.response.as_ref()
+    }
+
     /// Applies `action` and carries out what follows from it.
     pub fn dispatch(&mut self, action: Action, tx: &mut Tx) {
         motion::pace(&action, tx);
@@ -199,6 +206,7 @@ impl Window {
         };
         let selects = matches!(action, Action::SelectRoute(_));
         let before = (self.place(), self.workspace.view, self.route().cloned());
+        let response = self.response().cloned();
         let effects = self.workspace.apply(action);
         let place = self.place();
         if place != before.0 {
@@ -216,6 +224,12 @@ impl Window {
             .filter(|&route| Some(route) != before.2.as_ref())
         {
             views::reveal_tab(route, tx);
+        }
+        if let Some(shown) = self
+            .response()
+            .filter(|&shown| Some(shown) != response.as_ref())
+        {
+            views::reveal_response(shown, tx);
         }
         self.form.sync(&self.workspace);
         for effect in effects {

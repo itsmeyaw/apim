@@ -126,6 +126,28 @@ pub fn search(rt: &mut Runtime<Window>, key: &str, query: &str, choice: &str) {
     click(rt, "option", choice);
 }
 
+/// Opens the menu of the button keyed `key` and picks the choice named `choice`.
+pub fn from_menu(rt: &mut Runtime<Window>, key: &str, choice: &str) {
+    tap(rt, key);
+    click(rt, "menuitem", choice);
+}
+
+/// Deletes with the menu of the button keyed `key`, which asks once more.
+pub fn delete_from_menu(rt: &mut Runtime<Window>, key: &str) {
+    from_menu(rt, key, "Delete");
+    click(rt, "menuitem", "Confirm delete");
+}
+
+/// The key of the button that opens the menu of the selected Response.
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+pub fn response_menu(rt: &Runtime<Window>) -> String {
+    let document = rt.state.workspace.document().expect("a document");
+    format!(
+        "actions-{}",
+        document.response.as_ref().expect("a Response")
+    )
+}
+
 /// Presses the button named `name` twice, as deleting asks.
 pub fn confirm(rt: &mut Runtime<Window>, name: &str) {
     click(rt, "button", name);

@@ -1,22 +1,33 @@
-//! The Response picker with what can be done to the selected one, its status line and its tabs.
+//! The list of Responses with when each is sent, and the parts of the selected one.
 
-use mockaw_core::{ResponseMode, Route, RouteResponse, RouteType};
-use rune::{El, Icon, col, row};
+use mockaw_core::{Method, Route, RouteResponse, RouteType};
+use rune::{El, PointerPress, Tx, col, row, text};
 use rune_kit::headless::filter_combobox_options;
-use rune_kit::{ComboboxOption, Kit};
+use rune_kit::{ComboboxOption, Kit, Select};
 
-use super::{APART, JOINED, callbacks, rules, settings};
+use super::{About, callbacks, more, rules, settings, when};
 use crate::Window;
 use crate::motion;
 use crate::state::{Action, Document, Edit, HeaderList, ResponseField};
-use crate::theme::{Theme, space};
+use crate::theme::{Theme, naming, size, space};
 use crate::views::body::{self, Body, Changes, Keys, bucket_select};
+use crate::views::routes::METHOD_WIDTH;
 use crate::views::status::CODES;
 use crate::views::widgets::{
-    Combo, Confirm, Number, Part, act, at_end, combo, confirm, explain, headers, input, labelled,
-    lens, lucide, number, number_lens, query,
+    Combo, MenuAt, Part, at, combo, explain, halves, headers, input, labelled, lens, on_hover,
+    query, quiet,
 };
-use crate::views::{muted, scrolling_within};
+use crate::views::{marked, muted, scrolling, send};
+
+/// The list of Responses is no higher than this, and scrolls. So much of a row is seen at its end
+/// that it shows that it goes on.
+const MOST: f32 = 204.0;
+/// The same in a low window.
+const LESS: f32 = 172.0;
+/// The column of the status, with room for the mark that it can be changed.
+const STATUS_WIDTH: f32 = 40.0;
+/// The key of the list.
+const LIST: &str = "responses";
 
 /// What is shown of the selected Response.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -36,145 +47,217 @@ pub(super) fn response_edit(field: ResponseField) -> Action {
     Action::Edit(Edit::Response(field))
 }
 
-fn response_name(number: usize, route: &Route, response: &RouteResponse) -> String {
-    let mut name = match route.kind {
-        RouteType::Crud if response.is_default => format!("{number}. CRUD operations"),
-        RouteType::Ws => format!("{number}."),
-        RouteType::Http | RouteType::Crud => format!("{number}. {}", response.status_code),
-    };
-    if !response.label.is_empty() {
-        name = format!("{name} {}", response.label);
-    }
-    if response.is_default {
-        name.push_str(" (default)");
-    }
-    name
+/// The key of the row of a Response.
+fn key(uuid: &str) -> String {
+    format!("response-{uuid}")
 }
 
-/// Add, copy, make default, move and delete.
-fn actions(window: &Window, document: &Document, route: &Route, theme: &Theme) -> Vec<El> {
-    let k = &theme.kit;
-    let edit = |edit: Edit| move || Action::Edit(edit.clone());
-    let add = act(
-        &lucide::PLUS,
-        "Add Response",
-        None,
-        edit(Edit::AddResponse),
-        k,
-    );
-    let mut actions = vec![add.key("add-response")];
-    let Some(response) = document.selected_response() else {
-        return actions;
-    };
-    let index = route.responses.iter().position(|r| r.uuid == response.uuid);
-    let index = index.unwrap_or(0);
-    // A CRUD Route's Default Response stays first.
-    let fixed = document.is_crud_default(response);
-    let movable = |to: usize| {
-        let target = route.responses.get(to);
-        !fixed && target.is_some_and(|r| !document.is_crud_default(r))
-    };
-    let count = route.responses.len();
-    let off = |down, to: Option<usize>| {
-        let why = || at_end(down, index, count).unwrap_or("The CRUD operations cannot be moved.");
-        (!to.is_some_and(movable)).then(why)
-    };
-    let copy = edit(Edit::DuplicateResponse);
-    let copy = act(&lucide::COPY_PLUS, "Duplicate Response", None, copy, k);
-    actions.push(copy.key("duplicate-response"));
-    let star = if response.is_default {
-        &lucide::STAR_FILLED
-    } else {
-        &lucide::STAR
-    };
-    actions.push(set_default(route, response, star, k).key("set-default"));
-    let up = index.checked_sub(1);
-    let off_up = off(false, up);
-    let up = edit(Edit::MoveResponse(up.unwrap_or(0)));
-    let up = act(&lucide::CHEVRON_UP, "Move Response up", off_up, up, k);
-    actions.push(up.key("response-up"));
-    let off_down = off(true, Some(index + 1));
-    let down = edit(Edit::MoveResponse(index + 1));
-    let down = act(
-        &lucide::CHEVRON_DOWN,
-        "Move Response down",
-        off_down,
-        down,
-        k,
-    );
-    actions.push(down.key("response-down"));
-    if route.responses.len() > 1 && !fixed {
-        let delete = Confirm {
-            key: format!("delete-response-{}", response.uuid),
-            label: None,
-            name: "Delete Response",
-        };
-        let remove = || Action::Edit(Edit::DeleteResponse);
-        actions.push(confirm(window, delete, remove, k));
-    }
-    actions
+/// Brings the row of a Response into sight.
+pub(crate) fn reveal(uuid: &str, tx: &mut Tx) {
+    tx.scroll_into_view_in(LIST, key(uuid));
 }
 
-/// The button that makes the Response the Default Response, saying what that one is for.
-fn set_default(route: &Route, response: &RouteResponse, star: &'static Icon, k: &Kit) -> El {
-    let off = if route.kind == RouteType::Crud {
-        Some("A CRUD Route's default is always its CRUD operations.")
-    } else if response.is_default {
-        Some(match route.response_mode {
-            None => "It is the default already, sent when no Rules match.",
-            Some(_) => "It is the default already.",
-        })
-    } else {
-        None
-    };
-    let make = || Action::Edit(Edit::SetDefaultResponse);
-    let button = act(star, "Set as default", off, make, k);
-    if off.is_some() {
-        return button;
+/// What stands for the name of a Response without one.
+fn unnamed(route: &Route, response: &RouteResponse) -> &'static str {
+    match route.kind {
+        RouteType::Ws => "Message",
+        RouteType::Crud if response.is_default => "CRUD operations",
+        RouteType::Http | RouteType::Crud => {
+            let code = CODES.iter().find(|(code, _)| *code == response.status_code);
+            code.map_or("Custom status", |(_, name)| name)
+        }
     }
-    let what = match route.response_mode {
-        None => "It is sent when no Rules match.",
-        Some(ResponseMode::DisableRules) => "With Rules off, it is always sent.",
-        Some(_) => "This Response mode ignores which one is default.",
-    };
-    button
-        .help(format!("Set as default. {what}"))
-        .description(what)
 }
 
-/// The Responses in a list that can be searched, with the actions beside it.
-pub(super) fn picker(
+fn name_of<'a>(route: &Route, response: &'a RouteResponse) -> &'a str {
+    match response.label.as_str() {
+        "" => unnamed(route, response),
+        label => label,
+    }
+}
+
+/// The status of a Response. WebSocket messages have none, and a CRUD Route picks its own for what
+/// it serves.
+fn status_of(route: &Route, response: &RouteResponse) -> Option<u16> {
+    let own = match route.kind {
+        RouteType::Http => true,
+        RouteType::Crud => !response.is_default,
+        RouteType::Ws => false,
+    };
+    own.then_some(response.status_code)
+}
+
+fn open_menu(window: &mut Window, uuid: &str, at: MenuAt, tx: &mut Tx) {
+    // The menu is about the one that is shown.
+    window.dispatch(Action::SelectResponse(uuid.to_owned()), tx);
+    window.part_menu = Some((About::Response, at));
+}
+
+/// The name of the selected Response, as a field.
+fn name_field(window: &Window, unnamed: &'static str, k: &Kit) -> El {
+    let field = input(
+        &window.form.response.label,
+        |window: &mut Window| Some(&mut window.form.response.label),
+        |window: &mut Window, text, tx| {
+            window.dispatch(response_edit(ResponseField::Label(text)), tx);
+        },
+    )
+    .label("Name of the Response")
+    .placeholder(unnamed)
+    .text_style(k.ty.ui_medium)
+    .height(size::SMALL)
+    .width(None);
+    // Its words are in line with those of the other rows.
+    quiet(field, false, k)
+        .mx(-space::NEAR)
+        .key("response-label")
+}
+
+/// Holds a control that is higher than the line it is in, which it must not push apart.
+fn in_line(control: El, k: &Kit) -> El {
+    let line = k.ty.ui.line_height;
+    control.my((line - size::SMALL) / 2.0)
+}
+
+/// The cells of the row of a Response: its status, unless it is a WebSocket message, and its name.
+/// Those of the selected one can be changed.
+fn cells(
     window: &Window,
-    document: &Document,
-    route: &Route,
+    (route, response): (&Route, &RouteResponse),
+    selected: bool,
+    theme: &Theme,
+    layer: &mut Vec<El>,
+) -> [Option<El>; 2] {
+    let k = &theme.kit;
+    let unnamed = unnamed(route, response);
+    let code = (route.kind != RouteType::Ws).then(|| {
+        let code = status_of(route, response).map(|code| {
+            if selected {
+                in_line(status(window, code, theme, layer), k)
+            } else {
+                text(code.to_string()).font(k.ty.mono).color(k.c.text_base)
+            }
+        });
+        col().w(STATUS_WIDTH).children(code)
+    });
+    let name = if selected {
+        in_line(name_field(window, unnamed, k), k)
+    } else {
+        let name = name_of(route, response);
+        let words = text(name.to_owned()).font(k.ty.ui).color(k.c.text_base);
+        words.truncate().help_when_truncated(name.to_owned())
+    };
+    [code, Some(col().w(0.0).grow(1.0).min_w(0.0).child(name))]
+}
+
+/// When a Response is sent, in two lines at most.
+fn sentence(when: &str, selected: bool, k: &Kit) -> El {
+    let words = text(when.to_owned())
+        .font(k.ty.ui)
+        .color(k.c.text_muted)
+        .wrap()
+        .max_lines(2)
+        .help_when_truncated(when.to_owned())
+        .a11y_hidden();
+    // The room of the menu's button. It is inside the share, which it must not make wider.
+    let room = if selected { space::GROUP } else { 0.0 };
+    let words = col().w_full().pr(room).child(words);
+    col().w(0.0).grow(2.0).min_w(0.0).child(words)
+}
+
+/// The button for the menu of the Response that is `said` so. It is over the end of the sentence,
+/// which has no room for it while the Response is not selected.
+fn menu_button(response: &RouteResponse, said: &str, selected: bool, k: &Kit) -> El {
+    let key = format!("actions-{}", response.uuid);
+    let (uuid, at) = (response.uuid.clone(), MenuAt::Button(key.clone()));
+    let open = move |window: &mut Window, tx: &mut Tx| open_menu(window, &uuid, at.clone(), tx);
+    let button = more::button(open, format!("Actions for the Response {said}"), key, k);
+    let button = if selected {
+        button
+    } else {
+        button.fill(k.c.layer_02)
+    };
+    let top = (size::CONTROL - size::SMALL) / 2.0;
+    on_hover(button, selected).pin(None, Some(top), Some(space::NEAR), None)
+}
+
+/// The Response at `index`, which is sent `when` it says.
+fn line(
+    window: &Window,
+    (document, route): (&Document, &Route),
+    (index, when): (usize, &str),
+    theme: &Theme,
+    layer: &mut Vec<El>,
+) -> Option<El> {
+    let k = &theme.kit;
+    let response = route.responses.get(index)?;
+    let selected = document.response.as_ref() == Some(&response.uuid);
+    let name = name_of(route, response);
+    let said = status_of(route, response)
+        .map_or_else(|| name.to_owned(), |status| format!("{status} {name}"));
+    let (shown, secondary) = (response.uuid.clone(), response.uuid.clone());
+    let row = row()
+        .key(key(&response.uuid))
+        .role("option")
+        .label(format!("Response {said}"))
+        .description(when.to_owned())
+        .focusable(true)
+        .press_on_return()
+        // Inside its edge, as the list would cut it.
+        .focus_ring(2.0, -2.0, k.c.border_focus)
+        .hover_group()
+        .w_full()
+        .min_h(size::CONTROL)
+        .px(space::NEAR)
+        .py(space::TIGHT)
+        .gap(space::NEAR)
+        .items_start()
+        .on_press(send(move || Action::SelectResponse(shown.clone())))
+        .on_secondary_press(move |window: &mut Window, at: PointerPress, tx: &mut Tx| {
+            open_menu(window, &secondary, MenuAt::Pointer(at), tx);
+        })
+        // Shares of the width, whatever is in them, so that the columns line up.
+        .children(
+            cells(window, (route, response), selected, theme, layer)
+                .into_iter()
+                .flatten(),
+        )
+        .child(sentence(when, selected, k))
+        .child(menu_button(response, &said, selected, k));
+    Some(marked(row, selected, theme))
+}
+
+/// The Responses in the order they are tried. In a `tall` window more of them are in sight.
+pub(super) fn list(
+    window: &Window,
+    (document, route): (&Document, &Route),
+    tall: bool,
     theme: &Theme,
     layer: &mut Vec<El>,
 ) -> El {
-    let choices: Vec<ComboboxOption> = (1..)
-        .zip(&route.responses)
-        .map(|(number, r)| ComboboxOption::new(r.uuid.clone(), response_name(number, route, r)))
-        .collect();
-    let list = Combo {
-        key: "response",
-        label: "Response",
-        options: &choices,
-        rank: filter_combobox_options,
-        current: document.response.as_deref().unwrap_or(""),
-        width: None,
-        menu_width: None,
-    };
-    let choose = |uuid: &str| Some(Action::SelectResponse(uuid.to_owned()));
-    // The picked Response leads what is under it.
-    let mut kit = theme.kit.clone();
-    kit.ty.ui_compact.weight = 500.0;
-    let list = combo(window, &list, choose, &kit, layer);
-    row()
-        .key("responses")
+    let mut lines = Vec::new();
+    for (index, when) in when::lines(route) {
+        lines.extend(match index {
+            Some(index) => line(window, (document, route), (index, &when), theme, layer),
+            None => Some(
+                muted(when, theme)
+                    .key("past")
+                    .px(space::NEAR)
+                    .py(space::TIGHT),
+            ),
+        });
+    }
+    let list = col()
+        .key(LIST)
+        .role("listbox")
+        .label("Responses")
+        .focus_group()
         .w_full()
+        .max_h(if tall { MOST } else { LESS })
+        .px(space::NEAR)
         .gap(space::TIGHT)
-        .items_center()
-        .child(col().grow(1.0).min_w(0.0).mr(space::NEAR).child(list))
-        .children(actions(window, document, route, theme))
+        .children(lines);
+    scrolling(list, &theme.kit)
 }
 
 /// Every code with its name, and the typed or current one when it has none.
@@ -216,77 +299,32 @@ fn status_order(options: &[ComboboxOption], typed: &str) -> Vec<usize> {
 }
 
 fn status(window: &Window, current: u16, theme: &Theme, layer: &mut Vec<El>) -> El {
+    let k = &theme.kit;
     let choices = status_choices(current, query(window, "status"));
     let current = current.to_string();
+    let trigger = Select::new::<&str>("status-value", &[])
+        .current(Some(&current))
+        .label("Status")
+        .trigger(k);
+    let trigger = at(trigger, "value", |value| value.font(k.ty.mono))
+        .ml(-space::TIGHT)
+        .pl(space::TIGHT)
+        .pr(0.0)
+        .gap(0.0);
     let list = Combo {
         key: "status",
         label: "Status",
         options: &choices,
         rank: status_order,
         current: &current,
-        width: Some(200.0),
-        menu_width: Some(320.0),
+        trigger,
+        menu_width: 320.0,
     };
     let choose = |id: &str| {
         let status = id.parse().ok()?;
         Some(response_edit(ResponseField::Status(status)))
     };
-    combo(window, &list, choose, &theme.kit, layer)
-}
-
-/// Status, latency and label.
-pub(super) fn summary(
-    window: &Window,
-    (document, route, response): Selected<'_>,
-    theme: &Theme,
-    layer: &mut Vec<El>,
-) -> El {
-    let k = &theme.kit;
-    // WebSocket messages have no status, and a CRUD Route picks its own for what it serves.
-    let has_status = route.kind != RouteType::Ws && !document.is_crud_default(response);
-    let status = has_status.then(|| status(window, response.status_code, theme, layer));
-    let latency = Number {
-        label: "Latency",
-        state: &window.form.response.latency,
-        limits: (0, u32::MAX),
-        unit: "ms",
-    };
-    let latency_lens = number_lens(|window: &mut Window| Some(&mut window.form.response.latency));
-    let latency_edit = |value| Edit::Response(ResponseField::Latency(value));
-    let latency_field = number(&latency, latency_lens, latency_edit, k).key("latency");
-    // server/src/websocket/session.rs delays replies only, and a streaming Route sends none.
-    let wait = match (route.kind, route.streaming_mode) {
-        (RouteType::Ws, None) => "Delays the reply that this Response gives to a message.",
-        (RouteType::Ws, Some(_)) => "Not used while this Route streams.",
-        _ => "Delays this Response. The Environment's latency comes on top.",
-    };
-    let label = input(
-        &window.form.response.label,
-        |window: &mut Window| Some(&mut window.form.response.label),
-        |window: &mut Window, text, tx| {
-            window.dispatch(response_edit(ResponseField::Label(text)), tx);
-        },
-    )
-    .label("Label")
-    .placeholder("Label")
-    .width(None)
-    .build(k)
-    .key("response-label");
-    row()
-        .key("summary")
-        .w_full()
-        .gap(space::NEAR)
-        .flex_wrap()
-        .items_center()
-        .children(status.map(|status| status.mr(APART)))
-        .child(
-            muted(if has_status { "after" } else { "Latency" }, theme)
-                .key("after")
-                .mr(JOINED),
-        )
-        .child(explain(latency_field, "input", wait).mr(APART))
-        // Goes to a line of its own when there is no room for a few words.
-        .child(col().grow(1.0).min_w(140.0).child(label))
+    combo(window, list, choose, k, layer)
 }
 
 /// The tabs this Response has.
@@ -297,7 +335,12 @@ pub(super) fn tabs_of(
 ) -> Vec<(Tab, Part)> {
     let crud = document.is_crud_default(response);
     let ws = route.kind == RouteType::Ws;
-    let mut tabs = vec![(Tab::Body, ("Body", None))];
+    let body = match route.kind {
+        RouteType::Ws => "Message",
+        _ if crud => "Data",
+        _ => "Body",
+    };
+    let mut tabs = vec![(Tab::Body, (body, None))];
     if !ws {
         tabs.push((Tab::Headers, ("Headers", Some(response.headers.len()))));
     }
@@ -316,11 +359,47 @@ fn bucket_change() -> fn(String) -> Action {
     |id| response_edit(ResponseField::DataBucket(id))
 }
 
-/// The settings of the Response a CRUD Route serves its Data Bucket with.
+/// What a CRUD Route answers, as `server/src/crud.rs` has it.
+const OPERATIONS: [(Method, bool, &str); 9] = [
+    (Method::Get, false, "All items"),
+    (Method::Get, true, "One item"),
+    (Method::Post, false, "Add an item"),
+    (Method::Put, false, "Replace all"),
+    (Method::Put, true, "Replace an item"),
+    (Method::Patch, false, "Merge into all"),
+    (Method::Patch, true, "Change an item"),
+    (Method::Delete, false, "Delete all"),
+    (Method::Delete, true, "Delete an item"),
+];
+
+fn operations(route: &Route, theme: &Theme) -> El {
+    let k = &theme.kit;
+    let lines = OPERATIONS.iter().map(|&(method, one, words)| {
+        let path = format!("/{}{}", route.endpoint, if one { "/:id" } else { "" });
+        let share = || col().w(0.0).grow(1.0).min_w(0.0);
+        row()
+            .w_full()
+            .gap(space::NEAR)
+            .child(
+                text(method.as_str().to_uppercase())
+                    .font(naming(k))
+                    .color(theme.method(method))
+                    .w(METHOD_WIDTH),
+            )
+            .child(share().child(text(path).font(k.ty.mono).color(k.c.text_base).truncate()))
+            .child(share().child(muted(words, theme)))
+    });
+    col()
+        .key("operations")
+        .w_full()
+        .gap(space::NEAR)
+        .children(lines)
+}
+
+/// The settings of the Response a CRUD Route serves its Data Bucket with, and what that answers.
 fn crud(
     window: &Window,
-    document: &Document,
-    response: &RouteResponse,
+    (document, route, response): Selected<'_>,
     theme: &Theme,
     layer: &mut Vec<El>,
 ) -> El {
@@ -335,6 +414,8 @@ fn crud(
         },
     )
     .label("Id property")
+    .text_style(k.ty.mono)
+    .height(size::CONTROL)
     .width(None)
     .build(k)
     .key("crud-key");
@@ -346,20 +427,21 @@ fn crud(
     col()
         .w_full()
         .gap(space::FIELD)
-        .child(labelled("Data Bucket", bucket, k).max_w(360.0))
-        .child(labelled("Id property", key, k).max_w(360.0))
+        .child(halves(
+            labelled("Data Bucket", bucket, k),
+            labelled("Id property", key, k),
+        ))
+        .child(operations(route, theme))
 }
 
-fn typed_body(
-    window: &Window,
-    (document, _, response): Selected<'_>,
+fn typed_body<'a>(
+    window: &'a Window,
+    (document, _, response): Selected<'a>,
     room: Option<[f32; 2]>,
-    theme: &Theme,
-    layer: &mut Vec<El>,
-) -> El {
+) -> Body<'a> {
     let environment = &document.environment;
     let content_type = body::content_type([&response.headers, &environment.headers]);
-    let shown = Body {
+    Body {
         keys: Keys {
             kind: "body-type",
             text: "body",
@@ -384,23 +466,40 @@ fn typed_body(
         data_bucket_id: &response.data_bucket_id,
         environment,
         room,
-    };
-    let lenses = (
-        lens(|window: &mut Window| Some(&mut window.form.response.body)),
-        lens(|window: &mut Window| Some(&mut window.form.response.file_path)),
-    );
-    body::view(window, &shown, lenses, theme, layer)
+    }
 }
 
-/// A tab that scrolls on its own.
+/// What is at the end of the line of the parts.
+pub(super) fn controls(
+    window: &Window,
+    selected: Selected<'_>,
+    tab: Tab,
+    theme: &Theme,
+    layer: &mut Vec<El>,
+) -> Option<El> {
+    let (document, _, response) = selected;
+    (tab == Tab::Body && !document.is_crud_default(response)).then(|| {
+        let text = lens(|window: &mut Window| Some(&mut window.form.response.body));
+        let body = typed_body(window, selected, None);
+        body::controls(window, &body, text, theme, layer)
+    })
+}
+
+/// A part that scrolls on its own, over the whole width.
 fn scrolled(content: El, k: &Kit) -> El {
-    scrolling_within(col().h(0.0).grow(1.0).min_h(160.0).child(content), k)
+    let column = col().w_full().h(0.0).grow(1.0).min_h(128.0);
+    let column = column
+        .px(space::EDGE)
+        .pt(space::NEAR)
+        .pb(space::EDGE)
+        .child(content);
+    scrolling(column, k)
 }
 
 pub(super) fn content(
     window: &Window,
     selected: Selected<'_>,
-    (tab, room): (Tab, Option<[f32; 2]>),
+    (tab, room, wide): (Tab, Option<[f32; 2]>, bool),
     theme: &Theme,
     layer: &mut Vec<El>,
 ) -> El {
@@ -408,14 +507,21 @@ pub(super) fn content(
     let (document, route, response) = selected;
     let content = match tab {
         Tab::Body if document.is_crud_default(response) => {
-            scrolled(crud(window, document, response, theme, layer), k)
+            scrolled(crud(window, selected, theme, layer), k)
         }
-        Tab::Body => col()
-            .w_full()
-            .grow(1.0)
-            .child(typed_body(window, selected, room, theme, layer)),
+        Tab::Body => {
+            let lenses = (
+                lens(|window: &mut Window| Some(&mut window.form.response.body)),
+                lens(|window: &mut Window| Some(&mut window.form.response.file_path)),
+            );
+            let body = typed_body(window, selected, room);
+            body::content(window, &body, lenses, theme, layer)
+        }
         Tab::Headers => scrolled(headers(window, HeaderList::Response, k), k),
-        Tab::Rules => scrolled(rules::view(window, route, response, theme, layer), k),
+        Tab::Rules => scrolled(
+            rules::view(window, (route, response), wide, theme, layer),
+            k,
+        ),
         Tab::Callbacks => scrolled(callbacks::view(window, document, response, theme, layer), k),
         Tab::Settings => scrolled(settings::view(window, route, response, theme, layer), k),
     };

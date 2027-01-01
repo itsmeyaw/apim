@@ -12,9 +12,7 @@ use common::{Folder, shown, wait, window};
 use mockaw_desktop::Window;
 use rune::{Key, Mods, Runtime};
 use serde_json::{Value, json};
-use ui::{
-    choose, click, confirm, loaded, press, retype, saved, search, step, tab, tap, type_text, view,
-};
+use ui::{choose, click, confirm, loaded, press, retype, saved, search, step, tab, tap, view};
 
 const FIRST: &str = "22222222-2222-4222-8222-222222222222";
 const SECOND: &str = "33333333-3333-4333-8333-333333333333";
@@ -159,7 +157,6 @@ fn edit_http_route(rt: &mut Runtime<Window>) {
     retype(rt, "documentation", "Greets");
     choose(rt, "response-mode", "Sequential");
     search(rt, "status", "201", "201 Created");
-    retype(rt, "latency", "25");
     retype(rt, "response-label", "Made");
 
     retype(rt, "body", "new");
@@ -175,9 +172,8 @@ fn edit_http_route(rt: &mut Runtime<Window>) {
     tab(rt, "response-tabs", "Rules");
     choose(rt, "rule-target-0", "Header");
     retype(rt, "rule-modifier-0", "Accept");
-    choose(rt, "rule-operator-0", "matches regex");
+    choose(rt, "rule-operator-0", "does not match regex");
     retype(rt, "rule-value-0", "json");
-    tap(rt, "rule-invert-0");
     choose(rt, "rules-operator", "All Rules match");
 
     tab(rt, "response-tabs", "Callbacks");
@@ -185,11 +181,13 @@ fn edit_http_route(rt: &mut Runtime<Window>) {
     retype(rt, "delay-0", "30");
 
     tab(rt, "response-tabs", "Settings");
+    retype(rt, "latency", "25");
     tap(rt, "disable-templating");
     tap(rt, "fallback-404");
 
-    search(rt, "response", "404", "2. 404");
-    tap(rt, "set-default");
+    click(rt, "option", "Response 404 Not Found");
+    let menu = ui::response_menu(rt);
+    ui::from_menu(rt, &menu, "Set as default");
     tab(rt, "response-tabs", "Body");
 }
 
@@ -465,11 +463,11 @@ fn rules_and_sent_callbacks_are_added_ordered_and_deleted() {
     tap(&mut rt, "add-rule");
     choose(&mut rt, "rule-target-2", "Query string");
     retype(&mut rt, "rule-value-2", "3");
-    tap(&mut rt, "rule-up-2");
+    ui::from_menu(&mut rt, "rule-more-2", "Move up");
     saved(&mut rt, &file, |f| {
         f["routes"][0]["responses"][0]["rules"][1]["target"] == "query"
     });
-    confirm(&mut rt, "Delete Rule 2");
+    ui::delete_from_menu(&mut rt, "rule-more-1");
     saved(&mut rt, &file, |f| {
         let rules = &f["routes"][0]["responses"][0]["rules"];
         rules.as_array().map(Vec::len) == Some(2) && rules[1]["target"] == "body"
@@ -478,11 +476,11 @@ fn rules_and_sent_callbacks_are_added_ordered_and_deleted() {
     tab(&mut rt, "response-tabs", "Callbacks");
     tap(&mut rt, "add-send");
     choose(&mut rt, "send-1", "Audit");
-    tap(&mut rt, "send-up-1");
+    ui::from_menu(&mut rt, "send-more-1", "Move up");
     saved(&mut rt, &file, |f| {
         f["routes"][0]["responses"][0]["callbacks"][0]["uuid"] == SECOND
     });
-    confirm(&mut rt, "Delete Callback 1");
+    ui::delete_from_menu(&mut rt, "send-more-0");
     saved(&mut rt, &file, |f| {
         let sent = &f["routes"][0]["responses"][0]["callbacks"];
         sent.as_array().map(Vec::len) == Some(1) && sent[0]["uuid"] == FIRST
@@ -500,16 +498,16 @@ fn a_path_that_cannot_be_served_is_pointed_out() {
     assert!(shown(&rt).contains("cannot contain query parameters"));
 
     click(&mut rt, "treeitem", "GET /live?a=1");
-    tap(&mut rt, "duplicate");
+    ui::from_menu(&mut rt, "route-more", "Duplicate");
     assert!(shown(&rt).contains("cannot contain query parameters"));
     retype(&mut rt, "path", "twice");
     assert!(!shown(&rt).contains("An earlier Route"));
-    tap(&mut rt, "duplicate");
+    ui::from_menu(&mut rt, "route-more", "Duplicate");
     assert!(shown(&rt).contains("An earlier Route has the same method and path"));
 }
 
 #[test]
-fn one_of_fifty_responses_is_found_by_typing() {
+fn one_of_fifty_responses_is_edited_in_its_row() {
     let folder = Folder::new();
     let mut environment = everything();
     let responses: Vec<Value> = (0..50)
@@ -517,9 +515,26 @@ fn one_of_fifty_responses_is_found_by_typing() {
         .collect();
     environment["routes"][0]["responses"] = responses.into();
     let (mut rt, file) = open(&folder, &environment);
-    tap(&mut rt, "response-trigger");
-    type_text(&mut rt, "case 47");
-    click(&mut rt, "option", "48. 202 case 47");
+    let place = |rt: &Runtime<Window>, name: &str| {
+        let mut elements = rt.elements().into_iter();
+        let row = elements.find(|e| e.accessible_name.as_deref() == Some(name));
+        row.expect("the row")
+    };
+    let list = |rt: &Runtime<Window>| {
+        let mut elements = rt.elements().into_iter();
+        let list = elements.find(|e| e.key.as_deref() == Some("responses-scroll-area"));
+        list.expect("the list").rect
+    };
+    assert!(list(&rt)[3] <= 204.0, "the list leaves room for the body");
+
+    let row = place(&rt, "Response 202 case 47");
+    tap(&mut rt, row.key.as_deref().expect("a key"));
+    // What is added is shown, wherever the list was.
+    tap(&mut rt, "add-response");
+    let [_, top, _, height] = list(&rt);
+    let added = place(&rt, "Response 200 OK").rect;
+    assert!(added[1] >= top && added[1] + added[3] <= top + height);
+    tap(&mut rt, row.key.as_deref().expect("a key"));
     retype(&mut rt, "response-label", "found");
     saved(&mut rt, &file, |f| {
         f["routes"][0]["responses"][47]["label"] == "found"

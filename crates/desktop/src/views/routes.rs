@@ -13,10 +13,10 @@ use rune_kit::{
 use crate::motion;
 use crate::state::{Action, Document, Edit, Row, RowItem};
 use crate::theme::{Theme, size, space};
-use crate::views::commands::Command;
+use crate::views::commands::{self, Command};
 use crate::views::widgets::{
-    CARET, MenuAt, OpenMenu, at, beside, caret, input, lens, lucide, mark, menu, more, on_hover,
-    with_keys,
+    CARET, MenuAt, OpenMenu, at, beside, caret, delete_choice, input, lens, lucide, mark, menu,
+    more, on_hover, with_keys,
 };
 use crate::views::{ROW_PADDING, column_title, muted, scrolling, send};
 use crate::{MenuTarget, Renaming, RowMenu, Window};
@@ -49,7 +49,8 @@ pub(super) fn method_label(route: &Route) -> String {
     }
 }
 
-fn open_menu(window: &mut Window, target: MenuTarget, at: MenuAt) {
+/// Opens the menu of a row, or of the Route that is shown.
+pub(super) fn open_menu(window: &mut Window, target: MenuTarget, at: MenuAt) {
     window.menu = Some(RowMenu { target, at });
 }
 
@@ -415,22 +416,10 @@ fn add_choices(folder: Option<&str>, prefix: &str) -> Vec<MenuItem> {
     choices
 }
 
-/// The deletion at the end of a row's menu: the first choice arms it, the second carries it out.
-fn delete_choice(window: &Window, uuid: &str) -> MenuItem {
-    let key = format!("delete-{uuid}");
-    if window.workspace.armed(&key) {
-        let edit = Edit::Delete(uuid.to_owned());
-        return edit_choice("Confirm delete", edit)
-            .icon(&lucide::TRASH_2)
-            .danger(true);
-    }
-    MenuItem::new("Delete")
-        .icon(&lucide::TRASH_2)
-        .danger(true)
-        .close_on_select(false)
-        .on_select_tx(move |window: &mut Window, tx: &mut Tx| {
-            window.dispatch(Action::Arm(key.clone()), tx);
-        })
+fn delete_row(window: &Window, uuid: &str) -> MenuItem {
+    delete_choice(window, format!("delete-{uuid}"), |words| {
+        edit_choice(words, Edit::Delete(uuid.to_owned()))
+    })
 }
 
 fn move_choices(environment: &Environment, uuid: &str) -> Vec<MenuItem> {
@@ -478,7 +467,7 @@ fn entries(window: &Window, document: &Document, target: &MenuTarget) -> Vec<Vec
         let toggle = edit_choice("Toggle its Routes", Edit::ToggleRoutesIn(uuid.clone()))
             .icon(&lucide::POWER);
         let delete = if folder.children.is_empty() {
-            delete_choice(window, uuid)
+            delete_row(window, uuid)
         } else {
             MenuItem::new("Delete")
                 .icon(&lucide::TRASH_2)
@@ -497,13 +486,25 @@ fn entries(window: &Window, document: &Document, target: &MenuTarget) -> Vec<Vec
     } else {
         ("Disable", &lucide::POWER_OFF)
     };
+    // The dialog copies the Route that is shown.
+    let elsewhere = document.route.as_ref() == Some(uuid)
+        && commands::available(&window.workspace, Command::DuplicateRouteTo);
+    let elsewhere = elsewhere.then(|| {
+        MenuItem::new("Duplicate to Environment…")
+            .icon(&lucide::FILE_OUTPUT)
+            .on_select(|window: &mut Window| {
+                window.menu = None;
+                window.duplicating = true;
+            })
+    });
+    let mut copies =
+        vec![edit_choice("Duplicate", Edit::Duplicate(uuid.clone())).icon(&lucide::COPY_PLUS)];
+    copies.extend(elsewhere);
+    copies.push(edit_choice(toggle, Edit::ToggleRoute(uuid.clone())).icon(icon));
     vec![
-        vec![
-            edit_choice("Duplicate", Edit::Duplicate(uuid.clone())).icon(&lucide::COPY_PLUS),
-            edit_choice(toggle, Edit::ToggleRoute(uuid.clone())).icon(icon),
-        ],
+        copies,
         move_choices(environment, uuid),
-        vec![delete_choice(window, uuid)],
+        vec![delete_row(window, uuid)],
     ]
 }
 
@@ -534,7 +535,20 @@ fn filter_field(window: &Window, k: &Kit) -> El {
     .key("filter")
 }
 
-pub(super) fn view(window: &Window, document: &Document, theme: &Theme, layer: &mut Vec<El>) -> El {
+/// The menu of a row, or of the Route that is shown, while it is open.
+pub(super) fn row_menu(window: &Window, document: &Document, theme: &Theme, layer: &mut Vec<El>) {
+    if let Some(RowMenu { target, at }) = &window.menu {
+        let open = OpenMenu {
+            key: "route-menu",
+            label: "Route actions",
+            at,
+            close: |window| window.menu = None,
+        };
+        menu(open, entries(window, document, target), &theme.kit, layer);
+    }
+}
+
+pub(super) fn view(window: &Window, document: &Document, theme: &Theme) -> El {
     let k = &theme.kit;
     let title = row()
         .w_full()
@@ -562,7 +576,7 @@ pub(super) fn view(window: &Window, document: &Document, theme: &Theme, layer: &
         };
         muted(words, theme).px(space::EDGE)
     });
-    let column = col()
+    col()
         .key("routes")
         .w_full()
         .h_full()
@@ -578,15 +592,5 @@ pub(super) fn view(window: &Window, document: &Document, theme: &Theme, layer: &
             },
         )))
         .children(empty)
-        .child(list(window, document, theme));
-    if let Some(RowMenu { target, at }) = &window.menu {
-        let open = OpenMenu {
-            key: "route-menu",
-            label: "Route actions",
-            at,
-            close: |window| window.menu = None,
-        };
-        menu(open, entries(window, document, target), k, layer);
-    }
-    column
+        .child(list(window, document, theme))
 }

@@ -1,7 +1,7 @@
 //! What a Response answers with, or a Callback sends: a typed body, a file or a Data Bucket.
 
 use mockaw_core::{BodyType, Environment, Header};
-use rune::{El, TextEdit, Tx, col, el, row, text};
+use rune::{El, TextEdit, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Kit, SelectOption};
 use serde_json::Value;
 
@@ -11,7 +11,7 @@ use crate::theme::{Theme, space};
 use crate::views::reveal;
 use crate::views::widgets::{
     Choice, Code, Lens, PathField, editor, format_json, labelled, lucide, options, path_field,
-    select, toggle,
+    quiet_select, select, toggle,
 };
 
 /// The keys of the controls, which differ between the views.
@@ -47,7 +47,7 @@ pub(super) struct Body<'a> {
     pub(super) send_file: bool,
     pub(super) data_bucket_id: &'a str,
     pub(super) environment: &'a Environment,
-    /// The size of the editor's box.
+    /// The size of the editor's box, once it is known.
     pub(super) room: Option<[f32; 2]>,
 }
 
@@ -107,16 +107,20 @@ fn kind_select(window: &Window, body: &Body<'_>, theme: &Theme, layer: &mut Vec<
         options: &kinds,
         current: body.kind.as_str(),
     };
-    select(window, &choice, change, &theme.kit, layer)
+    quiet_select(window, &choice, change, (&theme.kit, layer))
+}
+
+/// Whether the body is written to be JSON, whatever it is sent as.
+fn is_json(body: &Body<'_>) -> bool {
+    body.language == "json" || body.text.text.trim_start().starts_with(['{', '['])
 }
 
 /// Says that a body meant as JSON cannot be read as it, and as what it goes out. A body with a
 /// Template is only known once it is rendered.
 fn json_note(body: &Body<'_>, theme: &Theme) -> Option<El> {
     let written = body.text.text.trim_start();
-    let meant = body.language == "json" || written.starts_with(['{', '[']);
     // shortcut: a body above 256 KiB is not checked, as this runs for every frame that is built.
-    let checked = meant && !written.is_empty() && written.len() <= 256 * 1024;
+    let checked = is_json(body) && !written.is_empty() && written.len() <= 256 * 1024;
     if !checked || written.contains("{{") || serde_json::from_str::<Value>(written).is_ok() {
         return None;
     }
@@ -127,7 +131,11 @@ fn json_note(body: &Body<'_>, theme: &Theme) -> Option<El> {
         .key("invalid-json")
         .font(k.ty.small)
         .color(k.c.warning.fg)
-        .w_full();
+        .wrap()
+        .w_full()
+        .px(space::EDGE)
+        .py(space::NEAR)
+        .fill(k.c.warning.bg);
     Some(note)
 }
 
@@ -170,40 +178,45 @@ fn file(body: &Body<'_>, edit: impl Lens, theme: &Theme) -> El {
         .children(send_as_body)
 }
 
-/// The type of the body and, below it, what that type needs. A typed body fills what is left.
-pub(super) fn view(
+/// The type of the body, and the button that lays out a typed one. Both are in the line with the
+/// tabs over it.
+pub(super) fn controls(
     window: &Window,
     body: &Body<'_>,
-    lenses: (impl Lens, impl Lens),
+    text: impl Lens,
     theme: &Theme,
     layer: &mut Vec<El>,
 ) -> El {
-    let k = &theme.kit;
-    let (text_lens, file_lens) = lenses;
-    let mut bar = row()
+    let Keys {
+        format,
+        text: editor,
+        ..
+    } = body.keys;
+    let typed = body.kind == BodyType::Inline && !body.text.text.trim().is_empty();
+    let format = (typed && is_json(body)).then(|| {
+        let change = body.changes.text;
+        format_json((format, editor), &body.text.text, text, change, &theme.kit)
+    });
+    row()
         .key("body-bar")
-        .w_full()
-        .gap(space::NEAR)
+        .gap(space::TIGHT)
         .items_center()
-        .child(
-            col()
-                .w(160.0)
-                .child(kind_select(window, body, theme, layer)),
-        );
-    let content = match body.kind {
+        .children(format.flatten())
+        .child(kind_select(window, body, theme, layer))
+}
+
+/// What the type of the body needs. A typed body fills what is left, from edge to edge.
+pub(super) fn content(
+    window: &Window,
+    body: &Body<'_>,
+    (text_lens, file_lens): (impl Lens, impl Lens),
+    theme: &Theme,
+    layer: &mut Vec<El>,
+) -> El {
+    let column = col().key("body-column").w_full().grow(1.0);
+    let form = |fields: El| col().w_full().px(space::EDGE).pt(space::NEAR).child(fields);
+    match body.kind {
         BodyType::Inline => {
-            let format = format_json(
-                body.keys.format,
-                &body.text.text,
-                text_lens.clone(),
-                body.changes.text,
-                k,
-            );
-            let language = text(body.language)
-                .key("language")
-                .font(k.ty.small)
-                .color(k.c.text_muted);
-            bar = bar.child(el().grow(1.0)).child(language).child(format);
             let code = Code {
                 key: body.keys.text,
                 label: "Body",
@@ -212,24 +225,19 @@ pub(super) fn view(
                 change: body.changes.text,
                 room: body.room,
             };
-            editor(&code, text_lens, k)
+            column
+                .child(editor(&code, text_lens, &theme.kit))
+                .children(json_note(body, theme))
         }
-        BodyType::File => file(body, file_lens, theme),
+        BodyType::File => column.child(form(file(body, file_lens, theme))),
         BodyType::DataBucket => {
             let shown = (body.keys.bucket, body.data_bucket_id, body.changes.bucket);
-            bucket_select(window, body.environment, shown, theme, layer)
+            let bucket = bucket_select(window, body.environment, shown, theme, layer);
+            column.child(form(col().max_w(256.0).child(labelled(
+                "Data Bucket",
+                bucket,
+                &theme.kit,
+            ))))
         }
-    };
-    col()
-        .key("body-column")
-        .w_full()
-        .grow(1.0)
-        .gap(space::NEAR)
-        .child(bar)
-        .child(content)
-        .children(
-            (body.kind == BodyType::Inline)
-                .then(|| json_note(body, theme))
-                .flatten(),
-        )
+    }
 }

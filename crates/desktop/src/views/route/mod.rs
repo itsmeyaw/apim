@@ -1,46 +1,60 @@
-//! The editor of the selected Route: its method and path, the Responses to pick from, and the
-//! selected one in tabs.
+//! The editor of the selected Route: its method and path, its Responses with when each is sent,
+//! and the parts of the selected one.
 
 mod callbacks;
+mod more;
 mod response;
 mod rules;
 mod settings;
 mod when;
 
 use mockaw_core::{Method, ResponseMode, Route, RouteType, StreamingMode};
-use rune::{El, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, SelectOption};
+use rune::{El, TextStyle, Tx, col, el, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit, SelectOption};
 
-use crate::Window;
 use crate::motion::side;
 use crate::state::{Action, Document, Edit, RouteField, clean_path};
-use crate::theme::{Theme, space};
-use crate::views::commands::Command;
+use crate::theme::{Theme, naming, size, space};
+use crate::views::routes::{method_label, open_menu};
 use crate::views::widgets::{
-    Choice, Confirm, Number, Part, act, confirm, explain, input, lucide, number, number_lens,
-    options, parts, quiet, quiet_select, select, toggle, with_keys,
+    Choice, MenuAt, Number, Part, act, at, copy_icon, explain, icon_button, input, lucide, more,
+    number, number_lens, options, parts, quiet, quiet_select,
 };
-use crate::views::{Room, centered, muted, scrolling};
+use crate::views::{Room, centered, column_title, muted, scrolling, send};
+use crate::{MenuTarget, Window};
 
-pub(crate) use response::Tab;
+pub(crate) use more::About;
+pub(crate) use response::{Tab, reveal};
 
-/// The narrowest the path field is made.
-const LEAST_PATH: f32 = 150.0;
+/// From this height on, the list of Responses shows a few more of them.
+const TALL: f32 = 520.0;
 
-/// From this height on, the gaps between the groups take a step more of the scale.
-const TALL: f32 = 600.0;
-
-/// Brings two that are one thing closer than the [`space::NEAR`] of their row.
-const JOINED: f32 = space::TIGHT - space::NEAR;
-
-/// Takes another thing further off than the [`space::NEAR`] of its row.
-const APART: f32 = space::FIELD - space::NEAR;
+/// The gap that a field of the kit has between what leads and its text.
+const AFTER_LEAD: f32 = 6.0;
 
 fn route_edit(field: RouteField) -> Action {
     Action::Edit(Edit::Route(field))
 }
 
-fn method_select(window: &Window, route: &Route, theme: &Theme, layer: &mut Vec<El>) -> El {
+/// The method and the path, which lead all there is about the Route.
+fn title(k: &Kit) -> TextStyle {
+    TextStyle {
+        size: 14.0,
+        ..naming(k)
+    }
+}
+
+/// The method, which only an HTTP Route has a choice of.
+fn method(window: &Window, route: &Route, theme: &Theme, layer: &mut Vec<El>) -> El {
+    let k = &theme.kit;
+    let color = theme.method(route.method);
+    if route.kind != RouteType::Http {
+        return text(method_label(route))
+            .key("kind")
+            .font(title(k))
+            .color(color)
+            .px(space::NEAR);
+    }
     let choices: Vec<SelectOption> = Method::NAMES
         .iter()
         .filter(|name| !name.is_empty())
@@ -56,7 +70,8 @@ fn method_select(window: &Window, route: &Route, theme: &Theme, layer: &mut Vec<
         options: &choices,
         current: route.method.as_str(),
     };
-    select(window, &choice, change, &theme.kit, layer)
+    let built = quiet_select(window, &choice, change, (k, layer));
+    at(built, "value", |value| value.font(title(k)).color(color)).h(size::CONTROL)
 }
 
 /// Why the path of a Route cannot be served.
@@ -92,7 +107,9 @@ fn path_note(document: &Document, route: &Route, theme: &Theme) -> Option<El> {
         .font(theme.kit.ty.caption())
         .color(color)
         .wrap()
-        .w_full();
+        .w_full()
+        .px(space::EDGE)
+        .pb(space::NEAR);
     Some(note)
 }
 
@@ -100,9 +117,10 @@ fn path_field(window: &Window, invalid: bool, theme: &Theme) -> El {
     let k = &theme.kit;
     let slash = text("/")
         .key("slash")
-        .font(k.ty.ui_compact)
-        .color(k.c.text_muted);
-    input(
+        .font(title(k))
+        .color(k.c.text_base)
+        .mr(-AFTER_LEAD);
+    let field = input(
         &window.form.route.path,
         |window: &mut Window| Some(&mut window.form.route.path),
         |window: &mut Window, typed, tx: &mut Tx| {
@@ -121,31 +139,28 @@ fn path_field(window: &Window, invalid: bool, theme: &Theme) -> El {
     .placeholder("Path, with :params and *")
     .invalid(invalid)
     .leading(slash)
-    .width(None)
-    .build(k)
-    .key("path")
+    .text_style(title(k))
+    .height(size::CONTROL)
+    .width(None);
+    let boxed = invalid || window.form.route.path.text.is_empty();
+    quiet(field, boxed, k).key("path")
 }
 
-/// Opens the Route in a browser, while that can answer.
-fn open_button(window: &Window, theme: &Theme) -> Option<El> {
-    let url = window.workspace.route_url()?;
-    let button = Button::new("Open")
-        .icon(&lucide::EXTERNAL_LINK)
-        .variant(ButtonVariant::Ghost)
-        .help("Open in browser")
-        .on_press(move |window: &mut Window, tx: &mut Tx| {
-            if let Err(error) = tx.open_url(&url) {
-                let message = format!("Cannot open {url}: {error}.");
-                window.dispatch(Action::Failed(message), tx);
-            }
-        })
-        .build(&theme.kit)
-        .label("Open in browser")
-        .key("open-in-browser");
-    Some(button)
+/// Opens the Route in a browser, or says why that cannot be.
+fn open_button(window: &Window, k: &Kit) -> El {
+    let workspace = &window.workspace;
+    let url = workspace.route_url().unwrap_or_default();
+    let open = move |window: &mut Window, tx: &mut Tx| {
+        if let Err(error) = tx.open_url(&url) {
+            let message = format!("Cannot open {url}: {error}.");
+            window.dispatch(Action::Failed(message), tx);
+        }
+    };
+    let off = workspace.route_closed();
+    icon_button(&lucide::EXTERNAL_LINK, "Open in browser", off, open, k).key("open-in-browser")
 }
 
-/// Method, path, on or off, open, copy and delete.
+/// Method and path, and what can be done with the Route.
 fn address(
     window: &Window,
     document: &Document,
@@ -153,62 +168,60 @@ fn address(
     theme: &Theme,
     layer: &mut Vec<El>,
 ) -> El {
+    const MORE: &str = "route-more";
     let k = &theme.kit;
     let uuid = route.uuid.clone();
-    let method = match route.kind {
-        RouteType::Http => col()
-            .w(110.0)
-            .child(method_select(window, route, theme, layer)),
-        RouteType::Crud => text("CRUD").font(k.ty.body_medium).color(k.c.text_base),
-        RouteType::Ws => text("WS").font(k.ty.body_medium).color(k.c.text_base),
+    let off = document.disabled.contains(&uuid).then(|| {
+        let turn_on = uuid.clone();
+        let button = Button::new("Turn on")
+            .variant(ButtonVariant::Neutral)
+            .control_size(ControlSize::Small)
+            .on_press(send(move || {
+                Action::Edit(Edit::ToggleRoute(turn_on.clone()))
+            }))
+            .build(k)
+            .key("turn-on");
+        [muted("Off", theme).key("off"), button]
+    });
+    let copy = window.workspace.route_address().map(|address| {
+        copy_icon(window, "Copy the full URL", address, k)
+            .size(size::CONTROL, size::CONTROL)
+            .radius(k.radius.md)
+            .key("copy-url")
+    });
+    let name = "Actions for this Route".to_owned();
+    let open = move |window: &mut Window, _: &mut Tx| {
+        let target = MenuTarget::Row(uuid.clone());
+        open_menu(window, target, MenuAt::Button(MORE.to_owned()));
     };
-    let target = uuid.clone();
-    let enabled = toggle(
-        "Enabled",
-        "enabled",
-        !document.disabled.contains(&uuid),
-        move |_| Action::Edit(Edit::ToggleRoute(target.clone())),
-        k,
-    );
-    let target = uuid.clone();
-    let copy = move || Action::Edit(Edit::Duplicate(target.clone()));
-    let delete = Confirm {
-        key: format!("delete-route-{uuid}"),
-        label: None,
-        name: "Delete Route",
-    };
-    let remove = move || Action::Edit(Edit::Delete(uuid.clone()));
-    let invalid = path_problem(route).is_some();
-    let duplicate = act(&lucide::COPY_PLUS, "Duplicate Route", None, copy, k).key("duplicate");
-    // They go to a line of their own together when the path would get too narrow.
     let actions = row()
         .key("route-actions")
-        .pl(APART)
-        .grow(1.0)
-        .gap(space::NEAR)
-        .justify_end()
+        .gap(space::TIGHT)
         .items_center()
-        .child(enabled)
-        .children(open_button(window, theme))
-        .child(with_keys(duplicate, Command::DuplicateRoute))
-        .child(with_keys(
-            confirm(window, delete, remove, k),
-            Command::DeleteRoute,
-        ));
+        .children(copy)
+        .child(open_button(window, k))
+        .child(more(name, open, k).key(MORE));
     row()
         .key("address")
         .w_full()
+        .h(size::HEADER)
+        .pl(space::NEAR)
+        .pr(space::APART)
         .gap(space::NEAR)
-        .flex_wrap()
         .items_center()
-        .child(col().key("kind").mr(JOINED).child(method))
         .child(
-            col()
-                .key("path-column")
-                .grow(100.0)
-                .min_w(LEAST_PATH)
-                .child(path_field(window, invalid, theme)),
+            row()
+                .grow(1.0)
+                .min_w(0.0)
+                .items_center()
+                .child(method(window, route, theme, layer))
+                .child(col().grow(1.0).min_w(0.0).child(path_field(
+                    window,
+                    path_problem(route).is_some(),
+                    theme,
+                ))),
         )
+        .children(off.into_iter().flatten())
         .child(actions)
 }
 
@@ -250,11 +263,56 @@ fn response_mode(window: &Window, route: &Route, theme: &Theme, layer: &mut Vec<
         current: route.response_mode.map_or("", ResponseMode::as_str),
     };
     let built = quiet_select(window, &choice, change, (&theme.kit, layer));
-    col().child(explain(built, "response-mode-trigger", words))
+    explain(built, "response-mode-trigger", words)
 }
 
-/// The documentation of the Route and how it picks a Response.
+/// What sends messages without being asked. `build` makes the choice of them.
+fn streaming_mode(
+    window: &Window,
+    route: &Route,
+    build: impl FnOnce(&Window, &Choice<'_>, fn(&str) -> Action) -> El,
+) -> El {
+    let choices = options(&[
+        ("", "No streaming"),
+        ("UNICAST", "Stream to each client"),
+        ("BROADCAST", "Stream to all clients"),
+    ]);
+    let choice = Choice {
+        key: "streaming-mode",
+        label: "Streaming",
+        options: &choices,
+        current: route.streaming_mode.map_or("", StreamingMode::as_str),
+    };
+    build(window, &choice, |id| {
+        let mode = serde_json::from_value::<StreamingMode>(id.into()).ok();
+        route_edit(RouteField::StreamingMode(mode))
+    })
+}
+
+/// How often a Route that streams sends.
+fn interval(window: &Window, route: &Route, theme: &Theme) -> [Option<El>; 2] {
+    if route.streaming_mode.is_none() {
+        return [None, None];
+    }
+    let interval = Number {
+        label: "Streaming interval",
+        state: &window.form.route.interval,
+        limits: (10, u32::MAX),
+        unit: "ms",
+    };
+    let lens = number_lens(|window: &mut Window| Some(&mut window.form.route.interval));
+    let edit = |value| Edit::Route(RouteField::StreamingInterval(value));
+    let built = number(&interval, lens, edit, &theme.kit).key("interval");
+    let words = "The time between two messages, at least 10 ms.";
+    [
+        Some(muted("every", theme).key("every")),
+        Some(explain(built, "input", words)),
+    ]
+}
+
+/// The documentation of the Route, and the streaming of a WebSocket.
 fn about(window: &Window, route: &Route, theme: &Theme, layer: &mut Vec<El>) -> El {
+    let k = &theme.kit;
     let documentation = input(
         &window.form.route.documentation,
         |window: &mut Window| Some(&mut window.form.route.documentation),
@@ -263,73 +321,51 @@ fn about(window: &Window, route: &Route, theme: &Theme, layer: &mut Vec<El>) -> 
         },
     )
     .label("Documentation")
-    .placeholder("Documentation")
+    .placeholder("Add documentation")
+    .height(size::SMALL)
     .width(None);
-    let empty = window.form.route.documentation.text.is_empty();
-    let documentation = quiet(documentation, empty, &theme.kit).key("documentation");
+    // It needs no edge while it is empty: what stands in it asks to be typed over.
+    let mut second = k.clone();
+    second.c.text_base = k.c.text_muted;
+    let documentation = quiet(documentation, false, &second).key("documentation");
+    let streams = (route.kind == RouteType::Ws).then(|| {
+        let mode = streaming_mode(window, route, |window, choice, change| {
+            quiet_select(window, choice, change, (k, layer))
+        });
+        let [every, interval] = interval(window, route, theme);
+        row()
+            .key("streaming")
+            .gap(space::NEAR)
+            .items_center()
+            .child(mode)
+            .children(every)
+            .children(interval.map(|field| field.h(size::SMALL)))
+    });
     row()
         .key("about")
         .w_full()
-        .gap(space::FIELD)
-        .items_center()
-        .child(col().grow(1.0).min_w(0.0).child(documentation))
-        .child(response_mode(window, route, theme, layer))
-}
-
-/// The streaming settings of a WebSocket or HTTP Route.
-fn streaming(window: &Window, route: &Route, theme: &Theme, layer: &mut Vec<El>) -> El {
-    let k = &theme.kit;
-    let choices = options(&[
-        ("", "No streaming"),
-        ("UNICAST", "Stream to each client"),
-        ("BROADCAST", "Stream to all clients"),
-    ]);
-    let change = |id: &str| {
-        let mode = serde_json::from_value::<StreamingMode>(id.into()).ok();
-        route_edit(RouteField::StreamingMode(mode))
-    };
-    let choice = Choice {
-        key: "streaming-mode",
-        label: "Streaming",
-        options: &choices,
-        current: route.streaming_mode.map_or("", StreamingMode::as_str),
-    };
-    let mode = col()
-        .w(220.0)
-        .child(select(window, &choice, change, k, layer));
-    let interval = route.streaming_mode.map(|_| {
-        let interval = Number {
-            label: "Streaming interval",
-            state: &window.form.route.interval,
-            limits: (10, u32::MAX),
-            unit: "ms",
-        };
-        let lens = number_lens(|window: &mut Window| Some(&mut window.form.route.interval));
-        let edit = |value| Edit::Route(RouteField::StreamingInterval(value));
-        let built = number(&interval, lens, edit, k).key("interval");
-        explain(
-            built,
-            "input",
-            "The time between two messages, at least 10 ms.",
-        )
-    });
-    let every = route
-        .streaming_mode
-        .map(|_| muted("every", theme).key("every").mr(JOINED));
-    let ignored = (route.kind == RouteType::Http).then(|| {
-        muted("Mockoon ignores this on HTTP Routes.", theme)
-            .key("mockoon")
-            .font(k.ty.small)
-    });
-    row()
-        .key("streaming")
-        .w_full()
+        .pl(space::NEAR)
+        .pr(space::APART)
         .gap(space::NEAR)
         .items_center()
-        .child(mode)
-        .children(every)
-        .children(interval)
-        .children(ignored)
+        .child(col().grow(1.0).min_w(0.0).child(documentation))
+        .children(streams)
+}
+
+/// The title of the Responses, how one of them is picked, and the button that adds one.
+fn responses_bar(window: &Window, route: &Route, theme: &Theme, layer: &mut Vec<El>) -> El {
+    let add = || Action::Edit(Edit::AddResponse);
+    let add = act(&lucide::PLUS, "Add Response", None, add, &theme.kit);
+    row()
+        .key("responses-bar")
+        .w_full()
+        .pl(space::EDGE)
+        .pr(space::APART)
+        .gap(space::TIGHT)
+        .items_center()
+        .child(column_title("Responses", theme).grow(1.0))
+        .child(response_mode(window, route, theme, layer))
+        .child(add.size(size::SMALL, size::SMALL).key("add-response"))
 }
 
 fn tabs(tabs: &[(Tab, Part)], shown: Tab, theme: &Theme) -> El {
@@ -361,33 +397,17 @@ pub(super) fn view(
     let Some(route) = document.selected_route() else {
         return centered().child(muted("No Route is selected.", theme));
     };
-    let address = col()
-        .w_full()
-        .gap(space::TIGHT)
-        .child(address(window, document, route, theme, layer))
-        .children(path_note(document, route, theme));
-    // An HTTP Route seldom streams, so its setting is in the Settings tab.
-    let streaming = (route.kind == RouteType::Ws).then(|| streaming(window, route, theme, layer));
-    let tall = size.is_some_and(|[_, height]| height >= TALL);
-    let (response_gap, content_gap) = if tall {
-        (space::PART, space::GROUP)
-    } else {
-        (space::GROUP, space::EDGE)
-    };
+    let tall = size.is_none_or(|[_, height]| height >= TALL);
     let mut column = col()
         .key("route")
         .w_full()
         .h_full()
         .min_w(0.0)
-        .px(space::EDGE)
-        .py(space::FIELD)
-        .gap(space::NEAR)
-        .child(address)
+        .child(address(window, document, route, theme, layer))
+        .children(path_note(document, route, theme))
         .child(about(window, route, theme, layer))
-        .children(streaming)
-        .child(
-            response::picker(window, document, route, theme, layer).mt(response_gap - space::NEAR),
-        );
+        .child(responses_bar(window, route, theme, layer).mt(space::FIELD))
+        .child(response::list(window, (document, route), tall, theme, layer).mt(space::TIGHT));
     if let Some(response) = document.selected_response() {
         let shown = response::tabs_of(document, route, response);
         let tab = window.response_tab;
@@ -396,21 +416,30 @@ pub(super) fn view(
         } else {
             Tab::Body
         };
+        let wide = size.is_some_and(|[width, _]| width >= rules::WIDE);
         let selected = (document, route, response);
+        let controls = response::controls(window, selected, tab, theme, layer);
         column = column
-            .child(response::summary(window, selected, theme, layer))
             .child(
                 row()
+                    .key("parts-bar")
+                    .w_full()
+                    .mt(space::FIELD)
+                    .pl(space::EDGE)
+                    .pr(space::APART)
+                    .items_center()
                     .child(tabs(&shown, tab, theme))
-                    .mt(content_gap - space::NEAR),
+                    .child(el().grow(1.0))
+                    .children(controls),
             )
             .child(response::content(
                 window,
                 selected,
-                (tab, room),
+                (tab, room, wide),
                 theme,
                 layer,
             ));
     }
+    more::view(window, document, route, &theme.kit, layer);
     scrolling(column, &theme.kit)
 }

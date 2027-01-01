@@ -421,9 +421,7 @@ fn routes_folders_responses_and_views_can_be_browsed() {
     click(&mut rt, "treeitem", "GET /users");
     assert_eq!(view_tabs(&rt), ["Routes", "Logs", "Setup", "GET /users"]);
     assert!(shown(&rt).contains("everyone"));
-    rt.click("response-trigger");
-    rt.frame(1.0 / 60.0);
-    click(&mut rt, "option", "2. 404 None");
+    click(&mut rt, "option", "Response 404 None");
     assert!(shown(&rt).contains("nobody"));
     rt.click_by_role_in("response-tabs", "tab", "Headers");
     rt.frame(1.0 / 60.0);

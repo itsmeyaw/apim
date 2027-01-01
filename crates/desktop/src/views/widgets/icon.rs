@@ -64,7 +64,7 @@ pub(crate) fn on_hover(button: El, selected: bool) -> El {
 
 /// A button that is `name`d by its tooltip and does `press`. With a reason why it is `off` it stays
 /// in place and in reach of the keyboard, does nothing and gives the reason in its tooltip.
-fn icon_button(
+pub(crate) fn icon_button(
     glyph: &'static Icon,
     name: &str,
     off: Option<&str>,

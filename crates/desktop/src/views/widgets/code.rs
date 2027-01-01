@@ -2,9 +2,9 @@
 
 use std::cell::RefCell;
 
-use rune::{Color, El, Span, TextEdit, Tx, col};
+use rune::{Color, El, Span, TextEdit, Tx, col, el};
 use rune_kit::code_editor::CodeEditor;
-use rune_kit::{Button, ButtonVariant, Kit};
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
 
 use super::{Lens, explain, pretty};
 use crate::Window;
@@ -44,7 +44,10 @@ pub(crate) fn templates(text: &str, color: Color) -> Vec<Span> {
     spans
 }
 
-/// An editor that fills the height that is left in its column.
+/// The bar that shows that an editor has the focus, as it has no edge.
+const FOCUS: f32 = 2.0;
+
+/// An editor that fills the height that is left in its column, from edge to edge.
 pub(crate) fn editor(shown: &Code<'_>, lens: impl Lens, k: &Kit) -> El {
     let &Code {
         key,
@@ -57,6 +60,10 @@ pub(crate) fn editor(shown: &Code<'_>, lens: impl Lens, k: &Kit) -> El {
     let height = room.map_or(LEAST, |[_, height]| height.max(LEAST));
     let read = lens.clone();
     let (syntax, template) = syntax(k);
+    // The numbers are on the same ground as the text, without a line between them.
+    let mut bare = k.clone();
+    bare.c.border_muted = Color::TRANSPARENT;
+    bare.c.layer_01 = Color::TRANSPARENT;
     let editor = CodeEditor::new(edit)
         .language(language)
         .label(label)
@@ -68,6 +75,7 @@ pub(crate) fn editor(shown: &Code<'_>, lens: impl Lens, k: &Kit) -> El {
         .highlight_active_line(edit.focused)
         .highlight_matching_brackets(edit.focused)
         .height(height)
+        .plain()
         .style(code())
         .syntax_theme(syntax)
         .spans(templates(&edit.text, template))
@@ -78,7 +86,7 @@ pub(crate) fn editor(shown: &Code<'_>, lens: impl Lens, k: &Kit) -> El {
                 window.dispatch(change(text), tx);
             }
         })
-        .build(k)
+        .build(&bare)
         .key(key);
     col()
         .key(BOX)
@@ -86,7 +94,14 @@ pub(crate) fn editor(shown: &Code<'_>, lens: impl Lens, k: &Kit) -> El {
         .h(0.0)
         .grow(1.0)
         .min_h(LEAST)
-        .child(framed(editor, k))
+        .child(editor)
+        .children(edit.focused.then(|| {
+            el().key("focus-bar")
+                .pin(Some(0.0), Some(0.0), None, Some(0.0))
+                .w(FOCUS)
+                .fill(k.c.border_focus)
+                .a11y_hidden()
+        }))
 }
 
 /// Gives an editor the edge that fields have; its own is under its gutter.
@@ -103,37 +118,55 @@ pub(crate) fn framed(editor: El, k: &Kit) -> El {
 /// milliseconds to lay out, 5 MB take half a second.
 const CHECKED: usize = 64 * 1024;
 
-/// Why `text` cannot be laid out, if it is short enough to say ahead of the press. It is asked at
-/// every frame, so the last answer is kept.
-fn why_not(text: &str) -> Option<String> {
+/// What laying out a text would do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Layout {
+    Changes,
+    Same,
+    Fails(String),
+}
+
+/// What laying out `text` would do. One that is too long to ask ahead of the press counts as
+/// changed. It is asked at every frame, so the last answer is kept.
+fn layout(text: &str) -> Layout {
     thread_local! {
-        static LAST: RefCell<Option<(String, Option<String>)>> = const { RefCell::new(None) };
+        static LAST: RefCell<Option<(String, Layout)>> = const { RefCell::new(None) };
     }
     if text.len() > CHECKED {
-        return None;
+        return Layout::Changes;
     }
     LAST.with_borrow_mut(|last| match last {
         // Strings of different lengths are told apart without reading them.
         Some((asked, answer)) if asked == text => answer.clone(),
         _ => {
-            let answer = pretty(text).err();
+            let answer = match pretty(text) {
+                Ok(formatted) if formatted == text => Layout::Same,
+                Ok(_) => Layout::Changes,
+                Err(why) => Layout::Fails(why),
+            };
             *last = Some((text.to_owned(), answer.clone()));
             answer
         }
     })
 }
 
-/// A button that lays out the JSON in the text `lens` gets, which `text` is now. Where that is
-/// known to be impossible it is off, and its tooltip says why.
+/// A button that lays out the JSON in the text `lens` gets, which `text` is now and the editor
+/// keyed `editor` shows. It is there when that would change something. Where it is known to be
+/// impossible it is off, and its tooltip says why.
 pub(crate) fn format_json(
-    key: &str,
+    (key, editor): (&str, &'static str),
     text: &str,
     lens: impl Lens,
     change: fn(String) -> Action,
     k: &Kit,
-) -> El {
+) -> Option<El> {
+    let layout = layout(text);
+    if layout == Layout::Same {
+        return None;
+    }
     let button = Button::new("Format JSON")
-        .variant(ButtonVariant::Neutral)
+        .variant(ButtonVariant::GhostMuted)
+        .control_size(ControlSize::Small)
         .on_press(move |window: &mut Window, tx: &mut Tx| {
             let Some(edit) = lens(window) else {
                 return;
@@ -142,16 +175,18 @@ pub(crate) fn format_json(
                 Ok(formatted) => {
                     // The editor's own history takes it, so that undo brings the text back.
                     edit.replace_text_recorded(formatted);
+                    // The button goes, and the focus must not go with it.
+                    tx.focus(editor, false);
                     change(edit.text.clone())
                 }
                 Err(why) => Action::Failed(format!("Cannot format this: {why}")),
             };
             window.dispatch(action, tx);
         });
-    match why_not(text) {
-        Some(why) => explain(button.aria_disabled(true).build(k).key(key), key, &why),
-        None => button.build(k).key(key),
-    }
+    Some(match layout {
+        Layout::Fails(why) => explain(button.aria_disabled(true).build(k).key(key), key, &why),
+        _ => button.build(k).key(key),
+    })
 }
 
 #[cfg(test)]
@@ -171,5 +206,13 @@ mod tests {
         );
         assert_eq!(found(r#"{"a": {"b": {{now}}}}"#), ["{{now}}"]);
         assert_eq!(found("{{ not closed"), [""; 0]);
+    }
+
+    #[test]
+    fn what_laying_out_would_do_is_known_ahead() {
+        assert_eq!(layout("{\"a\":1}"), Layout::Changes);
+        assert_eq!(layout("{\n  \"a\": 1\n}"), Layout::Same);
+        assert!(matches!(layout("{\"a\": oops}"), Layout::Fails(_)));
+        assert_eq!(layout(&"x".repeat(CHECKED + 1)), Layout::Changes);
     }
 }
