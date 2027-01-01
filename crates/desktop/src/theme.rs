@@ -10,6 +10,8 @@ use rune_kit::{
     SwitchLook, legible_on_all,
 };
 
+use rune_kit::syntax::{Syntax, SyntaxTheme};
+
 use crate::motion;
 use crate::views::widgets::lucide;
 
@@ -51,6 +53,10 @@ pub(crate) mod size {
     pub(crate) const STRIP: f32 = 36.0;
     /// The header of a pane.
     pub(crate) const HEADER: f32 = 48.0;
+    /// An icon beside words.
+    pub(crate) const ICON: f32 = 14.0;
+    /// The icon of a button that has nothing else.
+    pub(crate) const ICON_ALONE: f32 = 15.0;
 }
 
 struct Colors {
@@ -71,6 +77,8 @@ struct Colors {
     accent: u32,
     /// The main action and what is on, with white on it.
     fill: u32,
+    /// `fill` under the pointer.
+    fill_hover: u32,
     /// The edge of `fill`.
     fill_edge: u32,
     focus: u32,
@@ -103,6 +111,7 @@ const DARK: Colors = Colors {
     faint: 0x008b_99af,
     accent: 0x008b_bff9,
     fill: 0x0033_6dc2,
+    fill_hover: 0x003a_74c8,
     fill_edge: 0x0043_89e4,
     focus: 0x008b_bff9,
     edge: 0x006d_7e98,
@@ -138,6 +147,7 @@ const LIGHT: Colors = Colors {
     faint: 0x0057_677e,
     accent: 0x0028_59a6,
     fill: 0x0028_59a6,
+    fill_hover: 0x001f_478d,
     fill_edge: 0x001f_478d,
     focus: 0x002d_73d0,
     edge: 0x006a_7b95,
@@ -174,6 +184,7 @@ fn painted(colors: &Colors) -> Kit {
     let mut kit = Kit::from_palette_focus(seed, focus);
     let (over, [hover, pressed]) = colors.hover;
     let over = |alpha| kit.alpha(Color::srgb(over), alpha);
+    let button = over(0.08);
     let (hover, pressed) = (over(hover), over(pressed));
     let (scrim, dim) = colors.scrim;
     let c = &mut kit.c;
@@ -184,7 +195,7 @@ fn painted(colors: &Colors) -> Kit {
     (c.surface_weak, c.surface_raised, c.surface_raised_base) = (raised, raised, raised);
     (c.surface_base, c.surface_disabled) = (well, well);
     // A light button is as its panel, a dark one a little lighter.
-    c.bg_button_neutral = if kit.dark { hover } else { panel };
+    c.bg_button_neutral = if kit.dark { button } else { panel };
     (c.hover, c.surface_hover, c.pressed) = (hover, hover, pressed);
     c.surface_raised_hover = Color::srgb(colors.selected);
     let muted = Color::srgb(colors.muted);
@@ -195,6 +206,9 @@ fn painted(colors: &Colors) -> Kit {
     (c.bg_contrast, c.bg_icon_button_contrast, c.bg_accent) = (fill, fill, fill);
     (c.text_contrast, c.icon_contrast) = (Color::WHITE, Color::WHITE);
     (c.submit_fg, c.submit_icon) = (Color::WHITE, Color::WHITE);
+    // The main action is flat.
+    c.submit_highlight = Color::TRANSPARENT;
+    c.submit_hover = Color::srgb(colors.fill_hover);
     c.std_border = Color::srgb(colors.edge);
     let line = Color::srgb(colors.line);
     (c.border_muted, c.border_weak, c.border_disabled) = (line, line, line);
@@ -285,11 +299,20 @@ fn lifted(kit: &mut Kit, colors: &Colors) {
         hair(menu),
     ];
     e.md.clone_from(&e.floating);
-    e.button_neutral = vec![shade(1.0, 1.5, dark(button)), hair(control)];
-    e.button_contrast = vec![
-        shade(1.0, 1.5, dark(2.0 * button)),
-        ring(0.5, Color::srgb(colors.fill_edge)),
-    ];
+    let edge_of_fill = ring(0.5, Color::srgb(colors.fill_edge));
+    if kit.dark {
+        // Light falls on its upper edge.
+        let light = shade(-0.5, 0.0, Color::srgb(line).alpha(0.1));
+        e.button_neutral = vec![shade(1.0, 2.0, dark(button)), hair(control), light];
+        e.button_contrast = vec![shade(1.0, 2.0, dark(button)), edge_of_fill];
+    } else {
+        let light = Shadow {
+            inset: true,
+            ..shade(1.0, 1.0, Color::WHITE.alpha(0.18))
+        };
+        e.button_neutral = vec![shade(1.0, 1.5, dark(button)), hair(control)];
+        e.button_contrast = vec![shade(1.0, 1.5, dark(2.0 * button)), edge_of_fill, light];
+    }
     (e.elements, e.switch_on, e.switch_off) = (Vec::new(), Vec::new(), Vec::new());
     kit.elevation = kit.elevation.clone().with_input([edge]);
 }
@@ -321,7 +344,7 @@ fn shaped(kit: &mut Kit) {
         height,
         padding_x,
         radius,
-        icon: 16.0,
+        icon: size::ICON,
     };
     let mut buttons = ButtonMetrics::kit(kit);
     buttons.small = button(size::SMALL, space::NEAR, radius.sm);
@@ -329,7 +352,7 @@ fn shaped(kit: &mut Kit) {
     let icon_button = |size, radius| IconButtonMetrics {
         size,
         radius,
-        icon: 16.0,
+        icon: size::ICON_ALONE,
     };
     let mut icon_buttons = IconButtonMetrics::kit(kit);
     icon_buttons.small = icon_button(size::SMALL, radius.sm);
@@ -380,7 +403,7 @@ fn picking(kit: &mut Kit) {
         ..SegmentedLook::flat(kit)
     });
     kit.metrics.select = Some(SelectMetrics {
-        chevron: 14.0,
+        chevron: size::ICON,
         chevron_box: 16.0,
     });
     kit.metrics.popup_row = Some(PopupRowMetrics {
@@ -422,6 +445,30 @@ fn worded(kit: &mut Kit) {
     (ty.small, ty.text_xsmall) = (small, small);
     (ty.small_medium, ty.text_xsmall_medium) = (strong(small), strong(small));
     ty.mono = TextStyle::new(12.0, 400.0).mono().lh(20.0);
+}
+
+/// The method and the path of a Route where they name it, such as in its tab.
+pub(crate) fn naming(k: &Kit) -> TextStyle {
+    TextStyle {
+        weight: 500.0,
+        ..k.ty.mono
+    }
+}
+
+/// The text of an editor.
+pub(crate) fn code() -> TextStyle {
+    TextStyle::new(13.0, 400.0).mono().lh(20.0)
+}
+
+/// The colours of code, and that of the templates in it.
+pub(crate) fn syntax(k: &Kit) -> (SyntaxTheme, Color) {
+    let colors = if k.dark { &DARK } else { &LIGHT };
+    let [key, number, template, _, string] = colors.methods.map(Color::srgb);
+    let syntax = SyntaxTheme::from_kit(k)
+        .with(Syntax::Property, key)
+        .with(Syntax::String, string)
+        .with(Syntax::Number, number);
+    (syntax, template)
 }
 
 /// The title of a dialog, and of a pane that has nothing else to show.

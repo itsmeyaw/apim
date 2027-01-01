@@ -52,6 +52,7 @@ fn show(rt: &mut Runtime<Window>, routes: impl IntoIterator<Item = u32>) {
     }
 }
 
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
 /// The open Routes, and the one that is shown.
 fn tabs(rt: &Runtime<Window>) -> (Vec<String>, Option<String>) {
     let document = rt.state.workspace.document().expect("loaded");
@@ -62,6 +63,7 @@ fn are(open: &[u32], shown: Option<u32>) -> (Vec<String>, Option<String>) {
     (open.iter().copied().map(route).collect(), shown.map(route))
 }
 
+#[expect(clippy::panic, reason = "a test helper fails the test")]
 /// The tab named `name`.
 fn tab(rt: &Runtime<Window>, name: &str) -> ElementInfo {
     let mut all = rt.elements().into_iter();
@@ -209,10 +211,8 @@ fn tabs_that_do_not_fit_are_listed_and_can_be_closed_at_once() {
     show(&mut rt, 3..=12);
     // The one that is shown is in sight.
     let tab_ = tab(&rt, "GET /path-12").rect;
-    let strip = rt.elements().into_iter();
-    let strip = strip
-        .filter(|e| e.key.as_deref() == Some("open-routes"))
-        .next();
+    let mut all = rt.elements().into_iter();
+    let strip = all.find(|e| e.key.as_deref() == Some("open-routes"));
     let strip = strip.expect("the strip").rect;
     assert!(tab_[2] >= 111.9);
     assert!(tab_[0] + tab_[2] <= strip[0] + strip[2] + 1.0);

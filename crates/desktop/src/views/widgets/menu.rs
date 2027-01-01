@@ -6,6 +6,9 @@ use rune_kit::{Kit, Menu, MenuItem};
 use crate::Window;
 use crate::motion;
 
+/// The width of a menu with short words.
+const LEAST: f32 = 176.0;
+
 /// Where a menu opens.
 #[derive(Clone, Debug)]
 pub(crate) enum MenuAt {
@@ -48,7 +51,11 @@ pub(crate) fn menu(
         .size(width, height)
         .a11y_hidden();
     layer.push(place);
-    let menu = Menu::new(key).open(true).label(label).on_close(close);
+    let menu = Menu::new(key)
+        .min_width(LEAST)
+        .open(true)
+        .label(label)
+        .on_close(close);
     let mut menu = match at {
         MenuAt::Pointer(_) => menu.gutter(0.0),
         MenuAt::Button(button) => menu.focus_return(button.clone()),

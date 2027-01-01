@@ -67,7 +67,7 @@ fn server_buttons(environment: &OpenEnvironment, theme: &Theme) -> Vec<El> {
     }
     match environment.server {
         Server::Stopped | Server::Failed(_) => {
-            let start = button("Start", ButtonVariant::Contrast, Action::Start);
+            let start = button("Start", ButtonVariant::Submit, Action::Start);
             let start = start.icon(&lucide::PLAY).build(k).key(START_STOP);
             vec![shortcut(start, "Start the Mock Server")]
         }
@@ -105,7 +105,7 @@ fn server_buttons(environment: &OpenEnvironment, theme: &Theme) -> Vec<El> {
             }
         }
         Server::Starting => {
-            let variant = ButtonVariant::Contrast;
+            let variant = ButtonVariant::Submit;
             vec![busy("Start", &lucide::PLAY, variant, "Starting", k)]
         }
         Server::Stopping => {

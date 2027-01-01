@@ -16,7 +16,7 @@ use crate::state::{
     Action, Document, Entry, HarExport, LogRow, Logs, LogsAction, Notice, OpenEnvironment, Server,
     local_time,
 };
-use crate::theme::{Theme, space};
+use crate::theme::{Theme, size, space, syntax};
 use crate::views::commands::Command;
 use crate::views::routes::METHOD_WIDTH;
 use crate::views::widgets::{
@@ -356,6 +356,7 @@ fn filter_field(window: &Window, k: &Kit) -> El {
     .label("Filter the requests")
     .placeholder("Filter by path, status, header, body…")
     .leading_icon(&lucide::SEARCH)
+    .leading_icon_size(size::ICON)
     .clear_button()
     .on_action(|window: &mut Window, tx| {
         window.dispatch(logs_action(LogsAction::Filter(String::new())), tx);
@@ -601,6 +602,7 @@ pub(super) fn body(
                 .highlight_matching_brackets(false)
                 .indent_with_tab(false)
                 .max_height(BODY_HEIGHT)
+                .syntax_theme(syntax(k).0)
                 .scroll_bar_styled(scroll_bar(k))
                 .on_edit_opt(move |window: &mut Window| {
                     edit(window).and_then(|field| field.edit.as_mut())
@@ -826,7 +828,7 @@ fn transaction_detail(
     let variant = if go.is_some() {
         ButtonVariant::Ghost
     } else {
-        ButtonVariant::Contrast
+        ButtonVariant::Submit
     };
     // A Callback was sent by the Mock Server: no Route takes it.
     let create = transaction.callback.is_none().then(|| {

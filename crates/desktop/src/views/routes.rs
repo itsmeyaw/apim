@@ -12,7 +12,7 @@ use rune_kit::{
 
 use crate::motion;
 use crate::state::{Action, Document, Edit, Row, RowItem};
-use crate::theme::{Theme, space};
+use crate::theme::{Theme, size, space};
 use crate::views::commands::Command;
 use crate::views::widgets::{
     CARET, MenuAt, OpenMenu, at, beside, caret, input, lens, lucide, mark, menu, more, on_hover,
@@ -525,6 +525,7 @@ fn filter_field(window: &Window, k: &Kit) -> El {
     .label("Filter the Routes")
     .placeholder("Filter")
     .leading_icon(&lucide::SEARCH)
+    .leading_icon_size(size::ICON)
     .clear_button()
     .on_action(|window: &mut Window, tx| window.dispatch(Action::Filter(String::new()), tx))
     .on_key(clear_filter)

@@ -91,7 +91,7 @@ fn source_footer(source: &Source, go: &str, theme: &Theme) -> El {
     });
     let off = answer(source).is_none();
     let go = Button::new(go)
-        .variant(ButtonVariant::Contrast)
+        .variant(ButtonVariant::Submit)
         .aria_disabled(off)
         .on_press(submit)
         .build(k)
@@ -171,7 +171,7 @@ fn dismiss(window: &mut Window, tx: &mut Tx) {
 fn preview_footer(found: bool, theme: &Theme) -> El {
     let k = &theme.kit;
     let add = Button::new("Add")
-        .variant(ButtonVariant::Contrast)
+        .variant(ButtonVariant::Submit)
         .aria_disabled(!found)
         .on_press(|window: &mut Window, tx: &mut Tx| {
             let action = Action::Library(LibraryAction::ApplyReimport);

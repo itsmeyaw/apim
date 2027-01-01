@@ -310,7 +310,7 @@ pub(super) fn view(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
     let watch = watch_mode(window, theme, layer);
     let done = row().w_full().justify_end().child(
         Button::new("Done")
-            .variant(ButtonVariant::Contrast)
+            .variant(ButtonVariant::Submit)
             .on_press(|window: &mut Window| window.preferences = None)
             .build(k)
             .key("preferences-done"),

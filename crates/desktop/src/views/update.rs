@@ -50,7 +50,7 @@ pub(super) fn waiting(update: &Update, theme: &Theme) -> Vec<El> {
     if matches!(update.step, Step::Ready(_)) {
         let restart = Button::new("Restart to update")
             .icon(&lucide::ROTATE_CW)
-            .variant(ButtonVariant::Contrast)
+            .variant(ButtonVariant::Submit)
             .control_size(ControlSize::Small)
             .help(said)
             .on_press(show)
@@ -174,7 +174,7 @@ fn close(label: &str, k: &Kit) -> El {
 }
 
 fn main_button(label: &str, key: &str, action: fn() -> UpdateAction, k: &Kit) -> El {
-    button(label, key, ButtonVariant::Contrast, action, k)
+    button(label, key, ButtonVariant::Submit, action, k)
 }
 
 fn no_key(window: &Window, k: &Kit) -> Content {

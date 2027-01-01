@@ -28,5 +28,7 @@ pub(crate) fn quiet_select(
     (k, layer): OpensIn<'_>,
 ) -> El {
     let select = Select::options(choice.key, choice.options).appearance(SelectAppearance::Inline);
-    built(window, select, choice, change, (k, layer))
+    let mut quiet = k.clone();
+    quiet.ty.ui_medium = k.ty.ui;
+    built(window, select, choice, change, (&quiet, layer))
 }

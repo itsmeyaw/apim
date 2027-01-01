@@ -330,7 +330,7 @@ fn offer_footer(chosen: usize, theme: &Theme) -> El {
 
 fn copy_button(words: String, chosen: usize, k: &Kit) -> El {
     let button = Button::new(words)
-        .variant(ButtonVariant::Contrast)
+        .variant(ButtonVariant::Submit)
         .aria_disabled(chosen == 0)
         .on_press(library(|| LibraryAction::CopyChosen))
         .build(k)
@@ -361,7 +361,7 @@ pub(super) fn welcome(theme: &Theme) -> El {
             "New Environment…",
             "new-first",
             &lucide::PLUS,
-            ButtonVariant::Contrast,
+            ButtonVariant::Submit,
             environments::choose_new_file,
         ))
         .child(button(

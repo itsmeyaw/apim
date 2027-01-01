@@ -8,11 +8,8 @@ use rune_kit::{
 use super::lucide;
 use crate::Window;
 use crate::state::Action;
-use crate::theme::space;
+use crate::theme::{size, space};
 use crate::views::send;
-
-/// The size of the icons of the Kit's buttons.
-const ICON: f32 = 16.0;
 
 pub(crate) struct Copy<'a> {
     pub(crate) label: &'a str,
@@ -54,7 +51,7 @@ pub(crate) fn copy(
             .center()
             .gap(space::TIGHT)
             .a11y_hidden()
-            .child(icon(&lucide::CHECK, ICON).color(skin.icon))
+            .child(icon(&lucide::CHECK, size::ICON).color(skin.icon))
             .child(words),
     )
 }

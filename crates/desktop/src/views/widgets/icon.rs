@@ -7,14 +7,12 @@ use super::lucide;
 use crate::Window;
 use crate::motion;
 use crate::state::Action;
+use crate::theme::size;
 use crate::views::send;
-
-/// The size of an icon beside words. A button that is only an icon has a larger one.
-const BESIDE: f32 = 14.0;
 
 /// An icon beside words that say the same.
 pub(crate) fn beside(glyph: &'static Icon, color: Color) -> El {
-    icon(glyph, BESIDE).color(color).a11y_hidden()
+    icon(glyph, size::ICON).color(color).a11y_hidden()
 }
 
 /// A button with an icon beside its words, where there is room for one.

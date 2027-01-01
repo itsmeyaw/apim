@@ -2,13 +2,14 @@
 
 use std::cell::RefCell;
 
-use rune::{El, TextEdit, Tx, col};
+use rune::{Color, El, Span, TextEdit, Tx, col};
 use rune_kit::code_editor::CodeEditor;
 use rune_kit::{Button, ButtonVariant, Kit};
 
 use super::{Lens, explain, pretty};
 use crate::Window;
 use crate::state::Action;
+use crate::theme::{code, syntax};
 use crate::views::scroll_bar;
 
 /// The key of the box an editor fills; its size last frame gives the editor's height.
@@ -26,8 +27,25 @@ pub(crate) struct Code<'a> {
     pub(crate) room: Option<[f32; 2]>,
 }
 
+/// The templates in `text`, which the languages know nothing of, in `color`.
+pub(crate) fn templates(text: &str, color: Color) -> Vec<Span> {
+    let mut spans = Vec::new();
+    let mut from = 0;
+    while let Some(start) = text[from..].find("{{").map(|at| from + at) {
+        let Some(end) = text[start..].find("}}").map(|at| start + at + 2) else {
+            break;
+        };
+        // Three braces leave the value as it is.
+        let end =
+            end + usize::from(text[end..].starts_with('}') && text[start..].starts_with("{{{"));
+        spans.push(Span::new(start, end).color(color));
+        from = end;
+    }
+    spans
+}
+
 /// An editor that fills the height that is left in its column.
-pub(crate) fn editor(code: &Code<'_>, lens: impl Lens, k: &Kit) -> El {
+pub(crate) fn editor(shown: &Code<'_>, lens: impl Lens, k: &Kit) -> El {
     let &Code {
         key,
         label,
@@ -35,9 +53,10 @@ pub(crate) fn editor(code: &Code<'_>, lens: impl Lens, k: &Kit) -> El {
         language,
         change,
         room,
-    } = code;
+    } = shown;
     let height = room.map_or(LEAST, |[_, height]| height.max(LEAST));
     let read = lens.clone();
+    let (syntax, template) = syntax(k);
     let editor = CodeEditor::new(edit)
         .language(language)
         .label(label)
@@ -49,6 +68,9 @@ pub(crate) fn editor(code: &Code<'_>, lens: impl Lens, k: &Kit) -> El {
         .highlight_active_line(edit.focused)
         .highlight_matching_brackets(edit.focused)
         .height(height)
+        .style(code())
+        .syntax_theme(syntax)
+        .spans(templates(&edit.text, template))
         .scroll_bar_styled(scroll_bar(k))
         .on_edit_opt(lens)
         .on_change(move |window: &mut Window, tx: &mut Tx| {
@@ -129,5 +151,25 @@ pub(crate) fn format_json(
     match why_not(text) {
         Some(why) => explain(button.aria_disabled(true).build(k).key(key), key, &why),
         None => button.build(k).key(key),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn templates_are_found_with_their_braces() {
+        let found = |text: &str| -> Vec<String> {
+            let spans = templates(text, Color::WHITE);
+            let of = |s: &Span| text[s.start as usize..s.end as usize].to_owned();
+            spans.iter().map(of).collect()
+        };
+        assert_eq!(
+            found(r#"{"é": "{{uuid}}", "n": {{{int 1 2}}}}"#),
+            ["{{uuid}}", "{{{int 1 2}}}"]
+        );
+        assert_eq!(found(r#"{"a": {"b": {{now}}}}"#), ["{{now}}"]);
+        assert_eq!(found("{{ not closed"), [""; 0]);
     }
 }

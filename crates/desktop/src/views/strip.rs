@@ -7,7 +7,7 @@ use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit, MenuItem};
 use crate::Window;
 use crate::motion;
 use crate::state::{Action, Document, OpenEnvironment, View};
-use crate::theme::{Theme, size, space};
+use crate::theme::{Theme, naming, size, space};
 use crate::views::commands::Command;
 use crate::views::routes::method_label;
 use crate::views::widgets::{MenuAt, OpenMenu, lucide, menu, on_hover, with_keys};
@@ -21,7 +21,7 @@ const KEEPS: f32 = 0.01;
 /// Over which the end of a name fades, and the end of the tabs where there are more.
 const FADE: f32 = 16.0;
 /// The line between two tabs.
-const DIVIDER: [f32; 2] = [1.0, 12.0];
+const DIVIDER: [f32; 2] = [1.5, 12.0];
 /// The key of what the tabs of the Routes scroll in.
 const OPEN: &str = "open-routes";
 /// The key of the button that lists all open Routes.
@@ -45,6 +45,7 @@ fn tab(name: &str, selected: bool, divided: bool, theme: &Theme) -> El {
         let line = el()
             .absolute(-(space::NEAR + width) / 2.0, (size::CONTROL - height) / 2.0)
             .size(width, height)
+            .radius(width / 2.0)
             .fill(theme.divider())
             .group_opacity(1.0, 0.0)
             .a11y_hidden();
@@ -138,7 +139,7 @@ fn route_tab(route: &Route, (picked, divided): (bool, bool), theme: &Theme) -> E
         let uuid = route.uuid.clone();
         move || Action::CloseRoute(uuid.clone())
     };
-    let word = |word: String| text(word).font(k.ty.mono).nowrap();
+    let word = |word: String| text(word).font(naming(k)).nowrap();
     let words = row()
         .gap(space::NEAR)
         .pr(FADE)
@@ -234,7 +235,7 @@ fn all(window: &Window, document: &Document, theme: &Theme, layer: &mut Vec<El>)
             window.tabs_menu = Some(MenuAt::Button(MORE.to_owned()));
         })
         .child(text(count.to_string()).font(k.ty.ui_medium).color(ink))
-        .child(rune::icon(&lucide::CHEVRON_DOWN, 14.0).color(ink))
+        .child(rune::icon(&lucide::CHEVRON_DOWN, size::ICON).color(ink))
 }
 
 /// The tabs of the selected Environment in the space above the panel.
