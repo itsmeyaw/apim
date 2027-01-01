@@ -246,9 +246,18 @@ fn visible(mut kit: Kit) -> Kit {
     }
     // Fields are told apart by their edge, not by their fill.
     c.border_base = legible_on_all(c.std_border, &surfaces, 3.0);
+    // What cannot be used has a quieter edge, which can still be seen.
+    c.border_disabled = mixed(c.border_disabled, c.border_base, 0.6);
     c.knob = c.border_base;
     c.knob_on = Color::WHITE;
     kit
+}
+
+/// `from` with a `share` of `to` in it, as the eye sees it.
+fn mixed(from: Color, to: Color, share: f32) -> Color {
+    let (from, to) = (from.to_oklab(), to.to_oklab());
+    let lane = |lane: usize| from[lane] + (to[lane] - from[lane]) * share;
+    Color::from_oklab(std::array::from_fn(lane))
 }
 
 /// A shadow that lies `y` points under what casts it.
@@ -547,9 +556,7 @@ impl Theme {
     pub(crate) fn hovered(&self, surface: Color) -> Color {
         /// How much of the accent is in it.
         const TINT: f32 = 0.06;
-        let (under, accent) = (surface.to_oklab(), self.kit.c.bg_accent.to_oklab());
-        let mix = |lane: usize| under[lane] + (accent[lane] - under[lane]) * TINT;
-        Color::from_oklab(std::array::from_fn(mix))
+        mixed(surface, self.kit.c.bg_accent, TINT)
     }
 
     /// The colour of a row in the panel that is selected or else under the pointer, in every list.
@@ -663,6 +670,13 @@ mod tests {
                 reads("switch that is off", c.border_base, surface, 3.0);
                 reads("switch that is on", c.bg_accent, surface, 3.0);
             }
+            // Of what cannot be used: the kit gives it to check boxes and switches.
+            for surface in [c.bg_base, c.layer_01, c.surface_disabled] {
+                reads("edge that is off", c.border_disabled, surface, 2.0);
+            }
+            let (off, on) = (c.border_disabled, c.border_base);
+            let quiet = contrast(off, c.layer_01) * 1.5 < contrast(on, c.layer_01);
+            assert!(quiet, "dark: {dark}");
             let update = c.bg_icon_button_contrast;
             reads("update button", update, c.layer_01, 3.0);
             reads("its icon", c.submit_icon, update, 3.0);
