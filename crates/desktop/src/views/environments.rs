@@ -3,6 +3,7 @@
 use std::ops::Range;
 
 use mockaw_core::openapi::Format;
+use rune::text::measure;
 use rune::{
     Color, Cx, El, FileDialogOptions, Icon, Key, KeyEvent, LiveRegion, ScrollFade, Tx, col, el,
     row, text,
@@ -72,6 +73,9 @@ const INDENT: f32 = DOT + space::NEAR;
 const BUTTONS: f32 = 2.0 * size::SMALL + space::TIGHT;
 /// The square is heavier than the other icons of its button.
 const SQUARE: f32 = 12.0;
+
+/// A state that comes by itself. The others leave it room, so that the address does not move then.
+const LONG_STATE: &str = "Restarting";
 
 /// The state of an Environment in words, and the colour that stands for it, if one does.
 fn status(environment: &OpenEnvironment, k: &Kit) -> (&'static str, Option<Color>) {
@@ -278,6 +282,7 @@ fn about(environment: &OpenEnvironment, k: &Kit) -> Vec<El> {
         .child(
             line(state.to_owned(), c.text_muted, k)
                 .key("state")
+                .min_w(measure(LONG_STATE, &[], k.ty.caption(), None).0)
                 .shrink_by(0.0),
         )
         .children(host);

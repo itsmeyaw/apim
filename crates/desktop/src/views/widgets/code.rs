@@ -6,10 +6,10 @@ use rune::{Color, El, Span, TextEdit, Tx, col, el};
 use rune_kit::code_editor::CodeEditor;
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
 
-use super::{Lens, explain, pretty};
+use super::{Lens, at, explain, pretty};
 use crate::Window;
 use crate::state::Action;
-use crate::theme::{code, syntax};
+use crate::theme::{code, space, syntax};
 use crate::views::scroll_bar;
 
 /// The key of the box an editor fills; its size last frame gives the editor's height.
@@ -47,6 +47,13 @@ pub(crate) fn templates(text: &str, color: Color) -> Vec<Span> {
 /// The bar that shows that an editor has the focus, as it has no edge.
 const FOCUS: f32 = 2.0;
 
+/// How wide the column of the numbers is while they have up to two digits: these then begin where
+/// the title over the editor does. Longer ones widen it.
+const GUTTER: f32 = 42.0;
+/// From the numbers' column to the text, and from the text to the end, where it has to leave the
+/// scroll bar free.
+const APART: f32 = 6.0;
+
 /// An editor that fills the height that is left in its column, from edge to edge.
 pub(crate) fn editor(shown: &Code<'_>, lens: impl Lens, k: &Kit) -> El {
     let &Code {
@@ -74,6 +81,13 @@ pub(crate) fn editor(shown: &Code<'_>, lens: impl Lens, k: &Kit) -> El {
         // Where the cursor is matters only while it is typed at.
         .highlight_active_line(edit.focused)
         .highlight_matching_brackets(edit.focused)
+        .gutter_width(if edit.text.lines().nth(99).is_none() {
+            GUTTER
+        } else {
+            // As wide as the editor makes it.
+            0.0
+        })
+        .padding(APART, space::NEAR)
         .height(height)
         .plain()
         .style(code())
@@ -88,6 +102,8 @@ pub(crate) fn editor(shown: &Code<'_>, lens: impl Lens, k: &Kit) -> El {
         })
         .build(&bare)
         .key(key);
+    // Only text that wraps is aligned line by line, and the numbers are to end in one line.
+    let editor = at(editor, "gutter-numbers", El::wrap);
     col()
         .key(BOX)
         .w_full()

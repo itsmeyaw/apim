@@ -105,12 +105,7 @@ fn with_buttons(window: &Window, line: Line<'_>, theme: &Theme) -> El {
         open_menu(window, MenuTarget::Row(uuid.clone()), button.clone());
     };
     let more = more_in_row(format!("Actions for {}", line.name), open, press, k).key(key);
-    let hovered = theme.hovered(k.c.bg_base);
-    let under = if line.selected {
-        k.c.surface_raised_hover
-    } else {
-        hovered
-    };
+    let under = theme.row(line.selected);
     let buttons = line.copy.into_iter().chain([more]).collect();
     let buttons = late(buttons, under, line.fades, line.selected || open)
         // The row the list focuses is around the group, not in it.
@@ -129,8 +124,7 @@ fn with_buttons(window: &Window, line: Line<'_>, theme: &Theme) -> El {
     let row = if line.selected || open {
         row.fill(under)
     } else {
-        row.group_fill(hovered)
-            .group_focus_within(row_key(line.uuid))
+        row.group_fill(under).group_focus_within(row_key(line.uuid))
     };
     let row = col().w_full().hover_group().child(row);
     // The list draws a square ring of its own under all this. It must not show at the corners.

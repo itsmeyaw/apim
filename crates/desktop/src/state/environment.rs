@@ -24,6 +24,9 @@ pub struct OpenEnvironment {
     pub needs_restart: bool,
     /// What the Mock Server was last started with.
     pub(super) started: Option<Started>,
+    /// How many of its starts are over, so that what was set to follow one is not taken for
+    /// another.
+    pub starts: u64,
     /// Something changed that the Mock Server being started does not have.
     pub(super) stale: bool,
     /// The user asked to close it, and it has edits that are not in its file.
@@ -139,6 +142,7 @@ impl OpenEnvironment {
             disk: None,
             needs_restart: false,
             started: None,
+            starts: 0,
             stale: false,
             closing: false,
             before: None,

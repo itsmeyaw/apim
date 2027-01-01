@@ -488,15 +488,15 @@ const RING: f32 = 2.0;
 
 /// The fill and the focus ring of a row, the same in every list.
 fn marked(row: El, selected: bool, theme: &Theme) -> El {
-    let c = &theme.kit.c;
+    let (k, color) = (&theme.kit, theme.row(selected));
     let row = row
-        .radius(theme.kit.radius.md)
-        .focus_ring(RING, -RING, c.border_focus)
+        .radius(k.radius.md)
+        .focus_ring(RING, -RING, k.c.border_focus)
         .focus_selected(selected);
     if selected {
-        row.fill(c.surface_raised_hover)
+        row.fill(color)
     } else {
-        row.hover(c.layer_02)
+        row.hover(color)
     }
 }
 

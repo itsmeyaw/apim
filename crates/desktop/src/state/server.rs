@@ -71,8 +71,9 @@ impl Workspace {
         match *action {
             Action::Start(id) => self.start(id, false),
             Action::Restart(id) => self.start(id, true),
-            Action::RestartSlow(id) => {
+            Action::RestartSlow(id, starts) => {
                 if let Some(entry) = self.environment_mut(id)
+                    && entry.starts == starts
                     && let Server::Restarting { slow, .. } = &mut entry.server
                 {
                     *slow = true;
@@ -104,6 +105,7 @@ impl Workspace {
         let transactions = Arc::clone(&entry.logs.store);
         let environment = Box::new(document.environment.clone());
         let disabled: Vec<String> = document.disabled.iter().cloned().collect();
+        let starts = entry.starts;
         entry.server = next;
         entry.stale = false;
         entry.problems.clear();
@@ -120,7 +122,7 @@ impl Workspace {
             transactions,
         }];
         if restart {
-            let slow = Box::new(Action::RestartSlow(id));
+            let slow = Box::new(Action::RestartSlow(id, starts));
             effects.push(Effect::Later(SLOW_RESTART, slow));
         }
         effects
@@ -143,6 +145,7 @@ impl Workspace {
         if !entry.server.is_starting() {
             return Vec::new();
         }
+        entry.starts += 1;
         let name = entry.name();
         let (server, said) = match result {
             Ok(port) => (
