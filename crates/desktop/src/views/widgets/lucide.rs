@@ -5,7 +5,7 @@ use rune::Icon;
 
 /// One icon, its line as wide as `$line`.
 macro_rules! drawn {
-    ($name:literal, $line:literal, $shapes:expr) => {
+    ($name:expr, $line:literal, $shapes:literal) => {
         Icon {
             name: concat!("lucide-", $name),
             view: 24.0,
@@ -20,33 +20,26 @@ macro_rules! drawn {
     };
 }
 
-/// Drawn with a line of 1.5 instead of Lucide's 2: one point at 16 points.
+/// Drawn with a line of 1.5 instead of Lucide's 2: one point at 16 points. What follows a `+` is the
+/// same shape with a line that is as wide as is said there.
 macro_rules! lucide {
-    ($($name:ident = $id:literal, $shapes:literal;)*) => {$(
+    ($($name:ident $(+ $bold:ident $line:literal)? = $id:literal, $shapes:literal;)*) => {$(
         pub(crate) static $name: Icon = drawn!($id, "1.5", $shapes);
+        $(pub(crate) static $bold: Icon = drawn!(concat!($id, "-bold"), $line, $shapes);)?
     )*};
 }
 
-/// Drawn with a line of 2.5 for what acts on a Mock Server in its row, which has to stand out from the
-/// icons beside its name that only say something.
-macro_rules! bold {
-    ($($name:ident = $id:literal, $shapes:literal;)*) => {$(
-        pub(crate) static $name: Icon = drawn!($id, "2.5", $shapes);
-    )*};
-}
+// What acts on a Mock Server in its row has a line of 2.5, to stand out from the icons beside its
+// name that only say something. The tick in a box is too small for a thin line.
 
-bold! {
-    PLAY_BOLD = "play-bold", r#"<path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z" />"#;
-    REFRESH_CW_BOLD = "refresh-cw-bold", r#"<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" /><path d="M21 3v5h-5" /><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" /><path d="M8 16H3v5" />"#;
-    ROTATE_CW_BOLD = "rotate-cw-bold", r#"<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" /><path d="M21 3v5h-5" />"#;
-    SQUARE_BOLD = "square-bold", r#"<rect width="18" height="18" x="3" y="3" rx="2" />"#;
-}
-
-/// The tick in a box, which is too small for a thin line.
-pub(crate) static CHECK_BOLD: Icon = drawn!("check-bold", "3", r#"<path d="M20 6 9 17l-5-5" />"#);
+pub(crate) static PLAY_BOLD: Icon = drawn!(
+    "play-bold",
+    "2.5",
+    r#"<path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z" />"#
+);
 
 lucide! {
-    CHECK = "check", r#"<path d="M20 6 9 17l-5-5" />"#;
+    CHECK + CHECK_BOLD "3" = "check", r#"<path d="M20 6 9 17l-5-5" />"#;
     CHEVRON_DOWN = "chevron-down", r#"<path d="m6 9 6 6 6-6" />"#;
     CHEVRON_RIGHT = "chevron-right", r#"<path d="m9 18 6-6-6-6" />"#;
     CHEVRON_UP = "chevron-up", r#"<path d="m18 15-6-6-6 6" />"#;
@@ -75,12 +68,12 @@ lucide! {
     POWER = "power", r#"<path d="M12 2v10" /><path d="M18.4 6.6a9 9 0 1 1-12.77.04" />"#;
     POWER_OFF = "power-off", r#"<path d="M18.36 6.64A9 9 0 0 1 20.77 15" /><path d="M6.16 6.16a9 9 0 1 0 12.68 12.68" /><path d="M12 2v4" /><path d="m2 2 20 20" />"#;
     RADIO = "radio", r#"<path d="M16.247 7.761a6 6 0 0 1 0 8.478" /> <path d="M19.075 4.933a10 10 0 0 1 0 14.134" /> <path d="M4.925 19.067a10 10 0 0 1 0-14.134" /> <path d="M7.753 16.239a6 6 0 0 1 0-8.478" /> <circle cx="12" cy="12" r="2" />"#;
-    REFRESH_CW = "refresh-cw", r#"<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" /><path d="M21 3v5h-5" /><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" /><path d="M8 16H3v5" />"#;
-    ROTATE_CW = "rotate-cw", r#"<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" /><path d="M21 3v5h-5" />"#;
+    REFRESH_CW + REFRESH_CW_BOLD "2.5" = "refresh-cw", r#"<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" /><path d="M21 3v5h-5" /><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" /><path d="M8 16H3v5" />"#;
+    ROTATE_CW + ROTATE_CW_BOLD "2.5" = "rotate-cw", r#"<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" /><path d="M21 3v5h-5" />"#;
     SEARCH = "search", r#"<path d="m21 21-4.34-4.34" /> <circle cx="11" cy="11" r="8" />"#;
     SETTINGS = "settings", r#"<path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915" /><circle cx="12" cy="12" r="3" />"#;
     SHIELD = "shield", r#"<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" />"#;
-    SQUARE = "square", r#"<rect width="18" height="18" x="3" y="3" rx="2" />"#;
+    SQUARE + SQUARE_BOLD "2.5" = "square", r#"<rect width="18" height="18" x="3" y="3" rx="2" />"#;
     STAR = "star", r#"<path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.12 2.12 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.12 2.12 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.12 2.12 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.12 2.12 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.12 2.12 0 0 0 1.597-1.16z" />"#;
     TRASH_2 = "trash-2", r#"<path d="M10 11v6" /><path d="M14 11v6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" /><path d="M3 6h18" /><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />"#;
     TRIANGLE_ALERT = "triangle-alert", r#"<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /> <path d="M12 9v4" /> <path d="M12 17h.01" />"#;
