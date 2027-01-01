@@ -5,14 +5,12 @@ use rune::Icon;
 
 /// One icon, its line as wide as `$line`.
 macro_rules! drawn {
-    ($name:literal, $line:literal, $fill:literal, $shapes:expr) => {
+    ($name:literal, $line:literal, $shapes:expr) => {
         Icon {
             name: concat!("lucide-", $name),
             view: 24.0,
             body: concat!(
-                r#"<g fill=""#,
-                $fill,
-                r#"" stroke="currentColor" stroke-width=""#,
+                r#"<g fill="none" stroke="currentColor" stroke-width=""#,
                 $line,
                 r#"" stroke-linecap="round" stroke-linejoin="round">"#,
                 $shapes,
@@ -25,29 +23,27 @@ macro_rules! drawn {
 /// Drawn with a line of 1.5 instead of Lucide's 2: one point at 16 points.
 macro_rules! lucide {
     ($($name:ident = $id:literal, $shapes:literal;)*) => {$(
-        pub(crate) static $name: Icon = drawn!($id, "1.5", "none", $shapes);
+        pub(crate) static $name: Icon = drawn!($id, "1.5", $shapes);
     )*};
 }
 
-/// What a button in a row starts.
-pub(crate) static PLAY_FILLED: Icon = drawn!(
-    "play-filled",
-    "1.5",
-    "currentColor",
-    r#"<path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z" />"#
-);
+/// Drawn with a line of 2.5 for what acts on a Mock Server in its row, which has to stand out from the
+/// icons beside its name that only say something.
+macro_rules! bold {
+    ($($name:ident = $id:literal, $shapes:literal;)*) => {$(
+        pub(crate) static $name: Icon = drawn!($id, "2.5", $shapes);
+    )*};
+}
 
-/// What a button in a row stops.
-pub(crate) static SQUARE_FILLED: Icon = drawn!(
-    "square-filled",
-    "1.5",
-    "currentColor",
-    r#"<rect width="18" height="18" x="3" y="3" rx="2" />"#
-);
+bold! {
+    PLAY_BOLD = "play-bold", r#"<path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z" />"#;
+    REFRESH_CW_BOLD = "refresh-cw-bold", r#"<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" /><path d="M21 3v5h-5" /><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" /><path d="M8 16H3v5" />"#;
+    ROTATE_CW_BOLD = "rotate-cw-bold", r#"<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" /><path d="M21 3v5h-5" />"#;
+    SQUARE_BOLD = "square-bold", r#"<rect width="18" height="18" x="3" y="3" rx="2" />"#;
+}
 
 /// The tick in a box, which is too small for a thin line.
-pub(crate) static CHECK_BOLD: Icon =
-    drawn!("check-bold", "3", "none", r#"<path d="M20 6 9 17l-5-5" />"#);
+pub(crate) static CHECK_BOLD: Icon = drawn!("check-bold", "3", r#"<path d="M20 6 9 17l-5-5" />"#);
 
 lucide! {
     CHECK = "check", r#"<path d="M20 6 9 17l-5-5" />"#;

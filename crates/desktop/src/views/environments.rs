@@ -69,8 +69,8 @@ const DOT: f32 = 8.0;
 const INDENT: f32 = DOT + space::NEAR;
 /// The two buttons at the end of a row, which never lie over its words.
 const BUTTONS: f32 = 2.0 * size::SMALL + space::TIGHT;
-/// The square is heavier than the other icons of its button.
-const SQUARE: f32 = 12.0;
+/// A square looks larger than the other icons of its button at the same size.
+const SQUARE: f32 = 14.0;
 
 /// A state that comes by itself. The others leave it room, so that the address does not move then.
 const LONG_STATE: &str = "Restarting";
@@ -147,15 +147,15 @@ fn troubles(environment: &OpenEnvironment) -> Vec<String> {
 fn run_button(environment: &OpenEnvironment, name: &str, selected: bool, k: &Kit) -> Option<El> {
     type Does = fn(EnvironmentId) -> Action;
     let id = environment.id;
-    let start = (&lucide::PLAY_FILLED, size::ICON);
-    let stop = (&lucide::SQUARE_FILLED, SQUARE);
-    let restart = (&lucide::ROTATE_CW, size::ICON);
+    let start = (&lucide::PLAY_BOLD, size::ICON);
+    let stop = (&lucide::SQUARE_BOLD, SQUARE);
+    let restart = (&lucide::ROTATE_CW_BOLD, size::ICON);
     let stale = environment.needs_restart;
     let (words, (glyph, points), does): (_, _, Option<Does>) =
         match (&environment.content, &environment.server) {
             (Content::Loading, _) => return None,
             (Content::Failed(_), _) => {
-                let again = (&lucide::REFRESH_CW, size::ICON);
+                let again = (&lucide::REFRESH_CW_BOLD, size::ICON);
                 ("Try again to open", again, Some(Action::Retry))
             }
             (_, Server::Stopped | Server::Failed(_)) => ("Start", start, Some(Action::Start)),
