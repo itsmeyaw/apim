@@ -1,7 +1,7 @@
 //! The tabs above the panel: Routes, Logs and Setup, then every open Route.
 
 use mockaw_core::Route;
-use rune::{El, ScrollFade, Tx, col, el, row, text};
+use rune::{El, ScrollFade, Tx, col, el, memo, row, text};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit, MenuItem};
 
 use crate::Window;
@@ -268,8 +268,21 @@ pub(super) fn view(
             let first = index == 0 && (widths.beside || shown.is_some_and(View::is_setup));
             let divided = !picked && !before && !first;
             before = picked;
-            let tab = route_tab(route_, (picked, divided), theme);
-            motion::route_tab(tab, window.tabs_move)
+            let version = (
+                (
+                    route_.kind.as_str(),
+                    route_.method.as_str(),
+                    &route_.endpoint,
+                ),
+                (picked, divided),
+                window.tabs_move,
+                theme.look,
+            );
+            // Kept until something of its version changes.
+            memo(format!("place-{}", route_.uuid), version, || {
+                let tab = route_tab(route_, (picked, divided), theme);
+                motion::route_tab(tab, window.tabs_move)
+            })
         })
         .collect();
     let count = u16::try_from(tabs.len()).unwrap_or(u16::MAX);

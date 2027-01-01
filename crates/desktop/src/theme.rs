@@ -504,6 +504,9 @@ pub(crate) fn keys() -> TextStyle {
 pub(crate) struct Theme {
     pub(crate) kit: Kit,
     colors: &'static Colors,
+    /// What all of it follows from: whether it is dark, and has more contrast. What is kept from
+    /// one frame to the next is built again when this changes.
+    pub(crate) look: [bool; 2],
 }
 
 impl Theme {
@@ -530,7 +533,8 @@ impl Theme {
         kit.glyph = GLYPHS;
         shaped(&mut kit);
         picking(&mut kit);
-        Self { kit, colors }
+        let look = [dark, more_contrast];
+        Self { kit, colors, look }
     }
 
     /// The kit dialogs are built with. They have no line above their buttons.

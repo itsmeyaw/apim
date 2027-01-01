@@ -4,7 +4,7 @@ use mockaw_core::openapi::Format;
 use rune::text::measure;
 use rune::{
     Color, Cx, El, FileDialogOptions, Icon, Key, KeyEvent, LiveRegion, ScrollFade, Tx, col, el,
-    row, text,
+    memo, row, text,
 };
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, MenuItem};
 
@@ -707,7 +707,15 @@ fn rows(window: &Window, theme: &Theme) -> Vec<El> {
             wanted: if many { &words } else { "" },
             hovered: theme.hovered(k.c.bg_deep),
         };
-        entry(e, look, k)
+        // Kept until something of its version changes, which has to have all that it shows.
+        let version = (
+            (e.name(), said(e, k), troubles(e)),
+            (&e.server, e.needs_restart),
+            e.document().map(|d| d.environment.port),
+            (look.selected, look.low, look.menu, look.wanted),
+            theme.look,
+        );
+        memo(format!("{:?}", e.id), version, || entry(e, look, k))
     };
     let mut rows: Vec<El> = first.iter().map(|e| row(e, false)).collect();
     if !stopped.is_empty() {

@@ -60,7 +60,7 @@ pub enum Content {
     Failed(String),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Server {
     Stopped,
     Starting,

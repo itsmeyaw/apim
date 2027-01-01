@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use common::{Folder, get, named, port, shop, shown, wait, window};
 use mockaw_core::ResponseMode;
 use mockaw_desktop::Window;
-use mockaw_desktop::state::{Action, Edit, RouteField, Server, Settings, WatchMode};
+use mockaw_desktop::state::{Action, Edit, RouteField, RuleChange, Server, Settings, WatchMode};
 use rune::{Key, KeyEvent, Mods, QuitReason, QuitResponse, Runtime};
 use serde_json::{Value, json};
 use ui::{
@@ -883,7 +883,8 @@ fn two_routes(folder: &Folder) -> (Runtime<Window>, std::path::PathBuf) {
     (rt, file)
 }
 
-/// Which Routes are duplicates is not worked out again when only the list changes.
+/// Which Routes are duplicates is not worked out again when only the list changes. The rows are kept
+/// while they show the same, which the window of a test checks at every frame.
 #[test]
 fn duplicates_are_known_after_each_change() {
     let folder = Folder::new();
@@ -938,4 +939,41 @@ fn duplicates_are_known_after_each_change() {
         document.is_some_and(|d| d.environment.routes.iter().any(|r| r.endpoint == "theirs"))
     });
     assert_eq!(twins(&rt), [] as [&str; 0], "read again");
+}
+
+/// The row of a Response is kept while another is selected, and says when it is sent all the same.
+#[test]
+fn a_kept_response_says_when_it_is_sent_after_its_rules_change() {
+    let folder = Folder::new();
+    let (mut rt, _) = shop_window(&folder);
+    let send = |rt: &mut Runtime<Window>, action: Action| {
+        rt.update(move |window, tx| window.dispatch(action, tx));
+        step(rt);
+    };
+    send(&mut rt, Action::Edit(Edit::AddResponse));
+    let document = rt.state.workspace.document().expect("a document");
+    let responses = &document.environment.routes[0].responses;
+    let (first, second) = (responses[0].uuid.clone(), responses[1].uuid.clone());
+    let row = |rt: &Runtime<Window>| -> String {
+        let within = format!("/response-{second}/");
+        let all = rt.elements().into_iter();
+        let texts = all
+            .filter(|e| e.path.contains(&within))
+            .filter_map(|e| e.text);
+        texts.collect::<Vec<_>>().join(" ")
+    };
+    let mut before = String::new();
+    for change in [
+        RuleChange::Add,
+        RuleChange::Modifier(0, "kind".to_owned()),
+        RuleChange::Value(0, "tea".to_owned()),
+        RuleChange::Remove(0),
+    ] {
+        send(&mut rt, Action::SelectResponse(second.clone()));
+        send(&mut rt, Action::Edit(Edit::Rules(change.clone())));
+        send(&mut rt, Action::SelectResponse(first.clone()));
+        let kept = row(&rt);
+        assert_ne!(kept, before, "{change:?}");
+        before = kept;
+    }
 }

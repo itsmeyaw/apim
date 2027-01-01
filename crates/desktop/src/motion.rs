@@ -144,7 +144,7 @@ pub(crate) fn hover_at_once(shown: El) -> El {
 }
 
 /// What the tabs of the open Routes do once their places change.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) enum Tabs {
     /// One was closed.
     Slide,

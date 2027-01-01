@@ -403,8 +403,8 @@ fn rows_step_aside_for_a_dragged_one_and_else_are_there_at_once() {
     }
     film.extend(self::film(&mut rt, LONG));
     // All of the row glides aside, its text with it.
-    for part in ["inner", "inner/#0"] {
-        let part = format!("route-list-item-{}/{part}", route(4));
+    let inner = format!("route-list-item-{0}/inner", route(4));
+    for part in [inner.clone(), format!("{inner}/row-{}", route(4))] {
         let frames = film.iter().flatten().filter(|e| e.path.ends_with(&part));
         let tops: Vec<_> = frames.map(|e| e.rect[1]).collect();
         let steps: Vec<_> = tops.windows(2).map(|two| two[0] - two[1]).collect();

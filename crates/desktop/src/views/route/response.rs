@@ -1,7 +1,7 @@
 //! The list of Responses with when each is sent, and the parts of the selected one.
 
 use mockaw_core::{Method, Route, RouteResponse, RouteType};
-use rune::{El, Key, KeyEvent, PointerPress, Tx, col, row, text};
+use rune::{El, Key, KeyEvent, PointerPress, Tx, col, memo, row, text};
 use rune_kit::headless::filter_combobox_options;
 use rune_kit::{ComboboxOption, Kit, Select};
 
@@ -180,7 +180,7 @@ fn menu_button(
     selected: bool,
     theme: &Theme,
 ) -> El {
-    let key = format!("actions-{}", response.uuid);
+    let key = menu_key(response);
     let (uuid, at) = (response.uuid.clone(), MenuAt::Button(key.clone()));
     let press = move |window: &mut Window, tx: &mut Tx| open_menu(window, &uuid, at.clone(), tx);
     let name = format!("Actions for the Response {said}");
@@ -199,9 +199,41 @@ fn line(
     theme: &Theme,
     layer: &mut Vec<El>,
 ) -> Option<El> {
-    let k = &theme.kit;
     let response = route.responses.get(index)?;
-    let selected = document.response.as_ref() == Some(&response.uuid);
+    if document.response.as_ref() == Some(&response.uuid) {
+        // It has fields, and a list of codes that opens in `layer`.
+        let shown = (response, when, name_width, true);
+        return Some(line_of(window, route, shown, theme, layer));
+    }
+    let key = key(&response.uuid);
+    let version = (
+        (status_of(route, response), name_of(route, response), when),
+        route.kind == RouteType::Ws,
+        name_width.to_bits(),
+        more::is_open(window, &menu_key(response)),
+        theme.look,
+    );
+    Some(memo(key, version, || {
+        let shown = (response, when, name_width, false);
+        line_of(window, route, shown, theme, &mut Vec::new())
+    }))
+}
+
+/// The key of the button for the menu of a Response.
+fn menu_key(response: &RouteResponse) -> String {
+    format!("actions-{}", response.uuid)
+}
+
+/// The row of a Response. While it is not `selected` it is kept until something of the version in
+/// [`line`] changes, so that has to have all that it shows.
+fn line_of(
+    window: &Window,
+    route: &Route,
+    (response, when, name_width, selected): (&RouteResponse, &str, f32, bool),
+    theme: &Theme,
+    layer: &mut Vec<El>,
+) -> El {
+    let k = &theme.kit;
     let said = said(route, response);
     let (shown, secondary) = (response.uuid.clone(), response.uuid.clone());
     let row = row()
@@ -235,7 +267,7 @@ fn line(
         )
         .child(sentence(when, k))
         .child(menu_button(window, response, &said, selected, theme));
-    Some(marked(row, selected, theme))
+    marked(row, selected, theme)
 }
 
 /// What is said of a Response to tell it from the others.

@@ -2,9 +2,10 @@
 //! Only the rows in sight are built.
 
 use std::borrow::Cow;
+use std::hash::Hash;
 
 use mockaw_core::{Environment, FolderChild, Place, ResponseMode, Route, RouteType};
-use rune::{Color, El, Key, KeyEvent, ScrollFade, TextEdit, Tx, col, el, row, text};
+use rune::{Color, El, Key, KeyEvent, ScrollFade, TextEdit, Tx, col, el, memo, row, text};
 use rune_kit::{
     Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, MenuItem,
     SortableDropOnto, SortableItem, SortableKeyboardMode, SortableList, SortableMove,
@@ -96,8 +97,7 @@ struct Line<'a> {
 fn with_buttons(window: &Window, line: Line<'_>, theme: &Theme) -> El {
     let k = &theme.kit;
     let uuid = line.uuid.to_owned();
-    let menu = window.menu.as_ref();
-    let open = menu.is_some_and(|m| matches!(&m.target, MenuTarget::Row(u) if *u == uuid));
+    let open = has_menu(window, &uuid);
     let key = format!("actions-{uuid}");
     let button = MenuAt::Button(key.clone());
     let press = move |window: &mut Window, _: &mut Tx| {
@@ -185,7 +185,7 @@ fn folder_item(
             .min_w(0.0)
             .child(name_field(renaming, theme));
         // Not the same element as the row it stands in for.
-        let content = content.child(field).key("renaming");
+        let content = content.child(field);
         return content
             .w_full()
             .h(size::CONTROL)
@@ -324,6 +324,11 @@ fn last_beside(off: bool, twin: bool, k: &Kit) -> (El, f32) {
     (last, end)
 }
 
+/// Where a client reaches a Route of the selected Environment.
+fn url(window: &Window, route: &Route) -> Option<String> {
+    window.workspace.selected_environment()?.url_of(route)
+}
+
 fn route_item(
     window: &Window,
     document: &Document,
@@ -363,9 +368,7 @@ fn route_item(
         (content, end)
     };
     let name = format!("{} /{}", method_label(route), route.endpoint);
-    let url = window.workspace.selected_environment();
-    let url = url.and_then(|environment| environment.url_of(route));
-    let copy = url.map(|url| {
+    let copy = url(window, route).map(|url| {
         copy_icon(window, &format!("Copy the URL of {name}"), url, k)
             .key(format!("copy-{}", route.uuid))
     });
@@ -387,6 +390,44 @@ fn route_item(
     }
 }
 
+/// Whether the menu of a row is open.
+fn has_menu(window: &Window, uuid: &str) -> bool {
+    let menu = window.menu.as_ref();
+    menu.is_some_and(|m| matches!(&m.target, MenuTarget::Row(row) if row == uuid))
+}
+
+/// What the row of a Route or Folder shows. It is kept until `version` changes, which has to have
+/// all that `build` reads.
+fn kept(
+    window: &Window,
+    (document, row_): (&Document, &Row),
+    version: impl Hash,
+    theme: &Theme,
+    build: impl FnOnce() -> El,
+) -> El {
+    let uuid = row_.uuid.clone();
+    let renaming = window.renaming.as_ref().filter(|r| r.uuid == uuid);
+    // A field is another thing than the name that was there.
+    let shows = if renaming.is_some() {
+        "renaming"
+    } else {
+        "row"
+    };
+    let around = (
+        renaming.map(|r| (&r.edit, &r.original)),
+        row_.depth,
+        document.route.is_none(),
+        has_menu(window, &uuid),
+        theme.look,
+    );
+    memo(format!("{shows}-{uuid}"), (version, around), || {
+        build().on_secondary_press(move |window: &mut Window, at, _| {
+            let target = MenuTarget::Row(uuid.clone());
+            open_menu(window, target, MenuAt::Pointer(at));
+        })
+    })
+}
+
 /// The row at `index` of the list.
 fn item(window: &Window, index: usize, theme: &Theme) -> SortableItem {
     let found = window.workspace.document();
@@ -395,32 +436,39 @@ fn item(window: &Window, index: usize, theme: &Theme) -> SortableItem {
     };
     let uuid = row_.uuid.clone();
     let filtered = !document.filter.trim().is_empty();
+    let selected = document.route.as_ref() == Some(&uuid);
     let renaming = window.renaming.as_ref().is_some_and(|r| r.uuid == uuid);
     let (label, said, content, folder) = match row_.item {
         RowItem::Folder { index, open } => {
             let name = &document.environment.folders[index].name;
-            let overview = document.route.is_none();
-            let content = folder_item(window, row_, (name, open), overview, theme);
+            let version = (name, open);
+            let content = kept(window, (document, row_), version, theme, || {
+                let overview = document.route.is_none();
+                folder_item(window, row_, (name, open), overview, theme)
+            });
             (name.clone(), String::new(), content, Some(open))
         }
         RowItem::Route { index } => {
             let route = &document.environment.routes[index];
             let label = format!("{} /{}", method_label(route), route.endpoint);
-            let content = route_item(window, document, row_, route, theme);
-            (label, said(document, route), content, None)
+            let said = said(document, route);
+            let url = url(window, route);
+            let copied = url.as_ref().map(|url| window.workspace.copied(url));
+            let version = (
+                (&label, route.method.as_str(), &route.documentation, &said),
+                (selected, &document.filter, &url, copied),
+            );
+            let content = kept(window, (document, row_), version, theme, || {
+                route_item(window, document, row_, route, theme)
+            });
+            (label, said, content, None)
         }
     };
-    let menu_target = uuid.clone();
-    let content = content.on_secondary_press(move |window: &mut Window, at, _| {
-        let target = MenuTarget::Row(menu_target.clone());
-        open_menu(window, target, MenuAt::Pointer(at));
-    });
     let pressed = uuid.clone();
     let action = move || match folder {
         Some(_) => Action::ToggleFolder(pressed.clone()),
         None => Action::SelectRoute(pressed.clone()),
     };
-    let selected = document.route.as_deref() == Some(row_.uuid.as_str());
     let item = SortableItem::new(uuid, label, content)
         .description(said)
         .level(u32::from(row_.depth) + 1)
