@@ -28,7 +28,9 @@ WINDOW = (660, 440)  # the picture, in points
 TITLE_BAR = 32
 ICON_SIZE = 144
 TEXT_SIZE = 13
-ICONS = {"Mockaw.app": (180, 195), "Applications": (480, 195)}  # icon centres
+# Icon centres. The folder is wider than the app's icon, so equal gaps to the arrow and equal
+# margins, as seen, are not equal numbers here.
+ICONS = {"Mockaw.app": (180, 195), "Applications": (471, 195)}
 # Only seen with hidden files shown: kept out of the picture.
 HIDDEN = {".background": (180, 600), ".DS_Store": (330, 600), ".fseventsd": (480, 600)}
 

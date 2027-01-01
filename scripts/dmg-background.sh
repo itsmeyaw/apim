@@ -63,18 +63,18 @@ fi
 # Finder writes the names in near-black over a picture. A patch of pale mist under each name keeps
 # it readable on any picture, and hardly shows in a bright clearing.
 magick -size "$size" xc:none -fill "$mist" \
-    -draw 'ellipse 360,574 165,48 0,360' -draw 'ellipse 960,574 165,48 0,360' \
+    -draw 'ellipse 360,574 165,48 0,360' -draw 'ellipse 942,574 165,48 0,360' \
     -channel RGBA -blur 0x16 "PNG32:$tmp/mist.png"
 
 magick "$tmp/art.png" "$tmp/mist.png" -composite \
     -fill none -stroke "$mist" -strokewidth 34 -draw "stroke-linecap round stroke-linejoin round
-        path 'M 568,390 L 752,390 M 708,346 L 752,390 L 708,434'" \
+        path 'M 550,390 L 734,390 M 690,346 L 734,390 L 690,434'" \
     -stroke '#2859a6' -strokewidth 18 -draw "stroke-linecap round stroke-linejoin round
-        path 'M 568,390 L 752,390 M 708,346 L 752,390 L 708,434'" \
+        path 'M 550,390 L 734,390 M 690,346 L 734,390 L 690,434'" \
     -strip -units PixelsPerInch -density 144 -quality 90 -define jpeg:extent=490kb "$out"
 
 # 4.5:1 against Finder's label colour, #272727, needs a relative luminance of 0.267 behind it.
-for x in 300 900; do
+for x in 300 882; do
     darkest=$(magick "$out" -crop "120x28+$x+560" +repage -colorspace RGB -colorspace Gray \
         -format '%[fx:minima]' info:)
     if ! awk -v l="$darkest" 'BEGIN { exit !(l >= 0.267) }'; then
