@@ -1,7 +1,7 @@
 //! The Callbacks of the Environment: the list, and the request the selected one sends.
 
 use mockaw_core::{Callback, Method};
-use rune::{El, Tx, col, el, row};
+use rune::{El, TextStyle, Tx, col, el, row};
 use rune_kit::{Kit, SelectOption};
 
 use super::body::{self, Body, Changes, Keys};
@@ -10,7 +10,7 @@ use crate::Window;
 use crate::motion::{self, side};
 use crate::state::{Action, CallbackChange, Document, Edit, HeaderList, View};
 use crate::theme::{self, Theme, space};
-use crate::views::widgets::{Choice, headers, input, lens, parts, select};
+use crate::views::widgets::{Choice, at, headers, input, lens, parts, select};
 use crate::views::{centered, muted, scrolling};
 
 /// The Environment and the size of the editor's box.
@@ -37,6 +37,17 @@ fn method_select(window: &Window, callback: &Callback, theme: &Theme, layer: &mu
         current: callback.method.as_str(),
     };
     let built = select(window, &choice, choose, &theme.kit, layer);
+    let font = TextStyle {
+        weight: 500.0,
+        ..theme::in_field(&theme.kit)
+    };
+    let color = theme.method(callback.method);
+    let built = at(built, "value", |mut value| {
+        if let Some(word) = value.children.first_mut() {
+            *word = std::mem::replace(word, el()).font(font).color(color);
+        }
+        value
+    });
     col().w(110.0).child(built)
 }
 
