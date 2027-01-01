@@ -8,7 +8,7 @@ mod ui;
 use common::{Folder, wait, window};
 use mockaw_desktop::Window;
 use mockaw_desktop::state::{Action, LibraryAction};
-use rune::{A11yAuditRule, Key, Mods, QuitReason, Runtime};
+use rune::{Key, Mods, QuitReason, Runtime};
 use serde_json::{Value, json};
 use ui::{click, loaded, press, server, step, tap, view};
 
@@ -67,10 +67,6 @@ fn audit(rt: &mut Runtime<Window>, what: &str) {
             .into_iter()
             // Dividers to drag are thin, and also take the arrow keys.
             .filter(|issue| issue.role != "splitter")
-            // Rune's button that closes a notice has a fixed size of 20 points.
-            .filter(|issue| {
-                issue.rule != A11yAuditRule::SmallTarget || issue.key.as_deref() != Some("close")
-            })
             .collect();
         assert!(issues.is_empty(), "{what}: {issues:#?}");
         assert_eq!(rt.duplicate_keys(), [] as [rune::DuplicateKey; 0], "{what}");
