@@ -267,6 +267,47 @@ fn the_numbers_of_lines_start_where_the_title_over_them_does() {
 }
 
 #[test]
+fn a_theme_can_be_read_under_the_pointer() {
+    let folder = Folder::new();
+    for chosen in ["Light", "Dark"] {
+        let mut rt = open(&folder);
+        open_settings(&mut rt);
+        rt.click_by_role_in("theme", "radio", chosen);
+        settle(&mut rt);
+        let option = |rt: &Runtime<Window>, name: &str| {
+            found(rt, name, |e| {
+                e.path.contains("/theme/") && e.text.as_deref() == Some(name)
+            })
+        };
+        let [x, y, w, h] = option(&rt, "System").rect;
+        // What is drawn of its letters, the nearest to white.
+        let lightest = |rt: &Runtime<Window>| {
+            let inside = rt.instances.iter().filter(|i| {
+                let [left, top, width, height] = i.rect;
+                left >= x - 1.0
+                    && top >= y - 1.0
+                    && left + width <= x + w + 1.0
+                    && top + height <= y + h + 1.0
+                    && i.fill[3] > 0.5
+            });
+            inside.map(|i| i.fill[0]).fold(f32::MIN, f32::max)
+        };
+        rt.pointer_move(1.0, 1.0);
+        settle(&mut rt);
+        let rest = lightest(&rt);
+        rt.pointer_move(x + w / 2.0, y + h / 2.0);
+        settle(&mut rt);
+        let hovered = lightest(&rt);
+        assert!(rest > f32::MIN, "no letters were found");
+        if chosen == "Light" {
+            assert!(hovered <= rest, "{hovered} is lighter than {rest}");
+        } else {
+            assert!(hovered >= rest, "{hovered} is darker than {rest}");
+        }
+    }
+}
+
+#[test]
 fn settings_titles_stand_out_and_groups_are_apart() {
     let folder = Folder::new();
     let mut rt = open(&folder);

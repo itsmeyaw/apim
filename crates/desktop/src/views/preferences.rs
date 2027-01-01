@@ -65,16 +65,19 @@ fn seed_in(text: &str) -> Result<Option<u64>, ()> {
 fn appearance(window: &Window, theme: &Theme) -> El {
     let chosen = window.workspace.settings.theme;
     let index = ThemeChoice::ALL.iter().position(|&t| t == chosen);
-    let control = SegmentedControl::new(&["System", "Dark", "Light"], index)
+    let mut control = SegmentedControl::new(&["System", "Dark", "Light"], index)
         .fit()
         .label("Theme")
         .on_pick(|window: &mut Window, index, tx| {
             if let Some(&picked) = ThemeChoice::ALL.get(index) {
                 change(window, tx, |settings| settings.theme = picked);
             }
-        })
-        .build(&sliding(&theme.kit))
-        .key("theme");
+        });
+    // The kit gives the ink of the chosen one to the one under the pointer too, which has no fill.
+    if let Some(index) = index {
+        control = control.segment_active_ink(index, theme.kit.c.text_contrast);
+    }
+    let control = control.build(&sliding(&theme.kit)).key("theme");
     // As wide as its words, not as the column.
     section("Appearance", None, vec![row().child(control)], theme)
 }

@@ -399,7 +399,6 @@ fn picking(kit: &mut Kit) {
         track_border_color: kit.c.border_base,
         indicator_fill: kit.c.bg_accent,
         indicator_border_width: 0.0,
-        active_ink: Color::WHITE,
         ..SegmentedLook::flat(kit)
     });
     kit.metrics.select = Some(SelectMetrics {
