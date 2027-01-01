@@ -1,0 +1,46 @@
+# How release-plz makes the release pull request (docs/releasing.md). All crates share the version in
+# Cargo.toml, one changelog and one tag, which `mockaw-desktop` stands for.
+[workspace]
+git_only = true
+git_tag_name = "v{{ version }}"
+git_tag_enable = false
+# release.yml makes the release page, once every package is built and approved.
+git_release_enable = false
+changelog_update = false
+semver_check = false
+# Only a merged release pull request makes a tag.
+release_always = false
+release_commits = '^(feat|fix|perf)[(:!]|^[a-z]+(\([^)]*\))?!:'
+features_always_increment_minor = true
+pr_name = "chore(release): {{ version }}"
+
+[[package]]
+name = "mockaw-desktop"
+git_tag_enable = true
+changelog_update = true
+changelog_path = "CHANGELOG.md"
+changelog_include = ["mockaw-core", "mockaw-server", "mockaw-cli"]
+
+# Only what a user notices, and plain enough to read as text, as the app shows it before an update.
+[changelog]
+body = """
+
+## [{{ version }}]{% if release_link %}({{ release_link }}){% endif %} - {{ timestamp | date(format="%Y-%m-%d") }}
+{% for group, commits in commits | group_by(attribute="group") %}
+### {{ group | striptags | trim }}
+
+{% for commit in commits %}\
+- {% if commit.scope %}{{ commit.scope }}: {% endif %}{{ commit.message }}
+{% endfor %}\
+{% endfor %}"""
+protect_breaking_commits = true
+# The comments give the order of the groups.
+commit_parsers = [
+  { message = '^[a-z]+(\([^)]*\))?!:', group = "<!-- 0 -->Breaking changes" },
+  { footer = "^BREAKING[ -]CHANGE", group = "<!-- 0 -->Breaking changes" },
+  { message = '^[a-z]+\((ci|opencode|release|package|packaging)\)', skip = true },
+  { message = "^feat", group = "<!-- 1 -->New" },
+  { message = "^fix", group = "<!-- 2 -->Fixed" },
+  { message = "^perf", group = "<!-- 3 -->Faster" },
+  { message = ".*", skip = true },
+]

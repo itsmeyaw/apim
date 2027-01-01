@@ -1,13 +1,16 @@
-# Builds every package and checks it. On a tag `v*` the last job publishes a draft release and the
-# container image; on anything else the packages only stay as artifacts of the run.
+# Builds every package and checks it. On a tag `v*` the last job publishes the release and the
+# container image, after an approval; on anything else the packages only stay as artifacts of the run.
+# release-plz.yml makes the tag and starts this (docs/releasing.md).
 name: Release
 
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
   pull_request:
     paths:
       - .github/workflows/release.yml
+      - scripts/changes.sh
       - packaging/**
       - scripts/appimagetool.sh
       - scripts/release-gate*
@@ -53,13 +56,25 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: The tag matches Cargo.toml
+      - name: The tag matches Cargo.toml and is new
         id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
           if [[ $GITHUB_REF_TYPE == tag && $GITHUB_REF_NAME != "v$version" ]]; then
             echo "::error::Tag $GITHUB_REF_NAME does not match version $version in Cargo.toml"
             exit 1
+          fi
+          # An old tag started again would move `latest` back.
+          if [[ $GITHUB_REF_TYPE == tag ]]; then
+            released=$(gh release list -R "$GITHUB_REPOSITORY" --exclude-drafts -L 100 --json tagName --jq '.[].tagName | ltrimstr("v")')
+            if [[ $version != *-* ]]; then released=$(grep -v -e - <<<"$released" || true); fi
+            newest=$(printf '%s\n' "$released" "$version" | sort -V | tail -n 1)
+            if [[ $newest != "$version" ]] || grep -qxF "$version" <<<"$released"; then
+              echo "::error::$version is not newer than the published ${newest}"
+              exit 1
+            fi
           fi
           echo "version=$version" >>"$GITHUB_OUTPUT"
       - name: Say whether the app can update itself
@@ -187,7 +202,7 @@ jobs:
             docker cp "$container:/usr/share/doc/mockaw/$notice" "$name/"
           done
           "$name/mockaw" --version
-          if ldd "$name/mockaw" 2>&1 | grep -q '=>'; then
+          if ldd "$name/mockaw" 2>&1 | grep '=>'; then
             echo "::error::mockaw is not static"
             exit 1
           fi
@@ -245,7 +260,14 @@ jobs:
           sha256sum -- * >../SHA256SUMS
           mv ../SHA256SUMS .
           sha256sum -c SHA256SUMS
-          sed "s/@VERSION@/$VERSION/g" ../../packaging/release-notes.md >../notes.md
+          cd ../..
+          changes=$(scripts/changes.sh "$VERSION")
+          printf '%s\n' "$changes" >release/changes.md
+          {
+            printf '## What is new\n\n%s\n\n## Download\n\n' "$changes"
+            sed "s/@VERSION@/$VERSION/g" packaging/release-notes.md
+          } >release/notes.md
+          cd release/assets
           {
             echo "### Release files"
             echo '```'
@@ -259,10 +281,15 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  # Every check, on the commit that is released: GitHub starts none for the release pull request.
+  ci:
+    if: github.ref_type == 'tag'
+    uses: ./.github/workflows/ci.yml
+
   # Stops the release unless the `release` environment asks for an approval. Only reads.
   gate:
-    if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: assemble
+    if: github.ref_type == 'tag'
+    needs: [assemble, ci]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -277,7 +304,7 @@ jobs:
 
   # The only job that publishes, after the approval that `gate` checked for.
   publish:
-    if: github.event_name == 'push' && github.ref_type == 'tag'
+    if: github.ref_type == 'tag'
     needs: [prepare, assemble, gate]
     runs-on: ubuntu-latest
     environment: release
@@ -300,20 +327,6 @@ jobs:
         with:
           name: update-tools
           path: tools
-      # The token is in this step only, and the signing key in the next one only.
-      - name: What is new, as written in the tag
-        if: env.MOCKAW_UPDATE_PUBLIC_KEY != ''
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          read -r kind sha < <(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME" \
-            --jq '"\(.object.type) \(.object.sha)"')
-          : >notes.txt
-          if [[ $kind == tag ]]; then
-            gh api "repos/$GITHUB_REPOSITORY/git/tags/$sha" --jq .message >notes.txt
-          fi
-          page=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases
-          [[ -s notes.txt ]] || echo "What is new: $page/tag/$GITHUB_REF_NAME" >notes.txt
       # Before anything is published, so that nothing is if the feed cannot be signed.
       - name: Signed update feed
         env:
@@ -334,7 +347,7 @@ jobs:
           chmod +x tools/rune-update-sign
           PATH=$PWD/tools:$PATH scripts/update-feed.sh release/assets \
             "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME" \
-            "$VERSION" notes.txt
+            "$VERSION" release/changes.md
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: image-*
@@ -353,11 +366,15 @@ jobs:
           tags=(-t "$IMAGE:$VERSION")
           [[ $VERSION == *-* ]] || tags+=(-t "$IMAGE:latest")
           docker buildx imagetools create "${tags[@]}" "$IMAGE:$VERSION-amd64" "$IMAGE:$VERSION-arm64"
-      - name: Draft release
+          docker logout ghcr.io
+          docker buildx imagetools inspect "$IMAGE:$VERSION" >/dev/null ||
+            echo "::warning::Nobody else can pull $IMAGE yet. Make the package public once, in its settings on GitHub."
+      # Uploads to a draft first, so that nobody sees half a release.
+      - name: Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           prerelease=()
           [[ $VERSION != *-* ]] || prerelease=(--prerelease)
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
             "${prerelease[@]}" --title "Mockaw $VERSION" --notes-file release/notes.md release/assets/*

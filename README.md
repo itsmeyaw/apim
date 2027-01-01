@@ -12,8 +12,7 @@ Mockaw is **not affiliated with Mockoon**.
 
 ## Install
 
-**The first release is pending**, so there is nothing to download yet. Until then, build from source
-(below). The release will have:
+Download it from the [releases page](https://github.com/itsmeyaw/mockaw/releases). There is:
 
 - a desktop app for macOS (Apple Silicon), Windows (x64) and Linux (x64, `.deb` and AppImage),
 - the `mockaw` command for macOS, Windows and Linux (x64 and arm64),
@@ -61,9 +60,6 @@ docker run -p 3000:3000 -v "$PWD/environment.json:/data/environment.json:ro" \
   ghcr.io/itsmeyaw/mockaw --data /data/environment.json
 ```
 
-Before the first release, build the image here: `docker build -t mockaw .`, and use `mockaw` as the
-image name.
-
 ## Differences from Mockoon
 
 Most of Mockoon works the same way. What does not is listed in
@@ -81,7 +77,7 @@ cargo run --release -p mockaw-desktop
 
 `scripts/quality.sh` is the check every change passes. `scripts/package.sh` builds the release
 packages of the system it runs on; [docs/dmg-window.md](docs/dmg-window.md) is about the window of the
-Mac disk image.
+Mac disk image, and [docs/releasing.md](docs/releasing.md) about making a release.
 
 ## Licence
 
