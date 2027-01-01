@@ -207,6 +207,7 @@ fn request(
     });
     let content = part(window, (document, room), callback, theme, layer);
     let bar = row()
+        .key("bar")
         .w_full()
         .pt(space::NEAR)
         // With what each part has above it, the same room under the tabs as in a Route.
