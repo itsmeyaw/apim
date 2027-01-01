@@ -788,8 +788,8 @@ fn a_button_that_copies_says_so_itself_for_three_seconds_and_nothing_moves() {
         ("Copy as cURL", "copy-curl"),
         ("Copy the response body", "copy-response-body"),
     ] {
-        click(&mut rt, "button", name);
         let pressed = Instant::now();
+        click(&mut rt, "button", name);
         rt.frame(1.0 / 60.0);
         assert!(says_copied(&rt, key));
         assert_eq!(places(&rt), before, "{name}");
