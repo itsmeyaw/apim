@@ -191,6 +191,8 @@ fn a_route_explains_latency_mode_and_callbacks() {
     explains(&mut rt, "delay-0", "input", words);
     tab(&mut rt, "response-tabs", "Settings");
     explains(&mut rt, "latency", "input", "Delays this Response");
+    // handler.rs `render_body` and file.rs `respond`; headers and Data Buckets are still rendered.
+    assert!(shown(&rt).contains("Templates in the body and file are sent as written."));
 }
 
 #[test]
@@ -250,11 +252,25 @@ fn the_tooltips_of_buttons_with_shortcuts_show_the_keys() {
 }
 
 #[test]
-fn the_menus_of_the_sidebar_show_the_keys() {
+fn the_menus_show_the_keys() {
     let folder = Folder::new();
     let mut rt = open(&folder);
-    for (button, keys) in [("Add", "mod+n"), ("Actions for Shop", "mod+d")] {
-        click(&mut rt, "button", button);
+    for (button, keys) in [
+        ("Add", "mod+n"),
+        ("Actions for Shop", "mod+d"),
+        ("Actions for this Route", "mod+shift+d"),
+        ("File", "mod+comma"),
+    ] {
+        // The system's menu has the settings on macOS, which headless tests do not have.
+        if button == "File" && cfg!(target_os = "macos") {
+            continue;
+        }
+        let role = if button == "File" {
+            "menuitem"
+        } else {
+            "button"
+        };
+        click(&mut rt, role, button);
         settle(&mut rt);
         let keys = keys.parse::<Shortcut>().expect("a shortcut");
         assert!(shown(&rt).contains(&keys.menu_display()), "{button}");

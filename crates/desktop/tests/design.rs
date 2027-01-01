@@ -16,7 +16,7 @@ use mockaw_desktop::state::{
 use mockaw_desktop::{Launch, Places, Window};
 use rune::{Color, ElementInfo, Env, Key, Mods, Runtime};
 use serde_json::{Value, json};
-use ui::{click, loaded, overview, press, step, tab, tap, type_text, view};
+use ui::{click, loaded, overview, press, retype, step, tab, tap, type_text, view};
 
 const HELLO: &str = "11111111-1111-4111-8111-111111111111";
 const THINGS: &str = "55555555-5555-4555-8555-555555555555";
@@ -703,12 +703,29 @@ fn the_address_stays_where_it_is_whatever_the_server_does() {
     assert_eq!(places, vec![places[0]; places.len()]);
 }
 
+/// Fails if something to read or to press lies in `room`.
+fn assert_clear_of(rt: &Runtime<Window>, room: [f32; 4]) {
+    let shown = rt.elements().into_iter();
+    let shown = shown.filter(|e| !e.exiting && (e.text.is_some() || e.focusable));
+    for element in shown {
+        let [x, y, width, height] = element.rect;
+        let apart = x >= room[0] + room[2]
+            || room[0] >= x + width
+            || y >= room[1] + room[3]
+            || room[1] >= y + height;
+        assert!(apart, "{} {:?}", element.path, element.rect);
+    }
+}
+
 #[test]
 fn nothing_lies_under_the_macos_window_buttons_and_full_screen_has_no_room_for_them() {
     let folder = Folder::new();
     let file = folder.environment("shop.json", &environment("Shop"));
     for size in [SMALLEST, (1400.0, 900.0)] {
         let mut rt = sized(&folder, vec![file.clone()], size);
+        // macOS has the menu bar outside of the window.
+        rt.set_has_native_menubar(true);
+        settle(&mut rt);
         let title = |rt: &Runtime<Window>| keyed(rt, "add-environment").rect[1];
         let panel = keyed(&rt, "main").rect;
         // A headless window has the buttons of a macOS one.
@@ -723,7 +740,9 @@ fn nothing_lies_under_the_macos_window_buttons_and_full_screen_has_no_room_for_t
         settle(&mut rt);
         assert!(shown(&rt).contains("Gone wrong"));
         assert!(title(&rt) >= 36.0);
+        assert_clear_of(&rt, buttons.rect);
         open_settings(&mut rt);
+        assert_clear_of(&rt, buttons.rect);
         press(&mut rt, Key::Escape, Mods::NONE);
         settle(&mut rt);
 
@@ -2712,6 +2731,53 @@ fn logs(folder: &Folder, file: &Path, size: (f32, f32)) -> Runtime<Window> {
     });
     settle(&mut rt);
     rt
+}
+
+#[test]
+fn the_filter_and_the_actions_of_the_logs_fit_at_either_size() {
+    let folder = Folder::new();
+    let file = folder.environment("shop.json", &environment("Shop"));
+    for size in [(1400.0, 900.0), SMALLEST] {
+        let mut rt = logs(&folder, &file, size);
+        click(&mut rt, "button", "Record, export or clear the requests");
+        click(&mut rt, "menuitem", "Record requests as Routes");
+        retype(&mut rt, "log-filter", "nope");
+        click(&mut rt, "option", "GET /nope 404");
+        settle(&mut rt);
+        let column = keyed(&rt, "log-column").rect;
+        let main = keyed(&rt, "main").rect;
+        // Each line with what is on it, from the left, and where it has to end.
+        let lines = [
+            (vec!["log-filter", "logs-actions"], column),
+            (vec!["recording", "recording-end"], column),
+            (vec!["log-count", "log-count-end"], column),
+            (vec!["create-route", "copy-curl", "request-actions"], main),
+        ];
+        let elements = rt.elements();
+        for (parts, pane) in lines {
+            let what = format!("{parts:?} at {size:?}");
+            let line: Vec<ElementInfo> = parts.iter().map(|part| keyed(&rt, part)).collect();
+            if !parts[1].ends_with("-end") {
+                assert_on_one_line(&line, &what);
+            }
+            for part in &line {
+                let [x, y, width, height] = part.rect;
+                assert!(x >= pane[0], "{what}: {:?}", part.rect);
+                assert!(x + width <= pane[0] + pane[2], "{what}: {:?}", part.rect);
+                let within = |e: &&ElementInfo| {
+                    e.path.starts_with(&part.path) && e.text.is_some() && !e.exiting
+                };
+                for words in elements.iter().filter(within) {
+                    assert!(!words.text_cut, "{what}: {:?} is cut", words.text);
+                    let bottom = words.rect[1] + words.rect[3];
+                    assert!(words.rect[1] >= y && bottom <= y + height, "{what}");
+                }
+            }
+        }
+        // With room for a path.
+        let filter = keyed(&rt, "log-filter").rect;
+        assert!(filter[2] >= 150.0, "at {size:?}: {filter:?}");
+    }
 }
 
 /// Fails unless the open menu hangs under the button keyed `button`, in line with one of its edges.

@@ -175,6 +175,39 @@ fn the_dialogs_have_names_and_keep_the_keyboard() {
     close(&mut rt);
 }
 
+/// What has the keyboard, by its name.
+fn focused(rt: &Runtime<Window>) -> Option<String> {
+    let at = rt.elements().into_iter().find(|e| e.focused);
+    at.and_then(|e| e.accessible_name)
+}
+
+/// Presses Tab until the control keyed `key` has the keyboard.
+fn tab_to(rt: &mut Runtime<Window>, key: &str) {
+    let reached = (0..100).any(|_| {
+        press(rt, Key::Tab, Mods::NONE);
+        let mut elements = rt.elements().into_iter();
+        elements.any(|e| e.focused && e.key.as_deref() == Some(key))
+    });
+    assert!(reached, "Tab does not reach {key}");
+}
+
+#[test]
+fn a_route_is_deleted_with_the_keyboard_alone() {
+    let folder = Folder::new();
+    let mut rt = open(&folder);
+    tab_to(&mut rt, "route-more");
+    press(&mut rt, Key::Enter, Mods::NONE);
+    press(&mut rt, Key::End, Mods::NONE);
+    assert_eq!(focused(&rt).as_deref(), Some("Delete"));
+    press(&mut rt, Key::Enter, Mods::NONE);
+    assert_eq!(focused(&rt).as_deref(), Some("Confirm delete"));
+    audit(&mut rt, "delete question");
+    press(&mut rt, Key::Enter, Mods::NONE);
+    let document = rt.state.workspace.document().expect("the document");
+    assert_eq!(document.environment.routes.len(), 0);
+    audit(&mut rt, "after the delete question");
+}
+
 /// The buttons that open a menu.
 const MENUS: [&str; 4] = [
     "Add",
@@ -225,11 +258,6 @@ fn the_questions_menus_and_notices_have_names() {
     audit(&mut rt, "Response menu");
     escape(&mut rt);
 
-    ui::from_menu(&mut rt, "route-more", "Delete");
-    audit(&mut rt, "delete question");
-    click(&mut rt, "menuitem", "Confirm delete");
-    audit(&mut rt, "after the delete question");
-
     // A folder in the file's place cannot be written over.
     std::fs::remove_file(&file).expect("removed");
     std::fs::create_dir(&file).expect("a folder");
@@ -273,10 +301,6 @@ fn the_first_screen_has_names_and_is_walked_by_tab() {
 fn focus_returns_after_a_dialog_and_a_start_is_said_aloud() {
     let folder = Folder::new();
     let mut rt = open(&folder);
-    let focused = |rt: &Runtime<Window>| {
-        let at = rt.elements().into_iter().find(|e| e.focused);
-        at.and_then(|e| e.accessible_name)
-    };
     server(&mut rt, "Start");
     wait(&mut rt, "the start", |w| {
         w.workspace
