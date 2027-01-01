@@ -158,6 +158,7 @@ pub(crate) fn root(window: &Window, cx: &mut Cx<Window>) -> El {
     // Menus, open selects, dialogs and notices above the window.
     let mut layer = Vec::new();
     let widths = Widths::new(cx.window_size().0, window.workspace.columns);
+    window.list_beside.set(widths.beside);
     // The code editors need their height in points, and the tabs of a Response their width. Asking
     // for what the view does not have would lay out the whole window twice when the view changes.
     let view = window.workspace.view;

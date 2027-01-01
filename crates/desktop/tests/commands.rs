@@ -8,9 +8,9 @@ mod ui;
 use std::path::PathBuf;
 
 use common::{Folder, shop, wait, window};
-use mockaw_desktop::Window;
 use mockaw_desktop::state::{Server, View};
-use rune::{Key, Mods, Runtime};
+use mockaw_desktop::{Launch, Places, Window};
+use rune::{ElementInfo, Env, Key, Mods, Runtime};
 use serde_json::{Value, json};
 use ui::{click, loaded, press, saved, step, tap, type_text};
 
@@ -33,6 +33,13 @@ fn two(folder: &Folder) -> (Runtime<Window>, PathBuf, PathBuf) {
 
 fn shortcut(rt: &mut Runtime<Window>, key: char, mods: Mods) {
     press(rt, Key::Command(key), mods);
+}
+
+/// Runs the first command that the palette finds for `words`.
+fn from_palette(rt: &mut Runtime<Window>, words: &str) {
+    shortcut(rt, 'p', CMD);
+    type_text(rt, words);
+    press(rt, Key::Enter, Mods::NONE);
 }
 
 fn selected(rt: &Runtime<Window>) -> String {
@@ -122,6 +129,91 @@ fn the_shortcuts_of_mockoon_work() {
     assert_eq!(selected(&rt), "Shop");
     press(&mut rt, Key::Escape, Mods::NONE);
     assert!(rt.find_by_role("dialog", "Settings").is_err());
+}
+
+/// A window so narrow that the list of Routes is not beside the one that is shown.
+fn narrow(folder: &Folder, environment: &Value) -> Runtime<Window> {
+    let places = Places {
+        data: Some(folder.0.clone()),
+        mockoon: Vec::new(),
+        update: None,
+    };
+    let launch = Launch {
+        files: vec![folder.environment("shop.json", environment)],
+        start: false,
+    };
+    let app = mockaw_desktop::app(places, move || launch);
+    let mut rt = app.headless_runtime((900.0, 560.0), Env::new(true, 1.0));
+    wait(&mut rt, "the file", loaded);
+    ui::show_route(&mut rt);
+    rt
+}
+
+fn shown_route(rt: &Runtime<Window>) -> Option<&String> {
+    rt.state.workspace.document()?.route.as_ref()
+}
+
+#[test]
+fn what_needs_the_list_of_routes_shows_it_where_it_is_hidden() {
+    let folder = Folder::new();
+    let mut rt = narrow(&folder, &shop("Shop", 0));
+    assert!(shown_route(&rt).is_some());
+    shortcut(&mut rt, 'f', CMD_SHIFT);
+    step(&mut rt);
+    assert_eq!(focused(&rt).as_deref(), Some("Filter the Routes"));
+    assert_eq!(shown_route(&rt), None);
+
+    ui::show_route(&mut rt);
+    assert!(shown_route(&rt).is_some());
+    from_palette(&mut rt, "add folder");
+    assert_eq!(shown_route(&rt), None);
+    assert!(common::shown(&rt).contains("New folder"));
+}
+
+#[test]
+fn a_list_beside_the_route_is_filtered_there() {
+    let folder = Folder::new();
+    let (mut rt, ..) = two(&folder);
+    shortcut(&mut rt, 'f', CMD_SHIFT);
+    step(&mut rt);
+    assert_eq!(focused(&rt).as_deref(), Some("Filter the Routes"));
+    assert!(shown_route(&rt).is_some());
+}
+
+#[test]
+fn a_filter_that_is_not_there_is_not_offered() {
+    let folder = Folder::new();
+    let mut rt = narrow(
+        &folder,
+        &json!({ "name": "Empty", "port": 0, "routes": [] }),
+    );
+    let offered = |rt: &mut Runtime<Window>| {
+        click(rt, "menuitem", "View");
+        let named = |e: &ElementInfo| e.label.as_deref() == Some("Filter the List");
+        let item = rt.elements().into_iter().find(named);
+        let enabled = !item.expect("the item").disabled;
+        press(rt, Key::Escape, Mods::NONE);
+        enabled
+    };
+    assert!(!offered(&mut rt), "there is no Route");
+    ui::view(&mut rt, "Logs");
+    assert!(!offered(&mut rt), "there is no request");
+}
+
+#[test]
+fn what_changes_the_route_of_a_tab_shows_it() {
+    let folder = Folder::new();
+    let (mut rt, file, _) = two(&folder);
+    let route = shown_route(&rt).cloned();
+    ui::view(&mut rt, "Logs");
+    from_palette(&mut rt, "add response");
+    assert_eq!(rt.state.workspace.view, View::Routes);
+    assert_eq!(shown_route(&rt), route.as_ref());
+    ui::view(&mut rt, "Logs");
+    shortcut(&mut rt, 'd', CMD_SHIFT);
+    saved(&mut rt, &file, |f| routes(f) == 2);
+    assert_eq!(rt.state.workspace.view, View::Routes);
+    assert_ne!(shown_route(&rt), route.as_ref());
 }
 
 #[test]

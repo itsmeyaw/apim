@@ -18,6 +18,7 @@ mod theme;
 mod views;
 mod watch;
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
@@ -137,6 +138,8 @@ pub struct Window {
     preferences: Option<PreferenceFields>,
     /// The menu of all open Routes, while it is open.
     tabs_menu: Option<MenuAt>,
+    /// Whether the last frame had room for the list of Routes beside a Route.
+    list_beside: Cell<bool>,
     /// What the tabs of the open Routes do after the last thing done.
     tabs_move: motion::Tabs,
     /// The menu of the Data Bucket or the Callback that is shown, while it is open.
@@ -188,6 +191,7 @@ impl Window {
             specification: None,
             preferences: None,
             tabs_menu: None,
+            list_beside: Cell::new(true),
             tabs_move: motion::Tabs::default(),
             setup_menu: None,
             logs_menu: None,

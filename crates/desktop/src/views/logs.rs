@@ -1148,8 +1148,7 @@ pub(super) fn view(
 ) -> El {
     let logs = &environment.logs;
     show_menu(window, logs, theme, layer);
-    let empty = logs.rows.is_empty() && logs.filter.is_empty() && logs.selected().is_none();
-    let content = if empty {
+    let content = if logs.is_empty() {
         no_requests(window, environment, theme)
     } else {
         let detail = detail(window, environment, theme);

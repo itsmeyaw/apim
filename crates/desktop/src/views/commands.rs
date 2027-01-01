@@ -7,13 +7,13 @@ use mockaw_core::RouteType;
 use mockaw_core::openapi::Format;
 use rune::{Chord, KeyPlatform, MenuItem, Shortcut, Tx};
 
-use crate::Window;
 use crate::state::{
     Action, BucketChange, CallbackChange, Document, Edit, LibraryAction, OpenEnvironment, Server,
     UpdateAction, View, Workspace,
 };
 use crate::views::palette::Palette;
 use crate::views::{dialogs, environments, library, openapi, preferences};
+use crate::{Place, Window};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Command {
@@ -269,7 +269,13 @@ pub(crate) fn available(workspace: &Workspace, command: Command) -> bool {
         C::DuplicateRoute | C::ToggleRoute | C::DeleteRoute | C::AddResponse => route.is_some(),
         C::CloseTab => workspace.view == View::Routes && route.is_some(),
         C::DuplicateRouteTo => route.is_some() && targets(workspace).next().is_some(),
-        C::Filter => loaded.is_some() && matches!(workspace.view, View::Routes | View::Logs),
+        C::Filter => match workspace.view {
+            View::Routes => loaded.is_some_and(|d| !d.environment.root_children.is_empty()),
+            View::Logs => workspace
+                .selected_environment()
+                .is_some_and(|e| e.document().is_some() && !e.logs.is_empty()),
+            _ => false,
+        },
         C::DuplicateEnvironment
         | C::ReimportOpenApi
         | C::ExportJson
@@ -397,10 +403,36 @@ fn add(window: &mut Window, view: View, edit: Edit, tx: &mut Tx) {
     window.dispatch(Action::Edit(edit), tx);
 }
 
-/// Edits the selected Route.
+/// Shows the list of Routes, if it is not in sight.
+fn show_list(window: &mut Window, tx: &mut Tx) {
+    let shown = match window.place() {
+        Place::Routes => true,
+        Place::Route => window.list_beside.get(),
+        _ => false,
+    };
+    if !shown {
+        window.dispatch(Action::Show(View::Routes), tx);
+    }
+}
+
+/// Puts the cursor in the filter of the list that the view has.
+fn focus_filter(window: &mut Window, tx: &mut Tx) {
+    let key = if window.workspace.view == View::Logs {
+        "log-filter"
+    } else {
+        show_list(window, tx);
+        "filter"
+    };
+    tx.focus_when_shown(key, true);
+}
+
+/// Edits the selected Route, which is shown first if something else is.
 fn edit_route(window: &mut Window, edit: fn(String) -> Edit, tx: &mut Tx) {
     let route = window.workspace.document().and_then(|d| d.route.clone());
     if let Some(uuid) = route {
+        if window.workspace.view != View::Routes {
+            window.dispatch(Action::SelectRoute(uuid.clone()), tx);
+        }
         window.dispatch(Action::Edit(edit(uuid)), tx);
     }
 }
@@ -414,7 +446,10 @@ fn on_routes(window: &mut Window, command: Command, tx: &mut Tx) {
         C::AddHttpRoute => add_route(window, RouteType::Http, tx),
         C::AddCrudRoute => add_route(window, RouteType::Crud, tx),
         C::AddWebSocketRoute => add_route(window, RouteType::Ws, tx),
-        C::AddFolder => add(window, View::Routes, Edit::AddFolder(None), tx),
+        C::AddFolder => {
+            show_list(window, tx);
+            window.dispatch(Action::Edit(Edit::AddFolder(None)), tx);
+        }
         C::DuplicateRoute => edit_route(window, Edit::Duplicate, tx),
         C::ToggleRoute => edit_route(window, Edit::ToggleRoute, tx),
         C::DeleteRoute => edit_route(window, Edit::Delete, tx),
@@ -527,13 +562,7 @@ pub(crate) fn run(window: &mut Window, command: Command, tx: &mut Tx) {
             }
         }
         C::StartStopAll => start_or_stop_all(window, tx),
-        C::Filter => {
-            let key = match window.workspace.view {
-                View::Logs => "log-filter",
-                _ => "filter",
-            };
-            tx.focus_when_shown(key, true);
-        }
+        C::Filter => focus_filter(window, tx),
         C::Show(view) => window.dispatch(Action::Show(view), tx),
         _ => on_routes(window, command, tx),
     }

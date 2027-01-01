@@ -203,6 +203,11 @@ fn matches(row: &LogRow, filter: &str) -> bool {
 }
 
 impl Logs {
+    /// Whether there is no request to show or to filter.
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_empty() && self.filter.is_empty() && self.selected().is_none()
+    }
+
     /// The selected Transaction, unless the filter hides it.
     pub fn selected(&self) -> Option<&LogRow> {
         let selected = self.selected.as_ref()?;
