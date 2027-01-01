@@ -40,9 +40,11 @@ const NAMES: f32 = 208.0;
 /// No less than the width of a letter of the systems' fonts for code.
 const LETTER: f32 = 7.3;
 /// What a tab keeps of the height; all of the detail scrolls instead.
-const TAB_LEAST: f32 = 192.0;
+const TAB_LEAST: f32 = 128.0;
 /// The kit's space between the edge of an editor and its text, which here has no edge.
 const EDITOR_PADDING: f32 = 10.0;
+/// The same above and below the text.
+const EDITOR_PADDING_Y: f32 = 8.0;
 
 fn logs_action(action: LogsAction) -> Action {
     Action::Logs(action)
@@ -705,7 +707,10 @@ fn shown_body(title: &str, key: &str, field: &BodyField, edit: Edit, k: &Kit) ->
         .on_edit_opt(move |window: &mut Window| edit(window).and_then(|field| field.edit.as_mut()))
         .build(&bare)
         .key(format!("editor-{key}"));
-    Some(col().mx(-EDITOR_PADDING).child(editor))
+    let editor = editor.my(-EDITOR_PADDING_Y);
+    // Cut off, so that the padding does not lie over the button that folds it.
+    let text = col().mx(-EDITOR_PADDING).clip_rounded(0.0);
+    Some(text.child(editor))
 }
 
 pub(super) fn body(
@@ -982,6 +987,8 @@ pub(super) fn head(
         .child(col().grow(1.0).w(0.0).child(path));
     let summary = muted(summary, theme)
         .key("summary")
+        .min_w(0.0)
+        .shrink()
         .help(more.clone())
         .description(more);
     let actions = (!actions.is_empty()).then(|| {

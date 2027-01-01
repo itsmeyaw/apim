@@ -2363,3 +2363,33 @@ fn what_does_not_fit_has_a_scroll_bar_that_stays() {
     let rt = sized(&folder, vec![few], (1400.0, 1000.0));
     assert!(thumb(&rt, "").is_none());
 }
+
+#[test]
+fn the_parts_of_a_request_have_the_same_room_and_its_summary_stays_in_the_padding() {
+    let folder = Folder::new();
+    let mut shop = environment("Shop");
+    let name = "A Response with a name that is a good deal longer than one line of the pane";
+    shop["routes"][0]["responses"][0]["label"] = name.into();
+    let file = folder.environment("shop.json", &shop);
+    for size in [(1400.0, 900.0), SMALLEST] {
+        let mut rt = logs(&folder, &file, size);
+        tab(&mut rt, "exchange-tabs", "Response");
+        settle(&mut rt);
+        let first = |part: &str| {
+            let heading = keyed(&rt, &format!("fold-{part}"));
+            let within = format!("/{part}/");
+            let below = heading.rect[1] + heading.rect[3];
+            let words = rt.elements().into_iter().filter(|e| {
+                let text = e.text.as_deref().unwrap_or_default();
+                e.path.contains(&within) && !text.is_empty() && e.rect[1] >= below
+            });
+            let top = words.map(|e| e.rect[1]).fold(f32::INFINITY, f32::min);
+            (top - below).round()
+        };
+        assert_eq!(first("response-headers"), 4.0, "at {size:?}");
+        assert_eq!(first("response-body"), 4.0, "at {size:?}");
+        let pane = keyed(&rt, "head").rect;
+        let summary = keyed(&rt, "summary").rect;
+        assert!(summary[0] + summary[2] <= pane[0] + pane[2], "{summary:?}");
+    }
+}
