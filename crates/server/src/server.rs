@@ -356,9 +356,10 @@ impl MockServer {
     ///
     /// `events` must not change this Mock Server or wait for something that does, be it
     /// [`MockServer::update`], [`MockServer::reset`] or a request to its Admin API: it may be
-    /// called during such a change, and the next one waits for that to end.
+    /// called during such a change, and a second change waits for the first to end.
     ///
-    /// Use a runtime of several threads. On one thread, a slow change holds up every request.
+    /// Use a runtime of several threads. On one thread, a slow change made there holds up every
+    /// request.
     pub async fn start(
         environment: Environment,
         options: Options,
