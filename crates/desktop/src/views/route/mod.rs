@@ -5,6 +5,7 @@ mod callbacks;
 mod response;
 mod rules;
 mod settings;
+mod when;
 
 use mockaw_core::{Method, ResponseMode, Route, RouteType, StreamingMode};
 use rune::{El, Tx, col, row, text};
