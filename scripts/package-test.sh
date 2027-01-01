@@ -64,6 +64,9 @@ Darwin)
     done
     rank=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDocumentTypes:0:LSHandlerRank' "$app/Contents/Info.plist")
     test "$rank" = Alternate || fail "the app claims .json as $rank"
+    cmp -s packaging/dmg/DS_Store "$tmp/dmg/.DS_Store" || fail "no window layout in the disk image"
+    cmp -s packaging/dmg/background.jpg "$tmp/dmg/.background/background.jpg" ||
+        fail "no window picture in the disk image"
     open -n "$app" --args "$(environment dmg)" --start
     served dmg
     sleep "$IDLE_SECONDS"
