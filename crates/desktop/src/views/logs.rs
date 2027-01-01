@@ -17,11 +17,11 @@ use crate::state::{
     Action, Document, Entry, HarExport, LogRow, Logs, LogsAction, Notice, OpenEnvironment, Server,
     local_time,
 };
-use crate::theme::{Theme, leading, naming, size, space, syntax};
+use crate::theme::{Theme, naming, size, space, syntax};
 use crate::views::commands::Command;
 use crate::views::widgets::{
-    Copy, MenuAt, OpenMenu, at, caret, copy, copy_icon_of, copy_line, input, lucide, menu, more,
-    parts, with_keys,
+    Copy, MenuAt, OpenMenu, at, blank, caret, copy, copy_icon_of, copy_line, input, lucide, menu,
+    more, parts, says, with_keys,
 };
 use crate::views::{
     ROW_PADDING, Widths, beside, centered, library, marked, muted, pane_header, pane_title,
@@ -620,11 +620,14 @@ fn pairs(window: &Window, part: Part, pairs: Vec<(String, String)>, theme: &Them
     let names = (f32::from(longest) * LETTER).min(NAMES);
     let pairs = if open { pairs } else { Vec::new() };
     let lines = pairs.into_iter().map(|(name, value)| {
-        let name = text(name).font(k.ty.mono).color(k.c.text_muted).wrap();
+        let name = text(name)
+            .font(k.ty.mono)
+            .color(k.c.text_muted)
+            .wrap_anywhere();
         let value = text(value)
             .font(k.ty.mono)
             .color(k.c.text_base)
-            .wrap()
+            .wrap_anywhere()
             .selectable(true);
         row()
             .w_full()
@@ -944,7 +947,7 @@ pub(super) fn head(
         .key("request-path")
         .font(font)
         .color(k.c.text_strong)
-        .wrap()
+        .wrap_anywhere()
         .selectable(true);
     let request = row()
         .key("request-line")
@@ -1084,18 +1087,10 @@ fn no_requests(window: &Window, environment: &OpenEnvironment, theme: &Theme) ->
     } else {
         "Start the Mock Server and send it one."
     };
-    let title = text("No requests yet")
-        .font(leading())
-        .color(k.c.text_strong);
-    let words = col()
-        .gap(space::TIGHT)
-        .child(title)
-        .child(muted(hint, theme));
-    let block = col()
-        .gap(space::FIELD)
-        .items_start()
-        .child(words)
-        .children(first_step(window, environment, theme));
+    let words = says("No requests yet", [muted(hint, theme)], theme);
+    let step = first_step(window, environment, theme);
+    let step = step.map(|step| row().child(step));
+    let block = blank(std::iter::once(words).chain(step));
     col()
         .key("no-requests")
         .w_full()
@@ -1104,7 +1099,7 @@ fn no_requests(window: &Window, environment: &OpenEnvironment, theme: &Theme) ->
             pane_title("Logs", theme),
             vec![more_for_all(k)],
         ))
-        .child(centered().h(0.0).grow(1.0).child(block))
+        .child(block.h(0.0).grow(1.0))
 }
 
 pub(super) fn view(

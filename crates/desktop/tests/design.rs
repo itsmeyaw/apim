@@ -732,7 +732,7 @@ fn empty_logs_show_a_request_to_copy_or_the_start_button() {
     let empty = keyed(&rt, "no-requests");
     let start = keyed(&rt, "start-from-logs");
     assert!(start.rect[1] > empty.rect[1]);
-    assert_eq!(font(&worded(&rt, "No requests yet")), (15.0, 530.0, 24.0));
+    assert_eq!(font(&worded(&rt, "No requests yet")), (19.0, 530.0, 26.0));
 
     tap(&mut rt, "start-from-logs");
     wait(&mut rt, "the start", |w| {

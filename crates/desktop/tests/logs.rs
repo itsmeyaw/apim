@@ -1341,3 +1341,25 @@ fn new_requests_do_not_move_what_is_read() {
     assert_eq!(row(&rt, "GET /old-30 404").rect, read);
     assert!(shown(&rt).contains("/old-35"), "the detail stays");
 }
+
+#[test]
+fn a_long_header_without_a_space_stays_in_the_pane() {
+    let folder = Folder::new();
+    let file = folder.environment("mock.json", &environment("Mock", 0, &[]));
+    let mut rt = started(&folder, &[&file], &["Mock"]);
+    let long = "0123456789abcdef".repeat(20);
+    send(
+        port(&rt.state, "Mock"),
+        &format!(
+            "GET /long HTTP/1.1\r\nHost: localhost\r\nX-Long: {long}\r\nConnection: close\r\n\r\n"
+        ),
+    );
+    show_logs(&mut rt);
+    wait(&mut rt, "the request", |w| listed(w) == 1);
+    let [x, _, width, _] = place(&rt, "request-headers");
+    let mut elements = rt.elements().into_iter();
+    let value = elements.find(|e| e.text.as_deref() == Some(&long));
+    let value = value.expect("the value").rect;
+    assert!(value[0] + value[2] <= x + width, "{value:?}");
+    assert!(value[3] > 40.0, "it has more than one line: {value:?}");
+}
