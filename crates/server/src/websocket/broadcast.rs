@@ -108,14 +108,9 @@ impl Ticker {
                     continue;
                 }
             }
-            match self.message().await {
-                // An error means that all have just left.
-                Ok(Some(push)) => drop(self.sender.send(push)),
-                Ok(None) => {}
-                Err(RouteChanged) => {
-                    self.stop(true);
-                    return;
-                }
+            if let Err(RouteChanged) = self.send_next().await {
+                self.stop(true);
+                return;
             }
         }
     }
@@ -136,7 +131,7 @@ impl Ticker {
     }
 
     /// Rendered once, for all clients.
-    async fn message(&mut self) -> Result<Option<Push>, RouteChanged> {
+    async fn send_next(&mut self) -> Result<(), RouteChanged> {
         let shared = self.live.current();
         let route = shared.routes.unchanged(&self.route).ok_or(RouteChanged)?;
         // Other global variables than those counted under mean that there was a reset.
@@ -145,11 +140,13 @@ impl Ticker {
             self.position = Position { globals, number: 1 };
         }
         let number = &mut self.position.number;
-        let push = push::next(&shared, route, &self.request, number).await;
-        // Making it can take long (a file, a Template). What a reset has overtaken is not sent.
-        let current = self.live.current();
-        let overtaken = !Arc::ptr_eq(&shared.templates.globals, &current.templates.globals);
-        Ok(push.filter(|_| !overtaken))
+        if let Some(push) = push::next(&shared, route, &self.request, number).await {
+            // Making it can take long (a file, a Template). What a reset has overtaken is not
+            // sent. An error means that all have just left.
+            let send = || drop(self.sender.send(push));
+            self.live.unless_reset(&shared.templates.globals, send);
+        }
+        Ok(())
     }
 }
 
