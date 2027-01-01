@@ -180,7 +180,7 @@ impl Document {
         self.disabled.clone_from(&old.disabled);
         self.filter.clone_from(&old.filter);
         self.version = old.version;
-        self.refresh();
+        self.list();
         let buckets = &self.environment.data;
         if buckets.iter().any(|b| Some(&b.uuid) == old.bucket.as_ref()) {
             self.bucket.clone_from(&old.bucket);
@@ -215,17 +215,22 @@ impl Document {
         }
     }
 
-    /// Builds the rows again after a change.
+    /// Works out again what is listed and which Routes are duplicates, after `environment` changed.
     pub(super) fn refresh(&mut self) {
-        self.rows = rows(&self.environment, &self.collapsed, &self.filter);
         self.duplicates = duplicates(&self.environment);
+        self.list();
+    }
+
+    /// Builds the rows again after a change of what is listed of the same `environment`.
+    pub(super) fn list(&mut self) {
+        self.rows = rows(&self.environment, &self.collapsed, &self.filter);
         self.version += 1;
     }
 
     pub(super) fn set_filter(&mut self, filter: String) {
         if self.filter != filter {
             self.filter = filter;
-            self.refresh();
+            self.list();
         }
     }
 
@@ -237,7 +242,7 @@ impl Document {
         if !self.collapsed.remove(uuid) {
             self.collapsed.insert(uuid.to_owned());
         }
-        self.refresh();
+        self.list();
     }
 
     /// How many Routes are listed.
@@ -294,7 +299,7 @@ impl Document {
             inner = folder.to_owned();
         }
         if changed {
-            self.refresh();
+            self.list();
         }
     }
 

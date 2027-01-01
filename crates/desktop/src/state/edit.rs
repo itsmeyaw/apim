@@ -460,8 +460,10 @@ impl Workspace {
         // Nothing is left to apply of a deletion, whether or not there was something to delete.
         let changed = removed.is_some() || document.apply(edit);
         // Rows show much of a Route: its path, mode, Responses and whether it is ever reached.
-        if changed || toggles {
+        if changed {
             document.refresh();
+        } else if toggles {
+            document.list();
         }
         let moved = tabs(document) != before;
         let mut effects = Vec::new();

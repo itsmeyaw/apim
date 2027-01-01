@@ -8,8 +8,9 @@ use std::fs;
 use std::time::{Duration, Instant};
 
 use common::{Folder, get, named, port, shop, shown, wait, window};
+use mockaw_core::ResponseMode;
 use mockaw_desktop::Window;
-use mockaw_desktop::state::{Action, Server, Settings, WatchMode};
+use mockaw_desktop::state::{Action, Edit, RouteField, Server, Settings, WatchMode};
 use rune::{Key, KeyEvent, Mods, QuitReason, QuitResponse, Runtime};
 use serde_json::{Value, json};
 use ui::{
@@ -839,4 +840,102 @@ fn a_restart_that_cannot_start_again_says_why_and_no_longer_shows_it_running() {
     );
     assert!(said("Start") >= 1);
     assert!(get(first, "/hello").is_err(), "the old one is gone");
+}
+
+const TWIN: &str = "22222222-2222-4222-8222-222222222222";
+const FOLDER: &str = "33333333-3333-4333-8333-333333333333";
+
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+/// The Routes the list says an earlier one takes the requests of. It has to show what is known.
+fn twins(rt: &Runtime<Window>) -> Vec<&'static str> {
+    let document = rt.state.workspace.document().expect("a document");
+    let said = |uuid: &&str| {
+        let key = format!("route-list-item-{uuid}");
+        let row = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_ref() == Some(&key));
+        let row = row.expect("a row");
+        let said = row.description.unwrap_or_default().contains("Duplicate");
+        assert_eq!(said, document.duplicates.contains(*uuid), "{uuid}");
+        said
+    };
+    [HELLO, TWIN].into_iter().filter(said).collect()
+}
+
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+/// The Routes `/hello` and `/other` and an empty Folder.
+fn two_routes(folder: &Folder) -> (Runtime<Window>, std::path::PathBuf) {
+    let mut shop = shop("Shop", 0);
+    let mut twin = shop["routes"][0].clone();
+    twin["uuid"] = json!(TWIN);
+    twin["endpoint"] = json!("other");
+    shop["routes"].as_array_mut().expect("routes").push(twin);
+    shop["folders"] = json!([{ "uuid": FOLDER, "name": "Folder", "children": [] }]);
+    shop["rootChildren"] = json!([
+        { "type": "route", "uuid": HELLO },
+        { "type": "route", "uuid": TWIN },
+        { "type": "folder", "uuid": FOLDER },
+    ]);
+    let file = folder.environment("shop.json", &shop);
+    let mut rt = window(folder, &[&file]);
+    wait(&mut rt, "the file", loaded);
+    (rt, file)
+}
+
+/// Which Routes are duplicates is not worked out again when only the list changes.
+#[test]
+fn duplicates_are_known_after_each_change() {
+    let folder = Folder::new();
+    let (mut rt, file) = two_routes(&folder);
+    let send = |rt: &mut Runtime<Window>, action: Action| {
+        rt.update(move |window, tx| window.dispatch(action, tx));
+        step(rt);
+    };
+    let step_up = |uuid: &str| {
+        let uuid = uuid.to_owned();
+        Action::Edit(Edit::Step { uuid, down: false })
+    };
+    send(&mut rt, Action::SelectRoute(TWIN.to_owned()));
+    assert_eq!(twins(&rt), [] as [&str; 0]);
+
+    let path = |path: &str| Action::Edit(Edit::Route(RouteField::Path(path.to_owned())));
+    send(&mut rt, path("hello"));
+    assert_eq!(twins(&rt), [TWIN], "renamed");
+    send(&mut rt, Action::Edit(Edit::ToggleRoute(HELLO.to_owned())));
+    assert_eq!(twins(&rt), [TWIN], "switched off");
+    send(&mut rt, Action::Filter("hel".to_owned()));
+    assert_eq!(twins(&rt), [TWIN], "filtered");
+    send(&mut rt, Action::Filter(String::new()));
+    send(&mut rt, Action::ToggleFolder(FOLDER.to_owned()));
+    assert_eq!(twins(&rt), [TWIN], "a Folder closed");
+
+    send(&mut rt, step_up(TWIN));
+    assert_eq!(twins(&rt), [HELLO], "moved");
+    let mode = |mode| Action::Edit(Edit::Route(RouteField::ResponseMode(mode)));
+    send(&mut rt, mode(Some(ResponseMode::Fallback)));
+    assert_eq!(twins(&rt), [] as [&str; 0], "falls back");
+    send(&mut rt, mode(None));
+    assert_eq!(twins(&rt), [HELLO], "no longer falls back");
+
+    send(&mut rt, Action::Edit(Edit::Delete(TWIN.to_owned())));
+    let document = rt.state.workspace.document().expect("a document");
+    assert!(document.duplicates.is_empty(), "deleted");
+    send(&mut rt, Action::Undo);
+    assert_eq!(twins(&rt), [HELLO], "undone");
+
+    wait(&mut rt, "the save", |w| !named(w, "Shop").save.dirty());
+    let text = fs::read_to_string(&file).expect("the file");
+    let mut theirs: Value = serde_json::from_str(&text).expect("JSON");
+    for route in theirs["routes"].as_array_mut().expect("routes") {
+        if route["uuid"] == HELLO {
+            route["endpoint"] = json!("theirs");
+        }
+    }
+    fs::write(&file, theirs.to_string()).expect("their change");
+    wait(&mut rt, "the reload", |w| {
+        let document = w.workspace.document();
+        document.is_some_and(|d| d.environment.routes.iter().any(|r| r.endpoint == "theirs"))
+    });
+    assert_eq!(twins(&rt), [] as [&str; 0], "read again");
 }
