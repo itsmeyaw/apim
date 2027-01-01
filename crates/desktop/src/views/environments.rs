@@ -98,25 +98,21 @@ fn dot(color: Option<Color>, k: &Kit) -> El {
     }
 }
 
-/// What is on for an Environment, each with the icon and colour that stand for it. Recording is
-/// last, so that nothing moves when it comes and goes.
-fn marks(environment: &OpenEnvironment, k: &Kit) -> Vec<(&'static str, &'static Icon, Color)> {
-    let c = &k.c;
+/// What is on for an Environment, each with the icon that stands for it. Recording is last, so that
+/// nothing moves when it comes and goes.
+fn marks(environment: &OpenEnvironment) -> Vec<(&'static str, &'static Icon)> {
     let on = environment.document().map(|d| &d.environment);
-    let recording = "Recording requests as Routes";
+    let recording = ("Recording requests as Routes", &lucide::CIRCLE_DOT);
     let marks = [
         (
             on.is_some_and(|e| e.tls_options.enabled),
-            ("TLS", &lucide::LOCK, c.warning.fg),
+            ("TLS", &lucide::LOCK),
         ),
         (
             on.is_some_and(|e| e.proxy_mode),
-            ("Proxy Mode", &lucide::SHIELD, c.info.fg),
+            ("Proxy Mode", &lucide::SHIELD),
         ),
-        (
-            environment.logs.recording,
-            (recording, &lucide::CIRCLE_DOT, c.danger.fg),
-        ),
+        (environment.logs.recording, recording),
     ];
     let marks = marks.into_iter();
     marks.filter_map(|(on, mark)| on.then_some(mark)).collect()
@@ -323,8 +319,8 @@ fn host(environment: &OpenEnvironment) -> Option<String> {
 
 /// What the line under a name and the marks beside it say, for screen readers.
 fn said(environment: &OpenEnvironment, k: &Kit) -> String {
-    let marks = marks(environment, k).into_iter();
-    let marks = marks.map(|(words, ..)| words.to_owned());
+    let marks = marks(environment).into_iter();
+    let marks = marks.map(|(words, _)| words.to_owned());
     let (state, _) = status(environment, k);
     let said: Vec<String> = std::iter::once(state.to_owned())
         .chain(host(environment))
@@ -350,10 +346,10 @@ fn title(environment: &OpenEnvironment, name: &str, look: Look<'_>, k: &Kit) -> 
                 .help_when_truncated(state)
         }
     });
-    let marks = marks(environment, k);
+    let marks = marks(environment);
     // The words of what the button covers are still there to read.
     let whole = if look.covers() {
-        let marks = marks.iter().map(|(words, ..)| *words);
+        let marks = marks.iter().map(|(words, _)| *words);
         std::iter::once(name)
             .chain(marks)
             .collect::<Vec<_>>()
@@ -362,10 +358,10 @@ fn title(environment: &OpenEnvironment, name: &str, look: Look<'_>, k: &Kit) -> 
         name.to_owned()
     };
     let marks = marks.into_iter().enumerate();
-    let marks = marks.map(|(at, (words, glyph, color))| {
+    let marks = marks.map(|(at, (words, glyph))| {
         // Nearer to each other than to the words before them.
         let nearer = if at > 0 { -space::TIGHT } else { 0.0 };
-        mark(glyph, words, color)
+        mark(glyph, words, k.c.text_muted)
             .shrink_by(0.0)
             .ml(nearer)
             .transition(motion::fades())

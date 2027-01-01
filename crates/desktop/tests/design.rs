@@ -1213,6 +1213,9 @@ const RECORDING: &str = "Recording requests as Routes";
 /// each says what it is.
 fn assert_marked(rt: &Runtime<Window>, row: &str, before: &ElementInfo, on: &[&str]) {
     let middle = |e: &ElementInfo| e.rect[1] + e.rect[3] / 2.0;
+    let quiet = found(rt, "the address", |e| {
+        e.path.contains(row) && matches!(e.key.as_deref(), Some("host" | "port"))
+    });
     let mut end = before.rect[0] + before.rect[2] + 8.0;
     for name in [TLS, PROXY, RECORDING] {
         let is = |e: &ElementInfo| e.path.contains(row) && e.key.as_deref() == Some(name);
@@ -1223,6 +1226,9 @@ fn assert_marked(rt: &Runtime<Window>, row: &str, before: &ElementInfo, on: &[&s
         assert!((mark.rect[0] - end).abs() < 0.6, "{name} is not at {end}");
         assert!((middle(&mark) - middle(before)).abs() <= 1.0, "{name}");
         assert_eq!(mark.help.as_deref(), Some(name));
+        // On or off is all there is to say, so the colour is that of quiet words.
+        assert!(quiet.text_color.is_some());
+        assert_eq!(mark.text_color, quiet.text_color, "{name}");
         end = mark.rect[0] + mark.rect[2] + 4.0;
     }
 }
