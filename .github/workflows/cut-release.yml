@@ -1,0 +1,64 @@
+# Starts a release of `main`: picks the version, writes CHANGELOG.md, commits, tags, and starts
+# release.yml for the tag. Publishes nothing; that waits for an approval there (docs/releasing.md).
+name: Cut release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: MAJOR.MINOR.PATCH. Leave empty to let the commits decide.
+        type: string
+
+permissions:
+  contents: read
+
+concurrency: cut-release
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  cut:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # pushes the commit and the tag
+      actions: write # starts release.yml
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: CI passed for this commit
+        run: |
+          result=$(gh run list -R "$GITHUB_REPOSITORY" -w ci.yml -e push -c "$GITHUB_SHA" -L 1 \
+            --json status,conclusion --jq '.[0] | .conclusion // .status')
+          if [[ $result != success ]]; then
+            echo "::error::CI of $GITHUB_SHA: ${result:-no run}. It has to pass first."
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - run: rustup toolchain install
+      - uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
+        with:
+          tool: git-cliff@2.14.2
+      - name: Version, changelog, commit and tag
+        env:
+          WANTED: ${{ inputs.version }}
+        run: |
+          version=$(scripts/cut-release.sh "$WANTED")
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "chore(release): $version" -- Cargo.toml Cargo.lock CHANGELOG.md
+          git tag -a "v$version" -m "Mockaw $version"
+          # Both or neither, and not if `main` has moved on.
+          git push --atomic origin HEAD:refs/heads/main "refs/tags/v$version"
+          # A tag pushed with this token starts no workflow.
+          gh workflow run release.yml --ref "v$version"
+          {
+            echo "Started the release of **$version**. It publishes after your approval in"
+            echo "[Release]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/workflows/release.yml)."
+            echo
+            scripts/changes.sh "$version"
+          } >>"$GITHUB_STEP_SUMMARY"
