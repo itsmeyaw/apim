@@ -372,7 +372,7 @@ fn a_response_says_when_it_is_sent_and_its_settings_only_their_name() {
     let mut shop = environment("Shop");
     let rule = json!({ "target": "header", "modifier": "X-A", "operator": "equals", "value": "1" });
     shop["routes"][0]["responses"] = json!([
-        { "body": "hi", "default": true, "latency": 120 },
+        { "body": "hi", "default": true, "latency": 98_765 },
         { "statusCode": 404, "rules": [rule] },
         { "statusCode": 503, "rules": vec![rule; 12], "rulesOperator": "AND" },
     ]);
@@ -400,7 +400,8 @@ fn a_response_says_when_it_is_sent_and_its_settings_only_their_name() {
 
     let settings = control(&rt, "tab", "Settings");
     assert_eq!(settings.description, None);
-    assert!(!shown(&rt).contains("120"));
+    // No port has this number.
+    assert!(!shown(&rt).contains("98765"));
 }
 
 #[test]
