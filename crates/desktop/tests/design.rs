@@ -1464,6 +1464,118 @@ fn a_row_stays_in_its_group_while_the_keyboard_is_used_in_the_list() {
     assert_eq!(listed(&rt), shops(&ALL_STOPPED));
 }
 
+/// Puts the focus on `key` in `within` as the keyboard does. Its row then has a whole ring with round corners:
+/// nothing is drawn on it later and the edge of the list does not cut it.
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+fn assert_ringed(rt: &mut Runtime<Window>, within: &str, key: &str, when: &str) {
+    const WIDTH: f32 = 2.0;
+    let (scope, target) = (within.to_owned(), key.to_owned());
+    rt.update(move |_, tx| tx.focus_when_shown_in_and_reveal(scope, target, true));
+    settle(rt);
+    let row = keyed_in(rt, within, key);
+    assert!(row.focused, "{key} {when}");
+    let nodes = rt.spatial_nodes();
+    // Where each thing is drawn, and where it is cut, from the first to the last.
+    let drawn = rt.instances.iter().map(|i| {
+        let node = (i.spatial_id() != 0).then(|| nodes.get(usize::from(i.spatial_id())));
+        let node = node.flatten();
+        let [dx, dy] = node.map_or([0.0, 0.0], |n| n.offset);
+        let [x, y, w, h] = i.rect;
+        let own = [
+            i.clip[0] + dx,
+            i.clip[1] + dy,
+            i.clip[2] + dx,
+            i.clip[3] + dy,
+        ];
+        let outer = node.map_or(own, |n| n.clip);
+        let cut = [
+            own[0].max(outer[0]),
+            own[1].max(outer[1]),
+            own[2].min(outer[2]),
+            own[3].min(outer[3]),
+        ];
+        (i, [x + dx, y + dy, x + dx + w, y + dy + h], cut)
+    });
+    let drawn: Vec<_> = drawn.collect();
+    let [x, y, w, h] = row.rect;
+    let edge = [x, y, x + w, y + h];
+    let near = |a: [f32; 4], b: [f32; 4]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 0.5);
+    let last = drawn.iter().rposition(|(i, at, _)| {
+        near(*at, edge) && (i.params[0] - WIDTH).abs() < 0.1 && i.border[3] > 0.9
+    });
+    let last = last.expect(when);
+    let (ring, _, cut) = drawn[last];
+    assert!(near(ring.radii, [6.0; 4]), "{key} {when}: {:?}", ring.radii);
+    let whole = cut[0] <= x && cut[1] <= y && cut[2] >= x + w && cut[3] >= y + h;
+    assert!(whole, "{key} {when}: {edge:?} is cut at {cut:?}");
+    for (i, at, _) in &drawn[last + 1..] {
+        let inside = at[0] >= x + WIDTH
+            && at[1] >= y + WIDTH
+            && at[2] <= x + w - WIDTH
+            && at[3] <= y + h - WIDTH;
+        let apart = at[0] >= x + w || at[1] >= y + h || at[2] <= x || at[3] <= y;
+        let seen = i.fill[3] > 0.01;
+        assert!(inside || apart || !seen, "{key} {when}: {at:?} is on it");
+    }
+}
+
+#[test]
+fn the_ring_of_a_row_in_the_sidebar_is_whole_and_clear_of_the_faded_edge() {
+    const FADE: f32 = 24.0;
+    let folder = Folder::new();
+    let mut rt = sized(&folder, many(&folder, 16), SMALLEST);
+    rt.update(|window, _| {
+        for environment in window.workspace.environments.iter_mut().take(7) {
+            environment.server = Server::Running { port: 1 };
+        }
+    });
+    settle(&mut rt);
+    let environments = rt.state.workspace.environments.iter();
+    let rows: Vec<String> = environments.map(|e| format!("{:?}", e.id)).collect();
+    let (first, last) = (&rows[0], &rows[15]);
+    for row in rows.iter().chain(rows.iter().rev()) {
+        // The first one is selected.
+        rt.pointer_move(700.0, 500.0);
+        assert_ringed(&mut rt, row, "trigger", "in the sidebar");
+        let [x, y, _, height] = keyed_in(&rt, row, "trigger").rect;
+        let shown = keyed(&rt, "environment-list").rect;
+        assert!(row == first || y >= shown[1] + FADE, "{row} at {y}");
+        assert!(
+            row == last || y + height <= shown[1] + shown[3] - FADE,
+            "{row} at {y}"
+        );
+        rt.pointer_move(x + 20.0, y + 10.0);
+        assert_ringed(&mut rt, row, "trigger", "in the sidebar, hovered");
+    }
+}
+
+#[test]
+fn the_scroll_bar_of_the_sidebar_and_the_divider_beside_it_can_both_be_dragged() {
+    let folder = Folder::new();
+    let mut rt = sized(&folder, many(&folder, 16), SMALLEST);
+    let first = |rt: &Runtime<Window>| trigger(rt, "Shop 1").rect;
+    let drag = |rt: &mut Runtime<Window>, from: [f32; 2], to: [f32; 2]| {
+        rt.pointer_move(from[0], from[1]);
+        rt.pointer_down(from[0], from[1]);
+        step(rt);
+        rt.pointer_move(to[0], to[1]);
+        step(rt);
+        rt.pointer_up(to[0], to[1]);
+        settle(rt);
+    };
+    let before = first(&rt);
+    let end = before[0] + before[2];
+    let top = keyed(&rt, "environment-list").rect[1];
+    drag(&mut rt, [end + 4.0, top + 20.0], [end + 4.0, top + 90.0]);
+    let after = first(&rt);
+    assert!(after[1] < before[1] - 20.0, "{before:?} {after:?}");
+    assert_eq!(after[2], before[2]);
+    let add = keyed(&rt, "import-environment").rect;
+    let [x, y] = [add[0] + add[2] + 4.0, add[1] + 10.0];
+    drag(&mut rt, [x, y], [x + 40.0, y]);
+    assert!(first(&rt)[2] > before[2] + 20.0, "{:?}", first(&rt));
+}
+
 #[test]
 fn many_environments_are_found_by_name_and_port() {
     let folder = Folder::new();

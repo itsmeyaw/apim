@@ -167,7 +167,7 @@ pub(crate) fn root(window: &Window, cx: &mut Cx<Window>) -> El {
     let strip = title_strip(window, &widths, &theme, &mut layer);
     // The window's own buttons are above the sidebar, but not in full screen or on other systems.
     let buttons = (cx.titlebar_inset() > 0.0).then(|| titlebar(el().key("window-buttons")));
-    let sidebar = environments::view(window, &theme, &mut layer);
+    let sidebar = environments::view(window, cx, &theme, &mut layer);
     let sidebar = col()
         .w_full()
         .h_full()
@@ -461,10 +461,17 @@ fn scrolling_within(column: El, k: &Kit) -> El {
 /// keeps its words in line with everything above it.
 const ROW_PADDING: f32 = space::NEAR;
 
-/// The fill of a row, the same in every list.
+/// How wide the focus ring of a row is. It lies inside the row, on its fill, as the edge of a list
+/// would cut off a ring around it.
+const RING: f32 = 2.0;
+
+/// The fill and the focus ring of a row, the same in every list.
 fn marked(row: El, selected: bool, theme: &Theme) -> El {
     let c = &theme.kit.c;
-    let row = row.radius(theme.kit.radius.md).focus_selected(selected);
+    let row = row
+        .radius(theme.kit.radius.md)
+        .focus_ring(RING, -RING, c.border_focus)
+        .focus_selected(selected);
     if selected {
         row.fill(c.surface_raised_hover)
     } else {

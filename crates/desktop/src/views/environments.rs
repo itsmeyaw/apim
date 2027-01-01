@@ -4,8 +4,8 @@ use std::ops::Range;
 
 use mockaw_core::openapi::Format;
 use rune::{
-    Color, El, FileDialogOptions, Icon, Key, KeyEvent, LiveRegion, ScrollFade, TextDecoration, Tx,
-    col, el, row, text,
+    Color, Cx, El, FileDialogOptions, Icon, Key, KeyEvent, LiveRegion, ScrollFade, TextDecoration,
+    Tx, col, el, row, text,
 };
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, MenuItem};
 
@@ -19,7 +19,8 @@ use crate::views::widgets::{
     CARET, MenuAt, OpenMenu, input, lucide, menu, more, on_hover, with_keys, working,
 };
 use crate::views::{
-    ROW_PADDING, library, muted, openapi, preferences, reveal, scrolling, send, sentence, update,
+    RING, ROW_PADDING, library, muted, openapi, preferences, reveal, scrolling, send, sentence,
+    update,
 };
 
 pub(super) fn choose_files(_: &mut Window, tx: &mut Tx) {
@@ -366,6 +367,7 @@ fn entry(environment: &OpenEnvironment, look: Look<'_>, k: &Kit) -> El {
         .px(ROW_PADDING)
         .py(above)
         .radius(k.radius.md)
+        .focus_ring(RING, -RING, k.c.border_focus)
         .focusable(true)
         .press_on_return()
         .on_press(send(move || Action::Select(id)))
@@ -687,7 +689,16 @@ fn in_use(window: &mut Window, by: usize, is: bool) {
     window.workspace.hold_list(any);
 }
 
-fn list(rows: Vec<El>) -> El {
+fn list(rows: Vec<El>, cx: &Cx<Window>) -> El {
+    let rows = col()
+        .key("environment-rows")
+        .w_full()
+        .gap(space::TIGHT)
+        .children(rows);
+    let high = |key| cx.layout_size(key).map_or(0.0, |[_, height]| height);
+    let scrolls = high("environment-rows") + 2.0 * space::NEAR > high("environment-list");
+    // The bar is beside the rows, not over them.
+    let end = if scrolls { space::NEAR } else { 0.0 };
     col()
         .key("environment-list")
         .role("list")
@@ -696,9 +707,11 @@ fn list(rows: Vec<El>) -> El {
         .grow(1.0)
         .min_h(0.0)
         .pl(space::NEAR)
+        .pr(end)
         .py(space::NEAR)
-        .gap(space::TIGHT)
         .scroll_fade(ScrollFade::strength(space::GROUP))
+        // What gets the focus is clear of the fade.
+        .scroll_margin(space::GROUP)
         .on_hover_change(|window: &mut Window, over, _| in_use(window, 0, over))
         // A click leaves the focus behind, which is not in use until a key is pressed.
         .on_focus_within_change(|window: &mut Window, within, tx| {
@@ -708,10 +721,10 @@ fn list(rows: Vec<El>) -> El {
             in_use(window, 1, true);
             false
         })
-        .children(rows)
+        .child(rows)
 }
 
-pub(super) fn view(window: &Window, theme: &Theme, layer: &mut Vec<El>) -> El {
+pub(super) fn view(window: &Window, cx: &Cx<Window>, theme: &Theme, layer: &mut Vec<El>) -> El {
     let k = &theme.kit;
     let workspace = &window.workspace;
     let count = workspace.environments.len();
@@ -740,7 +753,7 @@ pub(super) fn view(window: &Window, theme: &Theme, layer: &mut Vec<El>) -> El {
         .h_full()
         .child(top)
         .children(none)
-        .child(scrolling(list(rows), k))
+        .child(scrolling(list(rows, cx), k))
         .child(foot(workspace, theme));
     library::menu(window, theme, layer);
     if let Some((id, at)) = &window.environment_menu {
