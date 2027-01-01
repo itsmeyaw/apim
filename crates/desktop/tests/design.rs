@@ -535,13 +535,11 @@ fn a_restart_moves_nothing_and_shows_that_it_works_after_a_while() {
     assert!(spinner(&rt) > 0.9, "{}", spinner(&rt));
 
     // Longer still, and the row of the Environment says so.
-    let id = rt.state.workspace.environments[0].id;
-    rt.update(move |window, tx| window.dispatch(Action::RestartSlow(id), tx));
+    let shop = &rt.state.workspace.environments[0];
+    let (id, starts) = (shop.id, shop.starts);
+    rt.update(move |window, tx| window.dispatch(Action::RestartSlow(id, starts), tx));
     settle(&mut rt);
     assert!(shown(&rt).contains("Restarting · "));
-    // The state is in words, which the address stands after.
-    let mut before = before;
-    before.retain(|path, _| !path.ends_with("/state") && !path.ends_with("/host"));
     assert_unmoved(&before, &rt, "once a restart is called one");
     for name in ["Restart", "Stop"] {
         let button = control(&rt, "button", name);
