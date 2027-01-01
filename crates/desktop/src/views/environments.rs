@@ -4,8 +4,8 @@ use std::ops::Range;
 
 use mockaw_core::openapi::Format;
 use rune::{
-    Color, Cx, El, FileDialogOptions, Icon, Key, KeyEvent, LiveRegion, ScrollFade, TextDecoration,
-    Tx, col, el, row, text,
+    Color, Cx, El, FileDialogOptions, Icon, Key, KeyEvent, LiveRegion, ScrollFade, Tx, col, el,
+    row, text,
 };
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, MenuItem};
 
@@ -16,11 +16,11 @@ use crate::state::{
 use crate::theme::{Theme, size, space};
 use crate::views::commands::{self, Command};
 use crate::views::widgets::{
-    CARET, MenuAt, OpenMenu, input, lucide, menu, more, on_hover, with_keys, working,
+    CARET, MenuAt, OpenMenu, input, lucide, menu, more_in_row, on_hover, with_keys, working,
 };
 use crate::views::{
-    RING, ROW_PADDING, library, muted, openapi, preferences, reveal, scrolling, send, sentence,
-    update,
+    RING, ROW_PADDING, found_line, library, muted, openapi, preferences, reveal, scrolling, send,
+    sentence, update,
 };
 
 pub(super) fn choose_files(_: &mut Window, tx: &mut Tx) {
@@ -199,15 +199,7 @@ fn buttons(environment: &OpenEnvironment, name: &str, look: Look<'_>, k: &Kit) -
     let open = move |window: &mut Window, _: &mut Tx| {
         window.environment_menu = Some((id, at.clone()));
     };
-    let actions = more(format!("Actions for {name}"), open, k)
-        .size(size::SMALL, size::SMALL)
-        .radius(k.radius.sm)
-        .key(key);
-    let actions = if look.menu {
-        actions.fill(k.c.pressed)
-    } else {
-        actions
-    };
+    let actions = more_in_row(format!("Actions for {name}"), look.menu, open, k).key(key);
     row()
         .w(BUTTONS)
         .gap(space::TIGHT)
@@ -328,12 +320,7 @@ fn title(environment: &OpenEnvironment, name: &str, look: Look<'_>, k: &Kit) -> 
         .truncate()
         .min_w(0.0)
         .shrink()
-        .text_decorations(found(name, look.wanted).map(|found| {
-            TextDecoration::underline(found)
-                .color(k.c.border_focus)
-                .thickness(2.0)
-                .offset(3.0)
-        }))
+        .text_decorations(found(name, look.wanted).map(|found| found_line(found, k)))
         .help_when_truncated(name.to_owned());
     row()
         .w_full()

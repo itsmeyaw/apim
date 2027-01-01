@@ -1,7 +1,9 @@
 //! Buttons that show a glyph, named for screen readers and by a tooltip.
 
-use rune::{Color, El, Icon, Tx, el, icon};
-use rune_kit::{Button, IconButton, IconButtonVariant, Kit, Spinner};
+use std::f32::consts::FRAC_PI_2;
+
+use rune::{Color, El, Icon, Tx, el, icon, row};
+use rune_kit::{Button, ControlSize, IconButton, IconButtonVariant, Kit, Spinner};
 
 use super::lucide;
 use crate::Window;
@@ -62,12 +64,19 @@ pub(crate) fn caret(open: bool, k: &Kit) -> El {
     icon(glyph, CARET).color(k.c.icon_muted).a11y_hidden()
 }
 
-/// The button that opens a menu, which `name` says.
-pub(crate) fn more(name: String, open: impl Fn(&mut Window, &mut Tx) + 'static, k: &Kit) -> El {
+/// The small button in a row that opens a menu, which `name` says. It is lit while that is `open`.
+pub(crate) fn more_in_row(
+    name: String,
+    open: bool,
+    press: impl Fn(&mut Window, &mut Tx) + 'static,
+    k: &Kit,
+) -> El {
     IconButton::new(&lucide::ELLIPSIS)
+        .control_size(ControlSize::Small)
         .variant(IconButtonVariant::GhostMuted)
         .help(name)
-        .on_press(open)
+        .expanded(open)
+        .on_press(press)
         .build(k)
 }
 
@@ -80,6 +89,32 @@ pub(crate) fn on_hover(button: El, selected: bool) -> El {
     } else {
         motion::on_hover(button.group_opacity(0.0, 1.0))
     }
+}
+
+/// The room around a small button in a row of one line, which centres it there.
+pub(crate) const INSET: f32 = (size::CONTROL - size::SMALL) / 2.0;
+/// Over which the words of a row fade before the buttons that lie on them.
+const FADE: f32 = 16.0;
+/// How round their ground is, to leave the inner edge of the row's focus ring whole.
+const ROUND: f32 = 4.0;
+
+/// The small `buttons` at the end of a row, shown as [`on_hover`] says. They lie over what the row
+/// ends with, on its own colour `under` them. `fades` if words can reach that far, which then end
+/// softly. Their place is that in a row of one line; `pin` them again for another.
+pub(crate) fn late(buttons: Vec<El>, under: Color, fades: bool, selected: bool) -> El {
+    let fade = fades.then(|| {
+        el().pin(Some(-FADE), Some(0.0), None, Some(0.0))
+            .w(FADE)
+            .linear_gradient(FRAC_PI_2, [(0.0, under.alpha(0.0)), (1.0, under)])
+            .a11y_hidden()
+    });
+    let buttons = row()
+        .pin(None, Some(INSET), Some(INSET), None)
+        .fill(under)
+        .corners([0.0, ROUND, ROUND, 0.0])
+        .children(fade)
+        .children(buttons);
+    on_hover(buttons, selected)
 }
 
 /// A button that is `name`d by its tooltip and does `press`. With a reason why it is `off` it stays

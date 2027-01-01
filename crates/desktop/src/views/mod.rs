@@ -29,9 +29,12 @@ pub(crate) mod widgets;
 
 pub(crate) use widgets::{MenuAt, pretty};
 
+use std::ops::Range;
 use std::path::Path;
 
-use rune::{Color, Cx, El, KeyPlatform, ScrollSpec, TextStyle, Tx, col, el, row, text};
+use rune::{
+    Color, Cx, El, KeyPlatform, ScrollSpec, TextDecoration, TextStyle, Tx, col, el, row, text,
+};
 use rune_kit::shell::SplitPane;
 use rune_kit::{
     Button, ButtonVariant, Kit, ScrollBar, ScrollBarStyle, TooltipAppearance, TooltipStyle,
@@ -460,6 +463,14 @@ fn scrolling_within(column: El, k: &Kit) -> El {
 /// The space inside a row of a list. The list is that much nearer to the edge of its column, which
 /// keeps its words in line with everything above it.
 const ROW_PADDING: f32 = space::NEAR;
+
+/// The line under what a filter found in a text.
+fn found_line(found: Range<usize>, k: &Kit) -> TextDecoration {
+    TextDecoration::underline(found)
+        .color(k.c.border_focus)
+        .thickness(2.0)
+        .offset(3.0)
+}
 
 /// How wide the focus ring of a row is. It lies inside the row, on its fill, as the edge of a list
 /// would cut off a ring around it.

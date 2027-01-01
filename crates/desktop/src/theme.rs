@@ -476,6 +476,19 @@ pub(crate) fn leading() -> TextStyle {
     TextStyle::new(15.0, LEADS).lh(24.0)
 }
 
+/// What a pane says that has nothing to show.
+pub(crate) fn heading() -> TextStyle {
+    TextStyle {
+        tracking: -0.19,
+        ..TextStyle::new(19.0, LEADS).lh(26.0)
+    }
+}
+
+/// The keys of a command, at the end of its row.
+pub(crate) fn keys() -> TextStyle {
+    TextStyle::new(11.0, 440.0).lh(16.0)
+}
+
 #[derive(Clone)]
 pub(crate) struct Theme {
     pub(crate) kit: Kit,
@@ -527,6 +540,15 @@ impl Theme {
     /// The line between two tabs of the strip, which are on the shell.
     pub(crate) fn divider(&self) -> Color {
         Color::srgb(self.colors.divider)
+    }
+
+    /// The colour of a row on `surface` under the pointer. It is solid, as buttons on it cover words.
+    pub(crate) fn hovered(&self, surface: Color) -> Color {
+        /// How much of the accent is in it.
+        const TINT: f32 = 0.06;
+        let (under, accent) = (surface.to_oklab(), self.kit.c.bg_accent.to_oklab());
+        let mix = |lane: usize| under[lane] + (accent[lane] - under[lane]) * TINT;
+        Color::from_oklab(std::array::from_fn(mix))
     }
 
     pub(crate) fn method(&self, method: Method) -> Color {
@@ -593,8 +615,9 @@ mod tests {
                 ("DELETE", theme.method(Method::Delete)),
                 ("ALL", theme.method(Method::All)),
             ];
+            let hovered = [c.bg_base, c.bg_deep].map(|surface| theme.hovered(surface));
             for (name, color) in tokens {
-                for (number, surface) in surfaces(&theme).into_iter().enumerate() {
+                for (number, surface) in surfaces(&theme).into_iter().chain(hovered).enumerate() {
                     reads(
                         &format!("{name} on {number}, dark: {dark}"),
                         color,
@@ -647,7 +670,7 @@ mod tests {
     }
 
     /// Views that still have distances of their own. Whoever works on one takes it off.
-    const NOT_YET: [&str; 3] = ["library.rs", "logs.rs", "routes.rs"];
+    const NOT_YET: [&str; 2] = ["library.rs", "logs.rs"];
 
     /// The calls in `source` that set a distance to a number other than 0.
     fn literal_distances(source: &str) -> Vec<String> {

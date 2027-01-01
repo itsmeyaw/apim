@@ -610,7 +610,7 @@ fn a_dropped_specification_is_imported_and_is_not_listed() {
     let data = Folder::new();
     let mut rt = window(&data, &[]);
     pause(&mut rt);
-    let words = "drop files on this window: Environment Files and OpenAPI specifications.";
+    let words = "You can also drop files on this window.";
     assert!(shown(&rt).contains(words));
 
     drop_on(&mut rt, vec![pets.clone()]);

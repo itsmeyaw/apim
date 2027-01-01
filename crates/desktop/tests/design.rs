@@ -650,15 +650,19 @@ fn a_request_to_copy_is_quoted_when_a_shell_would_read_into_it() {
 }
 
 #[test]
-fn the_buttons_of_the_first_screen_have_one_width() {
+fn the_choices_of_the_first_screen_start_where_its_words_do() {
     let folder = Folder::new();
     let mut rt = window(&folder, &[]);
     step(&mut rt);
-    let buttons = ["new-first", "open-first", "example-first", "mockoon-first"];
-    for button in buttons {
-        assert_eq!(keyed(&rt, button).rect[2], 200.0, "{button}");
-    }
+    let title = worded(&rt, "No Environment is open");
     let drop = worded(&rt, "You can also drop files");
+    for choice in ["new-first", "open-first", "example-first", "mockoon-first"] {
+        let row = keyed(&rt, choice);
+        assert_eq!(row.rect[0] + 8.0, title.rect[0], "{choice}");
+        assert_eq!(row.rect[2], 456.0, "{choice}");
+        assert_eq!(row.role, "button", "{choice}");
+    }
+    assert_eq!(drop.rect[0], title.rect[0]);
     assert_eq!(gap(&keyed(&rt, "mockoon-first"), &drop), 16.0);
 }
 
@@ -1027,7 +1031,7 @@ fn what_stands_in_a_column_shares_one_left_edge() {
         let words = ["Mock Server", "Name", "Host", "Port", "Path prefix", "TLS"];
         assert_in_line(&texts(&rt, "/main/", &words), "Environment settings");
         overview(&mut rt);
-        let mut routes = texts(&rt, "/main/", &["Shop", "Routes", "GET", "POST", "CRUD"]);
+        let mut routes = texts(&rt, "/main/", &["Shop", "GET", "POST", "CRUD"]);
         routes.extend(keys(&rt, "/routes/", &["filter"]));
         assert_in_line(&routes, "Routes");
     }
@@ -1694,14 +1698,14 @@ fn a_long_reason_is_one_line_in_the_row_and_can_be_read_whole() {
 }
 
 #[test]
-fn a_routes_row_says_with_an_icon_how_it_picks_a_response() {
+fn a_routes_row_says_how_it_picks_a_response() {
     let folder = Folder::new();
     let mut shop = environment("Shop");
     let modes = [
-        ("RANDOM", "Random Responses"),
-        ("SEQUENTIAL", "Sequential Responses"),
+        ("RANDOM", "Random"),
+        ("SEQUENTIAL", "Sequential"),
         ("DISABLE_RULES", "Rules off"),
-        ("FALLBACK", "Fallback mode"),
+        ("FALLBACK", "Fallback"),
     ];
     let routes: Vec<Value> = modes
         .iter()
@@ -1713,11 +1717,6 @@ fn a_routes_row_says_with_an_icon_how_it_picks_a_response() {
                 "responseMode": mode, "responses": [{ "default": true }],
             })
         })
-        .chain([shop["routes"][0].clone(), {
-            let mut twin = shop["routes"][0].clone();
-            twin["uuid"] = OTHER.into();
-            twin
-        }])
         .collect();
     shop["rootChildren"] = routes
         .iter()
@@ -1726,25 +1725,163 @@ fn a_routes_row_says_with_an_icon_how_it_picks_a_response() {
     shop["routes"] = routes.into();
     let file = folder.environment("shop.json", &shop);
     let mut rt = open_files(&folder, &[&file]);
+    overview(&mut rt);
     settle(&mut rt);
+    let mut column = Vec::new();
     for (mode, said) in modes {
-        let icon = keyed_in(&rt, "route-list", said);
-        assert_eq!(icon.help.as_deref(), Some(said));
-        assert_eq!(icon.rect[2], 14.0);
-        let path = found(&rt, mode, |e| {
-            e.path.contains("route-list")
-                && e.text.as_deref() == Some(&format!("/{}", mode.to_lowercase()))
-        });
-        assert_on_one_line(&[path, icon], mode);
+        let in_list = |words: &str| {
+            found(&rt, words, |e| {
+                e.path.contains("route-list") && e.text.as_deref() == Some(words)
+            })
+        };
+        let path = in_list(&format!("/{}", mode.to_lowercase()));
+        let last = in_list(said);
+        column.push(last.rect[0]);
+        assert_on_one_line(&[path, last], mode);
         let name = format!("GET /{}", mode.to_lowercase());
         let row = control(&rt, "treeitem", &name);
         assert_eq!(row.description.as_deref(), Some(said));
     }
-    let twin = [
-        keyed_in(&rt, "route-list", "duplicate"),
-        worded(&rt, "Duplicate of an earlier Route"),
-    ];
-    assert_on_one_line(&twin, "the duplicate");
+    assert!(column.iter().all(|x| (x - column[0]).abs() < 0.01));
+}
+
+/// The warning of the Route `uuid` is right after its path and inside its row, and no button and
+/// no fade lies on it. Gives whether there are buttons now.
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+fn assert_warned(rt: &Runtime<Window>, uuid: &str, when: &str) -> bool {
+    let item = format!("route-list-item-{uuid}");
+    let row = keyed(rt, &item);
+    let warning = keyed_in(rt, &item, "duplicate");
+    let why = "Duplicate of an earlier Route";
+    assert_eq!(warning.help.as_deref(), Some(why), "{when}");
+    let said = row.description.expect("a description");
+    assert!(said.contains(why), "{when}: {said}");
+    let path = found(rt, "the path", |e| {
+        e.path.contains(&item) && e.text.as_deref().is_some_and(|t| t.starts_with('/'))
+    });
+    let [left, _, width, _] = warning.rect;
+    let after = left - path.rect[0] - path.rect[2];
+    assert!((after - 4.0).abs() < 0.5, "{when}: {after} after the path");
+    assert!(path.rect[2] > 20.0, "{when}: {:?}", path.rect);
+    let late = keyed_in(rt, &item, &format!("late-{uuid}"));
+    let parts = rt.elements().into_iter();
+    let from = parts.filter(|e| e.path.starts_with(&late.path));
+    let from = from.map(|e| e.rect[0]).fold(f32::INFINITY, f32::min);
+    assert!(left + width <= from, "{when}: {left} is under {from}");
+    late.opacity > 0.9
+}
+
+/// Checks the warning of the Route `uuid` at rest, under the pointer, with the focus and, in the
+/// narrow list, while it is shown.
+fn assert_always_warned(rt: &mut Runtime<Window>, uuid: &str, narrow: bool) {
+    let item = format!("route-list-item-{uuid}");
+    let what = |state: &str| format!("{uuid} {state}, narrow: {narrow}");
+    rt.pointer_move(1.0, 1.0);
+    settle(rt);
+    assert!(!assert_warned(rt, uuid, &what("at rest")));
+    let [x, y, _, height] = keyed(rt, &item).rect;
+    rt.pointer_move(x + 20.0, y + height / 2.0);
+    settle(rt);
+    assert!(assert_warned(rt, uuid, &what("hovered")));
+    rt.pointer_move(1.0, 1.0);
+    settle(rt);
+    rt.update(move |_, tx| tx.focus(item, true));
+    settle(rt);
+    assert!(assert_warned(rt, uuid, &what("focused")));
+    if narrow {
+        let select = Action::SelectRoute(uuid.to_owned());
+        rt.update(move |window, tx| window.dispatch(select, tx));
+        settle(rt);
+        assert!(assert_warned(rt, uuid, &what("selected")));
+    }
+}
+
+#[test]
+fn the_ring_of_a_focused_row_is_whole_in_every_list() {
+    let folder = Folder::new();
+    let mut rt = open(&folder);
+    let listening = started(&mut rt);
+    get(listening, "/hello").expect("an answer");
+    get(listening, "/nope").expect("an answer");
+    let item = |uuid: &str| format!("route-list-item-{uuid}");
+    for uuid in [HELLO, OTHER] {
+        rt.pointer_move(1.0, 1.0);
+        assert_ringed(&mut rt, "main", &item(uuid), "in the overview");
+        let [x, y, _, _] = keyed(&rt, &item(uuid)).rect;
+        rt.pointer_move(x + 20.0, y + 10.0);
+        assert_ringed(&mut rt, "main", &item(uuid), "in the overview, hovered");
+    }
+    view(&mut rt, "Routes");
+    // One of them is the one that is shown.
+    for uuid in [HELLO, OTHER] {
+        assert_ringed(&mut rt, "main", &item(uuid), "beside a Route");
+    }
+    assert_ringed(&mut rt, "environment-list", "trigger", "in the sidebar");
+    view(&mut rt, "Data");
+    // The second is the one that is shown.
+    for name in ["Headers", "Things"] {
+        let row = control(&rt, "listitem", name).key.expect("a key");
+        assert_ringed(&mut rt, "main", &row, "in Setup");
+    }
+    view(&mut rt, "Logs");
+    wait(&mut rt, "the requests", |w| {
+        let shown = w.workspace.selected_environment();
+        shown.is_some_and(|e| e.logs.rows.len() == 2)
+    });
+    settle(&mut rt);
+    let rows = rt.elements().into_iter().filter(|e| e.role == "option");
+    let rows: Vec<_> = rows.filter_map(|e| e.key).collect();
+    assert_eq!(rows.len(), 2);
+    for row in rows {
+        assert_ringed(&mut rt, "main", &row, "in Logs");
+    }
+}
+
+#[test]
+fn nothing_covers_the_warning_that_a_route_is_a_duplicate() {
+    let folder = Folder::new();
+    let long = "a/path/that/is/much/longer/than/any/list/of/routes/is/wide".repeat(4);
+    let mut shop = environment("Shop");
+    let route = |number: usize, path: &str| {
+        json!({
+            "uuid": ROWS[number], "type": "http", "method": "get", "endpoint": path,
+            "documentation": "What it is for", "responses": [{ "default": true }],
+        })
+    };
+    shop["routes"] = json!([
+        route(0, "short"),
+        route(1, "short"),
+        route(2, &long),
+        route(3, &long)
+    ]);
+    let order = ROWS[..4].iter();
+    shop["rootChildren"] = order
+        .map(|uuid| json!({ "type": "route", "uuid": uuid }))
+        .collect();
+    let file = folder.environment("shop.json", &shop);
+    let off = json!({ file.to_string_lossy(): [ROWS[3]] });
+    let list = json!({ "environments": [file], "disabledRoutes": off });
+    std::fs::write(folder.0.join("environments.json"), list.to_string()).expect("written");
+
+    for size in [(1400.0, 900.0), SMALLEST] {
+        let mut rt = sized(&folder, Vec::new(), size);
+        overview(&mut rt);
+        settle(&mut rt);
+        for uuid in [ROWS[1], ROWS[3]] {
+            assert_always_warned(&mut rt, uuid, false);
+            let about = found(&rt, "the documentation", |e| {
+                e.path.contains(uuid) && e.text.as_deref() == Some("What it is for")
+            });
+            assert!(about.rect[2] > 50.0, "{:?}", about.rect);
+        }
+        // The smallest window has no room for the list beside a Route.
+        if size != SMALLEST {
+            ui::show_route(&mut rt);
+            for uuid in [ROWS[1], ROWS[3]] {
+                assert_always_warned(&mut rt, uuid, true);
+            }
+        }
+    }
 }
 
 const ROWS: [&str; 5] = [
@@ -1786,29 +1923,30 @@ fn with_disabled_routes(folder: &Folder) {
 }
 
 #[test]
-fn a_disabled_route_has_its_icon_in_one_column_and_keeps_its_other_marks() {
+fn a_disabled_route_says_off_in_one_column_and_keeps_its_documentation() {
     let folder = Folder::new();
     with_disabled_routes(&folder);
     let mut rt = open_files(&folder, &[]);
-    settle(&mut rt);
-
-    let icons: Vec<ElementInfo> = rt
-        .elements()
-        .into_iter()
-        .filter(|e| e.help.as_deref() == Some("Disabled"))
-        .collect();
-    assert_eq!(icons.len(), 4);
-    assert!(
-        icons
-            .iter()
-            .all(|i| (i.rect[0] - icons[0].rect[0]).abs() < 0.01)
-    );
+    for narrow in [true, false] {
+        if !narrow {
+            overview(&mut rt);
+        }
+        settle(&mut rt);
+        let list = rt.elements().into_iter();
+        let list = list.filter(|e| e.path.contains("route-list"));
+        let off: Vec<_> = list.filter(|e| e.text.as_deref() == Some("Off")).collect();
+        assert_eq!(off.len(), 4);
+        assert!(
+            off.iter()
+                .all(|i| (i.rect[0] - off[0].rect[0]).abs() < 0.01)
+        );
+    }
 
     let said = [
-        "Disabled",
-        "Disabled, Random Responses",
-        "Disabled, 2 Responses",
-        "Disabled",
+        "Off",
+        "Off, Random",
+        "Off, 2 Responses",
+        "Duplicate of an earlier Route, Off",
     ];
     for (uuid, said) in ROWS.iter().zip(said) {
         let row = keyed(&rt, &format!("route-list-item-{uuid}"));
@@ -1816,12 +1954,7 @@ fn a_disabled_route_has_its_icon_in_one_column_and_keeps_its_other_marks() {
     }
     let on = keyed(&rt, &format!("route-list-item-{}", ROWS[4]));
     assert_eq!(on.description, None);
-    let list = shown(&rt);
-    for words in ["Words", "Duplicate of an earlier Route"] {
-        assert!(list.contains(words), "{list}");
-    }
-    let written = rt.elements().into_iter().filter_map(|e| e.text);
-    assert_eq!(written.filter(|t| t == "Disabled").count(), 0);
+    assert!(shown(&rt).contains("Words"));
 }
 
 /// Whether `element` holds one icon and no words.
@@ -1872,12 +2005,7 @@ fn the_icons_of_buttons_and_tabs_are_centred_on_their_words() {
         let mut rt = sized(&folder, vec![file.clone()], size);
         overview(&mut rt);
         settle(&mut rt);
-        for button in [
-            "add-environment",
-            "import-environment",
-            "start-stop",
-            "add-route",
-        ] {
+        for button in ["add-environment", "import-environment", "add-route"] {
             let elements = rt.elements();
             let inside = |e: &&ElementInfo| e.path.contains(&format!("/{button}/"));
             let icon = elements.iter().filter(inside).find(|e| is_icon(e));

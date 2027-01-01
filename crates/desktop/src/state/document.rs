@@ -64,7 +64,7 @@ fn matches(route: &Route, filter: &str) -> bool {
 }
 
 /// The Route list: the tree of `root_children` and the Folders, or with a filter the matching
-/// Routes alone. It does not recurse, so that deep nesting cannot overflow. Opening and editing
+/// Routes and the Folders around them, all of them open. It does not recurse, so that deep nesting cannot overflow. Opening and editing
 /// leave every Route and Folder with one reference at most, so this ends.
 fn rows(environment: &Environment, collapsed: &BTreeSet<String>, filter: &str) -> Vec<Row> {
     let routes: HashMap<&str, usize> = environment
@@ -94,7 +94,7 @@ fn rows(environment: &Environment, collapsed: &BTreeSet<String>, filter: &str) -
                     found.filter(|&index| !filtered || matches(&environment.routes[index], filter));
                 list.extend(shown.map(|index| Row {
                     uuid,
-                    depth: if filtered { 0 } else { depth },
+                    depth,
                     item: RowItem::Route { index },
                 }));
             }
@@ -107,14 +107,30 @@ fn rows(environment: &Environment, collapsed: &BTreeSet<String>, filter: &str) -
                     let children = &environment.folders[index].children;
                     next.extend(level(children, depth.saturating_add(1)));
                 }
-                if !filtered {
-                    let item = RowItem::Folder { index, open };
-                    list.push(Row { uuid, depth, item });
-                }
+                let item = RowItem::Folder { index, open };
+                list.push(Row { uuid, depth, item });
             }
         }
     }
+    if filtered {
+        drop_empty_folders(&mut list);
+    }
     list
+}
+
+/// Leaves out the Folders in which no Route is listed.
+fn drop_empty_folders(list: &mut Vec<Row>) {
+    // From the end, what follows a Folder is known to stay: it is in the Folder if it is deeper.
+    let mut after = 0;
+    let mut kept = Vec::with_capacity(list.len());
+    for row in list.drain(..).rev() {
+        if matches!(row.item, RowItem::Route { .. }) || after > row.depth {
+            after = row.depth;
+            kept.push(row);
+        }
+    }
+    kept.reverse();
+    *list = kept;
 }
 
 /// The Routes whose requests an earlier Route of the list takes. Only Routes of the same path can.
@@ -209,11 +225,23 @@ impl Document {
         }
     }
 
+    /// Opens or closes a Folder. With a filter they are all open.
     pub(super) fn toggle_folder(&mut self, uuid: &str) {
+        if !self.filter.trim().is_empty() {
+            return;
+        }
         if !self.collapsed.remove(uuid) {
             self.collapsed.insert(uuid.to_owned());
         }
         self.refresh();
+    }
+
+    /// How many Routes are listed.
+    pub fn listed(&self) -> usize {
+        let routes = self.rows.iter();
+        routes
+            .filter(|row| matches!(row.item, RowItem::Route { .. }))
+            .count()
     }
 
     /// Whether there is a Route with this UUID.
