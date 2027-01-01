@@ -3244,6 +3244,20 @@ fn the_mark_of_a_part_of_a_request_is_that_of_a_folder() {
 }
 
 #[test]
+fn what_resizes_the_sidebar_is_as_high_as_the_window() {
+    let folder = Folder::new();
+    let file = folder.environment("shop.json", &with_rules());
+    let rt = sized(&folder, vec![file], (1100.0, 720.0));
+    let bottom = |e: &ElementInfo| e.rect[1] + e.rect[3];
+    let elements = rt.elements();
+    let handle = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some("split-divider") && !e.path.contains("list-columns"));
+    assert_eq!(bottom(handle.expect("a handle")), 720.0);
+    assert_eq!(bottom(&keyed(&rt, "main")), 712.0);
+}
+
+#[test]
 fn what_is_between_columns_keeps_its_colour_while_it_is_dragged() {
     let folder = Folder::new();
     let file = folder.environment("shop.json", &with_rules());

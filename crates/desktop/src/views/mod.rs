@@ -173,15 +173,18 @@ pub(crate) fn root(window: &Window, cx: &mut Cx<Window>) -> El {
     // The window's own buttons are above the sidebar, but not in full screen or on other systems.
     let buttons = (cx.titlebar_inset() > 0.0).then(|| titlebar(el().key("window-buttons")));
     let sidebar = environments::view(window, cx, &theme, &mut layer);
+    // The space below is theirs, so that what is dragged between them reaches the window's edge.
     let sidebar = col()
         .w_full()
         .h_full()
+        .pb(space::NEAR)
         .children(buttons)
         .child(sidebar.grow(1.0).min_h(0.0));
     let panel = panel(window, room, &widths, &theme, &mut layer);
     let panel = col()
         .w_full()
         .h_full()
+        .pb(space::NEAR)
         .child(strip)
         .child(panel.grow(1.0).min_h(0.0));
     let columns = with_sidebar(sidebar, panel, &widths, &theme);
@@ -201,7 +204,6 @@ pub(crate) fn root(window: &Window, cx: &mut Cx<Window>) -> El {
                 .grow(1.0)
                 .min_h(0.0)
                 .pr(space::NEAR)
-                .pb(space::NEAR)
                 .child(columns),
         );
     dialogs(window, &theme, &mut layer);
