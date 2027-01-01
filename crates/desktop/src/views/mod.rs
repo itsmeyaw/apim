@@ -1,5 +1,6 @@
 //! The window, one module for each region.
 
+mod adding;
 mod body;
 mod callbacks;
 pub(crate) mod commands;
@@ -46,6 +47,7 @@ use crate::state::{Action, Columns, Content, OpenEnvironment, ThemeChoice, View}
 use crate::theme::{Theme, size, space};
 use crate::{Place, Window};
 
+pub(crate) use adding::{New, fill};
 pub(crate) use library::ask_destination;
 pub(crate) use logs::{Half, focused_request, keep_focus};
 pub(crate) use route::{About, Tab, reveal as reveal_response};

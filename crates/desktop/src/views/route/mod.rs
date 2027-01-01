@@ -15,12 +15,13 @@ use rune_kit::{Button, ButtonVariant, ControlSize, Kit, SelectOption};
 use crate::motion::side;
 use crate::state::{Action, Document, Edit, RouteField, clean_path};
 use crate::theme::{Theme, naming, size, space};
+use crate::views::adding::escape_to;
 use crate::views::routes::{method_label, open_menu};
 use crate::views::widgets::{
     Choice, MenuAt, Number, Part, act, at, copy_icon, documentation, explain, icon_button, input,
     lucide, more, number, number_lens, options, parts, quiet, quiet_select,
 };
-use crate::views::{centered, column_title, muted, scrolling, send};
+use crate::views::{centered, column_title, muted, scrolling, send, strip};
 use crate::{MenuTarget, Window};
 
 pub(crate) use more::About;
@@ -110,7 +111,8 @@ fn path_note(document: &Document, route: &Route, theme: &Theme) -> Option<El> {
     Some(note)
 }
 
-fn path_field(window: &Window, invalid: bool, theme: &Theme) -> El {
+fn path_field(window: &Window, route: &Route, theme: &Theme) -> El {
+    let invalid = path_problem(route).is_some();
     let k = &theme.kit;
     let slash = text("/")
         .key("slash")
@@ -137,6 +139,7 @@ fn path_field(window: &Window, invalid: bool, theme: &Theme) -> El {
     .invalid(invalid)
     .leading(slash)
     .text_style(title(k))
+    .on_key(escape_to(strip::key(&route.uuid)))
     .height(size::CONTROL)
     .width(None);
     let boxed = invalid || window.form.route.path.text.is_empty();
@@ -212,11 +215,12 @@ fn address(
                 .min_w(0.0)
                 .items_center()
                 .child(method(window, route, theme, layer))
-                .child(col().grow(1.0).min_w(0.0).child(path_field(
-                    window,
-                    path_problem(route).is_some(),
-                    theme,
-                ))),
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .child(path_field(window, route, theme)),
+                ),
         )
         .children(off.into_iter().flatten())
         .child(actions)

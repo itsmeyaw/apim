@@ -226,6 +226,7 @@ fn folders_group_routes_which_move_by_menu_and_keyboard() {
     let (mut rt, file) = shop_window(&folder);
     click(&mut rt, "button", "Add a Route or Folder");
     click(&mut rt, "menuitem", "Folder");
+    press(&mut rt, Key::Enter, Mods::default());
     click(&mut rt, "button", "Actions for New folder");
     rt.enable_key_warnings();
     rt.click_by_role("menuitem", "Rename");

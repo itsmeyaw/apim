@@ -10,6 +10,7 @@ use crate::Window;
 use crate::motion;
 use crate::state::{Action, Document, Edit, HeaderList, ResponseField};
 use crate::theme::{Theme, naming, size, space};
+use crate::views::adding::escape_to;
 use crate::views::body::{self, Body, Changes, Keys, bucket_select};
 use crate::views::routes::METHOD_WIDTH;
 use crate::views::status::CODES;
@@ -101,7 +102,7 @@ fn open_menu(window: &mut Window, uuid: &str, at: MenuAt, tx: &mut Tx) {
 }
 
 /// The name of the selected Response, as a field.
-fn name_field(window: &Window, unnamed: &'static str, k: &Kit) -> El {
+fn name_field(window: &Window, uuid: &str, unnamed: &'static str, k: &Kit) -> El {
     let field = input(
         &window.form.response.label,
         |window: &mut Window| Some(&mut window.form.response.label),
@@ -111,6 +112,7 @@ fn name_field(window: &Window, unnamed: &'static str, k: &Kit) -> El {
     )
     .label("Name of the Response")
     .placeholder(unnamed)
+    .on_key(escape_to(key(uuid)))
     .text_style(k.ty.ui_medium)
     .height(size::SMALL)
     .width(None);
@@ -148,7 +150,7 @@ fn cells(
         col().w(STATUS_WIDTH).children(code)
     });
     let name = if selected {
-        in_line(name_field(window, unnamed, k), k)
+        in_line(name_field(window, &response.uuid, unnamed, k), k)
     } else {
         let name = name_of(route, response);
         let words = text(name.to_owned()).font(k.ty.ui).color(k.c.text_base);

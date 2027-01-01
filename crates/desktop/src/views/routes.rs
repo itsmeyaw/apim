@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use std::hash::Hash;
 
 use mockaw_core::{Environment, FolderChild, Place, ResponseMode, Route, RouteType};
-use rune::{Color, El, Key, KeyEvent, ScrollFade, TextEdit, Tx, col, el, memo, row, text};
+use rune::{Color, El, Key, KeyEvent, ScrollFade, Tx, col, el, memo, row, text};
 use rune_kit::{
     Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, MenuItem,
     SortableDropOnto, SortableItem, SortableKeyboardMode, SortableList, SortableMove,
@@ -20,7 +20,7 @@ use crate::views::widgets::{
     INSET, MenuAt, OpenMenu, Way, at, at_end, beside, blank, caret, copy_icon, delete_choice,
     in_row, input, late, lens, lucide, menu, more_in_row, says, ways, with_keys,
 };
-use crate::views::{RING, ROW_PADDING, found_line, muted, scrolling, send};
+use crate::views::{RING, ROW_PADDING, adding, found_line, muted, scrolling, send};
 use crate::{MenuTarget, Renaming, RowMenu, Window};
 
 /// Points a Route moves to the right for each Folder around it.
@@ -43,6 +43,8 @@ const BEFORE_LAST: f32 = ROW_PADDING + LAST_WIDTH + space::APART;
 const LIST: &str = "route-list";
 const SCROLLED: &str = "route-list-scroll";
 const ADD: &str = "add-route";
+/// The key of the field for the name of a Folder.
+pub(super) const NAME: &str = "folder-name";
 
 pub(super) use crate::state::method_label;
 
@@ -74,7 +76,7 @@ pub(super) fn open_menu(window: &mut Window, target: MenuTarget, at: MenuAt) {
 }
 
 /// The key of the row of a Route or Folder, which is what gets the focus.
-fn row_key(uuid: &str) -> String {
+pub(super) fn row_key(uuid: &str) -> String {
     format!("{LIST}-item-{uuid}")
 }
 
@@ -141,6 +143,7 @@ fn with_buttons(window: &Window, line: Line<'_>, theme: &Theme) -> El {
 /// The name field of the Folder being renamed. Every keystroke renames; Escape takes it back.
 fn name_field(renaming: &Renaming, theme: &Theme) -> El {
     let uuid = renaming.uuid.clone();
+    let left = uuid.clone();
     let original = renaming.original.clone();
     let name = lens(|window: &mut Window| window.renaming.as_mut().map(|r| &mut r.edit));
     input(
@@ -153,19 +156,30 @@ fn name_field(renaming: &Renaming, theme: &Theme) -> El {
     )
     .label("Folder name")
     .width(None)
-    .on_submit(|window: &mut Window, _| window.renaming = None)
+    .on_submit(|window: &mut Window, tx: &mut Tx| {
+        if let Some(renaming) = window.renaming.take() {
+            tx.focus(row_key(&renaming.uuid), true);
+        }
+    })
     .on_key(move |window: &mut Window, event: &KeyEvent, tx: &mut Tx| {
         if event.key != Key::Escape {
             return false;
         }
         if let Some(renaming) = window.renaming.take() {
+            tx.focus(row_key(&renaming.uuid), true);
             let edit = Edit::RenameFolder(renaming.uuid, original.clone());
             window.dispatch(Action::Edit(edit), tx);
         }
         true
     })
     .build(&theme.kit)
-    .key("folder-name")
+    .key(NAME)
+    // It is done once the keyboard is elsewhere, unless that is at the next name.
+    .on_focus_within_change(move |window: &mut Window, within, _| {
+        if !within {
+            window.renaming.take_if(|r| r.uuid == left);
+        }
+    })
 }
 
 fn folder_item(
@@ -554,6 +568,8 @@ fn list(window: &Window, document: &Document, above: f32, theme: &Theme) -> El {
         .pt(above)
         .pb(space::APART)
         .scroll_fade(ScrollFade::feather(space::NEAR))
+        // What is brought into sight is clear of that.
+        .scroll_margin(space::NEAR)
         .child(list);
     let list = watch_scroll_viewport(list, LIST);
     col()
@@ -657,17 +673,11 @@ fn entries(window: &Window, document: &Document, target: &MenuTarget) -> Vec<Vec
     };
     let environment = &document.environment;
     if let Some(folder) = environment.folders.iter().find(|f| &f.uuid == uuid) {
-        let original = folder.name.clone();
         let target = uuid.clone();
         let rename = MenuItem::new("Rename").icon(&lucide::PENCIL).on_select_tx(
             move |window: &mut Window, tx| {
                 window.menu = None;
-                window.renaming = Some(Renaming {
-                    uuid: target.clone(),
-                    edit: TextEdit::new(&original),
-                    original: original.clone(),
-                });
-                tx.focus_when_shown("folder-name", true);
+                adding::rename(window, &target, tx);
             },
         );
         let toggle = edit_choice("Toggle its Routes", Edit::ToggleRoutesIn(uuid.clone()))

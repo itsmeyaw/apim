@@ -33,7 +33,7 @@ pub(crate) fn reveal(uuid: &str, tx: &mut Tx) {
 }
 
 /// The key of the tab of a Route.
-fn key(uuid: &str) -> String {
+pub(super) fn key(uuid: &str) -> String {
     format!("tab-{uuid}")
 }
 

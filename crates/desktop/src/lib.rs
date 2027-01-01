@@ -43,7 +43,7 @@ use crate::views::commands::{self, COMMANDS};
 use crate::views::openapi::Source;
 use crate::views::palette::Palette;
 use crate::views::preferences::PreferenceFields;
-use crate::views::{About, Half, MenuAt, Tab};
+use crate::views::{About, Half, MenuAt, New, Tab};
 
 const TITLE: &str = "Mockaw";
 const SIZE: (f32, f32) = (1100.0, 720.0);
@@ -241,8 +241,16 @@ impl Window {
         effects
     }
 
-    /// Applies `action` and carries out what follows from it.
+    /// Applies `action` and carries out what follows from it. The keyboard goes to what it adds.
     pub fn dispatch(&mut self, action: Action, tx: &mut Tx) {
+        let new = New::of(&action);
+        self.carry_out(action, tx);
+        if let Some(new) = new {
+            views::fill(self, new, tx);
+        }
+    }
+
+    fn carry_out(&mut self, action: Action, tx: &mut Tx) {
         motion::pace(&action, tx);
         self.tabs_move = match action {
             Action::CloseRoute(_) => motion::Tabs::Slide,

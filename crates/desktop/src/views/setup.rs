@@ -6,6 +6,7 @@ use rune_kit::{ControlSize, IconButton, IconButtonVariant, MenuItem};
 
 use crate::state::{Action, BucketChange, CallbackChange, Document, Edit, View};
 use crate::theme::{Theme, size, space};
+use crate::views::adding::escape_to;
 use crate::views::commands::{self, Command};
 use crate::views::widgets::{
     Lens, MenuAt, OpenMenu, at_end, delete_choice, input, lucide, menu, more, quiet,
@@ -22,6 +23,8 @@ const TOP: f32 = (size::HEADER - size::CONTROL) / 2.0;
 /// The Data Bucket or the Callback that is shown.
 struct Thing<'a> {
     one: &'static str,
+    /// The key of its row.
+    row: String,
     uuid: &'a str,
     name: &'a str,
     /// Its place among the others, and how many there are.
@@ -30,6 +33,14 @@ struct Thing<'a> {
     step: fn(bool) -> Edit,
     duplicate: Edit,
     delete: Edit,
+}
+
+fn bucket_key(uuid: &str) -> String {
+    format!("buckets-{uuid}")
+}
+
+fn callback_key(uuid: &str) -> String {
+    format!("callbacks-{uuid}")
 }
 
 fn thing(shown: View, document: &Document) -> Option<Thing<'_>> {
@@ -41,6 +52,7 @@ fn thing(shown: View, document: &Document) -> Option<Thing<'_>> {
             let bucket = document.selected_bucket()?;
             Some(Thing {
                 one: "Data Bucket",
+                row: bucket_key(&bucket.uuid),
                 uuid: &bucket.uuid,
                 name: &bucket.name,
                 index: data.iter().position(|b| b.uuid == bucket.uuid)?,
@@ -54,6 +66,7 @@ fn thing(shown: View, document: &Document) -> Option<Thing<'_>> {
             let callback = document.selected_callback()?;
             Some(Thing {
                 one: "Callback",
+                row: callback_key(&callback.uuid),
                 uuid: &callback.uuid,
                 name: &callback.name,
                 index: callbacks.iter().position(|c| c.uuid == callback.uuid)?,
@@ -130,7 +143,7 @@ pub(super) fn thing_header(
     const MENU: &str = "thing-actions";
     let k = &theme.kit;
     let thing = thing(shown, document);
-    let (one, called) = thing.map_or(("", ""), |thing| (thing.one, thing.name));
+    let (one, called, line) = thing.map_or_else(Default::default, |t| (t.one, t.name, t.row));
     let style = k.ty.ui_medium.lh(k.ty.ui_compact.line_height);
     let field = input(name, lens, move |window: &mut Window, text, tx| {
         window.dispatch(change(text), tx);
@@ -138,6 +151,7 @@ pub(super) fn thing_header(
     .label(format!("{one} name"))
     .placeholder("Name")
     .text_style(style)
+    .on_key(escape_to(line))
     .width(None);
     let field = quiet(field, name.text.is_empty(), k).key(key.to_owned());
     // Its words, not its edge, are in line with what is under it.
@@ -221,14 +235,14 @@ pub(super) fn list(
     let buckets = document.environment.data.iter().map(|bucket| {
         let uuid = bucket.uuid.clone();
         let selected = shown == View::Data && document.bucket.as_ref() == Some(&uuid);
-        let key = format!("buckets-{uuid}");
+        let key = bucket_key(&uuid);
         let show = move || Action::SelectBucket(uuid.clone());
         thing_line(key, &bucket.name, selected, show, theme)
     });
     let callbacks = document.environment.callbacks.iter().map(|callback| {
         let uuid = callback.uuid.clone();
         let selected = shown == View::Callbacks && document.callback.as_ref() == Some(&uuid);
-        let key = format!("callbacks-{uuid}");
+        let key = callback_key(&uuid);
         let show = move || Action::SelectCallback(uuid.clone());
         thing_line(key, &callback.name, selected, show, theme)
     });
