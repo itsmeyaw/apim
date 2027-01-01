@@ -4,6 +4,7 @@
 mod code;
 mod combo;
 mod confirm;
+mod copy;
 mod file;
 mod headers;
 mod help;
@@ -19,6 +20,7 @@ mod toggle;
 pub(super) use code::{BOX, Code, editor, format_json, framed};
 pub(super) use combo::{Combo, combo, query};
 pub(super) use confirm::{Confirm, confirm};
+pub(super) use copy::{Copy, copy, copy_line};
 pub(super) use file::{PathField, path_field};
 pub(super) use headers::headers;
 pub(super) use help::{at, explain, with_keys};

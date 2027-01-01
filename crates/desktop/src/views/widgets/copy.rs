@@ -1,0 +1,71 @@
+//! A button that copies and says so itself for a moment.
+
+use rune::{El, Tx, el, icon, row, text};
+use rune_kit::{Button, ButtonSkin, ButtonVariant, Kit, glyphs};
+
+use crate::Window;
+use crate::state::Action;
+use crate::theme::space;
+use crate::views::send;
+
+/// The size of the icons of the Kit's buttons.
+const ICON: f32 = 16.0;
+
+pub(crate) struct Copy<'a> {
+    pub(crate) label: &'a str,
+    pub(crate) variant: ButtonVariant,
+    /// What the button copies, as in [`Action::Copy`].
+    pub(crate) from: &'a str,
+}
+
+/// It keeps its width and its name while it says "Copied", so nothing moves and it keeps the focus.
+pub(crate) fn copy(
+    window: &Window,
+    Copy {
+        label,
+        variant,
+        from,
+    }: Copy<'_>,
+    press: impl Fn(&mut Window, &mut Tx) + 'static,
+    k: &Kit,
+) -> El {
+    let mut button = Button::new(label)
+        .icon(&glyphs::COPY)
+        .variant(variant)
+        .on_press(press)
+        .build(k);
+    if !window.workspace.copied(from) {
+        return button;
+    }
+    for child in &mut button.children {
+        *child = std::mem::replace(child, el()).opacity(0.0);
+    }
+    let skin = ButtonSkin::for_variant(k, variant);
+    let words = text("Copied").font(k.ty.ui_medium).color(skin.ink);
+    button.child(
+        row()
+            .key("copied")
+            .absolute(0.0, 0.0)
+            .w_full()
+            .h_full()
+            .center()
+            .gap(space::TIGHT)
+            .a11y_hidden()
+            .child(icon(&glyphs::CHECK, ICON).color(skin.icon))
+            .child(words),
+    )
+}
+
+/// A [`copy`] button for `line`, which is in sight beside it.
+pub(crate) fn copy_line(window: &Window, label: &str, line: String, k: &Kit) -> El {
+    let look = Copy {
+        label,
+        variant: ButtonVariant::Neutral,
+        from: &line.clone(),
+    };
+    let press = send(move || Action::Copy {
+        from: line.clone(),
+        text: line.clone(),
+    });
+    copy(window, look, press, k)
+}

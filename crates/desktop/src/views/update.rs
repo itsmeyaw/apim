@@ -3,7 +3,6 @@
 use rune::{El, ScrollSpec, Tx, col, row, text};
 use rune_kit::{
     Button, ButtonVariant, ControlSize, Dialog, IconButton, IconButtonVariant, Kit, Progress,
-    glyphs,
 };
 
 use crate::Window;
@@ -11,7 +10,7 @@ use crate::state::{Action, Install, Release, Step, Update, UpdateAction};
 use crate::theme::{Theme, space};
 use crate::update::RELEASES;
 use crate::views::preferences::set;
-use crate::views::widgets::{explained, lucide};
+use crate::views::widgets::{copy_line, explained, lucide};
 use crate::views::{section, send};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -120,7 +119,7 @@ fn words(words: impl Into<String>, k: &Kit) -> El {
 }
 
 /// A line to select or copy.
-fn copyable(line: String, k: &Kit) -> [El; 2] {
+fn copyable(window: &Window, line: String, k: &Kit) -> [El; 2] {
     let shown = text(line.clone())
         .key("update-command")
         .font(k.ty.mono)
@@ -128,12 +127,7 @@ fn copyable(line: String, k: &Kit) -> [El; 2] {
         .selectable(true)
         .wrap()
         .w_full();
-    let copy = Button::new("Copy")
-        .icon(&glyphs::COPY)
-        .variant(ButtonVariant::Neutral)
-        .on_press(move |_: &mut Window, tx: &mut Tx| tx.copy(line.clone()))
-        .build(k)
-        .key("update-copy");
+    let copy = copy_line(window, "Copy", line, k).key("update-copy");
     [shown, row().child(copy)]
 }
 
@@ -186,14 +180,14 @@ fn main_button(label: &str, key: &str, action: fn() -> UpdateAction, k: &Kit) ->
     button(label, key, ButtonVariant::Contrast, action, k)
 }
 
-fn no_key(k: &Kit) -> Content {
+fn no_key(window: &Window, k: &Kit) -> Content {
     let why = "This build of Mockaw cannot check for updates. Download new versions from:";
     let mut body = vec![words(why, k)];
-    body.extend(copyable(RELEASES.to_owned(), k));
+    body.extend(copyable(window, RELEASES.to_owned(), k));
     (body, vec![close("Close", k)])
 }
 
-fn available(release: &Release, install: Install, k: &Kit) -> Content {
+fn available(window: &Window, release: &Release, install: Install, k: &Kit) -> Content {
     let version = &release.version;
     let news = format!("Mockaw {version} is available. This is Mockaw {VERSION}.");
     let mut body = vec![words(news, k)];
@@ -206,7 +200,7 @@ fn available(release: &Release, install: Install, k: &Kit) -> Content {
     }
     let (why, line) = how(install, version);
     body.push(words(why, k));
-    body.extend(copyable(line, k));
+    body.extend(copyable(window, line, k));
     (body, vec![close("Close", k)])
 }
 
@@ -228,7 +222,7 @@ fn downloading(release: &Release, percent: Option<u8>, k: &Kit) -> Content {
 fn content(window: &Window, k: &Kit) -> Content {
     let update = &window.workspace.update;
     let Some(install) = update.install else {
-        return no_key(k);
+        return no_key(window, k);
     };
     let said = |line: String| vec![words(line, k)];
     match &update.step {
@@ -245,7 +239,7 @@ fn content(window: &Window, k: &Kit) -> Content {
             let again = main_button("Check again", "update-again", again, k);
             (said(reason.clone()), vec![close("Close", k), again])
         }
-        Step::Available(release) => available(release, install, k),
+        Step::Available(release) => available(window, release, install, k),
         Step::Downloading(release, percent) => downloading(release, *percent, k),
         Step::Ready(release) => {
             let install = || UpdateAction::Install;

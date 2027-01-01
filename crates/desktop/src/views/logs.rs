@@ -5,7 +5,7 @@ use std::borrow::Cow;
 
 use mockaw_core::Method;
 use mockaw_server::{Headers, Transaction};
-use rune::{Color, El, Icon, Key, KeyEvent, LiveRegion, ScrollSpec, TextStyle, Tx, col, row, text};
+use rune::{Color, El, Icon, Key, KeyEvent, ScrollSpec, TextStyle, Tx, col, row, text};
 use rune_kit::code_editor::CodeEditor;
 use rune_kit::shell::SplitPane;
 use rune_kit::{Button, ButtonVariant, Kit, MenuItem, glyphs};
@@ -21,8 +21,8 @@ use crate::theme::{Theme, space};
 use crate::views::commands::Command;
 use crate::views::routes::METHOD_WIDTH;
 use crate::views::widgets::{
-    Confirm, MenuAt, OpenMenu, at, caret, confirm, explain, framed, input, lucide, mark, menu,
-    toggle, with_icon, with_keys,
+    Confirm, Copy, MenuAt, OpenMenu, at, caret, confirm, copy, copy_line, explain, framed, input,
+    lucide, mark, menu, toggle, with_icon, with_keys,
 };
 use crate::views::{
     ROW_PADDING, centered, column_title, library, marked, muted, send, socket_log, title,
@@ -548,17 +548,21 @@ fn body_head(
         head = head.child(muted("Decompressed", theme));
     }
     if field.edit.is_some() {
-        let copy = Button::new("Copy")
-            .icon(&glyphs::COPY)
-            .variant(ButtonVariant::Ghost)
-            .on_press(move |window: &mut Window, tx: &mut Tx| {
-                let text = edit(window).and_then(|field| field.edit.as_ref());
-                if let Some(text) = text.map(|edit| edit.text.clone()) {
-                    tx.copy(text);
-                    tx.announce("Copied", LiveRegion::Polite);
-                }
-            })
-            .build(&theme.kit)
+        let logs = window.workspace.selected_environment().map(|e| &e.logs);
+        let from = logs.map_or_else(String::new, |logs| logs.part(key));
+        let look = Copy {
+            label: "Copy",
+            variant: ButtonVariant::Ghost,
+            from: &from.clone(),
+        };
+        let press = move |window: &mut Window, tx: &mut Tx| {
+            let text = edit(window).and_then(|field| field.edit.as_ref());
+            if let Some(text) = text.map(|edit| edit.text.clone()) {
+                let from = from.clone();
+                window.dispatch(Action::Copy { from, text }, tx);
+            }
+        };
+        let copy = copy(window, look, press, &theme.kit)
             .label(format!("Copy the {}", title.to_lowercase()))
             .key(format!("copy-{key}"));
         head = head.child(copy);
@@ -832,14 +836,14 @@ fn transaction_detail(
             theme,
         )
     });
-    let curl = button(
-        ("Copy as cURL", &glyphs::COPY),
-        "copy-curl",
-        ButtonVariant::Neutral,
-        || LogsAction::CopyAsCurl,
-        theme,
-    );
     let logs = &environment.logs;
+    let look = Copy {
+        label: "Copy as cURL",
+        variant: ButtonVariant::Neutral,
+        from: &logs.part("curl"),
+    };
+    let curl = send(|| logs_action(LogsAction::CopyAsCurl));
+    let curl = copy(window, look, curl, &theme.kit).key("copy-curl");
     let selected = logs.selected().map(|row| row.id.clone());
     let export = export_button(
         ("Export…", Some(&lucide::FILE_OUTPUT)),
@@ -881,7 +885,7 @@ fn detail(window: &Window, environment: &OpenEnvironment, theme: &Theme) -> El {
 }
 
 /// What to do for a first request: start the Mock Server, or send it this.
-fn first_step(environment: &OpenEnvironment, theme: &Theme) -> Option<El> {
+fn first_step(window: &Window, environment: &OpenEnvironment, theme: &Theme) -> Option<El> {
     let k = &theme.kit;
     let id = environment.id;
     match environment.server {
@@ -903,14 +907,7 @@ fn first_step(environment: &OpenEnvironment, theme: &Theme) -> Option<El> {
                 .color(k.c.text_base)
                 .selectable(true)
                 .wrap();
-            let copy = Button::new("Copy")
-                .icon(&glyphs::COPY)
-                .variant(ButtonVariant::Neutral)
-                .on_press(move |_: &mut Window, tx: &mut Tx| {
-                    tx.copy(command.clone());
-                    tx.announce("Copied", LiveRegion::Polite);
-                })
-                .build(k)
+            let copy = copy_line(window, "Copy", command, k)
                 .label("Copy the command")
                 .key("copy-command");
             let line = row()
@@ -947,7 +944,7 @@ pub(super) fn view(
             .key("no-requests")
             .child(title("No requests yet", theme))
             .child(muted(hint, theme))
-            .children(first_step(environment, theme))
+            .children(first_step(window, environment, theme))
     } else {
         let mut rows = col()
             .key("log-column")

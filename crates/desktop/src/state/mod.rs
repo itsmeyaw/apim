@@ -52,6 +52,8 @@ const CONFIRM_TIME: Duration = Duration::from_secs(4);
 const UNDO_TIME: Duration = Duration::from_secs(8);
 /// How long good news stays on screen, as in Mockoon.
 const NOTE_TIME: Duration = Duration::from_secs(5);
+/// How long a button that copies says so.
+const COPIED_TIME: Duration = Duration::from_secs(3);
 /// A restart that takes this long is said to be one. Requests are refused while it lasts.
 const SLOW_RESTART: Duration = Duration::from_secs(2);
 
@@ -164,6 +166,13 @@ pub enum Action {
     Arm(String),
     /// The second press did not come in time.
     Disarm(u64),
+    /// Puts `text` on the clipboard, which the button that is for `from` then says.
+    Copy {
+        from: String,
+        text: String,
+    },
+    /// The time to say that something was copied is over, for the copy with this number.
+    CopiedOver(u64),
     /// The time to undo this deletion is over.
     HideUndo(u64),
     /// Nothing was edited for a moment after the edit with this number.
@@ -312,6 +321,9 @@ pub struct Workspace {
     /// The key of what was pressed once and asks for a second press, and which press that was.
     armed: Option<(String, u64)>,
     arms: u64,
+    /// What was copied a moment ago, and which copy that was.
+    copied: Option<(String, u64)>,
+    copies: u64,
     /// The user asked to quit, and the app waits for the files to be written.
     pub quitting: bool,
     list: List,
@@ -365,6 +377,24 @@ impl Workspace {
         vec![Effect::Later(CONFIRM_TIME, disarm)]
     }
 
+    /// Whether the text that is for `from` was copied a moment ago.
+    pub fn copied(&self, from: &str) -> bool {
+        self.copied
+            .as_ref()
+            .is_some_and(|(copied, _)| copied == from)
+    }
+
+    fn copy(&mut self, from: String, text: String) -> Vec<Effect> {
+        self.copies += 1;
+        self.copied = Some((from, self.copies));
+        let over = Box::new(Action::CopiedOver(self.copies));
+        vec![
+            Effect::Copy(text),
+            Effect::Announce("Copied".to_owned()),
+            Effect::Later(COPIED_TIME, over),
+        ]
+    }
+
     /// What the user does next takes back a first press.
     fn disarm_for(&mut self, action: &Action) {
         if matches!(
@@ -415,12 +445,10 @@ impl Workspace {
         self.disarm_for(&action);
         match action {
             Action::Arm(key) => self.arm(key),
-            Action::Launch(_) | Action::StartWhenLoaded(_) => self.launch(action),
-            Action::ListRead {
-                remembered,
-                problem,
-                writable,
-            } => self.list_read(remembered, problem, writable),
+            Action::Copy { from, text } => self.copy(from, text),
+            Action::Launch(_) | Action::StartWhenLoaded(_) | Action::ListRead { .. } => {
+                self.launch(action)
+            }
             Action::Open(paths) => self.open(paths),
             Action::Create(path) => self.create(path),
             Action::Retry(id) => self.retry(id),
@@ -463,6 +491,7 @@ impl Workspace {
             Action::AppUpdate(action) => self.update(action),
             Action::DismissUndo
             | Action::Disarm(_)
+            | Action::CopiedOver(_)
             | Action::HideUndo(_)
             | Action::HideNote(_)
             | Action::DismissRepairs(_)
@@ -490,6 +519,11 @@ impl Workspace {
                 self.start_when_loaded = paths;
                 Vec::new()
             }
+            Action::ListRead {
+                remembered,
+                problem,
+                writable,
+            } => self.list_read(remembered, problem, writable),
             _ => Vec::new(),
         }
     }
@@ -600,6 +634,9 @@ impl Workspace {
             Action::DismissUndo => self.undo = None,
             Action::Disarm(press) => {
                 self.armed = self.armed.take().filter(|(_, armed)| *armed != press);
+            }
+            Action::CopiedOver(number) => {
+                self.copied = self.copied.take().filter(|(_, copy)| *copy != number);
             }
             Action::HideUndo(number) => {
                 self.undo = self.undo.take().filter(|undo| undo.number != number);

@@ -4,14 +4,16 @@ use mockaw_server::MAX_TRANSACTIONS;
 use rune::{El, FileDialogOptions, TextEdit, Tx, col, el, row, text};
 use rune_kit::{
     Button, ButtonVariant, Dialog, Field, Kit, NumberField, NumberFieldState, SegmentedControl,
-    SelectOption, TextInput, glyphs,
+    SelectOption, TextInput,
 };
 
 use crate::Window;
 use crate::motion::sliding;
 use crate::state::{Action, Settings, ThemeChoice, WatchMode};
 use crate::theme::{Theme, space};
-use crate::views::widgets::{Choice, explain, explained, halves, labelled, select, toggle};
+use crate::views::widgets::{
+    Choice, copy_line, explain, explained, halves, labelled, select, toggle,
+};
 use crate::views::{hint, section, update};
 
 /// What is in the fields of the dialog.
@@ -223,7 +225,7 @@ fn prefix(fields: &PreferenceFields, theme: &Theme) -> El {
 }
 
 /// The token of the Admin API, to copy into a client.
-fn token(token: &str, k: &Kit) -> El {
+fn token(window: &Window, token: &str, k: &Kit) -> El {
     let copied = token.to_owned();
     let shown = text(token.to_owned())
         .key("admin-token")
@@ -232,12 +234,7 @@ fn token(token: &str, k: &Kit) -> El {
         .selectable(true)
         .wrap()
         .w_full();
-    let copy = Button::new("Copy token")
-        .icon(&glyphs::COPY)
-        .variant(ButtonVariant::Neutral)
-        .on_press(move |_: &mut Window, tx: &mut Tx| tx.copy(copied.clone()))
-        .build(k)
-        .key("copy-token");
+    let copy = copy_line(window, "Copy token", copied, k).key("copy-token");
     let lines = col()
         .w_full()
         .gap(space::NEAR)
@@ -299,7 +296,7 @@ fn servers(window: &Window, fields: &PreferenceFields, theme: &Theme) -> El {
     rows.extend(
         shown
             .filter(|_| settings.admin_api)
-            .map(|shown| token(shown, k)),
+            .map(|shown| token(window, shown, k)),
     );
     let about = "Restart a running Mock Server to apply changes made here.";
     section("Mock Servers", Some(about), rows, theme)

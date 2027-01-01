@@ -759,6 +759,52 @@ fn right_click(rt: &mut Runtime<Window>, name: &str) {
     rt.frame(1.0 / 60.0);
 }
 
+/// Whether the button `key` says that it has copied.
+fn says_copied(rt: &Runtime<Window>, key: &str) -> bool {
+    let within = format!("{key}/copied");
+    rt.elements()
+        .iter()
+        .any(|e| !e.exiting && e.path.contains(&within))
+}
+
+#[test]
+fn a_button_that_copies_says_so_itself_for_three_seconds_and_nothing_moves() {
+    let folder = Folder::new();
+    let hello = route(1, "get", "first", json!({ "body": "hello" }));
+    let file = folder.environment("mock.json", &environment("Mock", 0, &[hello]));
+    let mut rt = started(&folder, &[&file], &["Mock"]);
+    let port = port(&rt.state, "Mock");
+    show_logs(&mut rt);
+    get(port, "/first");
+    wait(&mut rt, "the request", |w| listed(w) == 1);
+    click(&mut rt, "option", "GET /first 200");
+    let places = |rt: &Runtime<Window>| -> Vec<(String, [f32; 4])> {
+        let elements = rt.elements().into_iter();
+        let others = elements.filter(|e| !e.path.contains("/copied"));
+        others.map(|e| (e.path, e.rect)).collect()
+    };
+    let before = places(&rt);
+    for (name, key) in [
+        ("Copy as cURL", "copy-curl"),
+        ("Copy the response body", "copy-response-body"),
+    ] {
+        click(&mut rt, "button", name);
+        let pressed = Instant::now();
+        rt.frame(1.0 / 60.0);
+        assert!(says_copied(&rt, key));
+        assert_eq!(places(&rt), before, "{name}");
+        // It is still named for what it does.
+        assert!(rt.find_by_role("button", name).is_ok());
+        while says_copied(&rt, key) {
+            assert!(pressed.elapsed() < Duration::from_secs(10), "{name}");
+            thread::sleep(Duration::from_millis(20));
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(pressed.elapsed() >= Duration::from_secs(3), "{name}");
+        assert_eq!(places(&rt), before, "{name}");
+    }
+}
+
 #[test]
 fn a_rows_menu_copies_its_request_as_curl() {
     let folder = Folder::new();
@@ -776,9 +822,10 @@ fn a_rows_menu_copies_its_request_as_curl() {
     click(&mut rt, "menuitem", "Copy as cURL");
     let copied = clipboard.text().map_or_else(String::new, |t| t.to_string());
     assert!(copied.contains("/first'"), "{copied}");
-    // Said in the detail of that request.
-    let text = shown(&rt);
-    assert!(text.contains("Copied as cURL"), "{text}");
+    // Said by the button in the detail of that request, and not by that of another.
+    assert!(says_copied(&rt, "copy-curl"));
+    click(&mut rt, "option", "GET /second 404");
+    assert!(!says_copied(&rt, "copy-curl"));
     // The button that exports has no such item.
     click(&mut rt, "button", "Export this request as HAR");
     assert!(rt.find_by_role("menuitem", "Copy as cURL").is_err());

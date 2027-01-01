@@ -2,14 +2,14 @@
 
 use mockaw_core::{Environment, TlsType};
 use rune::{El, ScrollSpec, TextEdit, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, glyphs};
+use rune_kit::{Button, ButtonVariant};
 
 use crate::Window;
 use crate::state::{Action, Edit, Setting, TlsChange};
 use crate::theme::{Theme, space};
 use crate::views::widgets::{
-    Choice, Lens, Number, PathField, explain, halves, input, labelled, lens, number, number_lens,
-    options, path_field, select, toggle,
+    Choice, Lens, Number, PathField, copy_line, explain, halves, input, labelled, lens, number,
+    number_lens, options, path_field, select, toggle,
 };
 use crate::views::{hint, section};
 
@@ -240,7 +240,7 @@ fn passphrase(window: &Window, theme: &Theme) -> El {
 }
 
 /// Where the certificate made by the app is, when it is the one that will be served.
-fn self_signed(environment: &Environment, theme: &Theme) -> Option<El> {
+fn self_signed(window: &Window, environment: &Environment, theme: &Theme) -> Option<El> {
     let options = &environment.tls_options;
     let own = match options.kind {
         TlsType::Pfx => !options.pfx_path.is_empty(),
@@ -253,11 +253,7 @@ fn self_signed(environment: &Environment, theme: &Theme) -> Option<El> {
     let k = &theme.kit;
     let shown = path.display().to_string();
     let copied = shown.clone();
-    let copy = Button::new("Copy path")
-        .icon(&glyphs::COPY)
-        .variant(ButtonVariant::Neutral)
-        .on_press(move |_: &mut Window, tx: &mut Tx| tx.copy(copied.clone()))
-        .build(k)
+    let copy = copy_line(window, "Copy path", copied, k)
         .label("Copy the certificate path")
         .key("copy-certificate");
     let words = "Without files of your own, Mockaw serves a self-signed certificate. Import this \
@@ -311,7 +307,7 @@ fn security(window: &Window, environment: &Environment, theme: &Theme, layer: &m
     fields.push(labelled("Certificate format", kind, k).max_w(260.0));
     fields.extend(certificate_files(window, options_.kind, theme));
     fields.push(passphrase(window, theme));
-    fields.extend(self_signed(environment, theme));
+    fields.extend(self_signed(window, environment, theme));
     section("TLS", None, fields, theme).key("tls-section")
 }
 

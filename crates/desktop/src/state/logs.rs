@@ -207,6 +207,12 @@ impl Logs {
         (!hidden).then_some(selected)
     }
 
+    /// Names `part` of the selected entry, apart from that of any other.
+    pub fn part(&self, part: &str) -> String {
+        let id = self.selected().map_or("", |row| row.id.as_str());
+        format!("{part} {id}")
+    }
+
     /// Every entry kept, newest first, and no more than the limit of the list.
     fn kept(&self) -> Vec<LogRow> {
         let transactions = self.store.list().into_iter().rev().map(LogRow::new);
@@ -562,13 +568,19 @@ impl Workspace {
         let (Some(origin), Some(transaction)) = (entry.origin(), transaction) else {
             return Vec::new();
         };
-        let (words, copy) = match curl::command(transaction, &origin) {
-            Ok(command) => ("Copied as cURL".to_owned(), Some(Effect::Copy(command))),
-            Err(reason) => (reason, None),
-        };
-        let said = Effect::Announce(words.clone());
-        entry.logs.notice = Some(Notice { words, route: None });
-        copy.into_iter().chain([said]).collect()
+        match curl::command(transaction, &origin) {
+            Ok(command) => {
+                let from = entry.logs.part("curl");
+                // A reason why the last thing did not work is over. A Route that was made stays.
+                entry.logs.notice.take_if(|notice| notice.route.is_none());
+                self.copy(from, command)
+            }
+            Err(words) => {
+                let said = Effect::Announce(words.clone());
+                entry.logs.notice = Some(Notice { words, route: None });
+                vec![said]
+            }
+        }
     }
 
     fn go_to_route(&mut self, route: &str, response: &str) {
