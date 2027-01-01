@@ -290,7 +290,10 @@ fn toasts(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
     let shown = [note(window, k), undo(window, k)];
     let mut shown = shown.into_iter().flatten().peekable();
     if shown.peek().is_some() {
-        let region = shown.fold(ToastRegion::new(), ToastRegion::toast);
+        // In the corner of the panel, which has its own distance from the window.
+        let inset = Some(space::NEAR + space::APART);
+        let region = ToastRegion::new().pin(None, None, inset, inset);
+        let region = shown.fold(region, ToastRegion::toast);
         layer.push(region.build(k));
     }
 }

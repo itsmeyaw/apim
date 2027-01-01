@@ -211,7 +211,7 @@ pub(super) fn menu(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
 
 fn choose_mockoon_folder(_: &mut Window, tx: &mut Tx) {
     let options = FileDialogOptions {
-        title: "Mockoon's Data Folder".into(),
+        title: "Mockoon’s Data Folder".into(),
         ..FileDialogOptions::default()
     };
     tx.open_folder(options, |window: &mut Window, answer, tx| match answer {
@@ -279,7 +279,7 @@ pub(super) fn offer(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
         "No Mockoon Environments found. If Mockoon keeps its data in another folder, as the \
          portable version does, choose that folder."
     } else {
-        "Copies them into Mockaw. Mockoon's files stay unchanged."
+        "Copies them into Mockaw. Mockoon’s files stay unchanged."
     };
     let list = scrolling_rows(
         col().key("candidates").max_h(320.0).children(
@@ -315,7 +315,7 @@ fn offer_footer(chosen: usize, theme: &Theme) -> El {
         .child(
             Button::new("Choose folder…")
                 .variant(ButtonVariant::Neutral)
-                .help("Choose Mockoon's data folder")
+                .help("Choose Mockoon’s data folder")
                 .on_press(choose_mockoon_folder)
                 .build(k)
                 .key("mockoon-folder"),

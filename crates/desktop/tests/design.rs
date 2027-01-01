@@ -10,7 +10,7 @@ use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 
 use common::{Folder, get, named, port, shown, wait, window};
-use mockaw_desktop::state::{Action, Install, Release, Server, Step, View};
+use mockaw_desktop::state::{Action, Edit, Install, Release, Server, Step, View};
 use mockaw_desktop::{Launch, Places, Window};
 use rune::{ElementInfo, Env, Key, Mods, Runtime};
 use serde_json::{Value, json};
@@ -1103,6 +1103,19 @@ fn a_notice_is_inside_the_panel_with_its_words_in_line_with_the_title() {
     let name = keyed(&rt, "environment-name");
     assert_eq!(words.rect[0], name.rect[0]);
     assert!(notice[1] >= name.rect[1] + name.rect[3]);
+}
+
+#[test]
+fn a_notice_in_the_corner_is_as_far_from_both_edges_of_the_panel() {
+    let folder = Folder::new();
+    let mut rt = open(&folder);
+    rt.update(|window, tx| {
+        window.dispatch(Action::Edit(Edit::Delete(HELLO.to_owned())), tx);
+    });
+    settle(&mut rt);
+    let (panel, notice) = (keyed(&rt, "main").rect, keyed(&rt, "toast-region").rect);
+    assert_eq!(panel[0] + panel[2] - notice[0] - notice[2], 12.0);
+    assert_eq!(panel[1] + panel[3] - notice[1] - notice[3], 12.0);
 }
 
 #[test]
