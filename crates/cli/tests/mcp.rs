@@ -2295,7 +2295,7 @@ fn a_whole_number_may_be_written_as_a_decimal() {
 }
 
 #[test]
-fn a_decimal_that_is_not_surely_a_whole_number_is_refused_by_name() {
+fn a_number_that_is_not_surely_a_whole_one_is_refused_by_name() {
     let home = Home::new("exact");
     let file = whole_environment(&home, "named/first.json", &environment(FIRST, "First"));
     let mut client = Client::new(home.command(&["--data-dir", "named"]));
@@ -2322,19 +2322,22 @@ fn a_decimal_that_is_not_surely_a_whole_number_is_refused_by_name() {
             "{number}: {latency:?} {text}"
         );
     }
-    // From 2^50 on, a decimal may be read as another number, such as 2^53 + 1 as 2^53, or with a
-    // fraction, as the second is.
-    for number in [
-        "1.5",
-        "1928893932076604.00",
-        "1125899906842624.0",
-        "9007199254740991.0",
-        "9007199254740992.0",
-        "9007199254740993.0",
-        "18446744073709551615.0",
+    // From 2^50 on, a decimal may be read as another number, so the message has the one that was
+    // read.
+    for (number, read) in [
+        ("1.5", "1.5"),
+        ("1928893932076604.00", "1928893932076604.2"),
+        ("-1", "-1"),
+        ("-1.0", "-1.0"),
+        ("1125899906842624.0", "1125899906842624.0"),
+        ("9007199254740991.0", "9007199254740990.0"),
+        ("9007199254740992.0", "9007199254740992.0"),
+        ("9007199254740993.0", "9007199254740994.0"),
+        ("18446744073709551615.0", "1.8446744073709552e+19"),
     ] {
         let (failed, text, latency) = send(number);
-        assert!(failed && text.contains("`latency`"), "{number}: {text}");
+        let why = format!("Invalid arguments: `latency`: {read} is not a whole number in range");
+        assert_eq!((failed, text), (true, why), "{number}");
         assert_eq!(latency, Some(1_125_899_906_842_623), "{number}");
     }
     client.close();
