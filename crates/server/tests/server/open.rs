@@ -112,6 +112,8 @@ async fn a_file_that_cannot_be_read_says_why() {
 async fn a_reference_is_followed_to_files_up_to_a_size() {
     let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("open-references");
     fs::create_dir_all(&folder).expect("creates");
+    // On Windows a path whose links were followed is written in another way.
+    let folder = fs::canonicalize(folder).expect("is there");
     let pet = r#"{ "type": "string" }"#;
     fs::write(folder.join("pet.json"), pet).expect("writes");
     let schema = json!({ "schema": { "$ref": "pet.json" } });

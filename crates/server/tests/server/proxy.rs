@@ -18,7 +18,7 @@ use hyper_util::rt::TokioIo;
 use mockaw_server::{AdminApi, Event, Options, http_client};
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
-use tokio::net::{TcpListener, TcpSocket, TcpStream};
+use tokio::net::{TcpListener, TcpStream};
 use tokio::time::timeout;
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
@@ -111,14 +111,10 @@ async fn tls_target(respond: Respond) -> SocketAddr {
     address
 }
 
-#[expect(clippy::expect_used, reason = "a test helper fails the test")]
-/// An address that refuses connections while the socket is kept, so that no other test takes it.
-fn nowhere() -> (SocketAddr, TcpSocket) {
-    let socket = TcpSocket::new_v4().expect("socket");
-    socket
-        .bind(SocketAddr::from(([127, 0, 0, 1], 0)))
-        .expect("bind");
-    (socket.local_addr().expect("address"), socket)
+/// An address that refuses connections. Port 0 never gives this port to another test, and macOS
+/// does not refuse connections to one that is only bound.
+fn nowhere() -> SocketAddr {
+    SocketAddr::from(([127, 0, 0, 1], 1))
 }
 
 fn proxying(host: &str) -> Value {
@@ -594,7 +590,7 @@ async fn expect_100_continue_is_answered_here() {
 
 #[tokio::test]
 async fn an_unreachable_target_is_a_gateway_error_and_the_server_goes_on() {
-    let (address, _kept) = nowhere();
+    let address = nowhere();
     let routes = [route("get", "own", "own")];
     let server = start(&routes, proxying(&format!("http://{address}"))).await;
 
@@ -617,8 +613,7 @@ async fn an_unreachable_target_is_a_gateway_error_and_the_server_goes_on() {
 /// The client is still sending when the target turns out to be unreachable.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_unreachable_target_is_a_gateway_error_for_a_large_request_too() {
-    let (address, _kept) = nowhere();
-    let server = proxy_to(address).await;
+    let server = proxy_to(nowhere()).await;
     let mut request = b"POST /away HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\
         Content-Length: 8388608\r\n\r\n"
         .to_vec();
@@ -693,7 +688,7 @@ async fn a_target_that_stops_mid_body_cuts_the_answer_short_and_is_reported() {
 
 #[tokio::test]
 async fn no_name_or_password_of_the_proxy_host_is_told() {
-    let (nowhere, _kept) = nowhere();
+    let nowhere = nowhere();
     let plain = target(describe).await;
     for host in [
         format!("http://alice:proxysecret@{nowhere}"),
