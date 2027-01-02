@@ -685,3 +685,61 @@ fn keep_mine_writes_also_what_was_saved_before() {
     });
     assert_eq!(port, Some(3000), "{effects:?}");
 }
+
+const FOLDER: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const INSIDE: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const ROUTE: &str = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+
+/// An Environment with a Folder that holds a Route, and behind it another Route.
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+fn with_folder() -> Box<Opened> {
+    let json = format!(
+        r#"{{"lastMigration":33,"name":"Shop","port":3000,
+        "folders":[{{"uuid":"{FOLDER}","name":"F","children":[{{"type":"route","uuid":"{INSIDE}"}}]}}],
+        "routes":[
+            {{"uuid":"{INSIDE}","type":"http","method":"get","endpoint":"a","responses":[]}},
+            {{"uuid":"{ROUTE}","type":"http","method":"get","endpoint":"a","responses":[]}}],
+        "rootChildren":[{{"type":"folder","uuid":"{FOLDER}"}},{{"type":"route","uuid":"{ROUTE}"}}]}}"#
+    );
+    Box::new(Environment::parse_or_repair(&json).expect("an Environment"))
+}
+
+/// Two Environments whose Mock Servers run. The first is selected and shows its second Route; its
+/// Folder is closed.
+fn two_running() -> Workspace {
+    let mut workspace = workspace(&["/a", "/b"]);
+    let ids: Vec<EnvironmentId> = workspace.environments.iter().map(|e| e.id).collect();
+    for id in ids {
+        workspace.apply(Action::Loaded(id, Ok(with_folder())));
+        workspace.apply(Action::Server(ServerAction::Start(id)));
+        workspace.apply(Action::Server(ServerAction::Started(id, Ok(3000))));
+    }
+    workspace.apply(Action::SelectRoute(ROUTE.to_owned()));
+    workspace.apply(Action::ToggleFolder(FOLDER.to_owned()));
+    workspace
+}
+
+#[test]
+fn a_folder_is_remembered_only_if_it_opens_or_closes() {
+    let mut workspace = two_running();
+    workspace.apply(Action::SelectRoute(INSIDE.to_owned()));
+    let closed = |effects: &[Effect]| list_of(effects).map(|r| r.collapsed_folders.len());
+    let toggle = || Action::ToggleFolder(FOLDER.to_owned());
+    assert_eq!(closed(&workspace.apply(toggle())), Some(1));
+    // The Route is shown already: only its Folder opens.
+    let effects = workspace.apply(Action::SelectRoute(INSIDE.to_owned()));
+    assert_eq!(closed(&effects), Some(0), "{effects:?}");
+
+    // With a filter all Folders are open.
+    workspace.apply(Action::Filter("a".to_owned()));
+    let effects = workspace.apply(toggle());
+    assert!(effects.is_empty(), "{effects:?}");
+}
+
+#[test]
+fn a_folder_that_a_moved_route_opens_is_remembered() {
+    let mut workspace = two_running();
+    let effects = workspace.apply(Action::Edit(Edit::MoveIn(ROUTE.to_owned())));
+    let remembered = list_of(&effects).expect("the list is saved");
+    assert!(remembered.collapsed_folders.is_empty(), "{effects:?}");
+}

@@ -11,7 +11,7 @@ use super::parts::{
 };
 use super::{
     Action, BackgroundEffect, Dismiss, Document, Effect, EnvironmentId, Row, RowItem, UNDO_TIME,
-    Undo, View, Workspace, tabs,
+    Undo, View, Workspace, kept,
 };
 
 /// A change to the selected Environment, or to its selected Route and Response.
@@ -446,7 +446,7 @@ impl Workspace {
             return Vec::new();
         };
         let toggles = matches!(edit, Edit::ToggleRoute(_) | Edit::ToggleRoutesIn(_));
-        let before = tabs(document);
+        let before = kept(document);
         let deletes = match &edit {
             Edit::Delete(uuid) if document.knows(uuid) => Some(uuid.clone()),
             _ => None,
@@ -466,7 +466,7 @@ impl Workspace {
         } else if toggles {
             document.list();
         }
-        let moved = tabs(document) != before;
+        let moved = kept(document) != before;
         let mut effects = Vec::new();
         if let Some((removed, words)) = removed {
             self.deletions += 1;
