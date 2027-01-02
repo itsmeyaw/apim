@@ -24,6 +24,8 @@ type Row = (
     Option<&'static str>,
 );
 
+/// None may leave the machine: a name that would be looked up holds an escaped character, which no
+/// host may, or stands in a path.
 const URLS: &[Row] = &[
     (
         "http://zoe:hunter@localhost:1/x",
@@ -63,25 +65,25 @@ const URLS: &[Row] = &[
         Some("http://localhost:1/x"),
     ),
     (
-        "http://zoe:hunter@s3cret/s3cret@localhost:1/x",
+        "http://zoe:hunter@s3cret%21/s3cret@localhost:1/x",
         "http://[REDACTED]@localhost:1/x",
         "http://[REDACTED]@localhost:1/x",
         Some("http://localhost:1/x"),
     ),
     (
-        "http://zoe:hunter/s3cret@localhost:1/x",
+        "http://zoe%40a:hunter/s3cret@localhost:1/x",
         "http://[REDACTED]@localhost:1/x",
         "http://[REDACTED]@localhost:1/x",
         Some("http://localhost:1/x"),
     ),
     (
-        "http://zoe:hunter?s3cret@localhost:1/x",
+        "http://zoe%40a:hunter?s3cret@localhost:1/x",
         "http://[REDACTED]@localhost:1/x",
         "http://[REDACTED]@localhost:1/x",
         Some("http://localhost:1/x"),
     ),
     (
-        "http://zoe:hunter#s3cret@localhost:1/x",
+        "http://zoe%40a:hunter#s3cret@localhost:1/x",
         "http://[REDACTED]@localhost:1/x",
         "http://[REDACTED]@localhost:1/x",
         Some("http://localhost:1/x"),
@@ -94,19 +96,19 @@ const URLS: &[Row] = &[
     ),
     // Its start looks like a port.
     (
-        "http://zoe:12/s3cret@localhost:1/x",
+        "http://zoe%40a:12/s3cret@localhost:1/x",
         "http://[REDACTED]@localhost:1/x",
         "http://[REDACTED]@localhost:1/x",
         Some("http://localhost:1/x"),
     ),
     (
-        "http://zoe:12?s3cret@localhost:1/x",
+        "http://zoe%40a:12?s3cret@localhost:1/x",
         "http://[REDACTED]@localhost:1/x",
         "http://[REDACTED]@localhost:1/x",
         Some("http://localhost:1/x"),
     ),
     (
-        "http://zoe:12#s3cret@localhost:1/x",
+        "http://zoe%40a:12#s3cret@localhost:1/x",
         "http://[REDACTED]@localhost:1/x",
         "http://[REDACTED]@localhost:1/x",
         Some("http://localhost:1/x"),
@@ -118,16 +120,16 @@ const URLS: &[Row] = &[
         Some("http://localhost:1/x"),
     ),
     (
-        "http://zoe.hunter:99999/s3cret@localhost:1/x",
+        "http://zoe%40a.hunter:99999/s3cret@localhost:1/x",
         "http://[REDACTED]@localhost:1/x",
         "http://[REDACTED]@localhost:1/x",
         Some("http://localhost:1/x"),
     ),
     (
-        "http://[zoe:hunter]/s3cret@localhost:1/x",
-        "http://[REDACTED]@localhost:1/x",
-        "http://[REDACTED]@localhost:1/x",
-        Some("http://localhost:1/x"),
+        "//[zoe:hunter]/s3cret@localhost:1/x",
+        "http://localhost:1//[REDACTED]@localhost:1/x",
+        "[REDACTED]@localhost:1/x",
+        Some("http://localhost:1//[REDACTED]@localhost:1/x"),
     ),
     // No scheme.
     (
@@ -205,17 +207,17 @@ const URLS: &[Row] = &[
         Some("http://localhost:1/x"),
     ),
     (
-        "ht\ttp://zoe:hun\nter/s3cret@localhost:1/x",
+        "ht\ttp://zoe%40a:hun\nter/s3cret@localhost:1/x",
         "http://[REDACTED]@localhost:1/x",
         "[REDACTED]@localhost:1/x",
         Some("http://localhost:1/x"),
     ),
     // An `@` that ends no password. The `proxyHost` needs none, so there all before it goes.
     (
-        "https://example.test/?mail=a@b",
-        "https://example.test/?mail=a@b",
+        "https://127.0.0.1:1/?mail=a@b",
+        "https://127.0.0.1:1/?mail=a@b",
         "https://[REDACTED]@b",
-        Some("https://example.test/?mail=a@b"),
+        Some("https://127.0.0.1:1/?mail=a@b"),
     ),
     (
         "http://localhost:1?mail=a@b",
@@ -248,10 +250,10 @@ const URLS: &[Row] = &[
         Some("http://[::1]:1/a@b"),
     ),
     (
-        "http://[::1]/a@b",
-        "http://[::1]/a@b",
-        "http://[REDACTED]@b",
-        Some("http://[::1]/a@b"),
+        "//[::1]/a@b",
+        "http://localhost:1//[::1]/a@b",
+        "[REDACTED]@b",
+        Some("http://localhost:1//[::1]/a@b"),
     ),
     (
         "/x?mail=a@b",
@@ -265,12 +267,43 @@ const URLS: &[Row] = &[
         "[REDACTED]@b",
         Some("http://localhost:1//example.test/?mail=a@b"),
     ),
-    // This may be a password too, but reads as a host with its port.
+    // One of each: it ends a password, and it is a part of the rest.
     (
-        "http://first.last:12/x@localhost:1/",
-        "http://first.last:12/x@localhost:1/",
-        "http://[REDACTED]@localhost:1/",
-        Some("http://first.last:12/x@localhost:1/"),
+        "http://zoe:hunter@localhost:1/private?mail=a@b",
+        "http://[REDACTED]@localhost:1/private?mail=a@b",
+        "http://[REDACTED]@b",
+        Some("http://localhost:1/private?mail=a@b"),
+    ),
+    (
+        "http://zoe:hunter@s3cret@127.0.0.1:1/a@b",
+        "http://[REDACTED]@127.0.0.1:1/a@b",
+        "http://[REDACTED]@b",
+        Some("http://127.0.0.1:1/a@b"),
+    ),
+    (
+        "http://zoe:hunter@[::1]:1/#a@b",
+        "http://[REDACTED]@[::1]:1/#a@b",
+        "http://[REDACTED]@b",
+        Some("http://[::1]:1/"),
+    ),
+    (
+        "//zoe:hunter@example.test?mail=a@b",
+        "http://localhost:1//[REDACTED]@example.test?mail=a@b",
+        "[REDACTED]@b",
+        Some("http://localhost:1//[REDACTED]@example.test?mail=a@b"),
+    ),
+    // Not clearly a host after the first `@`.
+    (
+        "//zoe:hunter@localhost:99999/s3cret@localhost:1/x",
+        "http://localhost:1//[REDACTED]@localhost:1/x",
+        "[REDACTED]@localhost:1/x",
+        Some("http://localhost:1//[REDACTED]@localhost:1/x"),
+    ),
+    (
+        "//zoe:hunter@s3cret/s3cret@localhost:1/x",
+        "http://localhost:1//[REDACTED]@localhost:1/x",
+        "[REDACTED]@localhost:1/x",
+        Some("http://localhost:1//[REDACTED]@localhost:1/x"),
     ),
 ];
 
@@ -278,6 +311,17 @@ fn assert_hidden(told: &str, url: &str) {
     for secret in SECRETS {
         assert!(!told.contains(secret), "{url:?}: {told}");
     }
+}
+
+/// Whether a request failed before it was sent or at a closed port, without an answer from anywhere.
+fn stayed_here(error: &str) -> bool {
+    let reasons = [
+        "Invalid URL",
+        "includes credentials",
+        "Proxy Mode is off",
+        "refused",
+    ];
+    reasons.iter().any(|reason| error.contains(reason))
 }
 
 /// The Admin API's list of what was kept.
@@ -345,7 +389,7 @@ async fn called(urls: &[&str], own: &str) -> (Server, Vec<Arc<Transaction>>) {
             sleep(Duration::from_millis(5)).await;
         }
     };
-    let records = timeout(Duration::from_secs(60), all).await;
+    let records = timeout(Duration::from_secs(30), all).await;
     let records = records.expect("all are recorded");
     (server, records)
 }
@@ -359,7 +403,9 @@ async fn a_callback_tells_no_name_or_password() {
     for (&(url, shown, ..), record) in URLS.iter().zip(&records) {
         assert_eq!(record.path, shown, "{url:?}");
         assert_hidden(&record.query, url);
-        assert_hidden(&record.log_entry().to_string(), url);
+        let entry = record.log_entry().to_string();
+        assert!(stayed_here(&entry), "{url:?}: {entry}");
+        assert_hidden(&entry, url);
     }
     let told = told(&server);
     assert!(told.iter().any(|one| one.contains("Invalid URL: ")));
@@ -408,6 +454,7 @@ async fn proxy_mode_tells_no_name_or_password() {
             told.contains(&failed) || told.contains(&off),
             "{url:?}: {told}"
         );
+        assert!(stayed_here(&told), "{url:?}: {told}");
         assert_hidden(&told, url);
         assert_hidden(reply.text(), url);
         assert_hidden(&admin_logs(&server).await, url);
@@ -416,7 +463,8 @@ async fn proxy_mode_tells_no_name_or_password() {
 
 #[tokio::test]
 async fn a_public_base_url_tells_no_name_or_password() {
-    let (server, records) = called(&["/x?mail=a@b"], "http://zoe:hunter/s3cret@localhost:1").await;
+    let (server, records) =
+        called(&["/x?mail=a@b"], "http://zoe%40a:hunter/s3cret@localhost:1").await;
 
     assert_eq!(records[0].path, "http://[REDACTED]@localhost:1/x?mail=a@b");
     assert_hidden(&told(&server).join("\n"), "the public base URL");

@@ -13,14 +13,15 @@ const SLASHES: [char; 2] = ['/', '\\'];
 /// Everything up to the last `@` goes, and not only what a URL parser takes for them, as a password
 /// that is not escaped may hold `/`, `?`, `#` or `@`, and the scheme may be missing.
 pub fn without_credentials(url: &str) -> Cow<'_, str> {
-    hide(url, after_scheme(url)).map_or(Cow::Borrowed(url), Cow::Owned)
+    hide(url, after_scheme(url), url.len()).map_or(Cow::Borrowed(url), Cow::Owned)
 }
 
 /// The URL of a Callback, as its Template gave it, as it may be shown.
 ///
-/// A later `@` may be part of a path or a query, as in `https://host/?mail=a@b`. Such a URL is
-/// shown whole if it starts with a host. Any other loses everything up to its last `@`.
-/// What cannot be told apart is shown: `first.last:12/x@host` and `name/x@host` may be passwords.
+/// A later `@` may be part of a path or a query, as in `https://host/?mail=a@b`. What follows a
+/// host is therefore shown. Without a host in its place, everything up to the last `@` goes.
+/// What cannot be told apart is shown: `first.last:12/x@host`, `name/x@host` and the end of
+/// `u:p@s.s/w@host` may be passwords.
 pub(crate) fn callback_url(url: &str) -> Cow<'_, str> {
     let read = as_read(url);
     let after_slashes = |at: usize| read.len() - read[at..].trim_start_matches(SLASHES).len();
@@ -35,12 +36,16 @@ pub(crate) fn callback_url(url: &str) -> Cow<'_, str> {
     } else {
         after_scheme(&read)
     };
-    let authority = read[start..].split(['/', '\\', '?', '#']).next();
-    // Without a scheme it is never sent, so there is no host to show.
-    if start > 0 && authority.is_some_and(is_host) {
-        return Cow::Borrowed(url);
-    }
-    hide(&read, start).map_or(Cow::Borrowed(url), Cow::Owned)
+    let rest = &read[start..];
+    let authority = &rest[..rest.find(['/', '\\', '?', '#']).unwrap_or(rest.len())];
+    let end = match authority.rsplit_once('@') {
+        // Without a scheme it is never sent, so there is no host to show.
+        _ if start == 0 => read.len(),
+        Some((_, host)) if is_clear_host(host) => start + authority.len(),
+        None if is_clear_host(authority) || is_bare_name(authority) => return Cow::Borrowed(url),
+        _ => read.len(),
+    };
+    hide(&read, start, end).map_or(Cow::Borrowed(url), Cow::Owned)
 }
 
 /// What a URL parser reads of `url`: it skips spaces around it, and tabs and line ends inside.
@@ -51,9 +56,9 @@ pub(crate) fn as_read(url: &str) -> String {
         .collect()
 }
 
-/// The URL without what stands between `start` and its last `@`, if it has one there.
-fn hide(url: &str, start: usize) -> Option<String> {
-    let at = url.rfind('@').filter(|&at| at >= start)?;
+/// The URL without what stands from `start` to the last `@` before `end`, if there is one.
+fn hide(url: &str, start: usize, end: usize) -> Option<String> {
+    let at = start + url[start..end].rfind('@')?;
     Some(format!("{}[REDACTED]{}", &url[..start], &url[at..]))
 }
 
@@ -84,19 +89,22 @@ fn host_of(authority: &str) -> Option<&str> {
     name_and_port(host).map(|_| host)
 }
 
-/// Whether this is a host, and not the start of a user name and password.
-fn is_host(authority: &str) -> bool {
-    let Some((name, port)) = name_and_port(authority).filter(|_| !authority.contains('@')) else {
-        return false;
-    };
-    let address = name.parse::<Ipv6Addr>().is_ok();
-    match port {
-        None => address || !name.contains(':'),
-        Some(port) => {
-            let known = address || name.contains('.') || name.eq_ignore_ascii_case("localhost");
-            known && port.parse::<u16>().is_ok()
-        }
-    }
+/// Whether this can hardly be a part of a user name and password: a name with a dot, `localhost` or
+/// an address in brackets, with a valid port or none.
+fn is_clear_host(text: &str) -> bool {
+    name_and_port(text).is_some_and(|(name, port)| {
+        let known = if text.starts_with('[') {
+            name.parse::<Ipv6Addr>().is_ok()
+        } else {
+            name.contains('.') || name.eq_ignore_ascii_case("localhost")
+        };
+        known && port.is_none_or(|port| port.parse::<u16>().is_ok())
+    })
+}
+
+/// A name without a port, such as `host`. After an `@` it may as well be the end of a password.
+fn is_bare_name(text: &str) -> bool {
+    !text.is_empty() && !text.contains(':')
 }
 
 /// The name of a host, without the brackets of an address, and its port.
@@ -158,4 +166,30 @@ pub(crate) fn bare_reference(value: &str) -> String {
     let path = if path.is_empty() { "/" } else { path };
     let prefix = scheme.map_or_else(String::new, |s| format!("{}:", s.to_ascii_lowercase()));
     format!("{prefix}//{host}{path}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::callback_url;
+
+    /// Here and not with the other URLs, as sending to these would look their hosts up.
+    #[test]
+    fn a_callback_shows_what_reads_as_a_host() {
+        for (url, shown) in [
+            ("https://host/?mail=a@b", "https://host/?mail=a@b"),
+            ("http://[::1]/a@b", "http://[::1]/a@b"),
+            (
+                "http://u:p@a.test/?mail=a@b",
+                "http://[REDACTED]@a.test/?mail=a@b",
+            ),
+            ("http://u:p@host/?mail=a@b", "http://[REDACTED]@b"),
+            ("http://u:p@ss/w@host", "http://[REDACTED]@host"),
+            ("http://u:p@[a.b]/w@host", "http://[REDACTED]@host"),
+            // These may be passwords too.
+            ("http://first.last:12/x@host", "http://first.last:12/x@host"),
+            ("http://u:p@s.s/w@host", "http://[REDACTED]@s.s/w@host"),
+        ] {
+            assert_eq!(callback_url(url), shown, "{url}");
+        }
+    }
 }
