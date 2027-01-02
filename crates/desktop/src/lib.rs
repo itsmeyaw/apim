@@ -93,8 +93,8 @@ enum Place {
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Listing {
     Messages,
-    Repairs,
-    Problems,
+    Repairs(EnvironmentId),
+    Problems(EnvironmentId),
 }
 
 /// The state of the window.
@@ -263,6 +263,10 @@ impl Window {
         let before = (self.place(), self.workspace.view, self.route().cloned());
         let response = self.response().cloned();
         let effects = self.change(action, tx);
+        // A list that is gone does not come back unasked.
+        if views::listed(self).is_none() {
+            self.listing = None;
+        }
         let place = self.place();
         if elsewhere {
             self.log_side = Side::Same;

@@ -115,9 +115,10 @@ fn closing(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
     question(dialog, theme, layer);
 }
 
-/// The list that is open, if there is still something in it.
-pub(super) fn listed(window: &Window) -> Option<(&'static str, Vec<Told>)> {
-    let environment = window.workspace.selected_environment();
+/// The list that is open, if there is still something in it and its Environment is selected.
+pub(crate) fn listed(window: &Window) -> Option<(&'static str, Vec<Told>)> {
+    let selected = window.workspace.selected_environment();
+    let of = |id| selected.filter(|environment| environment.id == id);
     let (title, all) = match window.listing? {
         Listing::Messages => {
             let told = unrepeated(&window.workspace.messages).into_iter();
@@ -127,9 +128,9 @@ pub(super) fn listed(window: &Window) -> Option<(&'static str, Vec<Told>)> {
             });
             ("Messages", told.collect())
         }
-        Listing::Repairs => ("Values replaced on open", environment?.repairs.clone()),
-        Listing::Problems => {
-            let problems = problems(window, environment?);
+        Listing::Repairs(id) => ("Values replaced on open", of(id)?.repairs.clone()),
+        Listing::Problems(id) => {
+            let problems = problems(window, of(id)?);
             let newest_first = problems.into_iter().rev();
             let told = newest_first.map(|full| Told::problem(full)).collect();
             ("Problems of the Mock Server", told)
@@ -153,7 +154,7 @@ fn listing(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
     let Some((title, all)) = listed(window) else {
         return;
     };
-    let full = matches!(window.listing, Some(Listing::Problems)) && all.len() >= MAX_PROBLEMS;
+    let full = matches!(window.listing, Some(Listing::Problems(_))) && all.len() >= MAX_PROBLEMS;
     let only = full.then(|| {
         let words = format!("Only the newest {MAX_PROBLEMS} are kept.");
         muted(words, theme).font(theme.kit.ty.caption()).key("kept")

@@ -1099,3 +1099,34 @@ fn a_change_that_cannot_be_served_stops_the_mock_server_and_says_why() {
     assert!(answer.ends_with("theirs"), "{answer}");
     assert!(!shown(&rt).contains(&reason));
 }
+
+#[test]
+fn the_dialog_of_all_repairs_does_not_come_back_by_itself() {
+    let folder = Folder::new();
+    let file = folder.0.join("shop.json");
+    let broken = r#"{"lastMigration":33,"name":1,"port":"x","latency":"x","hostname":1,
+        "endpointPrefix":1,"proxyMode":"x","cors":"x"}"#;
+    fs::write(&file, broken).expect("a file");
+    let fixed = fs::read_to_string(folder.environment("fixed.json", &shop("Shop", 0)));
+    let fixed = fixed.expect("the file");
+    let mut rt = window(&folder, &[&file]);
+    wait(&mut rt, "the file", loaded);
+    ui::tap(&mut rt, "show-repairs");
+    assert!(rt.find_by_role("dialog", "Values replaced on open").is_ok());
+
+    fs::write(&file, fixed).expect("their change");
+    wait(&mut rt, "the reload", |w| {
+        w.workspace.environments[0].repairs.is_empty()
+    });
+    step(&mut rt);
+    fs::write(&file, broken).expect("their change");
+    wait(&mut rt, "the second reload", |w| {
+        !w.workspace.environments[0].repairs.is_empty()
+    });
+    step(&mut rt);
+    assert!(
+        rt.find_by_role("dialog", "Values replaced on open")
+            .is_err(),
+        "nobody asked for it again"
+    );
+}
