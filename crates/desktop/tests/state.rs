@@ -996,6 +996,7 @@ fn what_has_to_follow_a_change_follows_every_change() {
         let (mut workspace, transactions) = two_running();
         let action = prepare(&mut workspace, &transactions);
         let before = on_quitting(&mut workspace);
+        let drawn = workspace.environments[index].document().map(|d| d.version);
         let effects = workspace.apply(action);
 
         let changed = workspace.environments[index].id;
@@ -1009,6 +1010,9 @@ fn what_has_to_follow_a_change_follows_every_change() {
         let list = list_of(&effects).cloned();
         let at_once = updates(&effects, changed);
         assert_eq!([due, list.is_some(), at_once], expected, "{name}");
+        // The Routes view draws its rows again only for another version.
+        let now = workspace.environments[index].document().map(|d| d.version);
+        assert_eq!(now != drawn, due || at_once, "{name}");
 
         // Content that waits to be saved gets to the Mock Server together with the save.
         let later = run_out(&mut workspace, effects);
