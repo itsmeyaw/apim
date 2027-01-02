@@ -97,6 +97,7 @@ mod windows {
     use std::fs;
     use std::path::Path;
     use std::process::{Command, Stdio};
+    use std::sync::{Mutex, MutexGuard, PoisonError};
 
     use mockaw_desktop::terminal::windows::edit_path;
     use mockaw_desktop::terminal::{add_entry, remove_entry};
@@ -108,17 +109,25 @@ mod windows {
     use super::BIN;
     use super::common::Folder;
 
+    /// `edit_path` also sets a variable of the user, for a moment: one such test at a time.
+    static ONE: Mutex<()> = Mutex::new(());
+
     /// A key that stands for `Environment`, removed when dropped.
-    struct Scratch(String, RegKey);
+    struct Scratch(
+        String,
+        RegKey,
+        #[expect(dead_code, reason = "held until the key is removed")] MutexGuard<'static, ()>,
+    );
 
     impl Scratch {
         #[expect(clippy::expect_used, reason = "a test helper fails the test")]
         fn new(name: &str) -> Self {
+            let one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
             let path = format!(r"Software\MockawTest-{}-{name}", std::process::id());
             let (key, _) = RegKey::predef(HKEY_CURRENT_USER)
                 .create_subkey(&path)
                 .expect("a key");
-            Self(path, key)
+            Self(path, key, one)
         }
 
         #[expect(clippy::expect_used, reason = "a test helper fails the test")]
@@ -156,6 +165,11 @@ mod windows {
             edit_path(&key.0, |path| remove_entry(path, BIN)).expect("taken out");
             assert_eq!(key.value(), before);
         }
+        // Nothing of what told running programs is left behind.
+        let own = RegKey::predef(HKEY_CURRENT_USER)
+            .open_subkey("Environment")
+            .expect("the user's variables");
+        assert!(own.get_raw_value("MockawPathChanged").is_err());
     }
 
     #[test]

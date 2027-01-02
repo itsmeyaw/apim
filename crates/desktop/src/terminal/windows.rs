@@ -1,8 +1,10 @@
 //! The user's `Path` on Windows, where the setup file puts the `mockaw` command into `bin`.
 
 use std::borrow::Cow;
+use std::os::windows::process::CommandExt as _;
 use std::path::{Path, PathBuf};
-use std::{io, thread};
+use std::process::{Command, Stdio};
+use std::{env, io, thread};
 
 use winreg::enums::{HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, RegType};
 use winreg::{RegKey, RegValue};
@@ -11,6 +13,40 @@ use super::{add_entry, add_once, forget_added, remove_entry};
 
 /// The key of the user's own variables, under `HKEY_CURRENT_USER`.
 const ENVIRONMENT: &str = "Environment";
+
+/// A variable of no use but to be set, which makes `setx` tell running programs.
+const CHANGED: &str = "MockawPathChanged";
+
+/// Starts a program without a console window.
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// Tells running programs that the user's variables changed, so that new terminals see `Path`
+/// without signing out.
+fn tell_programs() -> io::Result<()> {
+    // `setx` sends the message: sending it ourselves takes `unsafe` code.
+    let system = env::var_os("SystemRoot").ok_or_else(|| io::Error::other("no SystemRoot"))?;
+    // By its whole path, as a bare name is searched for in the app's own folder first.
+    let set = Command::new(Path::new(&system).join(r"System32\setx.exe"))
+        .args([CHANGED, ""])
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .and_then(|status| {
+            let failed = || io::Error::other(format!("setx failed: {status}"));
+            status.success().then_some(()).ok_or_else(failed)
+        });
+    // Also after a failure, which may have come after the variable was set.
+    let removed = RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey_with_flags(ENVIRONMENT, KEY_SET_VALUE)
+        .and_then(|key| key.delete_value(CHANGED));
+    let removed = match removed {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    };
+    set.and(removed)
+}
 
 /// The text of a `Path` value, if it can be written back without losing anything.
 fn text_of(value: &RegValue) -> io::Result<String> {
@@ -48,9 +84,7 @@ pub fn edit_path(key: &str, edit: impl FnOnce(&str) -> Option<String>) -> io::Re
     let units = text.encode_utf16().chain([0]);
     let bytes = Cow::Owned(units.flat_map(u16::to_le_bytes).collect());
     key.set_raw_value("Path", &RegValue { bytes, vtype })?;
-    // So that new terminals see it without signing out. `windows-env` sends this only after a
-    // change of its own, and taking out a variable that is not there changes nothing.
-    windows_env::remove("MockawPathChanged").map_err(io::Error::other)
+    tell_programs()
 }
 
 /// `folder` as a `Path` entry.
