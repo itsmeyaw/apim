@@ -15,10 +15,10 @@ use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{Request, Response};
 use hyper_util::rt::TokioIo;
-use mockaw_server::{Event, Options, http_client};
+use mockaw_server::{AdminApi, Event, Options, http_client};
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::{TcpListener, TcpSocket, TcpStream};
 use tokio::time::timeout;
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
@@ -112,10 +112,13 @@ async fn tls_target(respond: Respond) -> SocketAddr {
 }
 
 #[expect(clippy::expect_used, reason = "a test helper fails the test")]
-/// An address that refuses connections.
-async fn nowhere() -> SocketAddr {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    listener.local_addr().expect("address")
+/// An address that refuses connections while the socket is kept, so that no other test takes it.
+fn nowhere() -> (SocketAddr, TcpSocket) {
+    let socket = TcpSocket::new_v4().expect("socket");
+    socket
+        .bind(SocketAddr::from(([127, 0, 0, 1], 0)))
+        .expect("bind");
+    (socket.local_addr().expect("address"), socket)
 }
 
 fn proxying(host: &str) -> Value {
@@ -182,6 +185,107 @@ async fn only_requests_that_match_no_route_are_forwarded() {
     assert_eq!(seen["method"], "PUT");
     assert_eq!(seen["target"], "/test?a=1&b=%20");
     assert_eq!(forwarded(&server), [false, true]);
+}
+
+/// Spellings of a path of the Admin API, and what a target is asked for when it is off.
+const ADMIN_API_SPELLINGS: &[(&str, &str)] = &[
+    ("//mockoon-admin/logs", "/mockoon-admin/logs"),
+    ("///Mockoon-ADMIN//logs", "/Mockoon-ADMIN/logs"),
+    ("http://test//mockoon-admin/logs", "/mockoon-admin/logs"),
+    ("/%6dockoon-admin/logs", "/%6dockoon-admin/logs"),
+    ("/%4Dockoon%2Dadmin/logs", "/%4Dockoon%2Dadmin/logs"),
+    ("/./mockoon-admin/logs", "/./mockoon-admin/logs"),
+    ("/x/../mockoon-admin/logs", "/x/../mockoon-admin/logs"),
+    ("/../mockoon-admin/logs", "/../mockoon-admin/logs"),
+    (
+        "/x/%2e%2E/%6Dockoon-admin/logs",
+        "/x/%2e%2E/%6Dockoon-admin/logs",
+    ),
+    ("/%2Fmockoon-admin%2flogs", "/%2Fmockoon-admin%2flogs"),
+    ("/\\mockoon-admin\\logs", "/\\mockoon-admin\\logs"),
+    ("/x/..;/mockoon-admin/logs", "/x/..;/mockoon-admin/logs"),
+];
+
+/// Every way to send the token: in a header, in the query, and with a request to open a WebSocket
+/// connection.
+fn with_token(path: &str) -> [String; 3] {
+    let bearer = "Authorization: Bearer token\r\n";
+    let web_socket = "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\n\
+        Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n";
+    [
+        (path.to_owned(), bearer.to_owned()),
+        (format!("{path}?token=token"), String::new()),
+        (path.to_owned(), format!("{bearer}{web_socket}")),
+    ]
+    .map(|(path, headers)| {
+        format!("GET {path} HTTP/1.1\r\nHost: test\r\nConnection: close\r\n{headers}\r\n")
+    })
+}
+
+/// Mock Servers that forward to `address`: without Routes, and with one that takes every path and
+/// passes every request on.
+async fn proxies_to(address: SocketAddr, admin_api: bool) -> [Server; 2] {
+    let mut passing = route("all", "*", "never");
+    passing["responseMode"] = "FALLBACK".into();
+    passing["responses"][0]["default"] = false.into();
+    let start = async |routes: &[Value]| {
+        let options = Options {
+            admin_api: admin_api.then(|| AdminApi {
+                token: Some("token".to_owned()),
+                cors_origins: Vec::new(),
+            }),
+            ..Options::default()
+        };
+        let changes = proxying(&format!("http://{address}"));
+        start_with(environment(routes, changes), options).await
+    };
+    [start(&[]).await, start(&[passing]).await]
+}
+
+#[tokio::test]
+async fn no_spelling_of_an_admin_api_path_is_forwarded() {
+    let address = target(describe).await;
+    let mut wrong = Vec::new();
+    for server in proxies_to(address, true).await {
+        for request in ADMIN_API_SPELLINGS
+            .iter()
+            .flat_map(|(path, _)| with_token(path))
+        {
+            let reply = send(server.address(), &request).await;
+            if reply.status != 404 {
+                wrong.push(format!("{request}{} {}", reply.status, reply.text()));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
+}
+
+#[tokio::test]
+async fn paths_that_only_resemble_the_admin_apis_are_forwarded() {
+    let address = target(describe).await;
+    let others = [
+        ("//other//logs", "/other/logs"),
+        ("//x//mockoon-admin/logs", "/x/mockoon-admin/logs"),
+        ("/x/../other/logs", "/x/../other/logs"),
+        ("/x/y/../mockoon-admin", "/x/y/../mockoon-admin"),
+        ("/mockoon%20admin", "/mockoon%20admin"),
+        ("/?/../mockoon-admin", "/?/../mockoon-admin"),
+    ];
+    let without = ADMIN_API_SPELLINGS
+        .iter()
+        .chain([&("/mockoon-admin/logs", "/mockoon-admin/logs")]);
+    let cases = [
+        (true, others.iter().collect::<Vec<_>>()),
+        (false, others.iter().chain(without).collect()),
+    ];
+    for (admin_api, paths) in cases {
+        for server in proxies_to(address, admin_api).await {
+            for (path, expected) in &paths {
+                let reply = server.get(path).await;
+                assert_eq!(seen(&reply.body)["target"], *expected, "{path}");
+            }
+        }
+    }
 }
 
 #[tokio::test]
@@ -376,12 +480,22 @@ async fn the_endpoint_prefix_is_removed_only_when_asked() {
         (true, "/api?q=//", "/base/?q=//"),
         (true, "/apiary", "/base/apiary"),
         (true, "/other/api", "/base/other/api"),
+        // Forwarded with its token, as it is the target's Admin API that was asked for.
+        (
+            true,
+            "/api/mockoon-admin/logs?token=token",
+            "/base/mockoon-admin/logs?token=token",
+        ),
     ];
     for (remove, path, expected) in cases {
         let mut changes = proxying(&format!("http://{address}/base/"));
         changes["endpointPrefix"] = json!("api");
         changes["proxyRemovePrefix"] = json!(remove);
-        let server = start(&[], changes).await;
+        let options = Options {
+            admin_api: Some(AdminApi::default()),
+            ..Options::default()
+        };
+        let server = start_with(environment(&[], changes), options).await;
 
         let reply = server.get(path).await;
 
@@ -480,7 +594,7 @@ async fn expect_100_continue_is_answered_here() {
 
 #[tokio::test]
 async fn an_unreachable_target_is_a_gateway_error_and_the_server_goes_on() {
-    let address = nowhere().await;
+    let (address, _kept) = nowhere();
     let routes = [route("get", "own", "own")];
     let server = start(&routes, proxying(&format!("http://{address}"))).await;
 
@@ -503,7 +617,8 @@ async fn an_unreachable_target_is_a_gateway_error_and_the_server_goes_on() {
 /// The client is still sending when the target turns out to be unreachable.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_unreachable_target_is_a_gateway_error_for_a_large_request_too() {
-    let server = proxy_to(nowhere().await).await;
+    let (address, _kept) = nowhere();
+    let server = proxy_to(address).await;
     let mut request = b"POST /away HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\
         Content-Length: 8388608\r\n\r\n"
         .to_vec();
@@ -578,7 +693,7 @@ async fn a_target_that_stops_mid_body_cuts_the_answer_short_and_is_reported() {
 
 #[tokio::test]
 async fn no_name_or_password_of_the_proxy_host_is_told() {
-    let nowhere = nowhere().await;
+    let (nowhere, _kept) = nowhere();
     let plain = target(describe).await;
     for host in [
         format!("http://alice:proxysecret@{nowhere}"),
