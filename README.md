@@ -117,7 +117,8 @@ scoop install itsmeyaw/mockaw                   # the desktop app
 scoop install itsmeyaw/mockaw-cli               # the mockaw command
 ```
 
-**Linux**: the desktop app is a [download](#download). The command also comes with Homebrew:
+**Linux**: the desktop app is a [download](#download). Its `.deb` also installs the `mockaw` command.
+The command alone comes with Homebrew too:
 
 ```sh
 brew install itsmeyaw/tap/mockaw-cli            # x64 and arm64
@@ -133,6 +134,15 @@ Everything is also on the [releases page](https://github.com/itsmeyaw/mockaw/rel
 | Windows, x64 | Setup, or portable `.zip` | `.zip` |
 | Linux, x64 | `.deb` or AppImage | `.tar.gz` |
 | Linux, arm64 | None | `.tar.gz` |
+
+Some downloads of the app bring the `mockaw` command too, so you need no second one:
+
+- **Windows setup file**: yes. Open a new terminal after Mockaw has started.
+- **Linux `.deb`**: yes.
+- **macOS `.dmg`**: move Mockaw to Applications, then choose **Mockaw > Install the mockaw Command…**.
+  macOS may ask for an administrator's password. If you delete the app, remove the link with
+  `sudo rm /usr/local/bin/mockaw`.
+- **Portable `.zip` and AppImage**: no.
 
 > [!IMPORTANT]
 > The packages are not signed, so macOS and Windows warn at the first start of a download. The release
