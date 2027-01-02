@@ -9,6 +9,12 @@
    Approve**. This publishes everything: the container image, the release page and the update that
    installed apps are offered.
 
+The install scripts ask for the latest release, so they take a published one at once. They find its
+files by the names in `SHA256SUMS`, so a renamed file needs a change in them too.
+`https://mockaw.itsmeyaw.id/install.sh` and `/install.ps1` must serve `scripts/install.sh` and
+`scripts/install.ps1` from `main`: a change to a script is live once it is merged. The owner of the
+domain sets up this hosting.
+
 Homebrew and Scoop take over a published release within a day. To do it at once:
 `gh workflow run update.yml -R itsmeyaw/homebrew-tap` and the same for `itsmeyaw/scoop-bucket`. GitHub
 switches the daily run off after 60 days without a commit there; `gh workflow enable update.yml` with

@@ -16,10 +16,10 @@ use hyper::http::request::Parts;
 use crate::request::percent_decode;
 use crate::template::value::{Object, Value};
 
-/// A clone shares the body and what was already parsed.
+/// A clone shares the head, the body and what was already parsed.
 #[derive(Clone)]
 pub(crate) struct RequestData {
-    pub(crate) head: Parts,
+    pub(crate) head: Arc<Parts>,
     raw: Bytes,
     peer: IpAddr,
     /// Set once the Route that answers is known.
@@ -39,7 +39,7 @@ fn latin1(bytes: &[u8]) -> String {
 }
 
 impl RequestData {
-    pub(crate) fn new(head: Parts, raw: Bytes, peer: IpAddr) -> Self {
+    pub(crate) fn new(head: Arc<Parts>, raw: Bytes, peer: IpAddr) -> Self {
         Self {
             head,
             raw,
@@ -54,21 +54,32 @@ impl RequestData {
         }
     }
 
-    /// The upgrade request of a WebSocket Route with a message as its body, or with none.
-    pub(crate) fn socket(head: Parts, message: Bytes, peer: IpAddr, route_path: &str) -> Self {
+    /// The upgrade request of a WebSocket Route.
+    pub(crate) fn socket(head: Arc<Parts>, peer: IpAddr, route_path: &str) -> Self {
         let slash = if route_path.starts_with('/') { "" } else { "/" };
         Self {
             socket: Some(format!("{slash}{route_path}").into()),
-            ..Self::new(head, message, peer)
+            ..Self::new(head, Bytes::new(), peer)
         }
     }
 
     /// This request once more, for what outlives its answer.
     pub(crate) fn again(&self) -> Self {
+        self.with_message(self.raw.clone())
+    }
+
+    /// The upgrade request of a WebSocket with a message as its body.
+    pub(crate) fn with_message(&self, message: Bytes) -> Self {
         Self {
             params: self.params.clone(),
-            ..Self::new(self.head.clone(), self.raw.clone(), self.peer)
+            socket: self.socket.clone(),
+            ..Self::new(Arc::clone(&self.head), message, self.peer)
         }
+    }
+
+    /// Frees what was parsed. It is parsed again when it is next read.
+    pub(crate) fn forget_parsed(&mut self) {
+        *self = self.again();
     }
 
     pub(crate) fn socket_path(&self) -> Option<&str> {
@@ -158,10 +169,8 @@ impl RequestData {
     }
 
     pub(crate) fn query(&self) -> &Value {
-        self.query.get_or_init(|| {
-            // Express's `extended` query parser: `qs` with its defaults.
-            form::parse(self.head.uri.query().unwrap_or(""), 5)
-        })
+        self.query
+            .get_or_init(|| query_params(self.head.uri.query().unwrap_or("")).into())
     }
 
     /// The body as received, to send it on.
@@ -227,7 +236,7 @@ impl RequestData {
                 .map(Value::from)
                 .map_err(|error| none(error.to_string()))
         } else if content_type.contains("application/x-www-form-urlencoded") {
-            Ok(form::parse(&self.text(), 10))
+            Ok(form::parse(&self.text(), 10).into())
         } else if content_type.contains("multipart/form-data") {
             form::multipart(content_type, &self.raw)
         } else if is_xml(content_type) {
@@ -253,27 +262,41 @@ fn is_json(content_type: &str) -> bool {
     content_type.contains("application/json") || suffixed()
 }
 
+/// The parameters of a query string, as Express's `extended` query parser gives them: `qs` with its
+/// defaults.
+pub(crate) fn query_params(query: &str) -> serde_json::Value {
+    form::parse(query, 5)
+}
+
+/// What Node puts between the values of a repeated header; `None` if it keeps only the first.
+pub(crate) fn separator(name: &str) -> Option<&'static str> {
+    match name {
+        "cookie" => Some("; "),
+        "set-cookie" => Some(","),
+        "age"
+        | "authorization"
+        | "content-length"
+        | "content-type"
+        | "etag"
+        | "expires"
+        | "from"
+        | "host"
+        | "if-modified-since"
+        | "if-unmodified-since"
+        | "last-modified"
+        | "location"
+        | "max-forwards"
+        | "proxy-authorization"
+        | "referer"
+        | "retry-after"
+        | "server"
+        | "user-agent" => None,
+        _ => Some(", "),
+    }
+}
+
 /// Node's `req.headers`: lower case names, and repeated ones joined or dropped by name.
 fn node_headers(headers: &HeaderMap) -> Value {
-    const FIRST_ONLY: [&str; 17] = [
-        "age",
-        "authorization",
-        "content-length",
-        "content-type",
-        "etag",
-        "expires",
-        "from",
-        "host",
-        "if-modified-since",
-        "if-unmodified-since",
-        "last-modified",
-        "location",
-        "max-forwards",
-        "proxy-authorization",
-        "referer",
-        "retry-after",
-        "server",
-    ];
     let entries = headers.keys().map(|name| {
         let mut values = headers
             .get_all(name)
@@ -282,11 +305,10 @@ fn node_headers(headers: &HeaderMap) -> Value {
         let name = name.as_str();
         let value = if name == "set-cookie" {
             Value::shallow_array(values.map(Value::string).collect())
-        } else if FIRST_ONLY.contains(&name) || name == "user-agent" {
-            Value::string(values.next().unwrap_or_default())
-        } else {
-            let separator = if name == "cookie" { "; " } else { ", " };
+        } else if let Some(separator) = separator(name) {
             Value::string(values.collect::<Vec<_>>().join(separator))
+        } else {
+            Value::string(values.next().unwrap_or_default())
         };
         (name.into(), value)
     });

@@ -2,21 +2,22 @@
 //! asked to, and leaves the rest of the file as it was.
 
 use std::fs;
-use std::hash::{DefaultHasher, Hasher as _};
+use std::ops::RangeInclusive;
 use std::path::Path;
 
-use mockaw_core::{
-    BodyType, Environment, Header, Method, Problem, RouteResponse, RouteType, replace_file_if,
-};
-use mockaw_server::{route_path, sendable_header, sendable_status};
+use mockaw_core::{BodyType, Environment, Header, Method, Problem, RouteResponse, RouteType};
+use mockaw_server::{ProblemKind, problems, route_path};
 use serde::{Deserialize, de::IntoDeserializer as _};
 use serde_json::{Value, json};
 
-use super::{Done, Mocks, read, routes};
-use crate::strict;
+use super::schema::{changes, integer, kind, method, object, only, path, route, told};
+use super::{Done, Mocks, Tool, arguments, read, routes};
 
 /// The Routes named when the one asked for is not there.
 const CLOSEST: usize = 5;
+
+/// What `status` may be: no 1xx, as a Mock Server cannot send those.
+const STATUS: RangeInclusive<u16> = 200..=999;
 
 /// A Response by its number from 1, or by its label or UUID.
 #[derive(Deserialize)]
@@ -33,12 +34,11 @@ struct NewHeader {
 }
 
 #[derive(Deserialize)]
-pub(super) struct Set {
-    pub(super) data: String,
+struct Set {
+    data: String,
     method: String,
     path: String,
-    #[serde(default)]
-    add: bool,
+    add: Option<bool>,
     route: Option<String>,
     response: Option<Choice>,
     status: Option<u16>,
@@ -47,18 +47,96 @@ pub(super) struct Set {
     latency: Option<u64>,
 }
 
+/// What the tool gives.
+fn done() -> Value {
+    object(
+        json!({
+            "action": told("string", "added or changed"),
+            "route": object(
+                json!({
+                    "uuid": kind("string"),
+                    "method": kind("string"),
+                    "path": kind("string"),
+                }),
+                &["uuid", "method", "path"],
+            ),
+            "response": object(
+                json!({
+                    "number": kind("integer"),
+                    "uuid": kind("string"),
+                    "status": kind("integer"),
+                }),
+                &["number", "uuid", "status"],
+            ),
+            "running": told("boolean", "Whether a running mock answers this way now"),
+            "note": told("string", "What may not be as expected"),
+        }),
+        &["action", "route", "response", "running"],
+    )
+}
+
+pub(super) fn tool() -> Tool {
+    Tool {
+        name: "set_response",
+        description: "Changes the status, headers, body or latency of one Response of a \
+             Route of a local Environment File, named by method and path. With \
+             `add: true` it adds that Route instead; without it, a method and path \
+             that no Route has is refused. Writes the file, keeping the rest of it, \
+             and a mock running from it answers the new way at once. Refused if the \
+             file is found changed on disk since it was read. It is looked at last \
+             just before it is replaced: a change by another program at that very \
+             moment is lost."
+            .to_owned(),
+        input: only(
+            json!({
+                "data": told(
+                    "string",
+                    "Absolute path of the Environment File, as list_mocks gives it",
+                ),
+                "method": method(),
+                "path": path(),
+                "add": told(
+                    "boolean",
+                    "Add a new Route with this method and path. Without it none is added. \
+                     With it, a Route that is there already is left as it is",
+                ),
+                "route": route(),
+                "response": {
+                    "type": ["string", "integer"],
+                    "minimum": 1,
+                    "description": "Which Response, if the Route has several: its number from 1, \
+                                    label or UUID",
+                },
+                "status": integer(*STATUS.start(), Some(*STATUS.end()), "HTTP status code"),
+                "headers": {
+                    "type": "array",
+                    "items": only(
+                        json!({ "key": kind("string"), "value": kind("string") }),
+                        &["key", "value"],
+                    ),
+                    "description": "All headers of the Response; those not named are removed",
+                },
+                "body": told(
+                    "string",
+                    "The body, as text, in the place of a file or Data Bucket if the \
+                     Response had one. It may use Handlebars Templates such as \
+                     {{urlParam 'id'}}",
+                ),
+                "latency": integer(0, None, "Milliseconds to wait before answering"),
+            }),
+            &["data", "method", "path"],
+        ),
+        output: done(),
+        annotations: changes(true, false),
+        action: |mocks, given| Box::pin(async move { mocks.set(&arguments::<Set>(given)?) }),
+    }
+}
+
 /// What [`Set::apply`] did.
 struct Applied {
     added: bool,
     route: String,
     response: String,
-}
-
-/// Content that a file had, to tell whether it has changed since.
-pub(super) fn fingerprint(content: &[u8]) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    hasher.write(content);
-    hasher.finish()
 }
 
 /// The first property of `old` that `new` does not hold as it was. `new` may hold more.
@@ -190,7 +268,7 @@ impl Set {
     /// Appends the Route that `method` and `path` name, and gives its UUID.
     fn new_route(&self, environment: &mut Environment) -> Result<String, String> {
         let absent = || routes::absent(environment, &self.method, &self.path, CLOSEST);
-        if !self.add {
+        if !self.add.unwrap_or_default() {
             return Err(format!(
                 "{} Nothing was changed. To add it, call set_response again with `add: true`.",
                 absent()
@@ -225,28 +303,34 @@ impl Set {
         Ok(uuid)
     }
 
-    /// What is given must be what a Mock Server can send, by its own rules.
-    fn check_sendable(&self, response: &RouteResponse) -> Result<(), String> {
-        if let Some(status) = self.status
-            && !sendable_status(status)
-        {
-            return Err(format!("A Mock Server cannot send status {status}."));
+    /// A header without a name or value is not sent. That is no problem of a file, which holds such
+    /// rows, but a mistake where one is asked for that `response` does not have.
+    fn refuse_empty(&self, response: &RouteResponse) -> Result<(), String> {
+        let sent = |NewHeader { key, value }: &NewHeader| {
+            !key.is_empty() && (!value.is_empty() || response.is_as_written())
+        };
+        let had = |new: &NewHeader| {
+            let mut old = response.headers.iter();
+            old.any(|old| old.key == new.key && old.value == new.value)
+        };
+        let mut given = self.headers.iter().flatten();
+        match given.find(|new| !sent(new) && !had(new)) {
+            Some(NewHeader { key, .. }) => Err(format!(
+                "A Mock Server does not send the header `{}`: its name or value is empty.",
+                key.escape_debug()
+            )),
+            None => Ok(()),
         }
-        for NewHeader { key, value } in self.headers.iter().flatten() {
-            if !sendable_header(response, &Header::new(key.as_str(), value.as_str())) {
-                return Err(format!(
-                    "A Mock Server cannot send the header `{}` with that value: HTTP does not \
-                     allow the name or the value, or one of them is empty.",
-                    key.escape_debug()
-                ));
-            }
-        }
-        Ok(())
     }
 
     /// Makes the change in `environment`.
     fn apply(&self, environment: &mut Environment) -> Result<Applied, String> {
-        if self.add && !routes::named(environment, &self.method, &self.path).is_empty() {
+        if let Some(status) = self.status.filter(|status| !STATUS.contains(status)) {
+            return Err(format!("A Mock Server cannot send status {status}."));
+        }
+        if self.add.unwrap_or_default()
+            && !routes::named(environment, &self.method, &self.path).is_empty()
+        {
             return Err(format!(
                 "{} {} is a Route already, so nothing was changed. Leave out `add` to change it.",
                 self.method.to_ascii_uppercase(),
@@ -285,10 +369,10 @@ impl Set {
         if let Some(latency) = self.latency {
             response.latency = latency;
         }
+        self.refuse_empty(response)?;
         if let Some(headers) = &self.headers {
             response.headers = replaced(&response.headers, headers);
         }
-        self.check_sendable(response)?;
         Ok(Applied {
             added,
             response: response.uuid.clone(),
@@ -297,9 +381,9 @@ impl Set {
     }
 }
 
-/// What tells one problem of a file from another: its kind, place, message and, for a Template
-/// that cannot be read, the text. A header may move in its list, so its number does not count.
-type Key = (&'static str, String, String, Option<Value>);
+/// What tells one problem of a file from another: its kind, place and subject. A header may move in
+/// its list, so its number does not count.
+type Key = (ProblemKind, String, String);
 
 /// A path without the numbers of headers.
 fn any_header(path: &str) -> String {
@@ -313,20 +397,11 @@ fn any_header(path: &str) -> String {
 }
 
 /// What `validate --strict` reports of a file.
-fn problems(json: &str) -> Result<Vec<(Key, Problem)>, String> {
-    let file: Value = serde_json::from_str(json).map_err(|error| error.to_string())?;
-    let found = strict::report(json, true).map_err(|error| error.to_string())?;
-    let found = found.into_iter().map(|(kind, problem)| {
-        let pointer = problem.path.replace(['.', '['], "/").replace(']', "");
-        // The message of a Template that cannot be read only gives its line; others name what is
-        // wrong.
-        let text = problem
-            .message
-            .starts_with("is not a Template")
-            .then(|| file.pointer(&format!("/{pointer}")).cloned())
-            .flatten();
-        let place = any_header(&problem.path);
-        ((kind, place, problem.message.clone(), text), problem)
+fn reported(json: &str) -> Result<Vec<(Key, Problem)>, String> {
+    let found = problems(json, true).map_err(|error| error.to_string())?;
+    let found = found.into_iter().map(|found| {
+        let place = any_header(&found.problem.path);
+        ((found.kind, place, found.subject), found.problem)
     });
     Ok(found.collect())
 }
@@ -334,8 +409,8 @@ fn problems(json: &str) -> Result<Vec<(Key, Problem)>, String> {
 /// The content to save, unless it has a problem that the content `before` did not have.
 fn checked(before: &str, environment: &Environment) -> Result<String, String> {
     let json = environment.to_json().map_err(|error| error.to_string())?;
-    let mut had: Vec<Key> = problems(before)?.into_iter().map(|(key, _)| key).collect();
-    let added: Vec<_> = problems(&json)?
+    let mut had: Vec<Key> = reported(before)?.into_iter().map(|(key, _)| key).collect();
+    let added: Vec<_> = reported(&json)?
         .into_iter()
         .filter(|(key, _)| {
             let known = had.iter().position(|one| one == key);
@@ -354,7 +429,7 @@ fn checked(before: &str, environment: &Environment) -> Result<String, String> {
 }
 
 impl Mocks {
-    pub(super) fn set(&mut self, asked: &Set) -> Result<Done, String> {
+    fn set(&mut self, asked: &Set) -> Result<Done, String> {
         let data = &asked.data;
         let file = self.allowed(data)?;
         let failed = |error: String| format!("cannot change {data}: {error}");
@@ -366,8 +441,7 @@ impl Mocks {
                     .to_owned(),
             )
         };
-        let seen = self.seen.get(&file);
-        if seen.is_some_and(|&seen| seen != fingerprint(&old)) {
+        if self.changed(data, &file, &old) {
             return Err(changed());
         }
         let mut environment = editable(&old).map_err(failed)?;
@@ -376,15 +450,15 @@ impl Mocks {
             .map_err(|error| failed(error.to_string()))?;
         let applied = asked.apply(&mut environment)?;
         let new = checked(&before, &environment)?;
+        // What was changed is what may be written over, also if the client never looked at it.
+        self.saw(data, &file, &old);
         // Nor if a link has taken its place, which could lead out of the allowed folders.
-        let unchanged =
-            || Ok(fs::canonicalize(&file)? == file && read(&file).is_ok_and(|now| now == old));
-        let saved = replace_file_if(&file, new.as_bytes(), unchanged)
-            .map_err(|error| failed(error.to_string()))?;
+        let in_place = || Ok(fs::canonicalize(&file)? == file);
+        let saved = self.known.save(&file, new.as_bytes(), in_place);
+        let saved = saved.map_err(|error| failed(error.to_string()))?;
         if !saved {
             return Err(changed());
         }
-        self.seen.insert(file.clone(), fingerprint(new.as_bytes()));
         self.say(&file, &environment, &applied)
     }
 
@@ -428,11 +502,7 @@ impl Mocks {
         } else if !served {
             text.push_str(" No mock of this file is running.");
         }
-        if let Some(first) = routes::answering_first(environment, route) {
-            notes.push(format!(
-                "An earlier Route, {first}, answers requests to this path first."
-            ));
-        }
+        notes.extend(routes::answering_first(environment, route));
         let mut data = json!({
             "action": if applied.added { "added" } else { "changed" },
             "route": {

@@ -8,7 +8,10 @@ use std::time::Duration;
 
 use mockaw_server::is_url;
 
-use super::{Action, Effect, EnvironmentId, Job, LibraryAction, Workspace};
+use super::{
+    Action, BackgroundEffect, Effect, EnvironmentId, FileEffect, Job, LibraryAction, WindowEffect,
+    Workspace,
+};
 
 /// How often a question that waits for another file dialog is tried again.
 const RETRY_DIALOG: Duration = Duration::from_millis(500);
@@ -58,7 +61,7 @@ struct Running {
 
 fn later(delay: Duration, step: ImportStep) -> Effect {
     let action = Action::Library(LibraryAction::Queue(step));
-    Effect::Later(delay, Box::new(action))
+    BackgroundEffect::Later(delay, Box::new(action)).into()
 }
 
 impl Workspace {
@@ -121,7 +124,7 @@ impl Workspace {
             return vec![later(MOMENT, ImportStep::Slow)];
         }
         self.imports.asking = true;
-        vec![Effect::AskDestination(specification)]
+        vec![WindowEffect::AskDestination(specification).into()]
     }
 
     /// Says once why the first that waits does so.
@@ -182,19 +185,33 @@ impl Workspace {
         // A URL can take a while, during which nothing else would say that something happens.
         let reading = is_url(&specification).then(|| format!("Reading {specification}…"));
         let mut effects = reading.map_or_else(Vec::new, |words| self.tell(words));
-        effects.push(Effect::Job(Job::Import {
-            specification,
-            into,
-        }));
+        effects.push(
+            FileEffect::Job(Job::Import {
+                specification,
+                into,
+            })
+            .into(),
+        );
         effects.push(later(GIVE_UP, ImportStep::GiveUp(number)));
         effects
     }
 
     /// The import that was to make `into` is over, well or badly.
-    pub(super) fn imported(&mut self, into: PathBuf, result: Result<(), String>) -> Vec<Effect> {
+    pub(super) fn imported(
+        &mut self,
+        into: PathBuf,
+        result: Result<Vec<String>, String>,
+    ) -> Vec<Effect> {
         self.imports.running.retain(|r| r.into != into);
         let mut effects = match result {
-            Ok(()) => self.open(vec![into]),
+            Ok(left_out) => {
+                let effects = self.open(vec![into]);
+                // Which is the one just opened.
+                if let Some(id) = self.selected {
+                    self.set_left_out(id, left_out);
+                }
+                effects
+            }
             Err(problem) => {
                 self.messages.push(problem);
                 Vec::new()

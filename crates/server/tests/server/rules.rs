@@ -12,7 +12,9 @@ use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio::time::timeout;
 
-use crate::support::{Reply, Server, environment, response, route, send, start, start_with, uuid};
+use crate::support::{
+    Reply, Server, environment, response, restart, route, send, start, start_with, uuid,
+};
 
 /// A Response that is given when `rules` are fulfilled.
 fn when(body: &str, rules: &[Value]) -> Value {
@@ -225,13 +227,9 @@ async fn the_counters_start_again_on_a_purge_and_a_restart() {
     assert_eq!(server.get("/s").await.text(), "first");
     assert_eq!(server.get("/s").await.text(), "second");
 
-    let restarted = server
-        .server
-        .restart(environment(&routes, json!({})), Duration::from_secs(5))
-        .await
-        .expect("restarts");
-    let request = "GET /s HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\r\n";
-    assert_eq!(send(restarted.address(), request).await.text(), "first");
+    let same = environment(&routes, json!({}));
+    let restarted = restart(server, same, Options::default()).await;
+    assert_eq!(restarted.get("/s").await.text(), "first");
 }
 
 /// Forwards one connection to a target that answers with the request body it received.

@@ -1,6 +1,8 @@
 //! The window, driven headless, with real Mock Servers and files.
 
 mod common;
+#[expect(dead_code, reason = "shared with the other tests")]
+mod ui;
 
 use std::io::{Read as _, Write as _};
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -12,14 +14,7 @@ use mockaw_desktop::state::{Action, Content, MAX_PROBLEMS, Server};
 use mockaw_desktop::{Launch, Places, Window};
 use rune::{Key, KeyEvent, Mods, Runtime};
 use serde_json::json;
-
-fn loaded(window: &Window) -> bool {
-    let entries = &window.workspace.environments;
-    !entries.is_empty()
-        && entries
-            .iter()
-            .all(|e| !matches!(e.content, Content::Loading))
-}
+use ui::{click, loaded, step};
 
 fn running(name: &str) -> impl Fn(&Window) -> bool {
     move |window| matches!(named(window, name).server, Server::Running { .. })
@@ -27,11 +22,6 @@ fn running(name: &str) -> impl Fn(&Window) -> bool {
 
 fn stopped(name: &str) -> impl Fn(&Window) -> bool {
     move |window| named(window, name).server == Server::Stopped
-}
-
-fn click(rt: &mut Runtime<Window>, role: &str, name: &str) {
-    rt.click_by_role(role, name);
-    rt.frame(1.0 / 60.0);
 }
 
 #[test]
@@ -52,7 +42,8 @@ fn an_environment_starts_answers_restarts_and_stops_from_the_header() {
     assert!(shown(&rt).contains(&format!("http://127.0.0.1:{first}")));
     assert!(shown(&rt).contains("1 of 1 running"));
 
-    click(&mut rt, "button", "Restart");
+    rt.click_by_role("button", "Restart");
+    rt.frame(1.0 / 60.0);
     wait(&mut rt, "the restart", running("Shop"));
     let second = port(&rt.state, "Shop");
     assert!(get(second, "/hello").expect("an answer").ends_with("Shop"));
@@ -97,7 +88,8 @@ fn several_environments_run_at_once() {
 
     click(&mut rt, "button", "Start");
     wait(&mut rt, "Shop", running("Shop"));
-    click(&mut rt, "button", "Bank");
+    rt.click_by_role("button", "Bank");
+    rt.frame(1.0 / 60.0);
     click(&mut rt, "button", "Start");
     wait(&mut rt, "Bank", running("Bank"));
 
@@ -107,7 +99,8 @@ fn several_environments_run_at_once() {
     }
     assert!(shown(&rt).contains("2 of 2 running"));
 
-    click(&mut rt, "button", "Actions for Bank");
+    rt.click_by_role("button", "Actions for Bank");
+    rt.frame(1.0 / 60.0);
     click(&mut rt, "menuitem", "Close");
     wait(&mut rt, "the close", |w| {
         w.workspace.environments.len() == 1
@@ -127,7 +120,8 @@ fn a_server_that_cannot_start_shows_why_and_the_others_go_on() {
     click(&mut rt, "button", "Start");
     wait(&mut rt, "Shop", running("Shop"));
 
-    click(&mut rt, "button", "Bank");
+    rt.click_by_role("button", "Bank");
+    rt.frame(1.0 / 60.0);
     click(&mut rt, "button", "Start");
     wait(&mut rt, "the failure", |w| {
         matches!(named(w, "Bank").server, Server::Failed(_))
@@ -221,7 +215,8 @@ fn a_dismissed_problem_that_happens_again_is_shown_again() {
     wait(&mut rt, "the report", |w| reported(w) == ["/f0"]);
     assert!(noticed(&rt));
 
-    click(&mut rt, "button", "Dismiss");
+    rt.click_by_role("button", "Dismiss");
+    rt.frame(1.0 / 60.0);
     assert!(!noticed(&rt));
 
     fail(port, 0);
@@ -241,11 +236,8 @@ fn the_limit_on_problems_counts_those_listed_now() {
         reported(w).len() == MAX_PROBLEMS && reported(w).last() == Some(&&*last)
     });
     assert!(!reported(&rt.state).contains(&"/f0"));
-    click(
-        &mut rt,
-        "button",
-        &format!("Show {}+ more", MAX_PROBLEMS - 1),
-    );
+    rt.click_by_role("button", &format!("Show {}+ more", MAX_PROBLEMS - 1));
+    rt.frame(1.0 / 60.0);
     let all = shown(&rt);
     assert!(all.contains("Only the newest"), "{all}");
     assert!(all.contains("/f1: Error"), "{all}");
@@ -255,7 +247,8 @@ fn the_limit_on_problems_counts_those_listed_now() {
     });
     rt.frame(1.0 / 60.0);
 
-    click(&mut rt, "button", "Dismiss");
+    rt.click_by_role("button", "Dismiss");
+    rt.frame(1.0 / 60.0);
     fail(port, 0);
     wait(&mut rt, "one again", |w| reported(w) == ["/f0"]);
 }
@@ -296,7 +289,8 @@ fn held(port: u16, number: usize) -> TcpStream {
 fn a_problem_from_before_a_restart_does_not_come_after_it() {
     let (_folder, mut rt, port) = failing();
     let mut old = held(port, 0);
-    click(&mut rt, "button", "Restart");
+    rt.click_by_role("button", "Restart");
+    rt.frame(1.0 / 60.0);
     // The old Mock Server takes no more connections once it stops, and waits for the held one.
     let clicked = Instant::now();
     // A refusal ends this, and so does 100 ms without an answer: Windows is slow to refuse.
@@ -338,7 +332,8 @@ fn open_environments_are_remembered_and_unreadable_ones_stay_listed() {
         w.workspace.environments.len() == 2 && loaded(w)
     });
     assert_eq!(named(&rt.state, "Shop").path, file);
-    click(&mut rt, "button", "broken.json");
+    rt.click_by_role("button", "broken.json");
+    rt.frame(1.0 / 60.0);
     assert!(shown(&rt).contains("This file cannot be opened"));
     assert!(shown(&rt).contains("Not valid JSON"));
 
@@ -351,7 +346,8 @@ fn open_environments_are_remembered_and_unreadable_ones_stay_listed() {
             .all(|e| e.document().is_some())
     });
 
-    click(&mut rt, "button", "Actions for Shop");
+    rt.click_by_role("button", "Actions for Shop");
+    rt.frame(1.0 / 60.0);
     click(&mut rt, "menuitem", "Close");
     wait(&mut rt, "the close", |w| {
         w.workspace.environments.len() == 1
@@ -417,7 +413,8 @@ fn what_was_repaired_on_open_is_shown_until_dismissed() {
     assert!(shown(&rt).contains("Invalid values were replaced on open"));
     assert!(shown(&rt).contains("port"));
 
-    click(&mut rt, "button", "Dismiss");
+    rt.click_by_role("button", "Dismiss");
+    rt.frame(1.0 / 60.0);
     assert!(!shown(&rt).contains("Invalid values were replaced on open"));
 }
 
@@ -463,21 +460,26 @@ fn routes_folders_responses_and_views_can_be_browsed() {
     assert_eq!(view_tabs(&rt), ["Routes", "Logs", "Setup"]);
 
     assert!(shown(&rt).contains("Lists users"));
-    click(&mut rt, "treeitem", "GET /users");
+    rt.click_by_role("treeitem", "GET /users");
+    rt.frame(1.0 / 60.0);
     assert_eq!(view_tabs(&rt), ["Routes", "Logs", "Setup", "GET /users"]);
     assert!(shown(&rt).contains("everyone"));
-    click(&mut rt, "option", "Response 404 None");
+    rt.click_by_role("option", "Response 404 None");
+    rt.frame(1.0 / 60.0);
     assert!(shown(&rt).contains("nobody"));
     rt.click_by_role_in("response-tabs", "tab", "Headers");
     rt.frame(1.0 / 60.0);
     assert!(shown(&rt).contains("X-Why"));
 
-    click(&mut rt, "treeitem", "People");
+    rt.click_by_role("treeitem", "People");
+    rt.frame(1.0 / 60.0);
     assert!(rt.find_by_role("treeitem", "GET /users").is_err());
-    click(&mut rt, "treeitem", "People");
+    rt.click_by_role("treeitem", "People");
+    rt.frame(1.0 / 60.0);
     assert!(rt.find_by_role("treeitem", "GET /users").is_ok());
 
-    click(&mut rt, "tab", "Logs");
+    rt.click_by_role("tab", "Logs");
+    rt.frame(1.0 / 60.0);
     assert!(shown(&rt).contains("No requests yet"));
     assert!(rt.find_by_role("treeitem", "GET /users").is_err());
 }
@@ -541,9 +543,7 @@ fn the_first_messages_are_told_and_all_of_them_are_in_a_dialog() {
     for files in [vec![], vec![&*file]] {
         let data = Folder::new();
         let mut rt = window(&data, &files);
-        for _ in 0..3 {
-            rt.frame(1.0 / 60.0);
-        }
+        step(&mut rt);
         let fail = |rt: &mut Runtime<Window>, number: u32| {
             let failed = Action::Failed(format!("Failure {number}."));
             rt.update(move |window, tx| window.dispatch(failed, tx));
@@ -565,7 +565,8 @@ fn the_first_messages_are_told_and_all_of_them_are_in_a_dialog() {
         );
         assert!(!text.contains("Failure 4."), "{text}");
 
-        click(&mut rt, "button", "Show all messages");
+        rt.click_by_role("button", "Show all messages");
+        rt.frame(1.0 / 60.0);
         rt.frame(1.0 / 60.0);
         let text = shown(&rt);
         for number in 1..=5 {
@@ -578,7 +579,8 @@ fn the_first_messages_are_told_and_all_of_them_are_in_a_dialog() {
         for _ in 0..30 {
             rt.frame(1.0 / 60.0);
         }
-        click(&mut rt, "button", "Dismiss");
+        rt.click_by_role("button", "Dismiss");
+        rt.frame(1.0 / 60.0);
         assert!(!shown(&rt).contains("Failure"));
     }
 }

@@ -449,3 +449,101 @@ async fn a_response_as_written_gets_neither_templates_nor_a_charset() {
         Some("text/html; charset=utf-8")
     );
 }
+
+#[tokio::test]
+async fn a_transaction_holds_the_query_parameters_the_helper_gives() {
+    let cases: Vec<Value> =
+        serde_json::from_str(include_str!("template_cases.json")).expect("cases");
+    let mut queries: Vec<&str> = cases
+        .iter()
+        .filter_map(|case| Some(case["path"].as_str()?.split_once('?')?.1))
+        .chain(["a=1&a[b]=2", "a[][x]=1&a[][y]=2"])
+        .collect();
+    queries.sort_unstable();
+    queries.dedup();
+    let routes = [route("get", "t", "{{{stringify (queryParams)}}}")];
+    let server = start(&routes, json!({})).await;
+    let mut wrong = Vec::new();
+    for query in &queries {
+        let reply = send(
+            server.address(),
+            &format!("GET /t?{query} HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\r\n"),
+        )
+        .await;
+        let seen: Value =
+            serde_json::from_str(reply.text()).unwrap_or_else(|_| reply.text().into());
+        let kept = server.server.transactions().list();
+        let held = kept.last().expect("recorded").query_params();
+        if seen != held {
+            wrong.push(format!("{query}\n  helper {seen}\n  held   {held}"));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} of {} differ:\n{}",
+        wrong.len(),
+        queries.len(),
+        wrong.join("\n")
+    );
+}
+
+#[tokio::test]
+async fn a_query_is_read_up_to_its_limits() {
+    let server = start(&[route("get", "t", "ok")], json!({})).await;
+    let get = |pairs: Vec<String>| {
+        let query = pairs.join("&");
+        format!("GET /t?{query} HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\r\n")
+    };
+
+    let many = entry(&server, &get((0..1001).map(|i| format!("a{i}=")).collect())).await;
+    let many = many["request"]["queryParams"].as_object().expect("object");
+    assert_eq!(many.len(), 1000);
+
+    let deep = entry(&server, &get(vec!["a[b][c][d][e][f][g][h]=1".to_owned()])).await;
+    assert_eq!(
+        deep["request"]["queryParams"],
+        json!({ "a": { "b": { "c": { "d": { "e": { "f": { "[g][h]": "1" } } } } } } })
+    );
+
+    // Each turn could put one more list around what is there.
+    let turns = (0..1000).map(|i| ["a[k]=", "a=", "a[0]="][i % 3].to_owned());
+    let turns = entry(&server, &get(turns.collect())).await;
+    let depth = depth(&turns["request"]["queryParams"]);
+    assert!(depth < 20, "{depth} levels");
+}
+
+fn depth(value: &Value) -> usize {
+    let deepest = match value {
+        Value::Array(items) => items.iter().map(depth).max(),
+        Value::Object(entries) => entries.values().map(depth).max(),
+        _ => return 0,
+    };
+    1 + deepest.unwrap_or(0)
+}
+
+#[tokio::test]
+async fn repeated_headers_are_the_same_for_the_helper_and_the_transaction() {
+    let routes = [route("get", "t", "{{{stringify (headers)}}}")];
+    let server = start(&routes, json!({})).await;
+    let names = ["Age", "User-Agent", "Referer", "Cookie", "X-Twice"];
+    let twice = names.map(|name| format!("{name}: a=1\r\n{name}: b=2\r\n"));
+    let twice = twice.concat();
+    let request = format!("GET /t HTTP/1.1\r\nHost: test\r\nConnection: close\r\n{twice}\r\n");
+    let reply = send(server.address(), &request).await;
+    let seen: Value = serde_json::from_str(reply.text()).expect("JSON");
+    let kept = server.server.transactions().list();
+    let held = kept.last().expect("recorded").request_headers.list();
+    for (name, expected) in [
+        ("age", "a=1"),
+        ("user-agent", "a=1"),
+        ("referer", "a=1"),
+        ("cookie", "a=1; b=2"),
+        ("x-twice", "a=1, b=2"),
+    ] {
+        assert_eq!(seen[name], expected, "{name}");
+        assert!(
+            held.contains(&(name.to_owned(), expected.to_owned())),
+            "{name} in {held:?}"
+        );
+    }
+}

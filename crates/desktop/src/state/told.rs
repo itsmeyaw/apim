@@ -19,6 +19,14 @@ pub fn method_label(route: &Route) -> String {
 }
 
 impl Told {
+    /// A message that is in few words as it came.
+    pub fn plain(words: &str) -> Self {
+        Self {
+            words: words.to_owned(),
+            full: words.to_owned(),
+        }
+    }
+
     /// A value that was replaced when `environment` was opened. Its place is named instead of
     /// counted, and what would have been allowed is left out.
     pub(super) fn repair(full: String, environment: &Environment) -> Self {
@@ -53,7 +61,7 @@ impl Told {
 pub(super) fn repairs(opened: &mut Opened) -> Vec<Told> {
     let explained = std::mem::take(&mut opened.explained).into_iter();
     explained
-        .map(|full| Told::repair(full, &opened.environment))
+        .map(|repair| Told::repair(repair.words, &opened.environment))
         .collect()
 }
 
@@ -237,6 +245,6 @@ mod tests {
             );
         }
         let full = told.iter().map(|told| &told.full);
-        assert!(full.eq(&explained));
+        assert!(full.eq(explained.iter().map(|repair| &repair.words)));
     }
 }

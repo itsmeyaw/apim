@@ -1,9 +1,9 @@
 //! Helpers whose result is random and needs no word list; those that do are in `fake`.
 
 use super::{Args, Helper};
+use crate::template::Error;
 use crate::template::render::Render;
 use crate::template::value::Value;
-use crate::template::{Error, MAX_OUTPUT};
 
 pub(super) fn find(name: &str) -> Option<Helper> {
     Some(match name {
@@ -112,7 +112,7 @@ fn one_of(render: &mut Render<'_>, args: &Args<'_>) -> Result<Value, Error> {
     if !stringify {
         return Ok(item);
     }
-    let json = item.to_json(0, MAX_OUTPUT)?;
+    let json = render.json(&item)?;
     Ok(Value::safe(json.unwrap_or_else(|| "undefined".to_owned())))
 }
 
@@ -129,7 +129,7 @@ fn some_of(render: &mut Render<'_>, args: &Args<'_>) -> Result<Value, Error> {
     items.truncate(count);
     let items = Value::array(items)?;
     if matches!(args.values.get(3), Some(Value::Bool(true))) {
-        let json = items.to_json(0, MAX_OUTPUT)?;
+        let json = render.json(&items)?;
         return Ok(Value::string(json.unwrap_or_default()));
     }
     Ok(items)

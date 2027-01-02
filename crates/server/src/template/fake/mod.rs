@@ -79,10 +79,10 @@ fn lookup(name: &str) -> Option<Method> {
 /// Calls a method; a `FakerError` gives an empty string.
 fn call(render: &mut Render<'_>, method: Method, values: &[Value]) -> Result<Value, Error> {
     render.step()?;
-    let result = match method {
+    let result = render.faking(|render| match method {
         Method::Code(generator) => generator(render, &Input(values)),
         Method::List(name) => text::picked(render, name),
-    };
+    });
     match result {
         Ok(value) => Ok(value),
         Err(Fail::Faker) => Ok(Value::string("")),

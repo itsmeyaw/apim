@@ -12,6 +12,7 @@ use crate::state::{Action, Document, Edit, HeaderList, ResponseField};
 use crate::theme::{Theme, naming, size, space};
 use crate::views::adding::escape_to;
 use crate::views::body::{self, Body, Changes, Keys, bucket_select};
+use crate::views::over::Menu;
 use crate::views::routes::METHOD_WIDTH;
 use crate::views::status::CODES;
 use crate::views::widgets::{
@@ -98,7 +99,7 @@ fn status_of(route: &Route, response: &RouteResponse) -> Option<u16> {
 fn open_menu(window: &mut Window, uuid: &str, at: MenuAt, tx: &mut Tx) {
     // The menu is about the one that is shown.
     window.dispatch(Action::SelectResponse(uuid.to_owned()), tx);
-    window.part_menu = Some((About::Response, at));
+    window.menu = Some((Menu::Part(About::Response), at));
 }
 
 /// The name of the selected Response, as a field.

@@ -16,12 +16,13 @@ use crate::motion;
 use crate::state::{Action, Document, Edit, Row, RowItem};
 use crate::theme::{Theme, naming, size, space};
 use crate::views::commands::{self, Command};
+use crate::views::over::{Menu, MenuTarget, close_menu};
 use crate::views::widgets::{
     INSET, MenuAt, OpenMenu, Way, at, at_end, beside, blank, caret, copy_icon, delete_choice,
-    in_row, input, late, lens, lucide, menu, more_in_row, says, ways, with_keys,
+    edit_item, in_row, input, late, lens, lucide, menu, more_in_row, says, ways, with_keys,
 };
 use crate::views::{RING, ROW_PADDING, adding, found_line, muted, scrolling, send};
-use crate::{MenuTarget, Renaming, RowMenu, Window};
+use crate::{Renaming, Window};
 
 /// Points a Route moves to the right for each Folder around it.
 const INDENT: f32 = 16.0;
@@ -72,7 +73,7 @@ const KINDS: [(&str, RouteType, &rune::Icon, Command); 3] = [
 
 /// Opens the menu of a row, or of the Route that is shown.
 pub(super) fn open_menu(window: &mut Window, target: MenuTarget, at: MenuAt) {
-    window.menu = Some(RowMenu { target, at });
+    window.menu = Some((Menu::Routes(target), at));
 }
 
 /// The key of the row of a Route or Folder, which is what gets the focus.
@@ -252,7 +253,7 @@ fn said(document: &Document, route: &Route) -> String {
     let off = document.disabled.contains(&route.uuid).then_some(OFF);
     let twin = document
         .duplicates
-        .contains(&route.uuid)
+        .contains_key(&route.uuid)
         .then_some(DUPLICATE);
     let words = twin.into_iter().chain(off).map(str::to_owned);
     words.chain(picks(route)).collect::<Vec<_>>().join(", ")
@@ -276,7 +277,7 @@ fn found(path: &str, filter: &str, k: &Kit) -> El {
 fn path(document: &Document, route: &Route, ink: Color, theme: &Theme) -> El {
     let k = &theme.kit;
     let path = format!("/{}", route.endpoint);
-    let twin = document.duplicates.contains(&route.uuid).then(|| {
+    let twin = document.duplicates.contains_key(&route.uuid).then(|| {
         beside(&lucide::TRIANGLE_ALERT, k.c.warning.fg)
             .help(DUPLICATE)
             .key("duplicate")
@@ -353,7 +354,7 @@ fn route_item(
     let k = &theme.kit;
     let overview = document.route.is_none();
     let off = document.disabled.contains(&route.uuid);
-    let twin = document.duplicates.contains(&route.uuid);
+    let twin = document.duplicates.contains_key(&route.uuid);
     let ink = |color| if off { k.c.text_faint } else { color };
     let nested = f32::from(row_.depth.min(1)) * INDENT;
     let method = text(method_label(route))
@@ -406,8 +407,7 @@ fn route_item(
 
 /// Whether the menu of a row is open.
 fn has_menu(window: &Window, uuid: &str) -> bool {
-    let menu = window.menu.as_ref();
-    menu.is_some_and(|m| matches!(&m.target, MenuTarget::Row(row) if row == uuid))
+    matches!(&window.menu, Some((Menu::Routes(MenuTarget::Row(row)), _)) if row == uuid)
 }
 
 /// What the row of a Route or Folder shows. It is kept until `version` changes, which has to have
@@ -582,21 +582,9 @@ fn list(window: &Window, document: &Document, above: f32, theme: &Theme) -> El {
         .child(scrolling(list, k))
 }
 
-/// A menu item that sends an [`Action`] and closes the menu.
-fn choice(label: &str, action: impl Fn() -> Action + 'static) -> MenuItem {
-    MenuItem::new(label).on_select_tx(move |window: &mut Window, tx: &mut Tx| {
-        window.menu = None;
-        window.dispatch(action(), tx);
-    })
-}
-
-fn edit_choice(label: &str, edit: Edit) -> MenuItem {
-    choice(label, move || Action::Edit(edit.clone()))
-}
-
-/// The same as `command`, whose keys it shows.
+/// An item that does the same as `command`, whose keys it shows.
 fn command_choice(label: &str, command: Command, edit: Edit) -> MenuItem {
-    let choice = edit_choice(label, edit);
+    let choice = edit_item(label, edit);
     match commands::menu_keys(command) {
         Some(keys) => choice.shortcut(keys),
         None => choice,
@@ -608,7 +596,7 @@ fn add_choices() -> Vec<Vec<MenuItem>> {
     let routes = KINDS.iter().map(|&(name, kind, icon, command)| {
         command_choice(name, command, Edit::AddRoute(kind, None)).icon(icon)
     });
-    let folder = edit_choice("Folder", Edit::AddFolder(None)).icon(&lucide::FOLDER);
+    let folder = edit_item("Folder", Edit::AddFolder(None)).icon(&lucide::FOLDER);
     vec![routes.collect(), vec![folder]]
 }
 
@@ -616,15 +604,15 @@ fn add_choices() -> Vec<Vec<MenuItem>> {
 fn add_choices_in(folder: &str) -> Vec<MenuItem> {
     let routes = KINDS.iter().map(|&(name, kind, icon, _)| {
         let edit = Edit::AddRoute(kind, Some(folder.to_owned()));
-        edit_choice(&format!("Add {name}"), edit).icon(icon)
+        edit_item(&format!("Add {name}"), edit).icon(icon)
     });
-    let inner = edit_choice("Add Folder", Edit::AddFolder(Some(folder.to_owned())));
+    let inner = edit_item("Add Folder", Edit::AddFolder(Some(folder.to_owned())));
     routes.chain([inner.icon(&lucide::FOLDER)]).collect()
 }
 
 fn delete_row(window: &Window, uuid: &str) -> MenuItem {
     delete_choice(window, format!("delete-{uuid}"), |words| {
-        edit_choice(words, Edit::Delete(uuid.to_owned()))
+        edit_item(words, Edit::Delete(uuid.to_owned()))
     })
 }
 
@@ -643,7 +631,7 @@ fn move_choices(environment: &Environment, uuid: &str) -> Vec<MenuItem> {
     let index = siblings.iter().position(|c| c.uuid == uuid).unwrap_or(0);
     let step = |label: &str, down, icon| {
         let uuid = uuid.to_owned();
-        let choice = edit_choice(label, Edit::Step { uuid, down }).icon(icon);
+        let choice = edit_item(label, Edit::Step { uuid, down }).icon(icon);
         match at_end(down, index, siblings.len()) {
             Some(why) => choice.help(why).aria_disabled(true),
             None => choice,
@@ -656,11 +644,11 @@ fn move_choices(environment: &Environment, uuid: &str) -> Vec<MenuItem> {
     let before = environment.sibling_before(uuid);
     if before.is_some_and(|before| environment.folders.iter().any(|f| f.uuid == before)) {
         let edit = Edit::MoveIn(uuid.to_owned());
-        choices.push(edit_choice("Move into the Folder above", edit).icon(&lucide::FOLDER_INPUT));
+        choices.push(edit_item("Move into the Folder above", edit).icon(&lucide::FOLDER_INPUT));
     }
     if environment.folder_of(uuid).is_some() {
         let edit = Edit::MoveOut(uuid.to_owned());
-        choices.push(edit_choice("Move out of its Folder", edit).icon(&lucide::FOLDER_OUTPUT));
+        choices.push(edit_item("Move out of its Folder", edit).icon(&lucide::FOLDER_OUTPUT));
     }
     choices
 }
@@ -676,12 +664,12 @@ fn entries(window: &Window, document: &Document, target: &MenuTarget) -> Vec<Vec
         let target = uuid.clone();
         let rename = MenuItem::new("Rename").icon(&lucide::PENCIL).on_select_tx(
             move |window: &mut Window, tx| {
-                window.menu = None;
+                close_menu(window);
                 adding::rename(window, &target, tx);
             },
         );
-        let toggle = edit_choice("Toggle its Routes", Edit::ToggleRoutesIn(uuid.clone()))
-            .icon(&lucide::POWER);
+        let toggle =
+            edit_item("Toggle its Routes", Edit::ToggleRoutesIn(uuid.clone())).icon(&lucide::POWER);
         let delete = if folder.children.is_empty() {
             delete_row(window, uuid)
         } else {
@@ -711,14 +699,14 @@ fn route_choices(window: &Window, document: &Document, uuid: &str) -> Vec<Vec<Me
     let copy = if document.route.as_deref() == Some(uuid) {
         command_choice("Duplicate", Command::DuplicateRoute, copy)
     } else {
-        edit_choice("Duplicate", copy)
+        edit_item("Duplicate", copy)
     };
     let elsewhere = {
         let uuid = uuid.to_owned();
         MenuItem::new("Duplicate to Environment…")
             .icon(&lucide::FILE_OUTPUT)
             .on_select_tx(move |window: &mut Window, tx: &mut Tx| {
-                window.menu = None;
+                close_menu(window);
                 // The dialog is about the Route that is shown.
                 window.dispatch(Action::SelectRoute(uuid.clone()), tx);
                 commands::run(window, Command::DuplicateRouteTo, tx);
@@ -734,7 +722,7 @@ fn route_choices(window: &Window, document: &Document, uuid: &str) -> Vec<Vec<Me
         vec![
             copy.icon(&lucide::COPY_PLUS),
             elsewhere,
-            edit_choice(toggle, Edit::ToggleRoute(uuid.to_owned())).icon(icon),
+            edit_item(toggle, Edit::ToggleRoute(uuid.to_owned())).icon(icon),
         ],
         move_choices(&document.environment, uuid),
         vec![delete_row(window, uuid)],
@@ -768,12 +756,11 @@ fn filter_field(window: &Window, k: &Kit) -> El {
 
 /// The menu of a row, or of the Route that is shown, while it is open.
 pub(super) fn row_menu(window: &Window, document: &Document, theme: &Theme, layer: &mut Vec<El>) {
-    if let Some(RowMenu { target, at }) = &window.menu {
+    if let Some((Menu::Routes(target), at)) = &window.menu {
         let open = OpenMenu {
             key: "route-menu",
             label: "Route actions",
             at,
-            close: |window| window.menu = None,
         };
         menu(open, entries(window, document, target), &theme.kit, layer);
     }

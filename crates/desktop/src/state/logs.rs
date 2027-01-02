@@ -11,8 +11,12 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use mockaw_server::{Headers, MAX_TRANSACTIONS, Transaction, Transactions, har_file_name};
 
+use super::change::Changed;
 use super::recorded::{File, known, recorded, target};
-use super::{Action, Effect, EnvironmentId, Job, SocketEntry, View, Workspace, curl};
+use super::{
+    Action, Effect, EnvironmentId, FileEffect, Job, SocketEntry, View, WindowEffect, Workspace,
+    curl,
+};
 
 /// Something done in the Logs view, or what a Mock Server reports about what it received.
 #[derive(Debug)]
@@ -126,6 +130,9 @@ pub struct Logs {
     /// Kept even after the list drops it, so that it can still be read.
     selected: Option<LogRow>,
     pub recording: bool,
+    /// It was switched on with no Mock Server running: it starts one, once the last one has stopped,
+    /// and goes off again if that fails.
+    pub(super) needs_start: bool,
     /// The newest Transaction that recording has dealt with.
     recorded: Option<Arc<Transaction>>,
     /// Whether each Transaction matches `filter`, as bodies are slow to search.
@@ -146,6 +153,7 @@ impl Default for Logs {
             version: 0,
             selected: None,
             recording: false,
+            needs_start: false,
             recorded: None,
             matches: HashMap::new(),
             notice: None,
@@ -375,8 +383,20 @@ impl Workspace {
                 self.go_to_route(&route, &response);
                 Vec::new()
             }
-            action => {
-                self.change_list(action);
+            LogsAction::Filter(filter) => {
+                if let Some(logs) = self.selected_logs() {
+                    logs.set_filter(filter);
+                }
+                Vec::new()
+            }
+            LogsAction::Select(id) => {
+                if let Some(logs) = self.selected_logs() {
+                    logs.select(&id);
+                }
+                Vec::new()
+            }
+            LogsAction::Clear => {
+                self.clear_logs();
                 Vec::new()
             }
         };
@@ -417,7 +437,7 @@ impl Workspace {
         if self.refuse_open(&to) {
             return Vec::new();
         }
-        vec![Effect::Job(Job::ExportHar { export, to })]
+        vec![FileEffect::Job(Job::ExportHar { export, to }).into()]
     }
 
     fn selected_logs(&mut self) -> Option<&mut Logs> {
@@ -425,30 +445,20 @@ impl Workspace {
         Some(&mut self.environment_mut(id)?.logs)
     }
 
-    fn change_list(&mut self, action: LogsAction) {
-        // Who empties the list has seen the failed Callbacks in it.
-        if matches!(action, LogsAction::Clear)
-            && let Some(entry) = self.selected.and_then(|id| self.environment_mut(id))
-        {
-            entry.problems = entry.problems_not_in_logs().into_iter().cloned().collect();
-        }
-        let Some(logs) = self.selected_logs() else {
+    fn clear_logs(&mut self) {
+        let Some(entry) = self.selected.and_then(|id| self.environment_mut(id)) else {
             return;
         };
-        match action {
-            LogsAction::Filter(filter) => logs.set_filter(filter),
-            LogsAction::Select(id) => logs.select(&id),
-            // As in Mockoon, clearing takes the filter with it.
-            LogsAction::Clear => {
-                logs.store.clear();
-                logs.set_filter(String::new());
-                logs.forget();
-            }
-            _ => {}
-        }
+        // Who empties the list has seen the failed Callbacks in it.
+        entry.problems = entry.problems_not_in_logs().into_iter().cloned().collect();
+        entry.logs.store.clear();
+        // As in Mockoon, clearing takes the filter with it.
+        entry.logs.set_filter(String::new());
+        entry.logs.forget();
     }
 
-    /// Recording starts the Mock Server if it is not running, as in Mockoon.
+    /// Recording starts the Mock Server if it is not running, as in Mockoon. One that is stopping
+    /// starts again after that.
     fn set_recording(&mut self, on: bool) -> Vec<Effect> {
         let Some(id) = self.selected else {
             return Vec::new();
@@ -460,6 +470,7 @@ impl Workspace {
             return Vec::new();
         }
         entry.logs.recording = on;
+        entry.logs.needs_start = on && !entry.server.is_up();
         entry.logs.recorded = entry.logs.store.list().pop();
         let name = entry.name();
         let said = if on {
@@ -469,30 +480,33 @@ impl Workspace {
         };
         let start = on && !entry.serving();
         let mut effects = if start {
-            self.server(&Action::Start(id))
+            self.start(id, false)
         } else {
             Vec::new()
         };
-        effects.push(Effect::Announce(said));
+        effects.push(WindowEffect::Announce(said).into());
         effects
     }
 
     /// Makes Routes for the new requests that none answered yet.
     fn record_new(&mut self, id: EnvironmentId) -> Vec<Effect> {
-        let Some(entry) = self.environment_mut(id) else {
-            return Vec::new();
-        };
-        if !entry.logs.recording {
+        if !self.environment(id).is_some_and(|e| e.logs.recording) {
             return Vec::new();
         }
+        let mut effects = Vec::new();
+        let follow = self.change(id, |workspace| workspace.add_recorded(id, &mut effects));
+        effects.extend(follow);
+        effects
+    }
+
+    /// Adds the Routes, and to `effects` the writes of the files they answer with.
+    fn add_recorded(&mut self, id: EnvironmentId, effects: &mut Vec<Effect>) -> Option<Changed> {
+        let entry = self.environment_mut(id)?;
         let new = entry.logs.unrecorded();
         let folder = entry.folder();
-        let mut effects = Vec::new();
         let mut added = false;
         let mut refused = Vec::new();
-        let Some(document) = entry.document_mut() else {
-            return Vec::new();
-        };
+        let document = entry.document_mut()?;
         let received = new.iter().filter(|t| t.callback.is_none());
         for transaction in received.filter(|t| t.route.is_none()) {
             let environment = &mut document.environment;
@@ -516,16 +530,10 @@ impl Workspace {
                 )),
             }
         }
-        if added {
-            document.refresh();
-        }
         for problem in refused {
             entry.add_problem(problem);
         }
-        if added {
-            effects.extend(self.edited(id));
-        }
-        effects
+        added.then_some(Changed::Content)
     }
 
     /// A Route that gives the selected Transaction's answer again.
@@ -533,46 +541,33 @@ impl Workspace {
         let Some(id) = self.selected else {
             return Vec::new();
         };
-        let Some(entry) = self.environment_mut(id) else {
-            return Vec::new();
-        };
-        let Some(selected) = entry.logs.selected().cloned() else {
-            return Vec::new();
-        };
-        let folder = entry.folder();
-        let Some(document) = entry.document_mut() else {
-            return Vec::new();
-        };
-        let Some(transaction) = selected.transaction() else {
-            return Vec::new();
-        };
-        let made = recorded(transaction, &document.environment);
-        let (notice, file) = match made {
-            Ok(route) => {
-                let words = format!("Route {} created", route.title());
-                // In front, if another Route answered it, so that the new one does now.
-                let first = transaction.route.is_some();
-                let (uuids, file) = route.add_to(&mut document.environment, first);
-                document.filter.clear();
-                document.refresh();
-                document.select_route(&uuids.0);
-                let notice = Notice {
-                    words,
-                    route: Some(uuids),
-                };
-                (notice, file)
-            }
-            Err(words) => (Notice { words, route: None }, None),
-        };
-        let added = notice.route.is_some();
-        let said = notice.words.clone();
-        entry.logs.notice = Some(notice);
-        let mut effects: Vec<Effect> = write_file(&folder, file).into_iter().collect();
-        if added {
-            effects.extend(self.remember());
-            effects.extend(self.edited(id));
-        }
-        effects.push(Effect::Announce(said));
+        let mut effects = Vec::new();
+        let mut said = None;
+        let follow = self.change(id, |workspace| {
+            let entry = workspace.environment_mut(id)?;
+            let selected = entry.logs.selected().cloned()?;
+            let folder = entry.folder();
+            let document = entry.document_mut()?;
+            let transaction = selected.transaction()?;
+            let (words, route) = match recorded(transaction, &document.environment) {
+                Ok(route) => {
+                    let words = format!("Route {} created", route.title());
+                    // In front, if another Route answered it, so that the new one does now.
+                    let first = transaction.route.is_some();
+                    let (uuids, file) = route.add_to(&mut document.environment, first);
+                    document.show_new_route(&uuids.0);
+                    effects.extend(write_file(&folder, file));
+                    (words, Some(uuids))
+                }
+                Err(words) => (words, None),
+            };
+            let added = route.is_some();
+            said = Some(WindowEffect::Announce(words.clone()).into());
+            entry.logs.notice = Some(Notice { words, route });
+            added.then_some(Changed::Content)
+        });
+        effects.extend(follow);
+        effects.extend(said);
         effects
     }
 
@@ -595,7 +590,7 @@ impl Workspace {
                 self.copy(from, command)
             }
             Err(words) => {
-                let said = Effect::Announce(words.clone());
+                let said = WindowEffect::Announce(words.clone()).into();
                 entry.logs.notice = Some(Notice { words, route: None });
                 vec![said]
             }
@@ -622,5 +617,5 @@ impl Workspace {
 
 /// The write of the file a recorded Route answers with.
 fn write_file(folder: &std::path::Path, file: Option<File>) -> Option<Effect> {
-    file.map(|(name, bytes)| Effect::WriteFile(folder.join(name), bytes))
+    file.map(|(name, bytes)| FileEffect::WriteFile(folder.join(name), bytes).into())
 }

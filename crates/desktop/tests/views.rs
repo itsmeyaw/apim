@@ -8,12 +8,12 @@ mod ui;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use common::{Folder, shown, wait, window};
+use common::{Folder, shown};
 use mockaw_desktop::Window;
 use rune::{ElementInfo, Key, Mods, Runtime};
 use serde_json::{Value, json};
 use ui::{
-    choose, click, confirm, loaded, press, retype, saved, search, step, tab, tap, type_text, view,
+    choose, click, confirm, open, press, retype, saved, search, step, tab, tap, type_text, view,
 };
 
 const FIRST: &str = "22222222-2222-4222-8222-222222222222";
@@ -81,15 +81,6 @@ fn everything() -> Value {
             { "type": "folder", "uuid": "66666666-6666-4666-8666-666666666666" },
         ],
     })
-}
-
-fn open(folder: &Folder, environment: &Value) -> (Runtime<Window>, PathBuf) {
-    let file = folder.environment("shop.json", environment);
-    let mut rt = window(folder, &[&file]);
-    wait(&mut rt, "the file", loaded);
-    ui::show_route(&mut rt);
-    step(&mut rt);
-    (rt, file)
 }
 
 fn header(rt: &mut Runtime<Window>, list: &str) {
@@ -533,6 +524,7 @@ fn a_path_that_cannot_be_served_is_pointed_out() {
     ui::from_menu(&mut rt, "route-more", "Duplicate");
     assert!(shown(&rt).contains("cannot contain query parameters"));
     retype(&mut rt, "path", "twice");
+    ui::paused(&mut rt);
     assert!(!shown(&rt).contains("An earlier Route"));
     ui::from_menu(&mut rt, "route-more", "Duplicate");
     assert!(shown(&rt).contains("An earlier Route has the same method and path"));

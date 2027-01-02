@@ -34,14 +34,19 @@ says that it is one and to run `import` first, where Mockoon lists the propertie
   Environment File.
 - `mockaw init` writes a small Environment File to start from.
 - `validate --strict` also reports unknown properties; Route paths that cannot be served, that read
-  like a query string (`users?page=1`) or that have a segment such as `{id}`; Templates that do not
-  parse or call a helper that does not exist; Data Buckets that start like JSON and do not parse;
+  like a query string (`users?page=1`) or that have a segment such as `{id}`; statuses and headers
+  that cannot be sent; Templates that do not parse or call a helper that does not exist; Data Buckets that start like JSON and do not parse;
   references to Data Buckets, Callbacks, Routes and Folders that are not there; and UUIDs that two
   Routes, Folders or Callbacks share.
 - `start` says on stderr, in one line, how many problems `validate --strict` finds in its
   Environment Files of the newest format, and the command that lists them. It starts all the same,
   and writes nothing else to stdout or to its log file.
 - `import` says on stderr how many Routes it wrote and under which prefix.
+- `start`, `import` and `export` say on stderr which invalid values of an Environment File they
+  replaced, such as a port that is not a number: the first ten, and how many more. What was missing
+  is counted in one line.
+- An Environment File is told from its content, whatever its name ends in. Mockoon reads a `.yaml` or
+  `.yml` file as a specification only, and tries every file as a specification first.
 - `validate --json` prints the result as one JSON document, and goes on to the next file
   when one cannot be read. A path given to `validate` has to be valid UTF-8.
 
@@ -193,7 +198,10 @@ Mockoon has none: it ignores `streamingMode` on an HTTP Route. Mockaw streams it
   targets answer uncompressed unless they compress anyway.
 - A header that HTTP cannot carry is left out; in Mockoon the whole Callback fails.
 - A host name with characters that are not ASCII is not converted, so the Callback fails.
-- A user name or password in a URL is replaced by `[REDACTED]` in the record.
+- A user name or password in a URL is replaced by `[REDACTED]` in the record and in errors, also if
+  it is not escaped or the scheme is missing. An `@` after something that reads as a host is taken
+  for a part of the path or query, so `http://first.last:12/x@host` and `http://name/x@host` are
+  shown whole, and `http://u:p@s.s/w@host` as `http://[REDACTED]@s.s/w@host`.
 - The recorded request headers are those sent. Mockoon leaves out the ones `fetch` adds.
 - Only the first 64 KiB of the answer are kept, as for other Transactions.
 
@@ -210,7 +218,11 @@ Mockoon has none: it ignores `streamingMode` on an HTTP Route. Mockaw streams it
 - A forwarded request body is `"truncated": true` if the target's answer ended before it was all
   sent.
 - With the Admin API on, Proxy Mode forwards nothing under `/mockoon-admin`, so its token does not
-  leave the Mock Server. Mockoon forwards paths there that it does not know.
+  leave the Mock Server. This includes other spellings that the target could read as such a path:
+  `//mockoon-admin/logs`, `/%6dockoon-admin/logs` or `/x/../mockoon-admin/logs`. A Route may take
+  them, else the answer is 404. Mockoon forwards these, and paths there that it does not know. The
+  path is checked as it was sent: if the prefix `api` is removed, `/api/mockoon-admin/logs` asks for
+  the target's own Admin API and is forwarded, with any token that the client put in it.
 - A reader of the event stream gets the kept Transactions on its own connection only; Mockoon sends
   them again to every open stream. A reader that falls more than 1,024 Transactions behind misses
   some.
@@ -253,6 +265,9 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
   where Node may still guess one. Local time comes from the system's time zone data.
 - Years after 9999 and before -9999 are invalid dates.
 - In a request body, a multipart field name may have 32 parts and XML may nest 100 elements.
+- The fields `a[k]` and `a` in turn, in a query string or a form, nest one level deeper at each `a`,
+  but at most five times, and the value of each further `a` is then added to the outermost object under
+  a number; Mockoon nests them once at most.
 
 ## `start`
 
@@ -304,7 +319,9 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
 - One response of a specification gives at most 100 of its `examples`; the rest are left out and
   counted in a warning. Mockoon takes them all.
 - `import` and `start` say on stderr which Responses have an empty body although the specification
-  describes one, and which examples and status codes were left out.
+  describes one, and which examples and status codes were left out. The result of an `mcp` tool says
+  so as well.
+- The app says in a notice above the Environment what an import or reimport left out.
 
 ## OpenAPI export
 
@@ -352,16 +369,25 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
   that way at once.
 - `set_response` refuses a change that adds something `validate --strict` reports. What the file
   had before does not stop it.
-- `set_response` writes nothing if the file changed on disk since it was last read, is from an
-  older version, or would lose or change something else when saved. A saved file is formatted as
-  the app writes it.
+- `set_response` writes nothing if the file is found changed on disk since it was last read, if its
+  path is a link that leads to another file since, if it is from an older version, or if it would
+  lose or change something else when saved. A saved file is formatted as the app writes it.
+- The app and `set_response` look at a file last just before they replace it. A change by another
+  program between that look and the replacing, a very short time, is not noticed and is lost.
 - Every tool gives its result as data too (`structuredContent`), says which data with an
   `outputSchema` and has annotations. A long result is cut and says so: it holds about 64 KiB of
   data, sent both as text and as data.
 - Ports in messages are the ones really listened on.
 - The tool descriptions are our own.
+- A tool refuses an argument that it does not have, and names it. `null` for an optional argument
+  is the same as leaving it out.
 - A message of more than 4 MiB ends the program.
-- No tool reads a file over 64 MiB. `list_mocks` names those it leaves out.
+- No tool reads a file over 64 MiB, also not one that a specification refers to, by path or by URL.
+  `list_mocks` names those it leaves out.
+- On Linux the tools read no file without `/proc`, which tells whether an open file is in the allowed
+  folders.
+- `get_mock` and `start_mock` say what the import of a specification left out, and which values of
+  an Environment File were replaced (`warnings`).
 - `get_guide` gives the guide of `mockaw skill`, and the server's `instructions` point to it.
 - Cloud tools are left out.
 
@@ -437,7 +463,9 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
 - Deleting a Data Bucket or Callback can be undone, which also gives it back to the Responses that
   used it. The notice says how many did. As in Mockoon, a Callback that used a deleted Data Bucket
   and Rules that name it are left as they are.
-- A Route is flagged as a duplicate only when an earlier Route takes its requests.
+- A Route is flagged as a duplicate only when earlier Routes take all its requests, such as
+  `/users/:id` those of `/users/me`. While a path is typed the marks stay as they were, until typing
+  pauses.
 - The menus are File, Routes, Run and View; there is no Tools or Help menu. Where the system shows
   no menu bar, as on most Linux desktops, it is in the window.
 - The shortcuts are Mockoon's, for what Mockaw has. There is no zoom, and no new Environment or
@@ -479,6 +507,8 @@ A Route made from a Transaction gives the same status, headers and body again.
   placeholder.
 - A body of which only the first 64 KiB were kept, or one sent from a file, is refused with the
   reason. Mockoon records the cut or missing text.
+- A body whose text is `#######BINARY-CONTENT#######` is shown, copied and exported as that text.
+  Mockoon takes it for a file, as it marks those with the same text.
 - A request that a Route answered gets the new Route in front of it, so that the new one answers.
 - Headers of the connection (such as `Connection` and `Transfer-Encoding`) are left out.
 - Recording makes no Route for a request that a Route answered. Mockoon makes one unless a Route with

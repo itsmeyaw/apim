@@ -7,7 +7,9 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use mockaw_core::Environment;
-use mockaw_server::{AdminApi, MAX_TRANSACTIONS, MockServer, Options, Transactions};
+use mockaw_server::{
+    AdminApi, MAX_TRANSACTIONS, MockServer, OpenedFile, Options, STOP_LIMIT, Transactions,
+};
 use tokio::time::{MissedTickBehavior, interval};
 
 use crate::log::{Console, Log};
@@ -169,9 +171,6 @@ fn byte_size(text: &str) -> Result<u64, String> {
     Ok(bytes)
 }
 
-/// Mockoon gives a server no time; requests in progress get a moment here.
-pub(crate) const STOP_LIMIT: Duration = Duration::from_secs(1);
-
 /// The values of a flag, or else of the first of these environment variables that is set, which
 /// hold them separated by commas.
 fn list(flag: &[String], variables: [&str; 2]) -> Vec<String> {
@@ -297,7 +296,12 @@ impl Args {
             }
             Ok(confirm(json))
         };
-        let (mut environment, written) = openapi::load_written(
+        let OpenedFile {
+            mut environment,
+            specification,
+            text,
+            ..
+        } = openapi::load(
             &self.data[index],
             self.token().as_deref(),
             !self.disable_external_refs,
@@ -313,7 +317,7 @@ impl Args {
         if let Some(proxy) = self.proxy {
             environment.proxy_mode = matches!(proxy, Switch::Enabled);
         }
-        Ok((environment, written))
+        Ok((environment, (!specification).then_some(text)))
     }
 
     /// `stamp` is that of the file before `environment` was read from it.
@@ -418,7 +422,10 @@ impl Args {
         served
     }
 
-    /// Restarts with `environment`, or with the one before if that fails.
+    /// Restarts with `environment`, or with the one before if that fails: nobody may be looking at
+    /// the log, and the clients still need answers. The desktop app stays down instead, as
+    /// Mockoon's does: its window says why, and would otherwise show an Environment that is not
+    /// the one being served.
     async fn replace(&self, served: &mut Served, environment: Environment) {
         if let Some(server) = served.server.take() {
             served.log.info("Server stopped");

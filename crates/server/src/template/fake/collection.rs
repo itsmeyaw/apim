@@ -102,8 +102,15 @@ fn array_elements(render: &mut Render<'_>, input: &Input<'_>) -> Output {
 }
 
 fn unique_array(render: &mut Render<'_>, input: &Input<'_>) -> Output {
+    let items = input.get(0);
+    let count = match &items {
+        Value::String(text) | Value::Safe(text) => text.chars().count(),
+        items => items.weight(),
+    };
+    // Each is compared with all before it, which is quick.
+    render.ask(count.saturating_pow(2) / 64)?;
     let mut unique: Vec<Value> = Vec::new();
-    for item in list(&input.get(0))? {
+    for item in list(&items)? {
         render.charge(unique.len())?;
         if !unique.iter().any(|other| other.strict_equals(&item)) {
             unique.push(item);

@@ -15,8 +15,8 @@ pub(super) fn find(name: &str) -> Option<Helper> {
         "split" => |_, args| split(&args),
         "lowercase" => |_, args| change_case(&args, str::to_lowercase),
         "uppercase" => |_, args| change_case(&args, str::to_uppercase),
-        "padStart" => |_, args| pad(&args, true),
-        "padEnd" => |_, args| pad(&args, false),
+        "padStart" => |render, args| pad(render, &args, true),
+        "padEnd" => |render, args| pad(render, &args, false),
         "concat" => |_, args| concat(&args),
         "newline" => |_, _| Ok(Value::string("\n")),
         "base64" => |render, args| encoded(render, &args, |text| encode(text, false)),
@@ -179,7 +179,7 @@ fn change_case(args: &Args<'_>, change: fn(&str) -> String) -> Result<Value, Err
     })
 }
 
-fn pad(args: &Args<'_>, start: bool) -> Result<Value, Error> {
+fn pad(render: &mut Render<'_>, args: &Args<'_>, start: bool) -> Result<Value, Error> {
     if args.count() == 0 {
         return Ok(Value::string(""));
     }
@@ -202,12 +202,10 @@ fn pad(args: &Args<'_>, start: bool) -> Result<Value, Error> {
     if want > MAX_OUTPUT {
         return Err(Error::too_large());
     }
-    let pad: Vec<u16> = fill.encode_utf16().cycle().take(want - have).collect();
-    let pad = String::from_utf16_lossy(&pad);
-    Ok(Value::string(if start {
-        pad + &value
-    } else {
-        value + &pad
+    Ok(render.making(want, |_| {
+        let pad: Vec<u16> = fill.encode_utf16().cycle().take(want - have).collect();
+        let pad = String::from_utf16_lossy(&pad);
+        Value::string(if start { pad + &value } else { value + &pad })
     }))
 }
 

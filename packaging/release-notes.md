@@ -1,5 +1,18 @@
 Mockaw @VERSION@. Mockaw is not affiliated with Mockoon.
 
+To install the latest release, or to update, run one line. It installs the app and the `mockaw`
+command, and checks the downloads.
+
+```sh
+curl -fsSL https://mockaw.itsmeyaw.id/install.sh | sh     # macOS, Linux
+```
+
+```powershell
+irm https://mockaw.itsmeyaw.id/install.ps1 | iex          # Windows, in PowerShell
+```
+
+Or take the files yourself:
+
 | System | Desktop app | Command line |
 |---|---|---|
 | macOS 13 or later, Apple Silicon | `Mockaw-@VERSION@-macos-arm64.dmg` | `mockaw-cli-@VERSION@-macos-arm64.tar.gz` |
@@ -18,9 +31,9 @@ you need none of them.
 With Homebrew: `brew install --cask itsmeyaw/tap/mockaw` (app and command), or
 `brew install itsmeyaw/tap/mockaw-cli` (only the command). With Scoop:
 `scoop bucket add itsmeyaw https://github.com/itsmeyaw/scoop-bucket`, then
-`scoop install itsmeyaw/mockaw` (app) or `itsmeyaw/mockaw-cli` (command). Both skip the warning at the
-first start, [as their pages say](https://github.com/itsmeyaw/homebrew-tap). They may get a new
-version up to a day later.
+`scoop install itsmeyaw/mockaw` (app) or `itsmeyaw/mockaw-cli` (command). Like the script, both skip
+the warning at the first start, [as their pages say](https://github.com/itsmeyaw/homebrew-tap). They
+may get a new version up to a day later.
 
 Container image: `ghcr.io/itsmeyaw/mockaw:@VERSION@` (linux/amd64, linux/arm64).
 
@@ -36,7 +49,8 @@ it does not prove who built it. Download `SHA256SUMS` into the same folder, then
 
 ## First start: the releases are not signed
 
-Mockaw has no Apple or Windows certificate, so your system warns you the first time.
+Mockaw has no Apple or Windows certificate, so your system warns you the first time you open a file
+that you downloaded in a browser.
 
 **macOS 15 and later.** Open the `.dmg` and drag Mockaw to Applications. Open Mockaw once; macOS
 refuses. Then open **System Settings > Privacy & Security**, scroll down to **Security**, click

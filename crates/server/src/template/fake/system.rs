@@ -107,6 +107,8 @@ fn base_name(render: &mut Render<'_>) -> Result<String, Fail> {
 
 fn file_name(render: &mut Render<'_>, input: &Input<'_>) -> Output {
     let count = input::count(render, &input.option("extensionCount"), (1.0, 1.0))?;
+    // All extensions are listed again for each one.
+    render.ask(count * 28)?;
     let mut name = base_name(render)?;
     for _ in 0..count {
         push(&mut name, ".", MAX_OUTPUT)?;

@@ -20,7 +20,8 @@ use tokio::sync::oneshot;
 use crate::client::{HttpClient, causes, proxy_client};
 use crate::events::{Event, Events};
 use crate::request::{BodyError, dedup_slashes};
-use crate::response::{self, BoxError, Response};
+use crate::response::{self, BoxError, Response, Shown};
+use crate::shown_url::without_credentials;
 
 pub(crate) struct Proxy {
     /// As configured but [without its credentials](without_credentials), for messages.
@@ -161,9 +162,7 @@ impl Proxy {
             });
             BoxError::from(error)
         });
-        let mut response = hyper::Response::new(body.boxed());
-        *response.status_mut() = parts.status;
-        *response.headers_mut() = headers;
+        let mut response = response::boxed(parts.status, headers, body.boxed(), Shown::AsSent);
         // Holds the target's reason phrase.
         *response.extensions_mut() = parts.extensions;
         response
@@ -218,18 +217,6 @@ impl Proxy {
         *request.uri_mut() = url;
         *request.headers_mut() = headers;
         Ok(request)
-    }
-}
-
-/// A `proxyHost` as it may be shown: without the user name and password in it.
-///
-/// Everything up to the last `@` goes, and not only what a URL parser takes for them, as a password
-/// that is not escaped may hold `/`, `?`, `#` or `@`, and the scheme may be missing.
-pub fn without_credentials(url: &str) -> Cow<'_, str> {
-    let start = url.find("://").map_or(0, |at| at + 3);
-    match url.rfind('@').filter(|&at| at >= start) {
-        Some(at) => Cow::Owned(format!("{}[REDACTED]{}", &url[..start], &url[at..])),
-        None => Cow::Borrowed(url),
     }
 }
 

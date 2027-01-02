@@ -48,6 +48,9 @@ fn environment(name: &str, body: &str) -> Value {
     })
 }
 
+/// What is said on stderr of a file with only what [`environment`] has.
+const LACKS: &str = "Warning: 28 missing value(s) replaced by the defaults\n";
+
 #[expect(clippy::expect_used, reason = "a test helper fails the test")]
 fn write(folder: &Path, file: &str, content: &Value) {
     std::fs::write(folder.join(file), content.to_string()).expect("write");
@@ -287,7 +290,7 @@ fn a_port_in_use_is_a_clear_error() {
 
     let message = format!("Port {port} is already in use");
     assert_eq!(code, Some(2));
-    assert_eq!(stderr, format!("Error: {message}\n"));
+    assert_eq!(stderr, format!("{LACKS}Error: {message}\n"));
     let logged: Value = serde_json::from_str(stdout.trim_end()).expect("JSON");
     assert_eq!(logged["level"], "error");
     assert_eq!(logged["message"], message.as_str());
@@ -642,6 +645,31 @@ fn a_watched_file_is_served_again_after_a_change() {
 const BEARER: &str = "Authorization: Bearer secret\r\n";
 
 #[test]
+fn a_generated_token_and_the_flags_hold_after_a_change() {
+    let folder = folder("watch-kept");
+    write(&folder, "env.json", &environment("kept", "{{baseUrl}} old"));
+    let args = "start -d env.json -p 0 -X --watch --polling-interval 50 \
+        --public-base-url https://example.com";
+    let server = Running::new(&folder, &args.split_whitespace().collect::<Vec<_>>());
+    // The line of a request may come before it.
+    let token = || loop {
+        let line = server.line();
+        let message = line["message"].as_str().expect("message");
+        if let Some(token) = message.strip_prefix("Admin API token (auto-generated): ") {
+            break token.to_owned();
+        }
+    };
+    let answer = |port| get(port, "/api/test").1;
+    assert_eq!(answer(server.started()), "https://example.com/api old");
+    let first = token();
+
+    write(&folder, "env.json", &environment("kept", "{{baseUrl}} new"));
+
+    assert_eq!(answer(server.started()), "https://example.com/api new");
+    assert_eq!(token(), first);
+}
+
+#[test]
 fn a_change_that_cannot_be_served_keeps_what_was_served() {
     let folder = folder("watch-unservable");
     let mut content = environment("watched", "before");
@@ -900,7 +928,7 @@ fn tls_is_served_unless_disabled() {
     // Looked for beside the Environment File.
     let file = Path::new("sub").join("gone.pem");
     let message = format!("Error: Cannot serve over TLS with {}: ", file.display());
-    assert_eq!(stderr, format!("{message}file not found\n"));
+    assert_eq!(stderr, format!("{LACKS}{message}file not found\n"));
 }
 
 #[cfg(unix)]
@@ -1152,6 +1180,13 @@ fn says_once_on_stderr_that_the_strict_check_finds_problems() {
     } else {
         r"'it'\''s a mock.json'"
     };
+    // One for each of the two files that lack it, as they are opened.
+    for _ in 0..2 {
+        assert_eq!(
+            lines.recv_timeout(PATIENCE).expect("a line"),
+            "Warning: 1 missing value(s) replaced by the defaults"
+        );
+    }
     assert_eq!(
         lines.recv_timeout(PATIENCE).expect("a line"),
         format!(

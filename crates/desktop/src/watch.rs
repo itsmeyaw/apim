@@ -10,7 +10,7 @@ use rune_fs_watch::{RecursiveMode, Result as WatchResult, WatchEvent, Watcher};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use tokio::time::{Instant, timeout_at};
 
-use crate::state::{Action, Effect, EnvironmentId};
+use crate::state::{Action, EnvironmentId, FileEffect};
 
 /// How long after a change the file is read. A program that writes in steps, or deletes and then
 /// creates, is mostly done by then.
@@ -58,7 +58,7 @@ impl File {
 
 pub(crate) struct Watching {
     messages: UnboundedSender<Message>,
-    writes: UnboundedSender<Effect>,
+    writes: UnboundedSender<FileEffect>,
     report: Box<dyn Fn(Action) + Send>,
     files: HashMap<EnvironmentId, File>,
     watcher: Option<Watcher>,
@@ -72,7 +72,7 @@ impl Watching {
     /// `messages` is the sender of the receiver given to [`Watching::run`].
     pub(crate) fn new(
         messages: UnboundedSender<Message>,
-        writes: UnboundedSender<Effect>,
+        writes: UnboundedSender<FileEffect>,
         enabled: bool,
         report: impl Fn(Action) + Send + 'static,
     ) -> Self {
@@ -210,7 +210,7 @@ impl Watching {
             let Some(file) = self.files.get(&id) else {
                 continue;
             };
-            let check = Effect::Check(id, file.path.clone());
+            let check = FileEffect::Check(id, file.path.clone());
             // The writer task is gone only when the app ends.
             drop(self.writes.send(check));
         }
