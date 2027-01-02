@@ -8,6 +8,7 @@ mod faker;
 mod files;
 mod har;
 mod lifecycle;
+mod open;
 mod proxy;
 mod replacing;
 mod responses;

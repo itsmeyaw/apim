@@ -1,0 +1,151 @@
+//! Opening an Environment File or an `OpenAPI` specification, from a path or a URL. Nothing is
+//! printed here: who opens one decides what becomes of what was learned.
+
+use std::fs;
+use std::time::Instant;
+
+use mockaw_core::openapi::{self, ImportError, LoadReference, is_specification};
+use mockaw_core::{Environment, OpenError, Opened};
+
+use crate::client::fetch_text;
+use crate::specification::{MAX_BYTES, is_url, reference_loader};
+
+/// An Environment, and what was learned while it was opened.
+#[derive(Debug)]
+pub struct OpenedFile {
+    pub environment: Environment,
+    /// Whether it was imported from a specification, and is no Environment File.
+    pub specification: bool,
+    /// What was read, as it was.
+    pub text: String,
+    /// What the import left out of a specification, one line for each kind.
+    pub left_out: Vec<String>,
+    /// What was replaced in an Environment File, worded for a person.
+    pub repairs: Vec<String>,
+}
+
+impl OpenedFile {
+    /// Opens an Environment File that may lack a version, see [`Environment::parse_or_repair`].
+    pub fn repair(text: String) -> Result<Self, OpenError> {
+        let opened = Environment::parse_or_repair(&text)?;
+        Ok(Self::environment_file(opened, text))
+    }
+
+    fn environment_file(opened: Opened, text: String) -> Self {
+        Self {
+            environment: opened.environment,
+            specification: false,
+            text,
+            left_out: Vec::new(),
+            repairs: opened.explained,
+        }
+    }
+}
+
+/// Why nothing was opened. What it says is meant for one who asked for a specification.
+#[derive(Debug, thiserror::Error)]
+pub enum OpenFailure {
+    #[error("{0}")]
+    Unreadable(String),
+    /// It can be opened neither as a specification nor as an Environment File.
+    #[error("{specification}")]
+    Neither {
+        text: String,
+        specification: ImportError,
+        environment: OpenError,
+    },
+}
+
+/// What becomes of the `$ref`s of a specification that name other documents.
+#[derive(Clone, Copy, Debug)]
+pub enum References {
+    Ignored,
+    Followed,
+    /// Followed, but to no file of more than so many bytes.
+    FollowedUpTo(usize),
+}
+
+/// The text at a path or a URL, to which `token` is sent as a bearer token.
+pub async fn read_text(from: &str, token: Option<&str>) -> Result<String, String> {
+    if is_url(from) {
+        let fetched = fetch_text(from, token).await;
+        fetched.map_err(|error| error.to_string())
+    } else if from.to_ascii_lowercase().starts_with("cloud://") {
+        Err("Cloud URLs are no longer supported. Use a local file or an HTTP(S) URL.".to_owned())
+    } else {
+        fs::read_to_string(from).map_err(|error| error.to_string())
+    }
+}
+
+/// Opens what is at a path or a URL, see [`read_text`] and [`open_text`].
+pub async fn open(
+    from: &str,
+    token: Option<&str>,
+    references: References,
+) -> Result<OpenedFile, OpenFailure> {
+    let started = Instant::now();
+    let text = read_text(from, token).await;
+    parse(
+        from,
+        text.map_err(OpenFailure::Unreadable)?,
+        references,
+        started,
+    )
+}
+
+/// Opens `text`, which was read from the path or URL `from`.
+///
+/// Call it on a tokio runtime, from a thread that may wait: the import reads what a specification
+/// refers to.
+pub fn open_text(
+    from: &str,
+    text: String,
+    references: References,
+) -> Result<OpenedFile, OpenFailure> {
+    parse(from, text, references, Instant::now())
+}
+
+/// The Environment in `text`, or `None` for a specification, which is not imported. It is told
+/// from its content, in the order that [`open`] keeps to.
+pub fn recognize(text: &str) -> Result<Option<Opened>, OpenError> {
+    match Environment::parse(text) {
+        Ok(opened) => Ok(Some(opened)),
+        Err(_) if is_specification(text) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// `started` is when reading `text` began, which counts against the time of an import.
+fn parse(
+    from: &str,
+    text: String,
+    references: References,
+    started: Instant,
+) -> Result<OpenedFile, OpenFailure> {
+    // First, as it is the cheaper of the two and a specification has no version of our format.
+    let environment = match Environment::parse(&text) {
+        Ok(opened) => return Ok(OpenedFile::environment_file(opened, text)),
+        Err(error) => error,
+    };
+    let largest = match references {
+        References::Ignored => None,
+        References::Followed => Some(MAX_BYTES),
+        References::FollowedUpTo(largest) => Some(largest),
+    };
+    let mut load = largest.map(|largest| reference_loader(from, text.len(), started, largest));
+    let load = load.as_mut().map(|load| load as &mut LoadReference<'_>);
+    match openapi::import(&text, load) {
+        Ok(imported) => Ok(OpenedFile {
+            environment: imported.environment,
+            specification: true,
+            text,
+            left_out: imported.warnings,
+            repairs: Vec::new(),
+        }),
+        Err(specification) => Err(OpenFailure::Neither {
+            text,
+            specification,
+            environment,
+        }),
+    }
+}

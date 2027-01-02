@@ -35,7 +35,7 @@ impl Drop for Folder {
 /// The body of the only Route, following references to files.
 fn import(specification: &Path) -> Result<String, ImportError> {
     let text = fs::read_to_string(specification).expect("reads");
-    let mut load = openapi::file_loader(specification);
+    let mut load = openapi::file_loader(specification, 1 << 20);
     let environment = openapi::import(&text, Some(&mut load))?.environment;
     Ok(environment.routes[0].responses[0].body.clone())
 }

@@ -21,7 +21,7 @@ async fn load(
     references: Vec<String>,
 ) -> Vec<Result<Document, String>> {
     let started = Instant::now().checked_sub(ago).expect("a time");
-    let mut load = reference_loader("api.json", read, started);
+    let mut load = reference_loader("api.json", read, started, MAX_BYTES);
     spawn_blocking(move || references.iter().map(|r| load(None, r)).collect())
         .await
         .expect("loads")
@@ -62,7 +62,7 @@ async fn files_count_against_the_bytes_of_the_import() {
     std::fs::create_dir_all(&folder).expect("creates");
     std::fs::write(folder.join("pet.json"), BODY).expect("writes");
     let specification = folder.join("api.json").to_string_lossy().into_owned();
-    let mut load = reference_loader(&specification, MAX_BYTES - 1, Instant::now());
+    let mut load = reference_loader(&specification, MAX_BYTES - 1, Instant::now(), MAX_BYTES);
 
     let refused = spawn_blocking(move || load(None, "pet.json"))
         .await

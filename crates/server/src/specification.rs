@@ -13,7 +13,7 @@ use crate::client::{FetchError, fetch_within, resolve_url};
 
 /// What one import may load, the specification included. Large published specifications are some
 /// tens of MiB, and split ones have some hundreds of files.
-const MAX_BYTES: usize = 100 * 1024 * 1024;
+pub(crate) const MAX_BYTES: usize = 100 * 1024 * 1024;
 const MAX_DOCUMENTS: usize = 1000;
 const MAX_TIME: Duration = Duration::from_secs(120);
 
@@ -35,15 +35,16 @@ fn too_late() -> String {
 /// to from a URL, otherwise from the specification's folder.
 ///
 /// `read` is the size of the specification and `started` when reading it began: both count against
-/// the limits of the whole import.
+/// the limits of the whole import. No file of more than `largest` bytes is read.
 ///
 /// Call it on a tokio runtime, and use what it returns on a thread that may wait for that runtime.
 pub fn reference_loader(
     specification: &str,
     read: usize,
     started: Instant,
+    largest: usize,
 ) -> impl FnMut(Option<&str>, &str) -> Result<Document, String> + Send + use<> {
-    let mut files = openapi::file_loader(Path::new(specification));
+    let mut files = openapi::file_loader(Path::new(specification), largest);
     let url = is_url(specification).then(|| specification.to_owned());
     let runtime = Handle::current();
     let mut bytes_left = MAX_BYTES.saturating_sub(read);
