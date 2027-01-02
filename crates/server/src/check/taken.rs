@@ -12,14 +12,15 @@ use crate::routing::{Listing, Matcher, answers, item_path, route_path};
 /// What earlier Routes take of the requests that a Route is for.
 #[derive(Clone, Copy, Debug)]
 pub struct Taken<'a> {
-    /// The Route that is tried first for one of them.
+    /// The first Route that answers one of them or, if none is sure to, that may answer one.
     pub by: &'a Route,
     /// Whether none of them is left, so that the Route never answers.
     pub all: bool,
 }
 
 /// The Routes some of whose requests an earlier one takes, by UUID. Switched off Routes count as the
-/// others do. A `FALLBACK` Route takes nothing, as it may pass a request on.
+/// others do. A `FALLBACK` Route passes on what fulfils no Rule, so it never takes all, and nothing
+/// without Rules.
 pub fn taken_routes(environment: &Environment) -> HashMap<&str, Taken<'_>> {
     let mut found = HashMap::new();
     // WebSocket Routes are asked for apart from the others.
@@ -41,17 +42,32 @@ pub fn taken_routes(environment: &Environment) -> HashMap<&str, Taken<'_>> {
         let takers: Vec<_> = takers
             .map(|(method, path)| earlier.first(method, path))
             .collect();
-        if let Some(by) = takers.iter().copied().flatten().next() {
-            let all = takers.iter().all(Option::is_some);
+        let sure = |taker: &&Tried| !taker.passes_on;
+        let some = || takers.iter().copied().flatten();
+        if let Some(by) = some().find(sure).or_else(|| some().next()) {
+            let all = takers.iter().all(|taker| taker.as_ref().is_some_and(sure));
+            let by = by.route;
             found.insert(route.uuid.as_str(), Taken { by, all });
             // What it could take of later ones is taken already.
             if all {
                 continue;
             }
         }
-        let passes_on = route.response_mode == Some(ResponseMode::Fallback);
-        if web_socket || !passes_on && !route.responses.is_empty() {
-            earlier.add(route, path, outline.starts);
+        // A WebSocket stays with the first Route of its path.
+        let passes_on = !web_socket && route.response_mode == Some(ResponseMode::Fallback);
+        let answers = if passes_on {
+            route.responses.iter().any(|one| !one.rules.is_empty())
+        } else {
+            web_socket || !route.responses.is_empty()
+        };
+        if answers {
+            let tried = Tried {
+                route,
+                path,
+                passes_on,
+                matcher: OnceCell::new(),
+            };
+            earlier.add(tried, outline.starts);
         }
     }
     found
@@ -79,6 +95,8 @@ fn requests(route: &Route, path: &str, outline: &Outline) -> Vec<(&'static str, 
 struct Tried<'a> {
     route: &'a Route,
     path: String,
+    /// Whether it may leave a request to later ones.
+    passes_on: bool,
     matcher: OnceCell<Option<Matcher>>,
 }
 
@@ -120,9 +138,9 @@ struct Places {
 }
 
 impl<'a> Earlier<'a> {
-    fn add(&mut self, route: &'a Route, path: String, starts: Vec<Start>) {
+    fn add(&mut self, tried: Tried<'a>, starts: Vec<Start>) {
         // Its items are under its path.
-        let crud = route.kind == RouteType::Crud;
+        let crud = tried.route.kind == RouteType::Crud;
         for start in starts {
             let mut place = &mut self.places;
             for segment in start.segments {
@@ -135,15 +153,11 @@ impl<'a> Earlier<'a> {
             };
             here.push(self.routes.len());
         }
-        self.routes.push(Tried {
-            route,
-            path,
-            matcher: OnceCell::new(),
-        });
+        self.routes.push(tried);
     }
 
-    /// The Route that is tried first for this request.
-    fn first(&self, method: &str, path: &str) -> Option<&'a Route> {
+    /// The Route that answers this request or, if none is sure to, the first that may.
+    fn first(&self, method: &str, path: &str) -> Option<&Tried<'a>> {
         let lower = path.to_ascii_lowercase();
         let mut found = self.places.open.clone();
         let mut places = vec![&self.places];
@@ -164,9 +178,14 @@ impl<'a> Earlier<'a> {
         found.extend(places.iter().flat_map(|place| &place.ended));
         found.sort_unstable();
         found.dedup();
-        let mut tried = found.iter().map(|&place| &self.routes[place]);
-        tried
-            .find(|tried| tried.takes(method, path))
-            .map(|tried| tried.route)
+        let tried = found.iter().map(|&place| &self.routes[place]);
+        let mut may = None;
+        for tried in tried.filter(|tried| tried.takes(method, path)) {
+            if !tried.passes_on {
+                return Some(tried);
+            }
+            may = may.or(Some(tried));
+        }
+        may
     }
 }

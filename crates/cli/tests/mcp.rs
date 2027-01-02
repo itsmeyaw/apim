@@ -1202,6 +1202,8 @@ fn add_route(environment: &mut Value, uuid: &str, method: &str, endpoint: &str) 
 
 const FOURTH: &str = "2c3d1f43-3b7d-4a27-9d0c-6a7b0c6a1f43";
 const FIFTH: &str = "3d4e1f43-3b7d-4a27-9d0c-6a7b0c6a1f43";
+const SIXTH: &str = "3d4e1f43-3b7d-4a27-9d0c-6a7b0c6a1f44";
+const SEVENTH: &str = "3d4e1f43-3b7d-4a27-9d0c-6a7b0c6a1f45";
 
 #[test]
 fn a_mock_is_shown_without_its_passwords() {
@@ -1473,7 +1475,7 @@ fn a_route_that_is_not_there_is_added() {
     let done = client.structured("set_response", &shadowed);
     let note = done["note"].as_str().unwrap_or_default();
     assert!(
-        note.contains("GET /api/users/:id") && note.contains("first"),
+        note.contains("GET /api/users/:id, answers requests to this path first"),
         "{note}"
     );
     client.close();
@@ -1484,7 +1486,16 @@ fn an_earlier_route_that_takes_a_method_of_a_crud_route_is_named() {
     let home = Home::new("shadow-crud");
     let mut mock = environment(FIRST, "First");
     add_route(&mut mock, SECOND, "delete", "items/:id");
-    for (uuid, endpoint) in [(THIRD, "test"), (FOURTH, "items"), (FIFTH, "other")] {
+    add_route(&mut mock, SIXTH, "all", "rules/:id?");
+    mock["routes"][2]["responseMode"] = "FALLBACK".into();
+    mock["routes"][2]["responses"][0]["rules"] =
+        json!([{ "target": "query", "modifier": "a", "value": "1" }]);
+    for (uuid, endpoint) in [
+        (THIRD, "test"),
+        (FOURTH, "items"),
+        (FIFTH, "other"),
+        (SEVENTH, "rules"),
+    ] {
         add_route(&mut mock, uuid, "get", endpoint);
         let at = mock["routes"].as_array().map_or(0, Vec::len) - 1;
         mock["routes"][at]["type"] = "crud".into();
@@ -1497,15 +1508,14 @@ fn an_earlier_route_that_takes_a_method_of_a_crud_route_is_named() {
         ("/test", Some("GET /test")),
         ("/items", Some("DELETE /items/:id")),
         ("/other", None),
+        ("/rules", Some("ALL /rules/:id?")),
     ] {
         let arguments = json!({ "data": file, "method": "crud", "path": path, "latency": 1 });
         let done = client.structured("set_response", &arguments);
-        let note = done["note"].as_str();
-        assert_eq!(note.is_some(), first.is_some(), "{path}: {note:?}");
-        assert!(
-            note.unwrap_or_default().contains(first.unwrap_or_default()),
-            "{path}: {note:?}"
-        );
+        let expected = first.map(|first| {
+            format!("An earlier Route, {first}, may answer requests to this path first.")
+        });
+        assert_eq!(done["note"].as_str(), expected.as_deref(), "{path}");
     }
     client.close();
 }

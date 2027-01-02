@@ -25,11 +25,19 @@ pub(super) fn title(environment: &Environment, route: &Route) -> String {
     format!("{method} {}", path(environment, route))
 }
 
-/// A Route that is tried before this one for some request that this one is for, if there is one.
+/// Says which earlier Route answers requests that this one is for, if one does or may.
 pub(super) fn answering_first(environment: &Environment, route: &Route) -> Option<String> {
     let taken = taken_routes(environment);
     let taken = taken.get(route.uuid.as_str())?;
-    Some(title(environment, taken.by))
+    let answers = if taken.all {
+        "answers requests"
+    } else {
+        "may answer requests"
+    };
+    let first = title(environment, taken.by);
+    Some(format!(
+        "An earlier Route, {first}, {answers} to this path first."
+    ))
 }
 
 /// The Routes with this method and path, with or without the Environment's prefix.

@@ -503,11 +503,7 @@ impl Mocks {
         } else if !served {
             text.push_str(" No mock of this file is running.");
         }
-        if let Some(first) = routes::answering_first(environment, route) {
-            notes.push(format!(
-                "An earlier Route, {first}, answers requests to this path first."
-            ));
-        }
+        notes.extend(routes::answering_first(environment, route));
         let mut data = json!({
             "action": if applied.added { "added" } else { "changed" },
             "route": {

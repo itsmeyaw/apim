@@ -4,7 +4,7 @@ use mockaw_core::Environment;
 use mockaw_server::{ProblemKind, problems, taken_routes};
 use serde_json::{Value, json};
 
-use crate::support::{route, start};
+use crate::support::{response, route, start};
 
 /// The example of the guide after `change`.
 #[expect(clippy::expect_used, reason = "a test helper fails the test")]
@@ -466,6 +466,105 @@ async fn an_earlier_route_takes_what_the_server_gives_it() {
     }
 }
 
+/// A `GET` Route that only answers a request that fulfils `rules`, which are of its one Response.
+fn fallback(path: &str, body: &str, rules: &Value) -> Value {
+    let mut route = route("get", path, body);
+    route["responseMode"] = json!("FALLBACK");
+    route["responses"][0]["rules"] = rules.clone();
+    route
+}
+
+/// Routes of which the last is asked about: which earlier one is named, by its body, and whether all
+/// is taken. Then requests, and whose body answers them.
+type Case = (
+    Vec<Value>,
+    Option<(&'static str, bool)>,
+    &'static [(&'static str, &'static str)],
+);
+
+fn fallback_cases() -> Vec<Case> {
+    let plain = |path: &str, body: &str| route("get", path, body);
+    let rule = json!({ "target": "query", "modifier": "a", "value": "1", "operator": "equals" });
+    let maybe = |path: &str, body: &str| fallback(path, body, &json!([rule]));
+    let always = json!([{ "target": "method", "value": "get", "operator": "equals" }]);
+    let never = fallback("a/:x", "1", &json!([]));
+    // The Rules are on a Response that is not the default one.
+    let mut other = never.clone();
+    let mut second = response("other");
+    second["default"] = json!(false);
+    second["rules"] = json!([rule]);
+    other["responses"] = json!([other["responses"][0], second]);
+    let mut crud = maybe("a", "crud");
+    crud["type"] = json!("crud");
+
+    let some = Some(("1", false));
+    vec![
+        // On the default Response, which needs them fulfilled as any other.
+        (
+            vec![maybe("a/:x", "1"), plain("a/b", "2")],
+            some,
+            &[("/a/b", "2"), ("/a/b?a=1", "1")],
+        ),
+        (
+            vec![other, plain("a/b", "2")],
+            some,
+            &[("/a/b", "2"), ("/a/b?a=1", "other")],
+        ),
+        // Whether Rules always match is not worked out.
+        (
+            vec![fallback("a/:x", "1", &always), plain("a/b", "2")],
+            some,
+            &[("/a/b", "1")],
+        ),
+        (
+            vec![never, plain("a/b", "2")],
+            None,
+            &[("/a/b", "2"), ("/a/b?a=1", "2")],
+        ),
+        // One that may answer does not hide one that does.
+        (
+            vec![maybe("a/:x", "1"), plain("a/:y", "2"), plain("a/b", "3")],
+            Some(("2", true)),
+            &[("/a/b", "2"), ("/a/b?a=1", "1")],
+        ),
+        (
+            vec![plain("a/:x", "1"), maybe("a/:y", "2"), plain("a/b", "3")],
+            Some(("1", true)),
+            &[("/a/b", "1"), ("/a/b?a=1", "1")],
+        ),
+        (
+            vec![maybe("a", "1"), plain("a/b", "2"), plain("a{/:x}", "3")],
+            some,
+            &[("/a", "3"), ("/a?a=1", "1"), ("/a/b", "2"), ("/a/c", "3")],
+        ),
+        (
+            vec![crud, plain("a/b", "2")],
+            Some(("crud", false)),
+            &[("/a/b", "2"), ("/a/b?a=1", "crud")],
+        ),
+    ]
+}
+
+/// The Mock Server has to agree.
+#[tokio::test]
+async fn a_fallback_route_takes_what_its_rules_may_match() {
+    for (routes, expected, requests) in fallback_cases() {
+        let case = json!(routes).to_string();
+        let opened = Environment::parse_or_repair(&json!({ "routes": routes }).to_string());
+        let environment = opened.expect("an Environment").environment;
+        let last = environment.routes.last().expect("a Route");
+        let taken = taken_routes(&environment);
+        let taken = taken.get(last.uuid.as_str());
+        let taken = taken.map(|taken| (taken.by.responses[0].body.as_str(), taken.all));
+        assert_eq!(taken, expected, "{case}");
+
+        let server = start(&routes, json!({})).await;
+        for (request, body) in requests {
+            assert_eq!(server.get(request).await.text(), *body, "{request} {case}");
+        }
+    }
+}
+
 #[test]
 fn an_earlier_route_takes_only_requests_of_its_methods() {
     let fallback = |mut route: Value| {
@@ -493,7 +592,7 @@ fn an_earlier_route_takes_only_requests_of_its_methods() {
         (http("all", "*"), ws("a"), Share::Nothing),
         (ws("a"), http("get", "a"), Share::Nothing),
         (ws("a/:id"), ws("a/me"), Share::All),
-        // It passes on what no Rule of it selects, but a WebSocket cannot be passed on.
+        // Without Rules it passes on everything, but a WebSocket cannot be passed on.
         (
             fallback(http("get", "a")),
             route("get", "a", "other"),
