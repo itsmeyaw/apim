@@ -211,8 +211,9 @@ where
             Err(error) => (response::refuse(&error), head, None, false),
         },
     };
-    // Mockoon records nothing under the Admin API's path, even with the API disabled.
-    if uri.path().starts_with(admin::PREFIX) {
+    // Mockoon records nothing under the Admin API's path, even with the API disabled. It looks at
+    // the path without doubled slashes, and at the case of its letters.
+    if path.starts_with(admin::PREFIX) {
         return Ok(unrecorded(response));
     }
     Ok(recorder.received(&head, sent, response, proxied))
