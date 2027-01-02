@@ -4,9 +4,10 @@ use std::path::PathBuf;
 
 use mockaw_core::{Environment, Opened};
 use mockaw_desktop::state::{
-    Action, DiskAction, Dismiss, Edit, Effect, EnvironmentId, ImportStep, Install, Job,
-    LibraryAction, MAX_PROBLEMS, OnDisk, Release, Remembered, Report, SaveAction, Server,
-    ServerAction, Setting, Settings, Step, UpdateAction, UpdateEffect, WatchMode, Workspace,
+    Action, BackgroundEffect, DiskAction, Dismiss, Edit, Effect, EnvironmentId, FileEffect,
+    ImportStep, Install, Job, LibraryAction, MAX_PROBLEMS, OnDisk, Release, Remembered, Report,
+    SaveAction, Server, ServerAction, ServerEffect, Setting, Settings, Step, UpdateAction,
+    UpdateEffect, WatchMode, WindowEffect, Workspace,
 };
 
 fn paths(names: &[&str]) -> Vec<PathBuf> {
@@ -22,7 +23,9 @@ fn remembered(paths: Vec<PathBuf>) -> Remembered {
 
 fn saved(effects: &[Effect]) -> Option<&Vec<PathBuf>> {
     effects.iter().find_map(|e| match e {
-        Effect::SaveList(remembered) => Some(&remembered.paths),
+        Effect::Background(BackgroundEffect::File(FileEffect::SaveList(remembered))) => {
+            Some(&remembered.paths)
+        }
         _ => None,
     })
 }
@@ -37,7 +40,7 @@ fn workspace(listed: &[&str]) -> Workspace {
         writable: true,
     });
     for effect in effects {
-        if let Effect::Load(id, _) = effect {
+        if let Effect::Background(BackgroundEffect::Load(id, _)) = effect {
             load(&mut workspace, id);
         }
     }
@@ -63,7 +66,10 @@ fn open_paths(workspace: &Workspace) -> Vec<PathBuf> {
 fn files_asked_for_at_launch_come_after_the_remembered_ones_and_are_selected() {
     let mut workspace = Workspace::default();
     let effects = workspace.apply(Action::Launch(paths(&["/b", "/a"])));
-    assert!(matches!(effects[..], [Effect::ReadList]));
+    assert!(matches!(
+        effects[..],
+        [Effect::Background(BackgroundEffect::ReadList)]
+    ));
 
     let effects = workspace.apply(Action::ListRead {
         remembered: remembered(paths(&["/a"])),
@@ -118,7 +124,13 @@ fn a_start_is_asked_for_once_and_closing_stops_the_server() {
     let id = workspace.environments[0].id;
 
     let effects = workspace.apply(Action::Server(ServerAction::Start(id)));
-    assert!(matches!(effects[..], [Effect::Start { .. }]));
+    assert!(matches!(
+        effects[..],
+        [Effect::Background(BackgroundEffect::Server(
+            _,
+            ServerEffect::Start { .. }
+        ))]
+    ));
     assert!(
         workspace
             .apply(Action::Server(ServerAction::Start(id)))
@@ -131,7 +143,10 @@ fn a_start_is_asked_for_once_and_closing_stops_the_server() {
     );
 
     let effects = workspace.apply(Action::Server(ServerAction::Started(id, Ok(3000))));
-    assert!(matches!(effects[..], [Effect::Announce(_)]));
+    assert!(matches!(
+        effects[..],
+        [Effect::Window(WindowEffect::Announce(_))]
+    ));
     assert_eq!(
         workspace.environments[0].server,
         Server::Running { port: 3000 }
@@ -140,7 +155,11 @@ fn a_start_is_asked_for_once_and_closing_stops_the_server() {
     let effects = workspace.apply(Action::Save(SaveAction::Close(id)));
     assert!(matches!(
         effects[..],
-        [Effect::Stop(_), Effect::Forget(..), Effect::SaveList(_)]
+        [
+            Effect::Background(BackgroundEffect::Server(_, ServerEffect::Stop)),
+            Effect::Background(BackgroundEffect::Forget(..)),
+            Effect::Background(BackgroundEffect::File(FileEffect::SaveList(_)))
+        ]
     ));
     assert_eq!(open_paths(&workspace), paths(&["/b"]));
     assert_eq!(workspace.selected, Some(workspace.environments[0].id));
@@ -202,7 +221,12 @@ fn a_problem_is_listed_once_and_the_limit_counts_those_listed_now() {
 }
 
 fn hands_off(effects: &[Effect]) -> bool {
-    let hand_off = |e: &Effect| matches!(e, Effect::AppUpdate(UpdateEffect::HandOff));
+    let hand_off = |e: &Effect| {
+        matches!(
+            e,
+            Effect::Background(BackgroundEffect::AppUpdate(UpdateEffect::HandOff))
+        )
+    };
     effects.iter().any(hand_off)
 }
 
@@ -225,18 +249,27 @@ fn unsaved_edits_are_written_before_the_installer_starts() {
     let (mut workspace, effects) = agreed_to_update();
     assert!(!hands_off(&effects), "{effects:?}");
     let written = effects.iter().find_map(|e| match e {
-        Effect::Write { id, revision, .. } => Some((*id, *revision)),
+        Effect::Background(BackgroundEffect::File(FileEffect::Write { id, revision, .. })) => {
+            Some((*id, *revision))
+        }
         _ => None,
     });
     let (id, revision) = written.expect("a write");
 
     let effects = workspace.apply(Action::Save(SaveAction::Saved(id, revision, Ok(()))));
     assert!(hands_off(&effects), "{effects:?}");
-    assert!(!effects.iter().any(|e| matches!(e, Effect::Quit)));
+    assert!(
+        !effects
+            .iter()
+            .any(|e| matches!(e, Effect::Window(WindowEffect::Quit)))
+    );
 
     let handed = UpdateAction::HandedOff(Ok(false));
     let effects = workspace.apply(Action::AppUpdate(handed));
-    assert!(matches!(effects[..], [Effect::Quit]), "{effects:?}");
+    assert!(
+        matches!(effects[..], [Effect::Window(WindowEffect::Quit)]),
+        "{effects:?}"
+    );
 }
 
 #[test]
@@ -250,7 +283,12 @@ fn an_app_that_is_not_to_quit_after_all_keeps_the_update_for_later() {
 fn the_first_check_waits_for_the_report_of_a_version_that_was_put_back() {
     let mut workspace = Workspace::default();
     workspace.update.install = Some(Install::Itself);
-    let check = |e: &Effect| matches!(e, Effect::AppUpdate(UpdateEffect::Check { .. }));
+    let check = |e: &Effect| {
+        matches!(
+            e,
+            Effect::Background(BackgroundEffect::AppUpdate(UpdateEffect::Check { .. }))
+        )
+    };
 
     let effects = workspace.apply(Action::AppUpdate(UpdateAction::Launched));
     assert!(!effects.iter().any(check), "{effects:?}");
@@ -264,11 +302,11 @@ fn the_first_check_waits_for_the_report_of_a_version_that_was_put_back() {
 #[expect(clippy::expect_used, reason = "a test helper fails the test")]
 fn search_of(effects: &[Effect]) -> Job {
     let search = effects.iter().find_map(|e| match e {
-        Effect::Job(Job::FindMockoon {
+        Effect::Background(BackgroundEffect::File(FileEffect::Job(Job::FindMockoon {
             folder,
             asked,
             search,
-        }) => Some(Job::FindMockoon {
+        }))) => Some(Job::FindMockoon {
             folder: folder.clone(),
             asked: *asked,
             search: *search,
@@ -323,7 +361,10 @@ fn closing_without_saving_takes_back_the_queued_writes() {
     let id = workspace.environments[0].id;
     let effects = workspace.apply(Action::Save(SaveAction::Discard(id)));
     assert!(
-        matches!(effects[..], [Effect::Abandon(left), ..] if left == id),
+        matches!(
+            effects[..],
+            [Effect::Background(BackgroundEffect::Abandon(left)), ..] if left == id
+        ),
         "{effects:?}"
     );
 }
@@ -426,7 +467,9 @@ fn environments_with_the_same_uuid_are_remembered_apart() {
 
     let effects = workspace.apply(Action::Edit(Edit::ToggleRoute(route.clone())));
     let list = effects.iter().find_map(|e| match e {
-        Effect::SaveList(remembered) => Some(remembered),
+        Effect::Background(BackgroundEffect::File(FileEffect::SaveList(remembered))) => {
+            Some(remembered)
+        }
         _ => None,
     });
     let list = list.expect("the list is saved");
@@ -444,15 +487,20 @@ fn a_change_on_disk_during_the_load_is_looked_at_again() {
     let mut workspace = workspace(&[]);
     let effects = workspace.apply(Action::Open(paths(&["/a"])));
     let id = workspace.environments[0].id;
-    assert!(matches!(effects[..], [Effect::Load(..), ..]));
+    assert!(matches!(
+        effects[..],
+        [Effect::Background(BackgroundEffect::Load(..)), ..]
+    ));
 
     let changed = OnDisk::Changed((1, 1), Ok(shop_on(3001)));
     workspace.apply(Action::Disk(id, DiskAction::Found(changed)));
     let effects = workspace.apply(Action::Loaded(id, Ok(shop_on(3000))));
     assert!(
-        effects
-            .iter()
-            .any(|e| matches!(e, Effect::Check(checked, _) if *checked == id)),
+        effects.iter().any(|e| matches!(
+            e,
+            Effect::Background(BackgroundEffect::File(FileEffect::Check(checked, _)))
+                if *checked == id
+        )),
         "{effects:?}"
     );
 }
@@ -477,7 +525,7 @@ fn a_value_asked_for_is_not_put_on_what_was_selected_since() {
 #[expect(clippy::panic, reason = "a test helper fails the test")]
 fn give_up(effects: Vec<Effect>) -> Action {
     let found = effects.into_iter().find_map(|effect| match effect {
-        Effect::Later(_, action) => match *action {
+        Effect::Background(BackgroundEffect::Later(_, action)) => match *action {
             Action::Library(LibraryAction::Queue(ImportStep::GiveUp(_))) => Some(*action),
             _ => None,
         },
@@ -493,7 +541,7 @@ fn an_import_that_never_reports_holds_up_the_queue_only_for_a_while() {
     let asks = |effects: &[Effect], about: &str| {
         effects
             .iter()
-            .any(|e| matches!(e, Effect::AskDestination(s) if s == about))
+            .any(|e| matches!(e, Effect::Window(WindowEffect::AskDestination(s)) if s == about))
     };
     let effects = workspace.apply(step(ImportStep::Ask("/a.yaml".to_owned())));
     assert!(asks(&effects, "/a.yaml"), "{effects:?}");
@@ -508,7 +556,10 @@ fn an_import_that_never_reports_holds_up_the_queue_only_for_a_while() {
     // The first may still write its file, which is therefore not given to the second.
     let effects = workspace.apply(step(ImportStep::Answered(into)));
     assert!(
-        !effects.iter().any(|e| matches!(e, Effect::Job(_))),
+        !effects.iter().any(|e| matches!(
+            e,
+            Effect::Background(BackgroundEffect::File(FileEffect::Job(_)))
+        )),
         "{effects:?}"
     );
     let message = workspace.messages.last().map(String::as_str);
@@ -528,7 +579,7 @@ fn a_restart_that_takes_long_is_said_to_be_one() {
             .apply(Action::Server(ServerAction::Restart(id)))
             .into_iter();
         let mut later = effects.filter_map(|effect| match effect {
-            Effect::Later(delay, action) => match *action {
+            Effect::Background(BackgroundEffect::Later(delay, action)) => match *action {
                 Action::Server(ServerAction::RestartSlow(of, starts)) if of == id => {
                     Some((delay.as_secs(), starts))
                 }

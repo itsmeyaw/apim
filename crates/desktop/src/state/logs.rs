@@ -12,7 +12,10 @@ use jiff::tz::TimeZone;
 use mockaw_server::{Headers, MAX_TRANSACTIONS, Transaction, Transactions, har_file_name};
 
 use super::recorded::{File, known, recorded, target};
-use super::{Action, Effect, EnvironmentId, Job, SocketEntry, View, Workspace, curl};
+use super::{
+    Action, Effect, EnvironmentId, FileEffect, Job, SocketEntry, View, WindowEffect, Workspace,
+    curl,
+};
 
 /// Something done in the Logs view, or what a Mock Server reports about what it received.
 #[derive(Debug)]
@@ -429,7 +432,7 @@ impl Workspace {
         if self.refuse_open(&to) {
             return Vec::new();
         }
-        vec![Effect::Job(Job::ExportHar { export, to })]
+        vec![FileEffect::Job(Job::ExportHar { export, to }).into()]
     }
 
     fn selected_logs(&mut self) -> Option<&mut Logs> {
@@ -474,7 +477,7 @@ impl Workspace {
         } else {
             Vec::new()
         };
-        effects.push(Effect::Announce(said));
+        effects.push(WindowEffect::Announce(said).into());
         effects
     }
 
@@ -573,7 +576,7 @@ impl Workspace {
             effects.extend(self.remember());
             effects.extend(self.edited(id));
         }
-        effects.push(Effect::Announce(said));
+        effects.push(WindowEffect::Announce(said).into());
         effects
     }
 
@@ -596,7 +599,7 @@ impl Workspace {
                 self.copy(from, command)
             }
             Err(words) => {
-                let said = Effect::Announce(words.clone());
+                let said = WindowEffect::Announce(words.clone()).into();
                 entry.logs.notice = Some(Notice { words, route: None });
                 vec![said]
             }
@@ -623,5 +626,5 @@ impl Workspace {
 
 /// The write of the file a recorded Route answers with.
 fn write_file(folder: &std::path::Path, file: Option<File>) -> Option<Effect> {
-    file.map(|(name, bytes)| Effect::WriteFile(folder.join(name), bytes))
+    file.map(|(name, bytes)| FileEffect::WriteFile(folder.join(name), bytes).into())
 }

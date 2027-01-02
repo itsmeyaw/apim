@@ -10,8 +10,8 @@ use super::parts::{
     BucketChange, CallbackChange, RuleChange, SendChange, TlsChange, set_tls, used_note,
 };
 use super::{
-    Action, Dismiss, Document, Effect, EnvironmentId, Row, RowItem, UNDO_TIME, Undo, View,
-    Workspace, tabs,
+    Action, BackgroundEffect, Dismiss, Document, Effect, EnvironmentId, Row, RowItem, UNDO_TIME,
+    Undo, View, Workspace, tabs,
 };
 
 /// A change to the selected Environment, or to its selected Route and Response.
@@ -479,7 +479,7 @@ impl Workspace {
                 removed,
             });
             let hide = Box::new(Action::Dismiss(Dismiss::UndoOver(self.deletions)));
-            effects.push(Effect::Later(UNDO_TIME, hide));
+            effects.push(BackgroundEffect::Later(UNDO_TIME, hide).into());
         }
         if toggles || moved {
             effects.extend(self.remember());

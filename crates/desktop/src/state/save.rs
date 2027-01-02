@@ -1,7 +1,10 @@
 //! Autosave: what of an Environment is not yet in its file, and what follows from that for closing
 //! and quitting. The writes themselves happen one at a time outside the state.
 
-use super::{Action, Content, Effect, EnvironmentId, SAVE_DELAY, Workspace};
+use super::{
+    Action, BackgroundEffect, Content, Effect, EnvironmentId, FileEffect, SAVE_DELAY, WindowEffect,
+    Workspace,
+};
 
 /// Why an Environment File does not hold the latest edits.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -69,7 +72,7 @@ impl Workspace {
         };
         entry.save.revision += 1;
         let due = Box::new(Action::Save(SaveAction::Due(id, entry.save.revision)));
-        vec![Effect::Later(SAVE_DELAY, due)]
+        vec![BackgroundEffect::Later(SAVE_DELAY, due).into()]
     }
 
     /// A write of what is unsaved now, unless the file must not be written.
@@ -83,13 +86,16 @@ impl Workspace {
             return None;
         };
         save.writing = Some(save.revision);
-        Some(Effect::Write {
-            id,
-            path: entry.path.clone(),
-            environment: Box::new(document.environment.clone()),
-            revision: save.revision,
-            force: save.force,
-        })
+        Some(
+            FileEffect::Write {
+                id,
+                path: entry.path.clone(),
+                environment: Box::new(document.environment.clone()),
+                revision: save.revision,
+                force: save.force,
+            }
+            .into(),
+        )
     }
 
     /// The first write of a new Environment File, which the user chose to create or replace.
@@ -154,10 +160,10 @@ impl Workspace {
             let changed = problem == Problem::Changed;
             save.problem = Some(problem);
             let said = format!("{} is not saved: {reason}", entry.name());
-            let mut effects = vec![Effect::Announce(said)];
+            let mut effects = vec![WindowEffect::Announce(said).into()];
             // To show the user what the file holds now.
             if changed {
-                effects.push(Effect::Check(id, entry.path.clone()));
+                effects.push(FileEffect::Check(id, entry.path.clone()).into());
             }
             return effects;
         }
@@ -190,7 +196,10 @@ impl Workspace {
     }
 
     fn quit_without_saving(&mut self) -> Vec<Effect> {
-        let mut effects: Vec<Effect> = self.unsaved().map(|e| Effect::Abandon(e.id)).collect();
+        let mut effects: Vec<Effect> = self
+            .unsaved()
+            .map(|e| BackgroundEffect::Abandon(e.id).into())
+            .collect();
         for entry in &mut self.environments {
             entry.save.saved = entry.save.revision;
         }
@@ -199,7 +208,7 @@ impl Workspace {
     }
 
     fn discard(&mut self, id: EnvironmentId) -> Vec<Effect> {
-        let mut effects = vec![Effect::Abandon(id)];
+        let mut effects = vec![BackgroundEffect::Abandon(id).into()];
         effects.extend(self.remove(id));
         effects
     }

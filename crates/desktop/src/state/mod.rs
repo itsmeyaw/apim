@@ -6,6 +6,7 @@ mod curl;
 mod disk;
 mod document;
 mod edit;
+mod effect;
 mod environment;
 mod imports;
 mod library;
@@ -22,15 +23,14 @@ mod update;
 use std::collections::{BTreeMap, HashSet};
 use std::mem;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::time::Duration;
 
 use mockaw_core::{Environment, Opened, Removed};
-use mockaw_server::{Options, Transactions};
 
 pub use disk::{Disk, DiskAction, MISSING, OnDisk, Stamp};
 pub use document::{Document, Row, RowItem};
 pub use edit::{Edit, HeaderChange, HeaderList, ResponseField, RouteField, Setting, clean_path};
+pub use effect::{BackgroundEffect, Effect, FileEffect, ServerEffect, WindowEffect};
 pub use environment::{Content, OpenEnvironment, Server, View};
 pub use imports::ImportStep;
 pub use library::{
@@ -240,67 +240,6 @@ pub enum Action {
     Failed(String),
 }
 
-/// Work to do outside the state.
-#[derive(Debug)]
-pub enum Effect {
-    ReadList,
-    SaveList(Box<Remembered>),
-    Load(EnvironmentId, PathBuf),
-    /// Sends the action after the delay.
-    Later(Duration, Box<Action>),
-    /// Writes the Environment File. Without `force`, a file changed by another program is not
-    /// written over.
-    Write {
-        id: EnvironmentId,
-        path: PathBuf,
-        environment: Box<Environment>,
-        revision: u64,
-        force: bool,
-    },
-    /// Starts the Mock Server, stopping the one already running for this id.
-    Start {
-        id: EnvironmentId,
-        environment: Box<Environment>,
-        options: Box<Options>,
-        /// Where its Transactions are kept, across stops and starts.
-        transactions: Arc<Transactions>,
-    },
-    /// Serves the edited Environment from the running Mock Server.
-    Update {
-        id: EnvironmentId,
-        environment: Box<Environment>,
-        disabled_routes: Vec<String>,
-    },
-    Stop(EnvironmentId),
-    /// Puts text on the clipboard.
-    Copy(String),
-    /// Writes a file that a recorded Route answers with.
-    WriteFile(PathBuf, Vec<u8>),
-    /// The user gave up its unsaved edits: what is queued to write them is not to be written.
-    Abandon(EnvironmentId),
-    /// Everything is saved: end the app.
-    Quit,
-    /// Tells screen readers.
-    Announce(String),
-    SaveSettings(Box<Settings>),
-    /// Makes what the system draws follow the theme.
-    Theme(ThemeChoice),
-    /// Starts or stops watching the open files.
-    Watching(bool),
-    /// Looks at an Environment File and reports [`OnDisk`].
-    Check(EnvironmentId, PathBuf),
-    /// From now on this is what the file is expected to hold.
-    Known(PathBuf, Stamp),
-    /// The Environment was closed: its file is no longer of interest.
-    Forget(EnvironmentId, PathBuf),
-    Job(Job),
-    /// Asks where to save the Environment that this specification, a path or a URL, describes.
-    AskDestination(String),
-    AppUpdate(UpdateEffect),
-    /// The installer waits: end the app and start it again.
-    Relaunch,
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum List {
     /// Not read yet, so saving now would lose it.
@@ -431,7 +370,7 @@ impl Workspace {
         self.arms += 1;
         self.armed = Some((key, self.arms));
         let disarm = Box::new(Action::Dismiss(Dismiss::ArmedOver(self.arms)));
-        vec![Effect::Later(CONFIRM_TIME, disarm)]
+        vec![BackgroundEffect::Later(CONFIRM_TIME, disarm).into()]
     }
 
     /// Whether the text that is for `from` was copied a moment ago.
@@ -446,9 +385,9 @@ impl Workspace {
         self.copied = Some((from, self.copies));
         let over = Box::new(Action::Dismiss(Dismiss::CopiedOver(self.copies)));
         vec![
-            Effect::Copy(text),
-            Effect::Announce("Copied".to_owned()),
-            Effect::Later(COPIED_TIME, over),
+            WindowEffect::Copy(text).into(),
+            WindowEffect::Announce("Copied".to_owned()).into(),
+            BackgroundEffect::Later(COPIED_TIME, over).into(),
         ]
     }
 
@@ -577,7 +516,7 @@ impl Workspace {
     /// after what it names.
     fn launch(&mut self, paths: Vec<PathBuf>) -> Vec<Effect> {
         self.requested = paths;
-        vec![Effect::ReadList]
+        vec![BackgroundEffect::ReadList.into()]
     }
 
     fn start_when_loaded(&mut self, paths: Vec<PathBuf>) -> Vec<Effect> {
@@ -600,7 +539,7 @@ impl Workspace {
         let Some(address) = self.environment(id).and_then(OpenEnvironment::address) else {
             return Vec::new();
         };
-        let mut effects = vec![Effect::Copy(address.clone())];
+        let mut effects = vec![WindowEffect::Copy(address.clone()).into()];
         effects.extend(self.tell(format!("Copied {address}")));
         effects
     }
@@ -613,7 +552,7 @@ impl Workspace {
         self.columns = columns;
         self.resizes += 1;
         let due = Box::new(Action::LayoutDue(self.resizes));
-        vec![Effect::Later(SAVE_DELAY, due)]
+        vec![BackgroundEffect::Later(SAVE_DELAY, due).into()]
     }
 
     fn layout_due(&mut self, number: u64) -> Vec<Effect> {
@@ -760,7 +699,7 @@ impl Workspace {
         self.remembered.selected = self.selected_environment().map(|e| e.path.clone());
         self.remembered.view = self.view;
         self.remembered.columns = self.columns;
-        let save = Effect::SaveList(Box::new(self.remembered.clone()));
+        let save = FileEffect::SaveList(Box::new(self.remembered.clone())).into();
         (self.list == List::Writable)
             .then_some(save)
             .into_iter()
@@ -780,7 +719,7 @@ impl Workspace {
                 if let Some(entry) = self.environment_mut(id) {
                     entry.before = selected;
                 }
-                effects.push(Effect::Load(id, path));
+                effects.push(BackgroundEffect::Load(id, path).into());
             } else {
                 effects.extend(self.retry(id));
             }
@@ -831,7 +770,7 @@ impl Workspace {
             let (id, new) = self.add(position, path.clone());
             if new {
                 position += 1;
-                effects.push(Effect::Load(id, path.clone()));
+                effects.push(BackgroundEffect::Load(id, path.clone()).into());
             }
         }
         let listed = remembered.paths.clone();
@@ -856,13 +795,18 @@ impl Workspace {
         effects.extend(self.open(requested));
         self.selected = self.selected.or(self.environments.first().map(|e| e.id));
         // `open` saves if it added a file; this covers files opened before the list arrived.
-        let saved = effects.iter().any(|e| matches!(e, Effect::SaveList(_)));
+        let saved = effects.iter().any(|e| {
+            matches!(
+                e,
+                Effect::Background(BackgroundEffect::File(FileEffect::SaveList(_)))
+            )
+        });
         if !saved && self.environments.iter().map(|e| &e.path).ne(&listed) {
             effects.extend(self.remember());
         }
         effects.extend(self.first_start(listed.is_empty()));
         if self.settings.theme != ThemeChoice::System {
-            effects.push(Effect::Theme(self.settings.theme));
+            effects.push(WindowEffect::Theme(self.settings.theme).into());
         }
         effects
     }
@@ -873,7 +817,7 @@ impl Workspace {
             return Vec::new();
         }
         self.settings.mockoon_offered = true;
-        let save = Effect::SaveSettings(Box::new(self.settings.clone()));
+        let save = FileEffect::SaveSettings(Box::new(self.settings.clone())).into();
         vec![save, self.find_mockoon(None, false)]
     }
 
@@ -885,7 +829,7 @@ impl Workspace {
             return Vec::new();
         }
         entry.content = Content::Loading;
-        vec![Effect::Load(id, entry.path.clone())]
+        vec![BackgroundEffect::Load(id, entry.path.clone()).into()]
     }
 
     /// Takes an Environment off the list and stops its Mock Server.
@@ -896,7 +840,7 @@ impl Workspace {
         let closed = self.environments.remove(position);
         let mut effects = Vec::new();
         if !matches!(closed.server, Server::Stopped | Server::Failed(_)) {
-            effects.push(Effect::Stop(id));
+            effects.push(BackgroundEffect::Server(id, ServerEffect::Stop).into());
         }
         if self.selected == Some(id) {
             let neighbour = self.environments.get(position);
@@ -904,7 +848,7 @@ impl Workspace {
             self.select(next);
         }
         self.undo = self.undo.take().filter(|u| u.id != id);
-        effects.push(Effect::Forget(id, closed.path));
+        effects.push(BackgroundEffect::Forget(id, closed.path).into());
         effects.extend(self.remember());
         effects
     }
@@ -939,7 +883,7 @@ impl Workspace {
             Err(reason) => entry.content = Content::Failed(reason),
         }
         let recheck = self.recheck.remove(&id);
-        let check = recheck.then(|| Effect::Check(id, entry.path.clone()));
+        let check = recheck.then(|| FileEffect::Check(id, entry.path.clone()).into());
         check.into_iter().collect()
     }
 }
