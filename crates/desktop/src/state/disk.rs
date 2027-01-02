@@ -86,7 +86,15 @@ impl Workspace {
             // Looked at before watching was turned off: the next save notices it.
             _ if off && !entry.save.dirty() && entry.disk.is_none() => Vec::new(),
             // A new file that could not be written was never there.
-            OnDisk::Gone if entry.save.new => Vec::new(),
+            OnDisk::Gone if entry.save.new && entry.save.problem != Some(Problem::Changed) => {
+                Vec::new()
+            }
+            // What was in its place is gone, so nothing is lost by writing it.
+            OnDisk::Gone if entry.save.new => {
+                let mut effects = vec![FileEffect::Known(entry.path.clone(), MISSING).into()];
+                effects.extend(self.settled(id));
+                effects
+            }
             OnDisk::Gone => self.hold(id, Disk::Gone),
             OnDisk::Changed(stamp, Err(reason)) => self.hold(id, Disk::Invalid(stamp, reason)),
             OnDisk::Changed(stamp, Ok(theirs)) => {

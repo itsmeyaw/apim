@@ -45,8 +45,6 @@ pub struct Save {
     due: u64,
     /// The last edit sent to be written.
     writing: Option<u64>,
-    /// Writes without looking at what the file holds.
-    force: bool,
     /// The file has never been written.
     pub(super) new: bool,
     pub problem: Option<Problem>,
@@ -76,7 +74,7 @@ impl Workspace {
     }
 
     /// A write of what is unsaved now, unless the file must not be written.
-    fn write(&mut self, id: EnvironmentId) -> Option<Effect> {
+    fn write(&mut self, id: EnvironmentId, replace: bool) -> Option<Effect> {
         let entry = self.environment_mut(id)?;
         let save = &mut entry.save;
         if !save.dirty() || save.problem == Some(Problem::Changed) {
@@ -92,7 +90,7 @@ impl Workspace {
                 path: entry.path.clone(),
                 environment: Box::new(document.environment.clone()),
                 revision: save.revision,
-                force: save.force,
+                replace,
             }
             .into(),
         )
@@ -102,15 +100,14 @@ impl Workspace {
     pub(super) fn write_new(&mut self, id: EnvironmentId) -> Option<Effect> {
         let entry = self.environment_mut(id)?;
         entry.save.revision += 1;
-        entry.save.force = true;
         entry.save.new = true;
-        self.write(id)
+        self.write(id, true)
     }
 
     /// Writes what is unsaved, unless a write is on its way already.
     pub(super) fn write_when_free(&mut self, id: EnvironmentId) -> Option<Effect> {
         let busy = self.environment(id)?.save.writing.is_some();
-        (!busy).then(|| self.write(id)).flatten()
+        (!busy).then(|| self.write(id, false)).flatten()
     }
 
     fn write_everything(&mut self, when_free: bool) -> Vec<Effect> {
@@ -120,7 +117,7 @@ impl Workspace {
                 if when_free {
                     self.write_when_free(id)
                 } else {
-                    self.write(id)
+                    self.write(id, false)
                 }
             })
             .collect()
@@ -169,7 +166,6 @@ impl Workspace {
         }
         save.saved = save.saved.max(revision);
         save.problem = None;
-        save.force = false;
         save.new = false;
         let mut effects = Vec::new();
         if save.due > save.saved || closing || self.quitting {

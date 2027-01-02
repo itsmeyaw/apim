@@ -75,14 +75,14 @@ pub enum ServerEffect {
 pub enum FileEffect {
     SaveList(Box<Remembered>),
     SaveSettings(Box<Settings>),
-    /// Writes the Environment File. Without `force`, a file changed by another program is not
-    /// written over.
+    /// Writes the Environment File. A file changed by another program is not written over, unless
+    /// the user chose to `replace` whatever is there.
     Write {
         id: EnvironmentId,
         path: PathBuf,
         environment: Box<Environment>,
         revision: u64,
-        force: bool,
+        replace: bool,
     },
     /// Writes a file that a recorded Route answers with.
     WriteFile(PathBuf, Vec<u8>),

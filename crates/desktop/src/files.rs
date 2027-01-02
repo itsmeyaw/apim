@@ -31,6 +31,15 @@ fn fingerprint(content: &[u8]) -> Stamp {
     (content.len(), hasher.finish())
 }
 
+/// What is at `path` now.
+fn look(path: &Path) -> io::Result<Stamp> {
+    match fs::read(path) {
+        Ok(content) => Ok(fingerprint(&content)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(MISSING),
+        Err(error) => Err(error),
+    }
+}
+
 impl Files {
     fn seen(&self) -> MutexGuard<'_, Seen> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
@@ -97,30 +106,22 @@ impl Files {
         })
     }
 
-    /// Writes an Environment File. Without `force`, only over what was last read or written.
+    /// Writes an Environment File, only over what was last read or written. With `replace`, over
+    /// what is there now: if the write fails, the next one is over nothing else.
     pub(crate) fn save(
         &self,
         id: EnvironmentId,
         path: &Path,
         environment: &Environment,
-        force: bool,
+        replace: bool,
     ) -> Result<(), Problem> {
         let failed = |error: &dyn std::fmt::Display| Problem::Failed(error.to_string());
-        let expected = self.known(path).filter(|_| !force);
-        let unchanged = || {
-            if self.abandoned(id) {
-                return Ok(false);
-            }
-            let Some(expected) = expected else {
-                return Ok(true);
-            };
-            match fs::read(path) {
-                Ok(content) => Ok(fingerprint(&content) == expected),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(expected == MISSING),
-                Err(error) => Err(error),
-            }
-        };
-        if !unchanged().map_err(|error| failed(&error))? {
+        if replace {
+            self.expect(path, look(path).map_err(|error| failed(&error))?);
+        }
+        let expected = self.known(path).unwrap_or(MISSING);
+        let unchanged = || Ok(!self.abandoned(id) && look(path)? == expected);
+        if !unchanged().map_err(|error: io::Error| failed(&error))? {
             return Err(Problem::Changed);
         }
         let text = environment.to_json().map_err(|error| failed(&error))?;

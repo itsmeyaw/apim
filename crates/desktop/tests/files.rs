@@ -24,8 +24,8 @@ use mockaw_core::openapi::Format;
 use mockaw_desktop::Window;
 use mockaw_desktop::state::{
     Action, Columns, Content, Disk, DiskAction, Edit, EnvironmentId, LibraryAction,
-    OpenEnvironment, SaveAction, Server, ServerAction, Setting, Settings, ThemeChoice, View,
-    WatchMode,
+    OpenEnvironment, Problem, SaveAction, Server, ServerAction, Setting, Settings, ThemeChoice,
+    View, WatchMode,
 };
 use rune::Runtime;
 use serde_json::{Value, json};
@@ -1187,4 +1187,65 @@ fn stop_watching(rt: &mut Runtime<Window>) {
         ..rt.state.workspace.settings.clone()
     };
     send(rt, Action::Prefer(Box::new(settings)));
+}
+
+/// Waits until the first write of the new Environment `name` has failed.
+fn first_write_fails(rt: &mut Runtime<Window>, name: &'static str) -> EnvironmentId {
+    wait(rt, "the failure", |w| {
+        matches!(named(w, name).save.problem, Some(Problem::Failed(_)))
+    });
+    id(&rt.state, name)
+}
+
+#[test]
+fn a_file_made_after_the_first_write_failed_is_not_written_over() {
+    let folder = Folder::new();
+    let theirs = folder.environment("theirs.json", &shop("Theirs", 0));
+    let theirs = fs::read_to_string(theirs).expect("the file");
+    let mut rt = window(&folder, &[]);
+    step(&mut rt);
+    stop_watching(&mut rt);
+    let file = folder.0.join("later/new.json");
+    send(&mut rt, Action::Create(file.clone()));
+    let new = first_write_fails(&mut rt, "New");
+
+    fs::create_dir(folder.0.join("later")).expect("the folder");
+    fs::write(&file, &theirs).expect("their file");
+    send(&mut rt, Action::Save(SaveAction::Retry(new)));
+    wait(&mut rt, "the save or a question", |w| {
+        !named(w, "New").save.dirty() || named(w, "New").disk.is_some()
+    });
+    assert_eq!(fs::read_to_string(&file).expect("the file"), theirs);
+
+    // Only the version the user was told of is written over.
+    let newer = with_body(&file, "newer");
+    fs::write(&file, &newer).expect("their change");
+    send(&mut rt, Action::Disk(new, DiskAction::KeepMine));
+    pause(&mut rt);
+    assert_eq!(fs::read_to_string(&file).expect("the file"), newer);
+    assert!(named(&rt.state, "New").disk.is_some());
+    send(&mut rt, Action::Disk(new, DiskAction::KeepMine));
+    wait(&mut rt, "the save", |w| !named(w, "New").save.dirty());
+    let saved = Environment::open(&file).expect("the file").environment;
+    assert_eq!(saved.name, "New");
+}
+
+#[test]
+fn a_file_to_replace_that_goes_after_the_first_write_failed_is_written_again() {
+    let folder = Folder::new();
+    let file = folder.environment("new.json", &shop("Theirs", 0));
+    let mut permissions = fs::metadata(&file).expect("the file").permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&file, permissions).expect("read-only");
+    let mut rt = window(&folder, &[]);
+    step(&mut rt);
+    stop_watching(&mut rt);
+    send(&mut rt, Action::Create(file.clone()));
+    let new = first_write_fails(&mut rt, "New");
+
+    fs::rename(&file, folder.0.join("elsewhere.json")).expect("moved");
+    send(&mut rt, Action::Save(SaveAction::Retry(new)));
+    wait(&mut rt, "the save", |w| !named(w, "New").save.dirty());
+    let saved = Environment::open(&file).expect("the file").environment;
+    assert_eq!(saved.name, "New");
 }

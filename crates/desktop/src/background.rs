@@ -281,9 +281,9 @@ fn file_work(effect: FileEffect, places: &Places, files: &Files) -> Option<Actio
             path,
             environment,
             revision,
-            force,
+            replace,
         } => {
-            let written = files.save(id, &path, &environment, force);
+            let written = files.save(id, &path, &environment, replace);
             (!files.abandoned(id)).then(|| Action::Save(SaveAction::Saved(id, revision, written)))
         }
         FileEffect::Check(id, path) => {
