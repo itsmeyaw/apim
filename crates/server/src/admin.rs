@@ -24,6 +24,7 @@ use tokio::sync::mpsc;
 use tokio::time::{Instant, interval_at};
 
 use crate::query;
+use crate::request::percent_decode;
 use crate::request_data::{RequestData, query_params};
 use crate::response::{self, BoxError, Response, Shown};
 use crate::server::Live;
@@ -79,8 +80,38 @@ pub(crate) fn token(admin: &AdminApi) -> Option<&str> {
 
 /// Whether the Admin API's checks apply to this path.
 pub(crate) fn under(path: &str) -> bool {
-    let start = path.as_bytes().get(..PREFIX.len());
-    start.is_some_and(|start| start.eq_ignore_ascii_case(PREFIX.as_bytes()))
+    path.strip_prefix('/').is_some_and(named)
+}
+
+/// Whether a path whose first segment starts like this is the Admin API's.
+fn named(start: &str) -> bool {
+    let name = &PREFIX.as_bytes()[1..];
+    let start = start.as_bytes().get(..name.len());
+    start.is_some_and(|start| start.eq_ignore_ascii_case(name))
+}
+
+/// Whether some server could read this path as one [`under`] the Admin API's. Servers differ in
+/// what they make of `%2F`, `\`, `;` and empty segments, so the reading that comes closest counts.
+pub(crate) fn may_be_read_as_under(path: &str) -> bool {
+    // How many segments come before the next one, at least.
+    let mut depth = 0_usize;
+    for segment in path.split(['/', '\\']) {
+        let as_one = depth + 1;
+        let decoded = percent_decode(segment);
+        let decoded = decoded.as_deref().unwrap_or(segment);
+        for part in decoded.split(['/', '\\']) {
+            // Java servers take what follows a `;` off.
+            match part.split(';').next().unwrap_or(part) {
+                "" | "." => {}
+                ".." => depth = depth.saturating_sub(1),
+                name if depth == 0 && named(name) => return true,
+                _ => depth += 1,
+            }
+        }
+        // `a%2Fb` is one segment to most servers, which one `..` takes away.
+        depth = depth.min(as_one);
+    }
+    false
 }
 
 /// The answer to a request whose path is [`under`] the Admin API's, or `None` to leave it to the
@@ -332,5 +363,51 @@ impl Body for Stream {
     ) -> Poll<Option<Result<Frame<Bytes>, BoxError>>> {
         let next = self.0.poll_recv(context);
         next.map(|chunk| chunk.map(|chunk| Ok(Frame::data(chunk))))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::may_be_read_as_under;
+
+    /// Here and not with the requests, as most of these need no server.
+    #[test]
+    fn a_path_is_read_as_any_server_could() {
+        for (path, expected) in [
+            ("/mockoon-admin", true),
+            ("/Mockoon-Admin/logs", true),
+            ("/mockoon-adminx", true),
+            ("//mockoon-admin/logs", true),
+            ("/mockoon-admin/../other", true),
+            ("/%6d%6Fckoon%2dadmin/logs", true),
+            ("/./mockoon-admin", true),
+            ("/../../mockoon-admin", true),
+            ("/x/y/../../mockoon-admin", true),
+            ("/x/.%2E/mockoon-admin", true),
+            ("/%2Fmockoon-admin", true),
+            ("/x%2F..%2Fmockoon-admin%2Flogs", true),
+            // `x%2Fy` is one segment or two.
+            ("/x%2Fy/../mockoon-admin", true),
+            ("/x%2Fy/../../mockoon-admin", true),
+            ("/x\\..\\mockoon-admin", true),
+            ("/x/..%5Cmockoon-admin", true),
+            ("/;a=b/mockoon-admin", true),
+            ("/x/..;a=b/mockoon-admin", true),
+            ("", false),
+            ("/", false),
+            ("*", false),
+            ("/mockoon", false),
+            ("/mockoon_admin", false),
+            ("/mockoon-%61dmi", false),
+            ("/x/mockoon-admin", false),
+            ("/x%2Fmockoon-admin", false),
+            ("/x/y/../mockoon-admin", false),
+            ("/x/.../mockoon-admin", false),
+            ("/../x/mockoon-admin", false),
+            // Decoded once, as a server does.
+            ("/%256dockoon-admin", false),
+        ] {
+            assert_eq!(may_be_read_as_under(path), expected, "{path}");
+        }
     }
 }

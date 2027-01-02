@@ -39,18 +39,19 @@ pub(crate) fn decide<'a>(
     uri: &Uri,
     path: &'a str,
 ) -> Answerer<'a, impl Iterator<Item = Hit<'a>>> {
-    let admin_api = live.options.admin_api.as_ref();
-    let admin_api = admin_api.filter(|_| admin::under(uri.path()));
+    let enabled = live.options.admin_api.as_ref();
+    let admin_api = enabled.filter(|_| admin::under(uri.path()));
     let undecodable = undecodable_segment(path);
     let otherwise = if let Some(segment) = undecodable {
         Otherwise::Undecodable(segment)
     } else if shared.environment.cors && method == Method::OPTIONS {
         Otherwise::Preflight
     } else {
-        // What the Admin API answers or protects never leaves this server, and Node does not
-        // forward `CONNECT`.
-        let forwards = admin_api.is_none() && method != Method::CONNECT;
-        let proxy = shared.proxy.as_ref().filter(|_| forwards);
+        // A path of the Admin API comes with its token, so it never leaves this server, however it
+        // is spelled. And Node does not forward `CONNECT`.
+        let stays = || enabled.is_some() && admin::may_be_read_as_under(path);
+        let proxy = shared.proxy.as_ref();
+        let proxy = proxy.filter(|_| method != Method::CONNECT && !stays());
         proxy.map_or(Otherwise::Nobody, Otherwise::Proxy)
     };
     let routes = undecodable

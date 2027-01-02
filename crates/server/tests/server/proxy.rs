@@ -15,7 +15,7 @@ use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{Request, Response};
 use hyper_util::rt::TokioIo;
-use mockaw_server::{Event, Options, http_client};
+use mockaw_server::{AdminApi, Event, Options, http_client};
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
@@ -182,6 +182,107 @@ async fn only_requests_that_match_no_route_are_forwarded() {
     assert_eq!(seen["method"], "PUT");
     assert_eq!(seen["target"], "/test?a=1&b=%20");
     assert_eq!(forwarded(&server), [false, true]);
+}
+
+/// Spellings of a path of the Admin API, and what a target is asked for when it is off.
+const ADMIN_API_SPELLINGS: &[(&str, &str)] = &[
+    ("//mockoon-admin/logs", "/mockoon-admin/logs"),
+    ("///Mockoon-ADMIN//logs", "/Mockoon-ADMIN/logs"),
+    ("http://test//mockoon-admin/logs", "/mockoon-admin/logs"),
+    ("/%6dockoon-admin/logs", "/%6dockoon-admin/logs"),
+    ("/%4Dockoon%2Dadmin/logs", "/%4Dockoon%2Dadmin/logs"),
+    ("/./mockoon-admin/logs", "/./mockoon-admin/logs"),
+    ("/x/../mockoon-admin/logs", "/x/../mockoon-admin/logs"),
+    ("/../mockoon-admin/logs", "/../mockoon-admin/logs"),
+    (
+        "/x/%2e%2E/%6Dockoon-admin/logs",
+        "/x/%2e%2E/%6Dockoon-admin/logs",
+    ),
+    ("/%2Fmockoon-admin%2flogs", "/%2Fmockoon-admin%2flogs"),
+    ("/\\mockoon-admin\\logs", "/\\mockoon-admin\\logs"),
+    ("/x/..;/mockoon-admin/logs", "/x/..;/mockoon-admin/logs"),
+];
+
+/// Every way to send the token: in a header, in the query, and with a request to open a WebSocket
+/// connection.
+fn with_token(path: &str) -> [String; 3] {
+    let bearer = "Authorization: Bearer token\r\n";
+    let web_socket = "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\n\
+        Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n";
+    [
+        (path.to_owned(), bearer.to_owned()),
+        (format!("{path}?token=token"), String::new()),
+        (path.to_owned(), format!("{bearer}{web_socket}")),
+    ]
+    .map(|(path, headers)| {
+        format!("GET {path} HTTP/1.1\r\nHost: test\r\nConnection: close\r\n{headers}\r\n")
+    })
+}
+
+/// Mock Servers that forward to `address`: without Routes, and with one that takes every path and
+/// passes every request on.
+async fn proxies_to(address: SocketAddr, admin_api: bool) -> [Server; 2] {
+    let mut passing = route("all", "*", "never");
+    passing["responseMode"] = "FALLBACK".into();
+    passing["responses"][0]["default"] = false.into();
+    let start = async |routes: &[Value]| {
+        let options = Options {
+            admin_api: admin_api.then(|| AdminApi {
+                token: Some("token".to_owned()),
+                cors_origins: Vec::new(),
+            }),
+            ..Options::default()
+        };
+        let changes = proxying(&format!("http://{address}"));
+        start_with(environment(routes, changes), options).await
+    };
+    [start(&[]).await, start(&[passing]).await]
+}
+
+#[tokio::test]
+async fn no_spelling_of_an_admin_api_path_is_forwarded() {
+    let address = target(describe).await;
+    let mut wrong = Vec::new();
+    for server in proxies_to(address, true).await {
+        for request in ADMIN_API_SPELLINGS
+            .iter()
+            .flat_map(|(path, _)| with_token(path))
+        {
+            let reply = send(server.address(), &request).await;
+            if reply.status != 404 {
+                wrong.push(format!("{request}{} {}", reply.status, reply.text()));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
+}
+
+#[tokio::test]
+async fn paths_that_only_resemble_the_admin_apis_are_forwarded() {
+    let address = target(describe).await;
+    let others = [
+        ("//other//logs", "/other/logs"),
+        ("//x//mockoon-admin/logs", "/x/mockoon-admin/logs"),
+        ("/x/../other/logs", "/x/../other/logs"),
+        ("/x/y/../mockoon-admin", "/x/y/../mockoon-admin"),
+        ("/mockoon%20admin", "/mockoon%20admin"),
+        ("/?/../mockoon-admin", "/?/../mockoon-admin"),
+    ];
+    let without = ADMIN_API_SPELLINGS
+        .iter()
+        .chain([&("/mockoon-admin/logs", "/mockoon-admin/logs")]);
+    let cases = [
+        (true, others.iter().collect::<Vec<_>>()),
+        (false, others.iter().chain(without).collect()),
+    ];
+    for (admin_api, paths) in cases {
+        for server in proxies_to(address, admin_api).await {
+            for (path, expected) in &paths {
+                let reply = server.get(path).await;
+                assert_eq!(seen(&reply.body)["target"], *expected, "{path}");
+            }
+        }
+    }
 }
 
 #[tokio::test]

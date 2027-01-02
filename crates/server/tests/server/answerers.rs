@@ -104,17 +104,23 @@ const ADMIN_API: &[Row] = &[
     ("OPTIONS /mockoon-admin/own", TOKEN, ADMIN),
     ("GET /Mockoon-Admin/logs", TOKEN, always("admin")),
     ("GET /Mockoon-Admin/logs", "", always("admin")),
+    // Another spelling is no path of the Admin API, but it is not forwarded either.
+    ("GET //mockoon-admin/logs", TOKEN, NOBODY_UNRECORDED),
+    ("GET //mockoon-admin/own", "", always("own, unrecorded")),
+    ("GET //mockoon-admin/maybe", TOKEN, NOBODY_UNRECORDED),
     (
-        "GET //mockoon-admin/logs",
+        "OPTIONS //mockoon-admin/logs",
         TOKEN,
         [
             "nobody, unrecorded",
+            "preflight, unrecorded",
             "nobody, unrecorded",
-            "proxy, unrecorded",
-            "proxy, unrecorded",
+            "preflight, unrecorded",
         ],
     ),
-    ("GET //mockoon-admin/own", "", always("own, unrecorded")),
+    ("GET //Mockoon-Admin/logs", TOKEN, always("nobody")),
+    ("GET /%6dockoon-admin/logs", TOKEN, always("nobody")),
+    ("GET /x/../mockoon-admin/logs", TOKEN, always("nobody")),
     // What it does not know is left to the Routes, but not to Proxy Mode.
     ("GET /mockoon-admin/own", TOKEN, always("own, unrecorded")),
     ("GET /Mockoon-Admin/own", TOKEN, always("own")),
