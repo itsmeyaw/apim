@@ -667,6 +667,51 @@ fn a_running_server_gets_an_edit_made_before_keep_mine() {
     assert!(updates(&after, id), "{after:?}");
 }
 
+/// Presses "Keep mine" after the file of `id` was deleted.
+fn keep_mine(workspace: &mut Workspace, id: EnvironmentId) -> Vec<Effect> {
+    workspace.apply(Action::Disk(id, DiskAction::Found(OnDisk::Gone)));
+    workspace.apply(Action::Disk(id, DiskAction::KeepMine))
+}
+
+#[test]
+fn a_running_server_gets_an_edit_that_was_written_early_before_keep_mine() {
+    let mut workspace = workspace(&["/a"]);
+    let id = workspace.environments[0].id;
+    workspace.apply(Action::Server(ServerAction::Start(id)));
+    workspace.apply(Action::Server(ServerAction::Started(id, Ok(3000))));
+    let edit = Edit::Setting(Setting::Name("Mine".to_owned()));
+    let mut effects = workspace.apply(Action::Edit(edit));
+    // The user asks to quit, which writes the edit at once, and then does not want to.
+    workspace.apply(Action::Save(SaveAction::Quit));
+    workspace.apply(Action::Save(SaveAction::CancelQuit));
+    workspace.apply(Action::Save(SaveAction::Saved(id, 1, Ok(()))));
+    assert!(!workspace.environments[0].save.dirty());
+
+    let kept = keep_mine(&mut workspace, id);
+    let at_once = updates(&kept, id);
+    effects.extend(kept);
+    let later = run_out(&mut workspace, effects);
+
+    assert!(at_once != updates(&later, id), "once: {later:?}");
+}
+
+#[test]
+fn keep_mine_does_not_update_a_server_that_has_every_edit() {
+    let mut workspace = workspace(&[]);
+    workspace.apply(Action::Create(PathBuf::from("/new")));
+    let id = workspace.environments[0].id;
+    workspace.apply(Action::Save(SaveAction::Saved(id, 1, Ok(()))));
+    workspace.apply(Action::Server(ServerAction::Start(id)));
+    workspace.apply(Action::Server(ServerAction::Started(id, Ok(3000))));
+
+    for written in [2, 3] {
+        let effects = keep_mine(&mut workspace, id);
+        assert!(!updates(&effects, id), "{effects:?}");
+        workspace.apply(Action::Save(SaveAction::Saved(id, written, Ok(()))));
+        assert!(!workspace.environments[0].save.dirty());
+    }
+}
+
 #[test]
 fn keep_mine_writes_also_what_was_saved_before() {
     let mut workspace = workspace(&["/a"]);
