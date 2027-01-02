@@ -1,6 +1,7 @@
 //! Editing Routes and Responses in the window, with real files and Mock Servers.
 
 mod common;
+#[expect(dead_code, reason = "shared with the other tests")]
 mod ui;
 
 use std::fs;

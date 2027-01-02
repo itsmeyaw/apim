@@ -17,16 +17,7 @@ use mockaw_desktop::Window;
 use mockaw_desktop::state::{Action, LibraryAction, OpenEnvironment};
 use rune::Runtime;
 use serde_json::{Value, json};
-use ui::{choose, click, loaded, on_disk, retype, saved, server, step, type_text};
-
-fn open(folder: &Folder, environment: &Value) -> (Runtime<Window>, PathBuf) {
-    let file = folder.environment("shop.json", environment);
-    let mut rt = window(folder, &[&file]);
-    wait(&mut rt, "the file", loaded);
-    ui::show_route(&mut rt);
-    step(&mut rt);
-    (rt, file)
-}
+use ui::{choose, click, loaded, on_disk, open, retype, saved, server, step, type_text};
 
 fn route(number: u8, method: &str, path: &str, responses: usize) -> Value {
     let responses: Vec<Value> = (0..responses)

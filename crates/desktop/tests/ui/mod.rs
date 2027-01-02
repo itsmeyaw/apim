@@ -1,13 +1,28 @@
 //! Driving the headless window as a user would, shared by the tests that edit.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use crate::common::wait;
+use crate::common::{Folder, wait, window};
 use mockaw_desktop::Window;
 use mockaw_desktop::state::{Action, Content, View};
 use rune::{Key, KeyEvent, Mods, Runtime};
 use serde_json::Value;
+
+/// A window on one Environment File, with its first Route shown.
+pub fn open(folder: &Folder, environment: &Value) -> (Runtime<Window>, PathBuf) {
+    let file = folder.environment("shop.json", environment);
+    let mut rt = window(folder, &[&file]);
+    wait(&mut rt, "the file", loaded);
+    show_route(&mut rt);
+    step(&mut rt);
+    (rt, file)
+}
+
+/// The UUID of the Route with the number `n`.
+pub fn route(n: u32) -> String {
+    format!("11111111-1111-4111-8111-{n:012}")
+}
 
 pub fn step(rt: &mut Runtime<Window>) {
     for _ in 0..3 {

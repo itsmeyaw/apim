@@ -14,16 +14,12 @@ use mockaw_desktop::Window;
 use mockaw_desktop::state::{Action, Columns, Server, View};
 use rune::{ElementInfo, Key, KeyEvent, Mods, Runtime};
 use serde_json::{Value, json};
-use ui::loaded;
+use ui::{loaded, route};
 
 const FRAME: f64 = 1.0 / 60.0;
 /// Frames after which nothing may still be moving: a third of a second.
 const LONG: usize = 20;
 const FOLDER: &str = "77777777-7777-4777-8777-777777777777";
-
-fn route(n: u32) -> String {
-    format!("11111111-1111-4111-8111-{n:012}")
-}
 
 /// Two lists of headers, two Responses for each Route, and a Folder between two Routes.
 fn shop() -> Value {
