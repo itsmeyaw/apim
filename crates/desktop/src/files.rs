@@ -23,7 +23,7 @@ struct Shared {
 pub(crate) struct Files(Arc<Shared>);
 
 impl Files {
-    fn given_up(&self) -> MutexGuard<'_, HashSet<EnvironmentId>> {
+    fn abandoned_ids(&self) -> MutexGuard<'_, HashSet<EnvironmentId>> {
         let abandoned = self.0.abandoned.lock();
         abandoned.unwrap_or_else(PoisonError::into_inner)
     }
@@ -37,11 +37,11 @@ impl Files {
     }
 
     pub(crate) fn abandon(&self, id: EnvironmentId) {
-        self.given_up().insert(id);
+        self.abandoned_ids().insert(id);
     }
 
     pub(crate) fn abandoned(&self, id: EnvironmentId) -> bool {
-        self.given_up().contains(&id)
+        self.abandoned_ids().contains(&id)
     }
 
     /// Compares a file with what was last read or written, without taking the new content as
@@ -81,8 +81,9 @@ impl Files {
         })
     }
 
-    /// Writes an Environment File, only over what was last read or written. With `replace`, over
-    /// what is there now: if the write fails, the next one is over nothing else.
+    /// Writes an Environment File, unless it is found to hold something else than what was last read
+    /// or written. With `replace`, over what is there now: if the write fails, the next one is over
+    /// nothing else.
     pub(crate) fn save(
         &self,
         id: EnvironmentId,
