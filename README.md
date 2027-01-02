@@ -130,10 +130,10 @@ Everything is also on the [releases page](https://github.com/itsmeyaw/mockaw/rel
 
 | System | Desktop app | `mockaw` command |
 |---|---|---|
-| macOS, Apple Silicon | `.dmg` | `.tar.gz` |
-| Windows, x64 | Setup, or portable `.zip` | `.zip` |
-| Linux, x64 | `.deb` or AppImage | `.tar.gz` |
-| Linux, arm64 | None | `.tar.gz` |
+| macOS, Apple Silicon | `.dmg` (20 MB) | `.tar.gz` (4 MB) |
+| Windows, x64 | Setup (31 MB) or portable `.zip` (25 MB) | `.zip` (5 MB) |
+| Linux, x64 | `.deb` (22 MB) or AppImage (25 MB) | `.tar.gz` (5 MB) |
+| Linux, arm64 | None | `.tar.gz` (4 MB) |
 
 Some downloads of the app bring the `mockaw` command too, so you need no second one:
 
