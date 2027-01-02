@@ -11,7 +11,7 @@ use mockaw_desktop::{Launch, Places, Window};
 use rune::{ElementInfo, Env, Key, Mods, Runtime, Shortcut};
 use serde_json::{Value, json};
 use std::net::TcpListener;
-use ui::{click, loaded, overview, press, server, settle, step, tab, tap, view};
+use ui::{click, frames, loaded, overview, press, server, settle, step, tab, tap, view};
 
 const SMALLEST: (f32, f32) = (900.0, 560.0);
 const HELLO: &str = "11111111-1111-4111-8111-111111111111";
@@ -98,7 +98,8 @@ fn focus(rt: &mut Runtime<Window>, within: &str, key: &str) {
             tx.focus_when_shown_in_and_reveal(scope, target, true);
         }
     });
-    settle(rt);
+    // Longer than it takes to open: the tooltip and the focus have to stay.
+    frames(rt, 90);
     assert!(
         element(rt, within, key).focused,
         "{within} {key} is focused"
@@ -140,7 +141,7 @@ fn explains(rt: &mut Runtime<Window>, within: &str, key: &str, words: &str) {
 fn hover(rt: &mut Runtime<Window>, within: &str, key: &str) {
     let [x, y, width, height] = element(rt, within, key).rect;
     rt.pointer_move(x + width / 2.0, y + height / 2.0);
-    settle(rt);
+    frames(rt, 90);
 }
 
 #[test]
@@ -170,7 +171,7 @@ fn the_pointer_shows_a_tooltip_too() {
     hover(&mut rt, "environment-latency", "input");
     assert!(tooltip(&rt).0.contains("proxied ones"));
     rt.pointer_move(0.0, 0.0);
-    settle(&mut rt);
+    frames(&mut rt, 90);
     assert!(rt.help_tooltip().is_none());
 }
 
@@ -265,7 +266,7 @@ fn the_menus_show_the_keys() {
             "button"
         };
         click(&mut rt, role, button);
-        settle(&mut rt);
+        frames(&mut rt, 90);
         let keys = keys.parse::<Shortcut>().expect("a shortcut");
         assert!(shown(&rt).contains(&keys.menu_display()), "{button}");
         press(&mut rt, Key::Escape, Mods::NONE);
@@ -338,7 +339,7 @@ fn a_running_mock_server_checks_as_it_was_started() {
     wait(&mut rt, "the Mock Server", running);
     check_certificates(&mut rt);
     press(&mut rt, Key::Escape, Mods::NONE);
-    settle(&mut rt);
+    frames(&mut rt, 90);
     assert!(shown(&rt).contains(UNCHECKED));
     assert!(shown(&rt).contains("Restart the Mock Server to turn the check on."));
 }
@@ -402,7 +403,7 @@ fn a_rule_says_which_operators_its_target_does_not_take() {
     let mut rt = open_as(&folder, &environment);
     tab(&mut rt, "response-tabs", "Rules");
     tap(&mut rt, "rule-operator-0-trigger");
-    settle(&mut rt);
+    frames(&mut rt, 90);
     assert!(shown(&rt).contains("not for this target"));
 }
 
