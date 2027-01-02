@@ -417,10 +417,14 @@ fi
 "$shell" <scripts/install.sh || die "the script failed"
 "$shell" <scripts/install.sh || die "the script failed when run again"
 
-# What a new terminal finds.
+# What a new terminal finds. A login starts with the PATH of /etc/environment, where there is one,
+# and the shell's startup files add to it.
 login=/bin/bash
 [ "$os" != Darwin ] || login=/bin/zsh
-env -i HOME="$HOME" "$login" -lc 'mockaw --version' || die "a new terminal does not find mockaw"
+start=/usr/bin:/bin
+[ ! -r /etc/environment ] || start=$(sed -n 's/^PATH=//p' /etc/environment | tr -d '"')
+env -i HOME="$HOME" PATH="$start" "$login" -lc 'mockaw --version' ||
+    die "a new terminal does not find mockaw, starting from PATH=$start"
 
 cp packaging/smoke.json "$tmp/environment.json"
 case $os-$arch in
