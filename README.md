@@ -67,36 +67,47 @@ commit.
 
 ## Install
 
-Download Mockaw from the [releases page](https://github.com/itsmeyaw/mockaw/releases):
-
-| System | Desktop app | `mockaw` command |
-|---|---|---|
-| macOS 13 or later, Apple Silicon | `.dmg` | `.tar.gz` |
-| Windows 10 or later, x64 | Setup, or portable `.zip` | `.zip` |
-| Linux, x64 | `.deb` or AppImage | `.tar.gz` |
-| Linux, arm64 | None | `.tar.gz` |
-
-Or use [Homebrew](https://github.com/itsmeyaw/homebrew-tap) on macOS and Linux:
+**macOS** 13 or later on Apple Silicon, with [Homebrew](https://github.com/itsmeyaw/homebrew-tap):
 
 ```sh
-brew install --cask itsmeyaw/tap/mockaw         # the desktop app and the command, macOS only
-brew install itsmeyaw/tap/mockaw-cli            # only the command
+brew install --cask itsmeyaw/tap/mockaw         # the desktop app and the mockaw command
+brew install itsmeyaw/tap/mockaw-cli            # or only the command
 ```
 
-Or [Scoop](https://github.com/itsmeyaw/scoop-bucket) on Windows:
+**Windows** 10 or later on x64, with [Scoop](https://github.com/itsmeyaw/scoop-bucket):
 
 ```powershell
 scoop bucket add itsmeyaw https://github.com/itsmeyaw/scoop-bucket
 scoop install itsmeyaw/mockaw                   # the desktop app
-scoop install itsmeyaw/mockaw-cli               # the command
+scoop install itsmeyaw/mockaw-cli               # the mockaw command
 ```
+
+**Linux**: the desktop app is a [download](#download). The command also comes with Homebrew:
+
+```sh
+brew install itsmeyaw/tap/mockaw-cli            # x64 and arm64
+```
+
+### Download
+
+Everything is also on the [releases page](https://github.com/itsmeyaw/mockaw/releases):
+
+| System | Desktop app | `mockaw` command |
+|---|---|---|
+| macOS, Apple Silicon | `.dmg` | `.tar.gz` |
+| Windows, x64 | Setup, or portable `.zip` | `.zip` |
+| Linux, x64 | `.deb` or AppImage | `.tar.gz` |
+| Linux, arm64 | None | `.tar.gz` |
 
 > [!IMPORTANT]
 > The packages are not signed, so macOS and Windows warn at the first start of a download. The release
 > notes say what to do. Installing with Homebrew or Scoop skips that check.
 
+### Updates
+
 The desktop app looks for a new version at the start and once a day, which **Settings** can switch
-off, and installs it only after you agree.
+off. It installs one only after you agree. If it came from Homebrew, Scoop, a `.deb` or the portable
+`.zip`, it tells you how to update instead.
 
 ## First use
 
