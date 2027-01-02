@@ -2,6 +2,7 @@
 //! the messages for the user. No UI here: an [`Action`] goes in and the [`Effect`]s that have to be
 //! carried out come back.
 
+mod change;
 mod curl;
 mod disk;
 mod document;
@@ -20,7 +21,7 @@ mod sockets;
 mod told;
 mod update;
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::mem;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -306,11 +307,22 @@ fn name_of(path: &std::path::Path) -> String {
     )
 }
 
-/// The open Routes of an Environment and the one that is shown.
-type Tabs = (Vec<String>, Option<String>);
+/// What is remembered of an Environment: its open Routes and the one that is shown, its closed
+/// Folders and its switched off Routes.
+type Kept = (
+    Vec<String>,
+    Option<String>,
+    BTreeSet<String>,
+    BTreeSet<String>,
+);
 
-fn tabs(document: &Document) -> Tabs {
-    (document.open.clone(), document.route.clone())
+fn kept(document: &Document) -> Kept {
+    (
+        document.open.clone(),
+        document.route.clone(),
+        document.collapsed.clone(),
+        document.disabled.clone(),
+    )
 }
 
 impl Workspace {
@@ -485,7 +497,7 @@ impl Workspace {
             Action::CloseRoutes => self.go_to(self.view, Document::close_routes),
             Action::SelectResponse(uuid) => self.go_to(self.view, |d| d.response = Some(uuid)),
             Action::Filter(filter) => self.go_to(self.view, |d| d.set_filter(filter)),
-            Action::ToggleFolder(uuid) => self.toggle_folder(&uuid),
+            Action::ToggleFolder(uuid) => self.go_to(self.view, |d| d.toggle_folder(&uuid)),
             Action::Edit(edit) => self.edit(edit),
             Action::Chosen(asked_for, action) => self.chosen(&asked_for, *action),
             Action::CopyRoute(to) => self.copy_route(to),
@@ -564,9 +576,10 @@ impl Workspace {
 
     /// Shows something else, which is remembered for the next start.
     fn navigate(&mut self, go: impl FnOnce(&mut Self)) -> Vec<Effect> {
-        let before = self.shown();
+        let id = self.selected;
+        let before = self.shown(id);
         go(self);
-        if self.shown() == before {
+        if self.shown(id) == before {
             return Vec::new();
         }
         self.remember()
@@ -598,9 +611,10 @@ impl Workspace {
         }
     }
 
-    /// What is selected, as far as it is remembered.
-    fn shown(&self) -> (Option<EnvironmentId>, View, Option<Tabs>) {
-        (self.selected, self.view, self.document().map(tabs))
+    /// What is selected and how `id` is shown, as far as it is remembered.
+    fn shown(&self, id: Option<EnvironmentId>) -> (Option<EnvironmentId>, View, Option<Kept>) {
+        let document = id.and_then(|id| self.environment(id)?.document());
+        (self.selected, self.view, document.map(kept))
     }
 
     fn dismiss(&mut self, what: Dismiss) -> Vec<Effect> {
@@ -643,14 +657,6 @@ impl Workspace {
     fn failed(&mut self, message: String) -> Vec<Effect> {
         self.messages.push(message);
         Vec::new()
-    }
-
-    fn toggle_folder(&mut self, uuid: &str) -> Vec<Effect> {
-        let Some(document) = self.selected_mut() else {
-            return Vec::new();
-        };
-        document.toggle_folder(uuid);
-        self.remember()
     }
 
     /// Adds `path` at `position` unless it is open already. Returns its id and whether it is new.
@@ -725,7 +731,7 @@ impl Workspace {
             }
         }
         self.select(first.or(self.selected));
-        if self.environments.len() > before {
+        if self.environments.len() > before || self.selected != selected {
             effects.extend(self.remember());
         }
         effects
