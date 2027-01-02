@@ -4,7 +4,7 @@ use rune::{Curve, Cx, Easing, El, KeyEvent, Spring, SpringPair, Transition, Tx, 
 use rune_kit::Kit;
 
 use crate::Window;
-use crate::state::{Action, Edit};
+use crate::state::{Action, Dismiss, Edit, ServerAction};
 
 /// How long what comes or changes its place takes, such as a row that steps aside for a dragged one.
 const COME: Spring = Spring::new(0.2, 0.0);
@@ -67,10 +67,9 @@ pub(crate) fn pace(action: &Action, tx: &mut Tx) {
         | Action::Edit(Edit::Delete(_) | Edit::MoveIn(_))
         | Action::ToggleFolder(_)
         | Action::Resize(_) => tx.instant(),
-        Action::HideNote(_)
-        | Action::HideUndo(_)
+        Action::Dismiss(Dismiss::NoteOver(_) | Dismiss::UndoOver(_))
         | Action::Failed(_)
-        | Action::Started(_, Err(_)) => tx.animated(),
+        | Action::Server(ServerAction::Started(_, Err(_))) => tx.animated(),
         _ => {}
     }
 }

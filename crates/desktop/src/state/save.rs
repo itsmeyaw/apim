@@ -11,6 +11,27 @@ pub enum Problem {
     Changed,
 }
 
+/// What is saved, and what ends only once everything is.
+#[derive(Debug)]
+pub enum SaveAction {
+    /// Nothing was edited for a moment after the edit with this number.
+    Due(EnvironmentId, u64),
+    /// The file of an Environment holds the edits up to this number, or could not be written.
+    Saved(EnvironmentId, u64, Result<(), Problem>),
+    Retry(EnvironmentId),
+    /// Writes everything unsaved now.
+    Flush,
+    /// Closes, after writing what is unsaved.
+    Close(EnvironmentId),
+    /// Closes and drops what is unsaved.
+    Discard(EnvironmentId),
+    KeepOpen(EnvironmentId),
+    /// The user asked to quit and there are unsaved edits.
+    Quit,
+    CancelQuit,
+    QuitWithoutSaving,
+}
+
 #[derive(Debug, Default)]
 pub struct Save {
     /// Counts the edits.
@@ -47,7 +68,7 @@ impl Workspace {
             return Vec::new();
         };
         entry.save.revision += 1;
-        let due = Box::new(Action::SaveDue(id, entry.save.revision));
+        let due = Box::new(Action::Save(SaveAction::Due(id, entry.save.revision)));
         vec![Effect::Later(SAVE_DELAY, due)]
     }
 
@@ -183,37 +204,36 @@ impl Workspace {
         effects
     }
 
-    pub(super) fn save(&mut self, action: Action) -> Vec<Effect> {
+    pub(super) fn save(&mut self, action: SaveAction) -> Vec<Effect> {
         match action {
-            Action::SaveDue(id, revision) => self.save_due(id, revision),
-            Action::Saved(id, revision, result) => self.saved(id, revision, result),
-            Action::Close(id) => self.close(id),
-            Action::Discard(id) => self.discard(id),
-            Action::KeepOpen(id) => {
+            SaveAction::Due(id, revision) => self.save_due(id, revision),
+            SaveAction::Saved(id, revision, result) => self.saved(id, revision, result),
+            SaveAction::Close(id) => self.close(id),
+            SaveAction::Discard(id) => self.discard(id),
+            SaveAction::KeepOpen(id) => {
                 if let Some(entry) = self.environment_mut(id) {
                     entry.closing = false;
                 }
                 Vec::new()
             }
-            Action::RetrySave(id) => self.write_when_free(id).into_iter().collect(),
+            SaveAction::Retry(id) => self.write_when_free(id).into_iter().collect(),
             // The last chance: also send what a write on its way does not hold.
-            Action::Flush => {
+            SaveAction::Flush => {
                 let mut effects = self.remember();
                 effects.extend(self.write_everything(false));
                 effects
             }
-            Action::Quit => {
+            SaveAction::Quit => {
                 let pending = self.unsaved().next().is_some();
                 self.quitting = pending;
                 self.write_everything(true)
             }
-            Action::CancelQuit => {
+            SaveAction::CancelQuit => {
                 self.quitting = false;
                 self.keep_update();
                 Vec::new()
             }
-            Action::QuitWithoutSaving => self.quit_without_saving(),
-            _ => Vec::new(),
+            SaveAction::QuitWithoutSaving => self.quit_without_saving(),
         }
     }
 }

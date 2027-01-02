@@ -11,6 +11,19 @@ use super::{
     Action, Content, Effect, EnvironmentId, OpenEnvironment, SLOW_RESTART, Server, Workspace,
 };
 
+/// Something done to a Mock Server, or that it reports about its run.
+#[derive(Debug)]
+pub enum ServerAction {
+    Start(EnvironmentId),
+    Stop(EnvironmentId),
+    Restart(EnvironmentId),
+    /// The restart that came after so many `starts` was asked for [`SLOW_RESTART`] ago.
+    RestartSlow(EnvironmentId, u64),
+    /// The port the Mock Server listens on, or why it did not start.
+    Started(EnvironmentId, Result<u16, String>),
+    Stopped(EnvironmentId),
+}
+
 impl OpenEnvironment {
     /// Whether a Mock Server is running or about to.
     pub(super) fn serving(&self) -> bool {
@@ -67,11 +80,11 @@ impl Workspace {
         environment.url_of(route)
     }
 
-    pub(super) fn server(&mut self, action: &Action) -> Vec<Effect> {
-        match *action {
-            Action::Start(id) => self.start(id, false),
-            Action::Restart(id) => self.start(id, true),
-            Action::RestartSlow(id, starts) => {
+    pub(super) fn server(&mut self, action: ServerAction) -> Vec<Effect> {
+        match action {
+            ServerAction::Start(id) => self.start(id, false),
+            ServerAction::Restart(id) => self.start(id, true),
+            ServerAction::RestartSlow(id, starts) => {
                 if let Some(entry) = self.environment_mut(id)
                     && entry.starts == starts
                     && let Server::Restarting { slow, .. } = &mut entry.server
@@ -80,10 +93,9 @@ impl Workspace {
                 }
                 Vec::new()
             }
-            Action::Stop(id) => self.stop(id),
-            Action::Started(id, ref result) => self.started(id, result.clone()),
-            Action::Stopped(id) => self.stopped(id),
-            _ => Vec::new(),
+            ServerAction::Stop(id) => self.stop(id),
+            ServerAction::Started(id, result) => self.started(id, result),
+            ServerAction::Stopped(id) => self.stopped(id),
         }
     }
 
@@ -122,7 +134,7 @@ impl Workspace {
             transactions,
         }];
         if restart {
-            let slow = Box::new(Action::RestartSlow(id, starts));
+            let slow = Box::new(Action::Server(ServerAction::RestartSlow(id, starts)));
             effects.push(Effect::Later(SLOW_RESTART, slow));
         }
         effects

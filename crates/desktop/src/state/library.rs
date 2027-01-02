@@ -188,7 +188,7 @@ impl Workspace {
     /// Says what went well, on screen and to screen readers.
     pub(super) fn tell(&mut self, words: String) -> Vec<Effect> {
         let mut effects = self.tell_until_closed(words);
-        let hide = Box::new(super::Action::HideNote(self.notes));
+        let hide = Box::new(super::Action::Dismiss(super::Dismiss::NoteOver(self.notes)));
         effects.push(Effect::Later(super::NOTE_TIME, hide));
         effects
     }

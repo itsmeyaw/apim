@@ -15,7 +15,7 @@ use crate::form::BodyField;
 use crate::motion::{self, side};
 use crate::state::{
     Action, Document, Entry, HarExport, LogRow, Logs, LogsAction, Notice, OpenEnvironment, Server,
-    after_prefix, local_time,
+    ServerAction, after_prefix, local_time,
 };
 use crate::theme::{Theme, naming, size, space, syntax};
 use crate::views::commands::Command;
@@ -1140,7 +1140,7 @@ fn first_step(window: &Window, environment: &OpenEnvironment, theme: &Theme) -> 
         Server::Stopped | Server::Failed(_) => {
             let start = Button::new("Start")
                 .variant(ButtonVariant::Submit)
-                .on_press(send(move || Action::Start(id)))
+                .on_press(send(move || Action::Server(ServerAction::Start(id))))
                 .build(k)
                 .label("Start the Mock Server")
                 .key("start-from-logs");

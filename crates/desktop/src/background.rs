@@ -21,7 +21,7 @@ use tokio::time::sleep;
 use crate::files::Files;
 use crate::state::{
     Action, DiskAction, Effect, EnvironmentId, Job, LibraryAction, LogsAction, MAX_PROBLEMS,
-    Problem, Report, SocketEntry, SocketEvent,
+    Problem, Report, SaveAction, ServerAction, SocketEntry, SocketEvent,
 };
 use crate::update::{Source, Updates};
 use crate::watch::{self, Watching};
@@ -293,7 +293,7 @@ async fn write(
                 // Or the Environment would wait for this write for ever.
                 Some((id, revision)) => {
                     let problem = Problem::Failed(error.to_string());
-                    Action::Saved(id, revision, Err(problem))
+                    Action::Save(SaveAction::Saved(id, revision, Err(problem)))
                 }
                 None => Action::Failed(error.to_string()),
             }),
@@ -320,7 +320,7 @@ fn file_work(effect: Effect, places: &Places, files: &Files) -> Option<Action> {
             force,
         } => {
             let written = files.save(id, &path, &environment, force);
-            (!files.abandoned(id)).then(|| Action::Saved(id, revision, written))
+            (!files.abandoned(id)).then(|| Action::Save(SaveAction::Saved(id, revision, written)))
         }
         Effect::Check(id, path) => {
             let found = files.check(&path)?;
@@ -401,9 +401,9 @@ async fn serve(id: EnvironmentId, mut commands: UnboundedReceiver<Command>, deli
                     Ok(Err(error)) => Err(error.to_string()),
                     Err(error) => Err(error.to_string()),
                 };
-                deliver(Action::Started(id, result));
+                deliver(Action::Server(ServerAction::Started(id, result)));
             }
-            Command::Stop => deliver(Action::Stopped(id)),
+            Command::Stop => deliver(Action::Server(ServerAction::Stopped(id))),
             // Handled above, without stopping.
             Command::Update(..) => {}
         }

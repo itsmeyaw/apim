@@ -11,7 +11,8 @@ use std::path::{Path, PathBuf};
 
 use common::{Folder, get, named, port, shown, wait, window};
 use mockaw_desktop::state::{
-    Action, Candidate, Edit, Install, LibraryAction, Offer, Release, Server, Step, Told, View,
+    Action, Candidate, Edit, Install, LibraryAction, Offer, Release, Server, ServerAction, Step,
+    Told, View,
 };
 use mockaw_desktop::{Launch, Places, Window};
 use rune::{Color, ElementInfo, Env, Key, Mods, Runtime};
@@ -659,7 +660,9 @@ fn a_restart_moves_nothing_and_shows_that_it_works_after_a_while() {
     // Longer still, and the row of the Environment says so.
     let shop = &rt.state.workspace.environments[0];
     let (id, starts) = (shop.id, shop.starts);
-    rt.update(move |window, tx| window.dispatch(Action::RestartSlow(id, starts), tx));
+    rt.update(move |window, tx| {
+        window.dispatch(Action::Server(ServerAction::RestartSlow(id, starts)), tx);
+    });
     settle(&mut rt);
     assert!(shown(&rt).contains("Restarting · "));
     assert_unmoved(&before, &rt, "once a restart is called one");

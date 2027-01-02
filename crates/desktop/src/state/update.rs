@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use super::{Action, Effect, Workspace};
+use super::{Action, Effect, SaveAction, Workspace};
 
 /// How often a running app asks itself whether the daily check is due. An hour, not a day, as a
 /// timer does not run on while the computer sleeps.
@@ -236,7 +236,7 @@ impl Workspace {
         if self.unsaved().next().is_none() {
             return vec![self.quit_effect()];
         }
-        self.save(Action::Quit)
+        self.save(SaveAction::Quit)
     }
 
     /// Takes back the agreement to restart, when the app is not to quit after all.

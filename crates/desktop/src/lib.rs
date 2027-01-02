@@ -36,8 +36,8 @@ use crate::background::Background;
 use crate::form::Form;
 use crate::motion::{Side, side};
 use crate::state::{
-    Action, Effect, EnvironmentId, HarExport, LibraryAction, LogsAction, ThemeChoice, UpdateAction,
-    View, WatchMode, Workspace,
+    Action, Effect, EnvironmentId, HarExport, LibraryAction, LogsAction, SaveAction, ThemeChoice,
+    UpdateAction, View, WatchMode, Workspace,
 };
 use crate::views::commands::{self, COMMANDS};
 use crate::views::openapi::Source;
@@ -345,7 +345,7 @@ impl Window {
     fn may_quit(&mut self, tx: &mut Tx) -> bool {
         let saved = self.workspace.unsaved().next().is_none();
         if !saved {
-            self.dispatch(Action::Quit, tx);
+            self.dispatch(Action::Save(SaveAction::Quit), tx);
         }
         saved
     }
@@ -451,7 +451,7 @@ pub fn app(places: Places, launch: impl FnOnce() -> Launch + 'static) -> App<Win
             }
         })
         .on_quit(|window, _| {
-            window.apply(Action::Flush);
+            window.apply(Action::Save(SaveAction::Flush));
             if let Some(background) = &mut window.background {
                 background.close();
             }

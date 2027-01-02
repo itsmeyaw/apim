@@ -11,7 +11,8 @@ use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant
 use crate::Window;
 use crate::motion;
 use crate::state::{
-    Action, Content, Disk, EnvironmentId, FEW, Listed, OpenEnvironment, Server, Workspace,
+    Action, Content, Disk, EnvironmentId, FEW, Listed, OpenEnvironment, SaveAction, Server,
+    ServerAction, Workspace,
 };
 use crate::theme::{Theme, size, space};
 use crate::views::commands::{self, Command};
@@ -151,6 +152,9 @@ fn run_button(environment: &OpenEnvironment, name: &str, selected: bool, k: &Kit
     let stop = (&lucide::SQUARE_BOLD, SQUARE);
     let restart = (&lucide::ROTATE_CW_BOLD, size::ICON);
     let stale = environment.needs_restart;
+    let run: Does = |id| Action::Server(ServerAction::Start(id));
+    let run_again: Does = |id| Action::Server(ServerAction::Restart(id));
+    let end: Does = |id| Action::Server(ServerAction::Stop(id));
     let (words, (glyph, points), does): (_, _, Option<Does>) =
         match (&environment.content, &environment.server) {
             (Content::Loading, _) => return None,
@@ -158,9 +162,9 @@ fn run_button(environment: &OpenEnvironment, name: &str, selected: bool, k: &Kit
                 let again = (&lucide::REFRESH_CW_BOLD, size::ICON);
                 ("Try again to open", again, Some(Action::Retry))
             }
-            (_, Server::Stopped | Server::Failed(_)) => ("Start", start, Some(Action::Start)),
-            (_, Server::Running { .. }) if stale => ("Restart", restart, Some(Action::Restart)),
-            (_, Server::Running { .. }) => ("Stop", stop, Some(Action::Stop)),
+            (_, Server::Stopped | Server::Failed(_)) => ("Start", start, Some(run)),
+            (_, Server::Running { .. }) if stale => ("Restart", restart, Some(run_again)),
+            (_, Server::Running { .. }) => ("Stop", stop, Some(end)),
             (_, Server::Starting) => ("Starting", start, None),
             (_, Server::Restarting { .. }) if stale => ("Restarting", restart, None),
             (_, Server::Restarting { .. }) => ("Restarting", stop, None),
@@ -534,7 +538,7 @@ fn actions(window: &Window, id: EnvironmentId) -> Vec<Vec<MenuItem>> {
         Listed::Move { down: true },
     );
     let close = item("Close", &lucide::X, move |window, tx| {
-        window.dispatch(Action::Close(id), tx);
+        window.dispatch(Action::Save(SaveAction::Close(id)), tx);
     });
     // The shortcuts are for the selected one.
     let keys = |item: MenuItem, command| match commands::menu_keys(command) {
@@ -567,10 +571,10 @@ fn all(workspace: &Workspace, k: &Kit) -> El {
         .color(k.c.text_muted)
         .live_region(LiveRegion::Polite);
     let actions = commands::all(workspace);
-    let has = |kind: fn(&Action) -> bool| actions.iter().any(kind);
-    let words = if has(|a| matches!(a, Action::Start(_))) {
+    let has = |kind: fn(&ServerAction) -> bool| actions.iter().any(kind);
+    let words = if has(|a| matches!(a, ServerAction::Start(_))) {
         "Start all"
-    } else if has(|a| matches!(a, Action::Restart(_))) {
+    } else if has(|a| matches!(a, ServerAction::Restart(_))) {
         "Restart all"
     } else if running > 0 {
         "Stop all"

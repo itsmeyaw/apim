@@ -9,7 +9,8 @@ use rune_kit::{
 
 use crate::motion;
 use crate::state::{
-    Action, Disk, DiskAction, EnvironmentId, MAX_PROBLEMS, OpenEnvironment, Problem, Told, View,
+    Action, Disk, DiskAction, Dismiss, EnvironmentId, MAX_PROBLEMS, OpenEnvironment, Problem,
+    SaveAction, Told, View,
 };
 use crate::theme::{Theme, size, space};
 use crate::views::environments::failure;
@@ -153,7 +154,10 @@ pub(super) fn messages(window: &Window, theme: &Theme) -> Option<El> {
                 .collect(),
             ..Notice::danger("messages", shown.join("\n"), theme)
         };
-        notice.build(Some(dismiss(|| Action::DismissMessages, theme)), theme)
+        notice.build(
+            Some(dismiss(|| Action::Dismiss(Dismiss::Messages), theme)),
+            theme,
+        )
     })
 }
 
@@ -169,7 +173,7 @@ fn not_saved(window: &Window, environment: &OpenEnvironment, theme: &Theme) -> O
     };
     let retry = Button::new("Try saving again")
         .variant(ButtonVariant::Neutral)
-        .on_press(send(move || Action::RetrySave(id)))
+        .on_press(send(move || Action::Save(SaveAction::Retry(id))))
         .build(&small(&theme.kit))
         .key("retry-save");
     let words = format!("{reason}. Mockaw keeps them and tries again at the next change.");
@@ -223,7 +227,7 @@ fn reported(window: &Window, environment: &OpenEnvironment, theme: &Theme) -> Op
         ..Notice::warning("problems", one_line(&told.words), theme)
     };
     let id = environment.id;
-    let dismiss = dismiss(move || Action::DismissProblems(id), theme);
+    let dismiss = dismiss(move || Action::Dismiss(Dismiss::Problems(id)), theme);
     Some(notice.build(Some(dismiss), theme))
 }
 
@@ -377,7 +381,7 @@ pub(super) fn environment(
             more: repaired(&environment.repairs, theme),
             ..Notice::warning("repairs", words, theme)
         };
-        let dismiss = dismiss(move || Action::DismissRepairs(id), theme);
+        let dismiss = dismiss(move || Action::Dismiss(Dismiss::Repairs(id)), theme);
         notices.push(notice.build(Some(dismiss), theme));
     }
     notices

@@ -375,8 +375,20 @@ impl Workspace {
                 self.go_to_route(&route, &response);
                 Vec::new()
             }
-            action => {
-                self.change_list(action);
+            LogsAction::Filter(filter) => {
+                if let Some(logs) = self.selected_logs() {
+                    logs.set_filter(filter);
+                }
+                Vec::new()
+            }
+            LogsAction::Select(id) => {
+                if let Some(logs) = self.selected_logs() {
+                    logs.select(&id);
+                }
+                Vec::new()
+            }
+            LogsAction::Clear => {
+                self.clear_logs();
                 Vec::new()
             }
         };
@@ -425,27 +437,16 @@ impl Workspace {
         Some(&mut self.environment_mut(id)?.logs)
     }
 
-    fn change_list(&mut self, action: LogsAction) {
-        // Who empties the list has seen the failed Callbacks in it.
-        if matches!(action, LogsAction::Clear)
-            && let Some(entry) = self.selected.and_then(|id| self.environment_mut(id))
-        {
-            entry.problems = entry.problems_not_in_logs().into_iter().cloned().collect();
-        }
-        let Some(logs) = self.selected_logs() else {
+    fn clear_logs(&mut self) {
+        let Some(entry) = self.selected.and_then(|id| self.environment_mut(id)) else {
             return;
         };
-        match action {
-            LogsAction::Filter(filter) => logs.set_filter(filter),
-            LogsAction::Select(id) => logs.select(&id),
-            // As in Mockoon, clearing takes the filter with it.
-            LogsAction::Clear => {
-                logs.store.clear();
-                logs.set_filter(String::new());
-                logs.forget();
-            }
-            _ => {}
-        }
+        // Who empties the list has seen the failed Callbacks in it.
+        entry.problems = entry.problems_not_in_logs().into_iter().cloned().collect();
+        entry.logs.store.clear();
+        // As in Mockoon, clearing takes the filter with it.
+        entry.logs.set_filter(String::new());
+        entry.logs.forget();
     }
 
     /// Recording starts the Mock Server if it is not running, as in Mockoon.
@@ -469,7 +470,7 @@ impl Workspace {
         };
         let start = on && !entry.serving();
         let mut effects = if start {
-            self.server(&Action::Start(id))
+            self.start(id, false)
         } else {
             Vec::new()
         };

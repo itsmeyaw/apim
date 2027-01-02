@@ -43,7 +43,7 @@ use rune_kit::{
 };
 
 use crate::motion;
-use crate::state::{Action, Columns, Content, OpenEnvironment, ThemeChoice, View};
+use crate::state::{Action, Columns, Content, OpenEnvironment, SaveAction, ThemeChoice, View};
 use crate::theme::{Theme, size, space};
 use crate::{Place, Window};
 
@@ -588,7 +588,7 @@ fn failed(environment: &OpenEnvironment, reason: &str, theme: &Theme) -> El {
         .key("retry");
     let close = Button::new("Close")
         .variant(ButtonVariant::Neutral)
-        .on_press(send(move || Action::Close(id)))
+        .on_press(send(move || Action::Save(SaveAction::Close(id))))
         .build(k)
         .key("close-failed");
     blank([

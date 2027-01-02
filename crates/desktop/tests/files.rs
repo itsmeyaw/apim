@@ -24,7 +24,8 @@ use mockaw_core::openapi::Format;
 use mockaw_desktop::Window;
 use mockaw_desktop::state::{
     Action, Columns, Content, Disk, DiskAction, Edit, EnvironmentId, LibraryAction,
-    OpenEnvironment, Server, Setting, Settings, ThemeChoice, View, WatchMode,
+    OpenEnvironment, SaveAction, Server, ServerAction, Setting, Settings, ThemeChoice, View,
+    WatchMode,
 };
 use rune::Runtime;
 use serde_json::{Value, json};
@@ -112,7 +113,7 @@ fn a_change_by_another_program_is_taken_and_the_server_follows() {
     let (mut rt, file) = shop_window(&folder);
     ui::show_route(&mut rt);
     let shop_id = id(&rt.state, "Shop");
-    send(&mut rt, Action::Start(shop_id));
+    send(&mut rt, Action::Server(ServerAction::Start(shop_id)));
     wait(&mut rt, "the start", |w| {
         matches!(named(w, "Shop").server, Server::Running { .. })
     });
@@ -334,7 +335,7 @@ fn server_settings_take_effect_at_the_next_start() {
     let running = |w: &Window| matches!(named(w, "Fake").server, Server::Running { .. });
     let state = "/mockoon-admin/state";
 
-    send(&mut rt, Action::Start(fake));
+    send(&mut rt, Action::Server(ServerAction::Start(fake)));
     wait(&mut rt, "the start", running);
     let off = get(port(&rt.state, "Fake"), state).expect("an answer");
     assert!(off.starts_with("HTTP/1.1 404"), "{off}");
@@ -349,7 +350,7 @@ fn server_settings_take_effect_at_the_next_start() {
     assert!(named(&rt.state, "Fake").needs_restart);
     let mut answers = Vec::new();
     for _ in 0..2 {
-        send(&mut rt, Action::Restart(fake));
+        send(&mut rt, Action::Server(ServerAction::Restart(fake)));
         wait(&mut rt, "the restart", running);
         let port = port(&rt.state, "Fake");
         let guarded = get(port, state).expect("an answer");
@@ -439,7 +440,7 @@ fn the_first_start_offers_copies_of_mockoons_environments_and_leaves_them_alone(
     let one = id(&rt.state, "One");
     send(&mut rt, Action::Select(one));
     on_a_free_port(&mut rt);
-    send(&mut rt, Action::Start(one));
+    send(&mut rt, Action::Server(ServerAction::Start(one)));
     wait(&mut rt, "the start", |w| {
         matches!(named(w, "One").server, Server::Running { .. })
     });
@@ -485,7 +486,7 @@ fn without_mockoon_the_first_screen_offers_a_way_to_begin() {
     assert!(example.repairs.is_empty(), "{:?}", example.repairs);
     let example = example.id;
     on_a_free_port(&mut rt);
-    send(&mut rt, Action::Start(example));
+    send(&mut rt, Action::Server(ServerAction::Start(example)));
     wait(&mut rt, "the start", |w| {
         matches!(named(w, "Example").server, Server::Running { .. })
     });
@@ -1045,11 +1046,11 @@ fn quitting_without_saving_leaves_the_queued_writes_undone() {
         send(&mut rt, Action::Select(open));
         edit_name(&mut rt, &format!("{name} 2"));
     }
-    send(&mut rt, Action::Quit);
+    send(&mut rt, Action::Save(SaveAction::Quit));
     wait(&mut rt, "the failure", |w| {
         named(w, "Shop 2").save.problem.is_some()
     });
-    send(&mut rt, Action::QuitWithoutSaving);
+    send(&mut rt, Action::Save(SaveAction::QuitWithoutSaving));
 
     // Lets the held write go on. A second writer is there for a second look at the file.
     let feed = bank_file.clone();

@@ -290,6 +290,12 @@ impl Document {
         }
     }
 
+    /// Closes all tabs, which leaves the overview.
+    pub(super) fn close_routes(&mut self) {
+        self.open.clear();
+        self.show(None);
+    }
+
     /// Opens the Folders around a Route or Folder.
     pub(super) fn reveal(&mut self, uuid: &str) {
         let mut changed = false;

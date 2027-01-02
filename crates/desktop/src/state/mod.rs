@@ -41,7 +41,8 @@ pub use mockaw_server::readable;
 pub use parts::{BucketChange, CallbackChange, RuleChange, SendChange, TlsChange};
 pub use preferences::{Settings, ThemeChoice, WatchMode};
 pub use recorded::after_prefix;
-pub use save::{Problem, Save};
+pub use save::{Problem, Save, SaveAction};
+pub use server::ServerAction;
 pub use sockets::{SocketEntry, SocketEvent};
 pub use told::{Told, method_label};
 pub use update::{Install, Release, Step, Update, UpdateAction, UpdateEffect, UpdateFound};
@@ -154,6 +155,23 @@ pub enum Listed {
     CopyAddress,
 }
 
+/// What goes away, as the user wants it to or as its time is over.
+#[derive(Clone, Copy, Debug)]
+pub enum Dismiss {
+    Undo,
+    Repairs(EnvironmentId),
+    Problems(EnvironmentId),
+    Messages,
+    /// The second press did not come in time.
+    ArmedOver(u64),
+    /// The time to say that something was copied is over, for the copy with this number.
+    CopiedOver(u64),
+    /// The time to undo this deletion is over.
+    UndoOver(u64),
+    /// The time of this note is over.
+    NoteOver(u64),
+}
+
 /// Something the user did, or that the background reports.
 #[derive(Debug)]
 pub enum Action {
@@ -166,11 +184,6 @@ pub enum Action {
     Create(PathBuf),
     /// Reads a file again that could not be opened.
     Retry(EnvironmentId),
-    /// Closes, after writing what is unsaved.
-    Close(EnvironmentId),
-    /// Closes and drops what is unsaved.
-    Discard(EnvironmentId),
-    KeepOpen(EnvironmentId),
     Select(EnvironmentId),
     /// Shows a view: of Routes the overview of them all.
     Show(View),
@@ -194,25 +207,13 @@ pub enum Action {
     CopyRoute(EnvironmentId),
     Logs(LogsAction),
     Undo,
-    DismissUndo,
     /// The first press of something that asks twice, named by a key of the view's choice.
     Arm(String),
-    /// The second press did not come in time.
-    Disarm(u64),
     /// Puts `text` on the clipboard, which the button that is for `from` then says.
     Copy {
         from: String,
         text: String,
     },
-    /// The time to say that something was copied is over, for the copy with this number.
-    CopiedOver(u64),
-    /// The time to undo this deletion is over.
-    HideUndo(u64),
-    /// Nothing was edited for a moment after the edit with this number.
-    SaveDue(EnvironmentId, u64),
-    /// The file of an Environment holds the edits up to this number, or could not be written.
-    Saved(EnvironmentId, u64, Result<(), Problem>),
-    RetrySave(EnvironmentId),
     /// What became of an Environment File that another program may have changed.
     Disk(EnvironmentId, DiskAction),
     /// The user changed a setting of the app.
@@ -223,22 +224,9 @@ pub enum Action {
     Listed(EnvironmentId, Listed),
     /// The columns have not been resized for a moment since the resize with this number.
     LayoutDue(u64),
-    /// The time of this note is over.
-    HideNote(u64),
-    /// Writes everything unsaved now.
-    Flush,
-    /// The user asked to quit and there are unsaved edits.
-    Quit,
-    CancelQuit,
-    QuitWithoutSaving,
-    Start(EnvironmentId),
-    Stop(EnvironmentId),
-    Restart(EnvironmentId),
-    /// The restart that came after so many `starts` was asked for [`SLOW_RESTART`] ago.
-    RestartSlow(EnvironmentId, u64),
-    DismissRepairs(EnvironmentId),
-    DismissProblems(EnvironmentId),
-    DismissMessages,
+    Dismiss(Dismiss),
+    Save(SaveAction),
+    Server(ServerAction),
     AppUpdate(UpdateAction),
     /// What was remembered from the last run. Without `writable` it must not be saved over.
     ListRead {
@@ -247,9 +235,6 @@ pub enum Action {
         writable: bool,
     },
     Loaded(EnvironmentId, Result<Box<Opened>, String>),
-    /// The port the Mock Server listens on, or why it did not start.
-    Started(EnvironmentId, Result<u16, String>),
-    Stopped(EnvironmentId),
     ServerProblem(EnvironmentId, String),
     /// Something that concerns no Environment went wrong.
     Failed(String),
@@ -445,7 +430,7 @@ impl Workspace {
     fn arm(&mut self, key: String) -> Vec<Effect> {
         self.arms += 1;
         self.armed = Some((key, self.arms));
-        let disarm = Box::new(Action::Disarm(self.arms));
+        let disarm = Box::new(Action::Dismiss(Dismiss::ArmedOver(self.arms)));
         vec![Effect::Later(CONFIRM_TIME, disarm)]
     }
 
@@ -459,7 +444,7 @@ impl Workspace {
     fn copy(&mut self, from: String, text: String) -> Vec<Effect> {
         self.copies += 1;
         self.copied = Some((from, self.copies));
-        let over = Box::new(Action::CopiedOver(self.copies));
+        let over = Box::new(Action::Dismiss(Dismiss::CopiedOver(self.copies)));
         vec![
             Effect::Copy(text),
             Effect::Announce("Copied".to_owned()),
@@ -471,7 +456,10 @@ impl Workspace {
     fn disarm_for(&mut self, action: &Action) {
         if matches!(
             action,
-            Action::Edit(_) | Action::Select(_) | Action::Disk(..) | Action::Discard(_)
+            Action::Edit(_)
+                | Action::Select(_)
+                | Action::Disk(..)
+                | Action::Save(SaveAction::Discard(_))
         ) && !matches!(action, Action::Disk(_, DiskAction::Found(_)))
         {
             self.armed = None;
@@ -536,61 +524,47 @@ impl Workspace {
         match action {
             Action::Arm(key) => self.arm(key),
             Action::Copy { from, text } => self.copy(from, text),
-            Action::Launch(_) | Action::StartWhenLoaded(_) | Action::ListRead { .. } => {
-                self.launch(action)
-            }
+            Action::Launch(paths) => self.launch(paths),
+            Action::StartWhenLoaded(paths) => self.start_when_loaded(paths),
+            Action::ListRead {
+                remembered,
+                problem,
+                writable,
+            } => self.list_read(remembered, problem, writable),
             Action::Open(paths) => self.open(paths),
             Action::Create(path) => self.create(path),
             Action::Retry(id) => self.retry(id),
             Action::Loaded(id, result) => self.loaded(id, result),
+            Action::Select(id) => self.navigate(|workspace| workspace.select_open(id)),
+            Action::Show(view) => self.navigate(|workspace| workspace.show(view)),
+            Action::SelectRoute(uuid) => self.go_to(View::Routes, |d| d.select_route(&uuid)),
+            Action::SelectBucket(uuid) => self.go_to(View::Data, |d| d.bucket = Some(uuid)),
+            Action::SelectCallback(uuid) => {
+                self.go_to(View::Callbacks, |d| d.callback = Some(uuid))
+            }
+            Action::CloseRoute(uuid) => self.go_to(self.view, |d| d.close_route(&uuid)),
+            Action::CloseRoutes => self.go_to(self.view, Document::close_routes),
+            Action::SelectResponse(uuid) => self.go_to(self.view, |d| d.response = Some(uuid)),
+            Action::Filter(filter) => self.go_to(self.view, |d| d.set_filter(filter)),
+            Action::ToggleFolder(uuid) => self.toggle_folder(&uuid),
             Action::Edit(edit) => self.edit(edit),
             Action::Chosen(asked_for, action) => self.chosen(&asked_for, *action),
             Action::CopyRoute(to) => self.copy_route(to),
             Action::Logs(action) => self.logs(action),
             Action::Undo => self.undo(),
-            Action::ToggleFolder(uuid) => self.toggle_folder(&uuid),
-            Action::Start(_)
-            | Action::Restart(_)
-            | Action::RestartSlow(..)
-            | Action::Stop(_)
-            | Action::Started(..)
-            | Action::Stopped(_) => self.server(&action),
-            Action::Close(_)
-            | Action::Discard(_)
-            | Action::KeepOpen(_)
-            | Action::SaveDue(..)
-            | Action::Saved(..)
-            | Action::RetrySave(_)
-            | Action::Flush
-            | Action::Quit
-            | Action::CancelQuit
-            | Action::QuitWithoutSaving => self.save(action),
-            Action::Select(_)
-            | Action::Show(_)
-            | Action::SelectRoute(_)
-            | Action::CloseRoute(_)
-            | Action::CloseRoutes
-            | Action::SelectResponse(_)
-            | Action::SelectBucket(_)
-            | Action::SelectCallback(_)
-            | Action::Filter(_) => self.navigate(action),
-            Action::Disk(..)
-            | Action::Prefer(_)
-            | Action::Library(_)
-            | Action::Resize(_)
-            | Action::LayoutDue(_)
-            | Action::Listed(..) => self.keep(action),
+            Action::Server(action) => self.server(action),
+            Action::Save(action) => self.save(action),
+            Action::Disk(id, action) => self.disk(id, action),
+            Action::Prefer(settings) => self.prefer(*settings),
+            Action::Library(action) => self.library(action),
+            Action::Resize(columns) => self.resize(columns),
+            Action::LayoutDue(number) => self.layout_due(number),
+            Action::Listed(id, Listed::Move { down }) => self.move_environment(id, down),
+            Action::Listed(id, Listed::CopyAddress) => self.copy_address(id),
             Action::AppUpdate(action) => self.update(action),
-            Action::DismissUndo
-            | Action::Disarm(_)
-            | Action::CopiedOver(_)
-            | Action::HideUndo(_)
-            | Action::HideNote(_)
-            | Action::DismissRepairs(_)
-            | Action::DismissProblems(_)
-            | Action::DismissMessages
-            | Action::ServerProblem(..)
-            | Action::Failed(_) => self.report(action),
+            Action::Dismiss(what) => self.dismiss(what),
+            Action::ServerProblem(id, problem) => self.server_problem(id, problem),
+            Action::Failed(message) => self.failed(message),
         }
     }
 
@@ -601,37 +575,14 @@ impl Workspace {
 
     /// What the app was started with. The list is read first, and the files asked for are opened
     /// after what it names.
-    fn launch(&mut self, action: Action) -> Vec<Effect> {
-        match action {
-            Action::Launch(paths) => {
-                self.requested = paths;
-                vec![Effect::ReadList]
-            }
-            Action::StartWhenLoaded(paths) => {
-                self.start_when_loaded = paths;
-                Vec::new()
-            }
-            Action::ListRead {
-                remembered,
-                problem,
-                writable,
-            } => self.list_read(remembered, problem, writable),
-            _ => Vec::new(),
-        }
+    fn launch(&mut self, paths: Vec<PathBuf>) -> Vec<Effect> {
+        self.requested = paths;
+        vec![Effect::ReadList]
     }
 
-    /// Files, settings and the layout.
-    fn keep(&mut self, action: Action) -> Vec<Effect> {
-        match action {
-            Action::Disk(id, action) => self.disk(id, action),
-            Action::Prefer(settings) => self.prefer(*settings),
-            Action::Library(action) => self.library(action),
-            Action::Resize(columns) => self.resize(columns),
-            Action::LayoutDue(number) => self.layout_due(number),
-            Action::Listed(id, Listed::Move { down }) => self.move_environment(id, down),
-            Action::Listed(id, Listed::CopyAddress) => self.copy_address(id),
-            _ => Vec::new(),
-        }
+    fn start_when_loaded(&mut self, paths: Vec<PathBuf>) -> Vec<Effect> {
+        self.start_when_loaded = paths;
+        Vec::new()
     }
 
     fn move_environment(&mut self, id: EnvironmentId, down: bool) -> Vec<Effect> {
@@ -673,63 +624,39 @@ impl Workspace {
     }
 
     /// Shows something else, which is remembered for the next start.
-    fn navigate(&mut self, action: Action) -> Vec<Effect> {
+    fn navigate(&mut self, go: impl FnOnce(&mut Self)) -> Vec<Effect> {
         let before = self.shown();
-        match action {
-            Action::Select(id) if self.environment(id).is_some() => self.select(Some(id)),
-            Action::Show(view) => {
-                self.view = view;
-                if view == View::Routes
-                    && let Some(document) = self.selected_mut()
-                {
-                    document.show(None);
-                }
-            }
-            Action::SelectRoute(uuid) => {
-                if let Some(document) = self.selected_mut() {
-                    document.select_route(&uuid);
-                    self.view = View::Routes;
-                }
-            }
-            Action::CloseRoute(uuid) => {
-                if let Some(document) = self.selected_mut() {
-                    document.close_route(&uuid);
-                }
-            }
-            Action::CloseRoutes => {
-                if let Some(document) = self.selected_mut() {
-                    document.open.clear();
-                    document.show(None);
-                }
-            }
-            Action::SelectResponse(uuid) => {
-                if let Some(document) = self.selected_mut() {
-                    document.response = Some(uuid);
-                }
-            }
-            Action::SelectBucket(uuid) => {
-                if let Some(document) = self.selected_mut() {
-                    document.bucket = Some(uuid);
-                    self.view = View::Data;
-                }
-            }
-            Action::SelectCallback(uuid) => {
-                if let Some(document) = self.selected_mut() {
-                    document.callback = Some(uuid);
-                    self.view = View::Callbacks;
-                }
-            }
-            Action::Filter(filter) => {
-                if let Some(document) = self.selected_mut() {
-                    document.set_filter(filter);
-                }
-            }
-            _ => {}
-        }
+        go(self);
         if self.shown() == before {
             return Vec::new();
         }
         self.remember()
+    }
+
+    /// Goes to `view` and to what `pick` selects there, if the selected Environment is read.
+    fn go_to(&mut self, view: View, pick: impl FnOnce(&mut Document)) -> Vec<Effect> {
+        self.navigate(|workspace| {
+            if let Some(document) = workspace.selected_mut() {
+                pick(document);
+                workspace.view = view;
+            }
+        })
+    }
+
+    /// Goes to an Environment, unless it is not open any more.
+    fn select_open(&mut self, id: EnvironmentId) {
+        if self.environment(id).is_some() {
+            self.select(Some(id));
+        }
+    }
+
+    fn show(&mut self, view: View) {
+        self.view = view;
+        if view == View::Routes
+            && let Some(document) = self.selected_mut()
+        {
+            document.show(None);
+        }
     }
 
     /// What is selected, as far as it is remembered.
@@ -737,40 +664,45 @@ impl Workspace {
         (self.selected, self.view, self.document().map(tabs))
     }
 
-    fn report(&mut self, action: Action) -> Vec<Effect> {
-        match action {
-            Action::DismissUndo => self.undo = None,
-            Action::Disarm(press) => {
-                self.armed = self.armed.take().filter(|(_, armed)| *armed != press);
-            }
-            Action::CopiedOver(number) => {
-                self.copied = self.copied.take().filter(|(_, copy)| *copy != number);
-            }
-            Action::HideUndo(number) => {
-                self.undo = self.undo.take().filter(|undo| undo.number != number);
-            }
-            Action::HideNote(number) => {
-                self.note = self.note.take().filter(|note| note.number != number);
-            }
-            Action::DismissRepairs(id) => {
+    fn dismiss(&mut self, what: Dismiss) -> Vec<Effect> {
+        match what {
+            Dismiss::Undo => self.undo = None,
+            Dismiss::Repairs(id) => {
                 if let Some(entry) = self.environment_mut(id) {
                     entry.repairs.clear();
                 }
             }
-            Action::DismissProblems(id) => {
+            Dismiss::Problems(id) => {
                 if let Some(entry) = self.environment_mut(id) {
                     entry.problems.clear();
                 }
             }
-            Action::DismissMessages => self.messages.clear(),
-            Action::ServerProblem(id, problem) => {
-                if let Some(entry) = self.environment_mut(id) {
-                    entry.add_problem(problem);
-                }
+            Dismiss::Messages => self.messages.clear(),
+            Dismiss::ArmedOver(press) => {
+                self.armed = self.armed.take().filter(|(_, armed)| *armed != press);
             }
-            Action::Failed(message) => self.messages.push(message),
-            _ => {}
+            Dismiss::CopiedOver(number) => {
+                self.copied = self.copied.take().filter(|(_, copy)| *copy != number);
+            }
+            Dismiss::UndoOver(number) => {
+                self.undo = self.undo.take().filter(|undo| undo.number != number);
+            }
+            Dismiss::NoteOver(number) => {
+                self.note = self.note.take().filter(|note| note.number != number);
+            }
         }
+        Vec::new()
+    }
+
+    fn server_problem(&mut self, id: EnvironmentId, problem: String) -> Vec<Effect> {
+        if let Some(entry) = self.environment_mut(id) {
+            entry.add_problem(problem);
+        }
+        Vec::new()
+    }
+
+    fn failed(&mut self, message: String) -> Vec<Effect> {
+        self.messages.push(message);
         Vec::new()
     }
 
