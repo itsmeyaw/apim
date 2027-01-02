@@ -12,7 +12,7 @@ use crate::state::{
     SaveAction, Server, ServerAction, UpdateAction, View, Workspace,
 };
 use crate::views::palette::Palette;
-use crate::views::{dialogs, environments, library, openapi, preferences};
+use crate::views::{dialog_open, environments, library, openapi, preferences};
 use crate::{Place, Window};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -216,23 +216,6 @@ pub(crate) fn keycaps(platform: KeyPlatform, command: Command) -> Vec<String> {
     let entry = COMMANDS.iter().find(|entry| entry.command == command);
     let chord = entry.and_then(|entry| entry.keys?.parse::<Chord>().ok());
     chord.map_or_else(Vec::new, |chord| chord.keycaps_on(platform))
-}
-
-/// Whether a dialog waits for an answer, so that nothing else is to be done.
-pub(crate) fn modal_open(window: &Window) -> bool {
-    let workspace = &window.workspace;
-    window.palette.is_some()
-        || window.preferences.is_some()
-        || window.duplicating
-        || window.specification.is_some()
-        || workspace.reimport.is_some()
-        || dialogs::listed(window).is_some()
-        || workspace.update.open
-        || workspace.offer.is_some()
-        || workspace
-            .environments
-            .iter()
-            .any(|e| e.save.problem.is_some() && (e.closing || workspace.quitting))
 }
 
 /// The other Environments that a Route can be copied into.
@@ -519,12 +502,12 @@ pub(crate) fn run(window: &mut Window, command: Command, tx: &mut Tx) {
     window.environment_menu = None;
     window.tabs_menu = None;
     if command == C::Palette {
-        if window.palette.take().is_none() && !modal_open(window) {
+        if window.palette.take().is_none() && !dialog_open(window) {
             window.palette = Some(Palette::default());
         }
         return;
     }
-    if (command != C::Quit && modal_open(window)) || !available(&window.workspace, command) {
+    if (command != C::Quit && dialog_open(window)) || !available(&window.workspace, command) {
         return;
     }
     match command {

@@ -12,7 +12,7 @@ use crate::motion::sliding;
 use crate::state::{Action, Settings, ThemeChoice, WatchMode};
 use crate::theme::{Theme, space};
 use crate::views::widgets::{
-    Choice, copy_line, dialog, explain, explained, halves, labelled, named, select, toggle,
+    Choice, copy_line, explain, explained, halves, labelled, named, select, toggle,
 };
 use crate::views::{hint, scrolling_within, section, update};
 
@@ -325,10 +325,13 @@ fn admin(window: &Window, theme: &Theme) -> El {
     section("Admin API", None, rows, theme)
 }
 
-pub(super) fn view(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
-    let Some(fields) = &window.preferences else {
-        return;
-    };
+/// The dialog. Its list of choices goes in `layer`.
+pub(super) fn view(
+    window: &Window,
+    fields: &PreferenceFields,
+    theme: &Theme,
+    layer: &mut Vec<El>,
+) -> Dialog {
     let k = &theme.kit;
     let watch = watch_mode(window, theme, layer);
     let done = row().w_full().justify_end().child(
@@ -352,12 +355,10 @@ pub(super) fn view(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
         .shrink()
         .min_h(0.0)
         .child(halves(groups(app), groups(served)).gap(space::PART));
-    let preferences = Dialog::new("preferences-dialog", "Settings")
+    Dialog::new("preferences-dialog", "Settings")
         .width(WIDTH)
         .body_padded(true)
-        .open(true)
         .on_close(|window: &mut Window| window.preferences = None)
         .child(scrolling_within(body, k))
-        .footer(done);
-    dialog(preferences, theme, layer);
+        .footer(done)
 }

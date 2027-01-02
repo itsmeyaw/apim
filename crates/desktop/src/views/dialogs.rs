@@ -1,5 +1,4 @@
-//! What lies over the window: questions before edits are lost, the whole lists of notices and the
-//! notice that undoes a deletion.
+//! Questions before something is lost, the whole lists of notices, and the notices in the corner.
 
 use rune::{El, col, row, text};
 use rune_kit::{
@@ -8,11 +7,11 @@ use rune_kit::{
 };
 
 use crate::motion;
-use crate::state::{Action, Dismiss, MAX_PROBLEMS, OpenEnvironment, SaveAction, Told};
+use crate::state::{Action, Dismiss, HarExport, MAX_PROBLEMS, OpenEnvironment, SaveAction, Told};
 use crate::theme::{Theme, size, space};
 use crate::views::notices::{problems, unrepeated};
 use crate::views::routes::method_label;
-use crate::views::widgets::{NARROW, WIDER, dialog, lucide, pressable, question};
+use crate::views::widgets::{NARROW, WIDER, lucide, pressable, question};
 use crate::views::{commands, logs, muted, read, scrolling_rows, scrolling_within, send};
 use crate::{Listing, Window};
 
@@ -63,43 +62,31 @@ fn cancel_quit(window: &mut Window, tx: &mut rune::Tx) {
 }
 
 /// Asked when quitting and a file cannot be written.
-fn quitting(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
-    let workspace = &window.workspace;
-    let open = workspace.quitting && workspace.unsaved().any(|e| e.save.problem.is_some());
+pub(super) fn quitting(window: &Window, theme: &Theme) -> Dialog {
     let words = format!(
         "These Environments have unsaved changes: {}.",
-        names(workspace.unsaved())
+        names(window.workspace.unsaved())
     );
     let leave = |window: &mut Window, tx: &mut rune::Tx| {
         window.dispatch(Action::Save(SaveAction::QuitWithoutSaving), tx);
     };
     let dialog = Dialog::new("quit", "Quit without saving?")
         .description(words)
-        .open(open)
         .on_close_tx(cancel_quit)
         .footer(choices(
             ("Cancel", cancel_quit),
             ("Quit without saving", leave),
             theme,
         ));
-    question(dialog, theme, layer);
+    question(dialog)
 }
 
 /// Asked when an Environment is closed and its file cannot be written.
-fn closing(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
-    let blocked = window
-        .workspace
-        .environments
-        .iter()
-        .find(|e| e.closing && e.save.problem.is_some());
-    let Some(environment) = blocked else {
-        return;
-    };
+pub(super) fn closing(environment: &OpenEnvironment, theme: &Theme) -> Dialog {
     let id = environment.id;
     let words = format!("The changes to {} could not be saved.", environment.name());
     let dialog = Dialog::new("close", "Close without saving?")
         .description(words)
-        .open(true)
         .on_close_tx(send(move || Action::Save(SaveAction::KeepOpen(id))))
         .footer(choices(
             (
@@ -112,7 +99,7 @@ fn closing(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
             ),
             theme,
         ));
-    question(dialog, theme, layer);
+    question(dialog)
 }
 
 /// The list that is open, if there is still something in it and its Environment is selected.
@@ -150,10 +137,13 @@ fn told(told: Told, theme: &Theme) -> El {
         .children(more.then(|| line(told.full, k.c.text_muted).font(k.ty.caption())))
 }
 
-fn listing(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
-    let Some((title, all)) = listed(window) else {
-        return;
-    };
+/// The list `title` with `all` that is in it, as [`listed`] gives them.
+pub(super) fn listing(
+    window: &Window,
+    title: &'static str,
+    all: Vec<Told>,
+    theme: &Theme,
+) -> Dialog {
     let full = matches!(window.listing, Some(Listing::Problems(_))) && all.len() >= MAX_PROBLEMS;
     let only = full.then(|| {
         let words = format!("Only the newest {MAX_PROBLEMS} are kept.");
@@ -169,20 +159,15 @@ fn listing(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
         .gap(space::NEAR)
         .children(lines)
         .children(only);
-    let all = Dialog::new("listing", title)
+    Dialog::new("listing", title)
         .width(WIDER)
         .body_padded(true)
-        .open(true)
         .on_close(|window: &mut Window| window.listing = None)
-        .child(scrolling_within(read(list, title, &theme.kit), &theme.kit));
-    dialog(all, theme, layer);
+        .child(scrolling_within(read(list, title, &theme.kit), &theme.kit))
 }
 
 /// Which Environment the selected Route is to be copied into.
-fn duplicate_to(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
-    if !window.duplicating {
-        return;
-    }
+pub(super) fn duplicate_to(window: &Window, theme: &Theme) -> Dialog {
     let k = &theme.kit;
     let route = window.workspace.document().and_then(|d| d.selected_route());
     let words = route.map_or_else(String::new, |route| {
@@ -221,18 +206,16 @@ fn duplicate_to(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
         .build(k)
         .autofocus()
         .key("dialog-keep");
-    let duplicate = Dialog::new("duplicate-to", "Duplicate Route to Environment")
+    Dialog::new("duplicate-to", "Duplicate Route to Environment")
         .description(words)
         .width(NARROW)
         .body_padded(true)
-        .open(true)
         .on_close(|window: &mut Window| window.duplicating = false)
         .child(scrolling_rows(
             col().key("targets").max_h(320.0).children(targets),
             k,
         ))
-        .footer(row().w_full().justify_end().child(cancel));
-    dialog(duplicate, theme, layer);
+        .footer(row().w_full().justify_end().child(cancel))
 }
 
 /// The most that a notice in the corner takes of the width.
@@ -308,7 +291,7 @@ fn undo(window: &Window, k: &Kit) -> Option<El> {
     Some(toast(key, (&undo.words, about), Some(back), close, k))
 }
 
-fn toasts(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
+pub(super) fn toasts(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
     let k = &theme.kit;
     let shown = [note(window, k), undo(window, k)];
     let mut shown = shown.into_iter().flatten().peekable();
@@ -322,29 +305,24 @@ fn toasts(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
 }
 
 /// Asked before secrets go into a file.
-fn exporting(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
-    let export = window.confirm_export.as_ref();
-    let what = export.map_or_else(String::new, |export| {
-        let count = export.transactions.len();
-        let requests = match count {
-            1 => "1 request".to_owned(),
-            _ => format!("all {count} requests"),
-        };
-        let hidden = if export.filtered {
-            ", including any the filter hides"
-        } else {
-            ""
-        };
-        let left = match export.sockets {
-            0 => String::new(),
-            1 => " 1 WebSocket connection is left out.".to_owned(),
-            count => format!(" {count} WebSocket connections are left out."),
-        };
-        format!("This exports {requests}{hidden}.{left}")
-    });
+pub(super) fn exporting(export: &HarExport, theme: &Theme) -> Dialog {
+    let requests = match export.transactions.len() {
+        1 => "1 request".to_owned(),
+        count => format!("all {count} requests"),
+    };
+    let hidden = if export.filtered {
+        ", including any the filter hides"
+    } else {
+        ""
+    };
+    let left = match export.sockets {
+        0 => String::new(),
+        1 => " 1 WebSocket connection is left out.".to_owned(),
+        count => format!(" {count} WebSocket connections are left out."),
+    };
     let words = format!(
-        "{what} The file contains tokens, cookies, query strings and bodies as they were sent. \
-         Anyone who has the file can use them."
+        "This exports {requests}{hidden}.{left} The file contains tokens, cookies, query strings \
+         and bodies as they were sent. Anyone who has the file can use them."
     );
     let cancel = |window: &mut Window, _: &mut rune::Tx| window.confirm_export = None;
     let go = |window: &mut Window, tx: &mut rune::Tx| {
@@ -354,21 +332,11 @@ fn exporting(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
     };
     let dialog = Dialog::new("export-sensitive", "Export with sensitive data?")
         .description(words)
-        .open(export.is_some())
         .on_close_tx(cancel)
         .footer(choices(
             ("Cancel", cancel),
             ("Export with sensitive data", go),
             theme,
         ));
-    question(dialog, theme, layer);
-}
-
-pub(super) fn views(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
-    toasts(window, theme, layer);
-    listing(window, theme, layer);
-    duplicate_to(window, theme, layer);
-    closing(window, theme, layer);
-    quitting(window, theme, layer);
-    exporting(window, theme, layer);
+    question(dialog)
 }

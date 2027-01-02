@@ -14,9 +14,7 @@ use crate::state::{
 };
 use crate::theme::{Theme, space};
 use crate::views::commands::{self, Command};
-use crate::views::widgets::{
-    self, MenuAt, OpenMenu, WIDER, Way, blank, dialog, logo, lucide, says, ways,
-};
+use crate::views::widgets::{self, MenuAt, OpenMenu, WIDER, Way, blank, logo, lucide, says, ways};
 use crate::views::{hint, muted, openapi, scrolling_rows, send};
 
 fn library(
@@ -248,14 +246,11 @@ fn candidate(index: usize, candidate: &Candidate, theme: &Theme) -> El {
 }
 
 /// The question whether to copy Mockoon's Environments.
-pub(super) fn offer(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
-    let Some(Offer {
+pub(super) fn offer(offer: &Offer, theme: &Theme) -> Dialog {
+    let Offer {
         searching,
         candidates,
-    }) = &window.workspace.offer
-    else {
-        return;
-    };
+    } = offer;
     let chosen = candidates.iter().filter(|c| c.chosen).count();
     let words = if *searching {
         "Looking for Mockoon…"
@@ -276,15 +271,13 @@ pub(super) fn offer(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
     );
     let any = candidates.iter().any(|c| c.problem.is_none());
     let footer = offer_footer(any.then_some(chosen), theme);
-    let offer = Dialog::new("mockoon", "Copy from Mockoon")
+    Dialog::new("mockoon", "Copy from Mockoon")
         .description(words)
         .width(WIDER)
         .body_padded(true)
-        .open(true)
         .on_close_tx(library(|| LibraryAction::DismissOffer))
         .child(list)
-        .footer(footer);
-    dialog(offer, theme, layer);
+        .footer(footer)
 }
 
 /// The buttons under the candidates, of which so many are `chosen`, if any can be.
