@@ -48,10 +48,11 @@ fn dialogs(window: &Window) -> [Option<Open<'_>>; DIALOGS] {
         environments
             .find(|e| e.closing && unwritten(e))
             .map(Open::Closing),
-        quitting.then_some(Open::Quitting),
         window.confirm_export.as_ref().map(Open::Exporting),
         workspace.update.open.then_some(Open::Update),
         window.palette.as_ref().map(Open::Palette),
+        // Quit is carried out behind all of them, so its question comes over them.
+        quitting.then_some(Open::Quitting),
     ]
 }
 
@@ -185,6 +186,12 @@ mod tests {
         step(rt);
     }
 
+    fn press(rt: &mut Runtime<Window>, key: Key) {
+        let mods = Mods::NONE;
+        rt.key(KeyEvent { key, mods });
+        step(rt);
+    }
+
     fn run(rt: &mut Runtime<Window>, command: Command) {
         // As the system's menu bar does, whatever is over the window.
         act(rt, |window, tx| commands::run(window, command, tx));
@@ -198,6 +205,10 @@ mod tests {
     fn not_saved(window: &mut Window, tx: &mut Tx, then: SaveAction) {
         window.dispatch(Action::Edit(Edit::AddResponse), tx);
         window.dispatch(Action::Save(then), tx);
+        fail(window, tx);
+    }
+
+    fn fail(window: &mut Window, tx: &mut Tx) {
         let failed = Err(Problem::Failed("the disk is full".to_owned()));
         let saved = SaveAction::Saved(id(window, 0), 1, failed);
         window.dispatch(Action::Save(saved), tx);
@@ -297,10 +308,7 @@ mod tests {
             });
             assert_eq!(drawn(&rt), [title]);
 
-            let key = Key::Escape;
-            let mods = Mods::NONE;
-            rt.key(KeyEvent { key, mods });
-            step(&mut rt);
+            press(&mut rt, Key::Escape);
             assert_eq!(drawn(&rt), [""; 0], "{title}");
             run(&mut rt, Command::NextEnvironment);
             assert_ne!(rt.state.workspace.selected, first, "after {title}");
@@ -308,8 +316,30 @@ mod tests {
     }
 
     #[test]
-    fn quit_is_carried_out_behind_a_dialog() {
+    fn a_dialog_closes_with_its_button_and_with_a_press_outside() {
         for (title, open) in DIALOGS {
+            let mut rt = window();
+            act(&mut rt, open);
+            rt.pointer_down(1090.0, 710.0);
+            rt.pointer_up(1090.0, 710.0);
+            step(&mut rt);
+            assert_eq!(drawn(&rt), [""; 0], "outside {title}");
+
+            let mut rt = window();
+            act(&mut rt, open);
+            // A question has its first choice for that, and the palette has no title.
+            if title != "Command Palette" && rt.find_by_role("dialog", title).is_ok() {
+                rt.click("header/close");
+                step(&mut rt);
+                assert_eq!(drawn(&rt), [""; 0], "the button of {title}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_question_of_quit_is_over_what_was_open_and_leaves_it() {
+        const QUIT: &str = "Quit without saving?";
+        for (title, open) in DIALOGS.into_iter().filter(|&(title, _)| title != QUIT) {
             let mut rt = window();
             act(&mut rt, |window, tx| {
                 window.dispatch(Action::Edit(Edit::AddResponse), tx);
@@ -317,6 +347,16 @@ mod tests {
             act(&mut rt, open);
             run(&mut rt, Command::Quit);
             assert!(rt.state.workspace.quitting, "{title}");
+            act(&mut rt, fail);
+            // Only the topmost dialog can be reached.
+            assert_eq!(drawn(&rt), [QUIT], "over {title}");
+
+            // The keyboard is on Cancel.
+            press(&mut rt, Key::Enter);
+            assert!(!rt.state.workspace.quitting, "over {title}");
+            assert_eq!(drawn(&rt), [title]);
+            press(&mut rt, Key::Escape);
+            assert_eq!(drawn(&rt), [""; 0], "{title}");
         }
     }
 
