@@ -21,13 +21,18 @@ fn remembered(paths: Vec<PathBuf>) -> Remembered {
     }
 }
 
-fn saved(effects: &[Effect]) -> Option<&Vec<PathBuf>> {
+/// What is saved to be remembered.
+fn list_of(effects: &[Effect]) -> Option<&Remembered> {
     effects.iter().find_map(|e| match e {
         Effect::Background(BackgroundEffect::File(FileEffect::SaveList(remembered))) => {
-            Some(&remembered.paths)
+            Some(&**remembered)
         }
         _ => None,
     })
+}
+
+fn saved(effects: &[Effect]) -> Option<&Vec<PathBuf>> {
+    list_of(effects).map(|remembered| &remembered.paths)
 }
 
 /// A workspace whose list has been read and held `listed`, with every file loaded.
@@ -109,13 +114,18 @@ fn nothing_is_saved_before_the_list_is_read_or_when_it_must_not_be() {
 }
 
 #[test]
-fn opening_an_open_file_selects_it() {
+fn opening_an_open_file_selects_it_and_remembers_that() {
     let mut workspace = workspace(&["/a", "/b"]);
     let effects = workspace.apply(Action::Open(paths(&["/b"])));
-    assert!(effects.is_empty(), "{effects:?}");
+    assert_eq!(effects.len(), 1, "{effects:?}");
+    let remembered = list_of(&effects).expect("the list is saved");
+    assert_eq!(remembered.selected, Some(PathBuf::from("/b")));
     assert_eq!(open_paths(&workspace).len(), 2);
     let selected = workspace.selected_environment().expect("a selection");
     assert_eq!(selected.path, PathBuf::from("/b"));
+
+    let effects = workspace.apply(Action::Open(paths(&["/b"])));
+    assert!(effects.is_empty(), "{effects:?}");
 }
 
 #[test]

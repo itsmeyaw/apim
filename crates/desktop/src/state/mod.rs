@@ -725,7 +725,7 @@ impl Workspace {
             }
         }
         self.select(first.or(self.selected));
-        if self.environments.len() > before {
+        if self.environments.len() > before || self.selected != selected {
             effects.extend(self.remember());
         }
         effects
