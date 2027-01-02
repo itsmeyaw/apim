@@ -615,3 +615,63 @@ fn a_restart_that_takes_long_is_said_to_be_one() {
     workspace.apply(Action::Server(ServerAction::RestartSlow(id, second)));
     assert_eq!(slow(&workspace), Some(true));
 }
+
+/// Does what the timers among `effects` are for, as if their time was over.
+fn run_out(workspace: &mut Workspace, effects: Vec<Effect>) -> Vec<Effect> {
+    let timers = effects.into_iter().filter_map(|effect| match effect {
+        Effect::Background(BackgroundEffect::Later(_, action)) => Some(*action),
+        _ => None,
+    });
+    timers.flat_map(|action| workspace.apply(action)).collect()
+}
+
+/// Whether the Mock Server of `id` is given the Environment as it is now.
+fn updates(effects: &[Effect], id: EnvironmentId) -> bool {
+    effects.iter().any(|e| {
+        matches!(
+            e,
+            Effect::Background(BackgroundEffect::Server(of, ServerEffect::Update { .. }))
+                if *of == id
+        )
+    })
+}
+
+#[test]
+fn a_running_server_gets_an_edit_made_before_keep_mine() {
+    let mut workspace = workspace(&["/a"]);
+    let id = workspace.environments[0].id;
+    workspace.apply(Action::Server(ServerAction::Start(id)));
+    workspace.apply(Action::Server(ServerAction::Started(id, Ok(3000))));
+    let edit = Edit::Setting(Setting::Name("Mine".to_owned()));
+    let mut effects = workspace.apply(Action::Edit(edit));
+    let changed = OnDisk::Changed((1, 1), Ok(shop_on(3000)));
+    effects.extend(workspace.apply(Action::Disk(id, DiskAction::Found(changed))));
+    effects.extend(workspace.apply(Action::Disk(id, DiskAction::KeepMine)));
+
+    let after = run_out(&mut workspace, effects);
+
+    assert!(updates(&after, id), "{after:?}");
+}
+
+#[test]
+fn keep_mine_writes_also_what_was_saved_before() {
+    let mut workspace = workspace(&["/a"]);
+    let id = workspace.environments[0].id;
+    let settings = Settings {
+        watch: WatchMode::Ask,
+        ..Settings::default()
+    };
+    workspace.apply(Action::Prefer(Box::new(settings)));
+    let changed = OnDisk::Changed((1, 1), Ok(shop_on(3001)));
+    workspace.apply(Action::Disk(id, DiskAction::Found(changed)));
+
+    let effects = workspace.apply(Action::Disk(id, DiskAction::KeepMine));
+
+    let port = effects.iter().find_map(|e| match e {
+        Effect::Background(BackgroundEffect::File(FileEffect::Write { environment, .. })) => {
+            Some(environment.port)
+        }
+        _ => None,
+    });
+    assert_eq!(port, Some(3000), "{effects:?}");
+}

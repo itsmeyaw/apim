@@ -169,7 +169,10 @@ impl Workspace {
             return Vec::new();
         };
         entry.save.problem = None;
-        entry.save.revision += 1;
+        // An unsaved edit keeps its number: its timer, which also updates the Mock Server, goes by it.
+        if !entry.save.dirty() {
+            entry.save.revision += 1;
+        }
         let mut effects = Vec::new();
         match disk {
             // Only the version the user was told of is written over.
