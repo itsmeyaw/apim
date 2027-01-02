@@ -9,7 +9,8 @@ use rune_kit::{
 
 use crate::motion;
 use crate::state::{
-    Action, Disk, DiskAction, EnvironmentId, MAX_PROBLEMS, OpenEnvironment, Problem, Told, View,
+    Action, Disk, DiskAction, Dismiss, EnvironmentId, MAX_PROBLEMS, OpenEnvironment, Problem,
+    SaveAction, Told, View,
 };
 use crate::theme::{Theme, size, space};
 use crate::views::environments::failure;
@@ -153,7 +154,10 @@ pub(super) fn messages(window: &Window, theme: &Theme) -> Option<El> {
                 .collect(),
             ..Notice::danger("messages", shown.join("\n"), theme)
         };
-        notice.build(Some(dismiss(|| Action::DismissMessages, theme)), theme)
+        notice.build(
+            Some(dismiss(|| Action::Dismiss(Dismiss::Messages), theme)),
+            theme,
+        )
     })
 }
 
@@ -169,7 +173,7 @@ fn not_saved(window: &Window, environment: &OpenEnvironment, theme: &Theme) -> O
     };
     let retry = Button::new("Try saving again")
         .variant(ButtonVariant::Neutral)
-        .on_press(send(move || Action::RetrySave(id)))
+        .on_press(send(move || Action::Save(SaveAction::Retry(id))))
         .build(&small(&theme.kit))
         .key("retry-save");
     let words = format!("{reason}. Mockaw keeps them and tries again at the next change.");
@@ -207,7 +211,11 @@ fn reported(window: &Window, environment: &OpenEnvironment, theme: &Theme) -> Op
         // Older ones may have made room for these.
         let full = problems.len() >= MAX_PROBLEMS;
         let label = format!("Show {}{} more", others.len(), if full { "+" } else { "" });
-        show(Listing::Problems, ("show-problems", &label), theme)
+        show(
+            Listing::Problems(environment.id),
+            ("show-problems", &label),
+            theme,
+        )
     });
     let requests = window.place() != Place::Logs && !environment.logs.store.list().is_empty();
     let logs = requests.then(|| {
@@ -223,7 +231,7 @@ fn reported(window: &Window, environment: &OpenEnvironment, theme: &Theme) -> Op
         ..Notice::warning("problems", one_line(&told.words), theme)
     };
     let id = environment.id;
-    let dismiss = dismiss(move || Action::DismissProblems(id), theme);
+    let dismiss = dismiss(move || Action::Dismiss(Dismiss::Problems(id)), theme);
     Some(notice.build(Some(dismiss), theme))
 }
 
@@ -342,7 +350,8 @@ fn and_more(
 }
 
 /// The first values that were replaced, one under the other, and the way to the others.
-fn repaired(repairs: &[Told], theme: &Theme) -> Vec<El> {
+fn repaired(environment: &OpenEnvironment, theme: &Theme) -> Vec<El> {
+    let repairs = &environment.repairs;
     let shown = repairs.iter().take(SHOWN).map(|told| {
         let full = told.full.clone();
         about(told.words.clone(), theme)
@@ -350,7 +359,8 @@ fn repaired(repairs: &[Told], theme: &Theme) -> Vec<El> {
             .description(full)
     });
     let button = ("show-repairs", "Show all repairs");
-    let more = and_more(repairs.len(), Listing::Repairs, button, theme);
+    let listing = Listing::Repairs(environment.id);
+    let more = and_more(repairs.len(), listing, button, theme);
     shown.chain(more).collect()
 }
 
@@ -374,10 +384,10 @@ pub(super) fn environment(
     if !environment.repairs.is_empty() {
         let words = "Invalid values were replaced on open. The file has not been changed.";
         let notice = Notice {
-            more: repaired(&environment.repairs, theme),
+            more: repaired(environment, theme),
             ..Notice::warning("repairs", words, theme)
         };
-        let dismiss = dismiss(move || Action::DismissRepairs(id), theme);
+        let dismiss = dismiss(move || Action::Dismiss(Dismiss::Repairs(id)), theme);
         notices.push(notice.build(Some(dismiss), theme));
     }
     notices

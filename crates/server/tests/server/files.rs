@@ -309,6 +309,22 @@ async fn a_failing_template_file_says_why_and_keeps_the_status() {
 }
 
 #[tokio::test]
+async fn a_status_that_cannot_be_sent_gives_500_from_a_file_as_from_an_inline_body() {
+    let folder = folder("status-101", &[("a.txt", b"{{status 101}}")]);
+    let server = one(&folder, "a.txt", json!({})).await;
+
+    let reply = server.get("/f").await;
+
+    assert_eq!(
+        (reply.status, reply.text()),
+        (
+            500,
+            "Error while serving the file content: status 101 cannot be sent"
+        )
+    );
+}
+
+#[tokio::test]
 async fn a_template_file_over_32_mib_is_not_read() {
     let folder = folder("huge-template", &[]);
     let large = fs::File::create(folder.join("a.txt")).and_then(|file| file.set_len(33 << 20));

@@ -333,6 +333,38 @@ async fn response_headers_come_from_the_environment_the_target_and_the_proxy_hea
     }
 }
 
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+fn with_repeats(_: Request<Incoming>) -> Answer {
+    Response::builder()
+        .header("age", "1")
+        .header("age", "2")
+        .header("set-cookie", "a=1")
+        .header("set-cookie", "b=2")
+        .header("x-twice", "1")
+        .header("x-twice", "2")
+        .body(full(""))
+        .expect("a response")
+}
+
+#[tokio::test]
+async fn repeated_response_headers_are_recorded_as_node_reads_them() {
+    let address = target(with_repeats).await;
+    let server = start(&[], proxying(&format!("http://{address}"))).await;
+
+    server.get("/repeats").await;
+
+    let kept = server.server.transactions().list();
+    let held = kept[0].response_headers.list();
+    for (name, expected) in [("age", "1"), ("set-cookie", "a=1,b=2"), ("x-twice", "1, 2")] {
+        let values: Vec<&str> = held
+            .iter()
+            .filter(|(held, _)| held == name)
+            .map(|(_, value)| value.as_str())
+            .collect();
+        assert_eq!(values, [expected], "{name}");
+    }
+}
+
 #[tokio::test]
 async fn the_endpoint_prefix_is_removed_only_when_asked() {
     let address = target(describe).await;

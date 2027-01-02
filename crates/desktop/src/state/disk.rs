@@ -6,7 +6,10 @@ use std::path::PathBuf;
 use mockaw_core::Opened;
 
 use super::told::repairs;
-use super::{Content, Document, Effect, EnvironmentId, Problem, Server, WatchMode, Workspace};
+use super::{
+    Content, Document, Effect, EnvironmentId, FileEffect, Problem, Server, WatchMode, WindowEffect,
+    Workspace,
+};
 
 /// Tells one content of a file from another: its length and a hash.
 pub type Stamp = (usize, u64);
@@ -86,7 +89,7 @@ impl Workspace {
             OnDisk::Changed(stamp, Err(reason)) => self.hold(id, Disk::Invalid(stamp, reason)),
             OnDisk::Changed(stamp, Ok(theirs)) => {
                 if theirs.environment == document.environment {
-                    let mut effects = vec![Effect::Known(entry.path.clone(), stamp)];
+                    let mut effects = vec![FileEffect::Known(entry.path.clone(), stamp).into()];
                     effects.extend(self.settled(id));
                     effects
                 } else if ask || entry.save.dirty() {
@@ -124,7 +127,9 @@ impl Workspace {
         let said = format!("The file of {} {said}", entry.name());
         entry.save.problem = Some(Problem::Changed);
         let new = entry.disk.replace(disk).is_none();
-        new.then_some(Effect::Announce(said)).into_iter().collect()
+        new.then_some(WindowEffect::Announce(said).into())
+            .into_iter()
+            .collect()
     }
 
     /// Replaces the Environment with what the file holds, keeping the selection.
@@ -146,7 +151,7 @@ impl Workspace {
         let name = entry.name();
         let serving = matches!(entry.server, Server::Running { .. });
         entry.stale |= entry.server.is_starting();
-        let mut effects = vec![Effect::Known(entry.path.clone(), stamp)];
+        let mut effects = vec![FileEffect::Known(entry.path.clone(), stamp).into()];
         // Mockoon restarts a running server with the new content.
         if serving {
             effects.extend(self.start(id, true));
@@ -164,16 +169,20 @@ impl Workspace {
             return Vec::new();
         };
         entry.save.problem = None;
-        entry.save.revision += 1;
+        // An unsaved edit keeps its number: its timer, which also updates the Mock Server, goes by it.
+        let waited = !entry.save.dirty() && entry.save.write_again();
         let mut effects = Vec::new();
         match disk {
             // Only the version the user was told of is written over.
             Disk::Changed(stamp, _) | Disk::Invalid(stamp, _) => {
-                effects.push(Effect::Known(entry.path.clone(), stamp));
+                effects.push(FileEffect::Known(entry.path.clone(), stamp).into());
             }
-            Disk::Gone => effects.push(Effect::Known(entry.path.clone(), MISSING)),
+            Disk::Gone => effects.push(FileEffect::Known(entry.path.clone(), MISSING).into()),
         }
         effects.extend(self.write_when_free(id));
+        if waited {
+            effects.extend(self.update_server(id));
+        }
         effects
     }
 

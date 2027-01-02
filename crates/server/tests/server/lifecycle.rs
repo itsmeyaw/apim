@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use crate::support::{environment, route, send, start, start_with};
+use crate::support::{Server, environment, exchange, restart, route, send, start, start_with};
 use mockaw_server::{AdminApi, Event, MockServer, Options, StartError, fetch_text};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -145,16 +145,11 @@ async fn restarting_serves_the_new_environment_with_the_same_events() {
     let server = start(&[route("get", "x", "old")], json!({ "port": port })).await;
     let changed = environment(&[route("get", "x", "new")], json!({ "port": port }));
 
-    let restarted = server
-        .server
-        .restart(changed, SOON)
-        .await
-        .expect("restarts");
+    let restarted = restart(server, changed, Options::default()).await;
 
     assert_eq!(restarted.address().port(), port);
-    let request = "GET /x HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n";
-    assert_eq!(send(restarted.address(), request).await.text(), "new");
-    assert_eq!(server.events.lock().expect("lock").len(), 1);
+    assert_eq!(restarted.get("/x").await.text(), "new");
+    assert_eq!(restarted.events.lock().expect("lock").len(), 1);
 }
 
 #[tokio::test]
@@ -443,4 +438,48 @@ fn a_short_loop_stays_on_its_worker() {
     let stayed = (0..20).any(|_| threads_started("{{#repeat 10}}x{{/repeat}}") == 1);
 
     assert!(stayed, "another thread is started each time");
+}
+
+/// Sends the head of a request, and gives the connection once the server waits for the body.
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+async fn begun(server: &Server) -> TcpStream {
+    let mut client = TcpStream::connect(server.address())
+        .await
+        .expect("connects");
+    let head = "POST /x HTTP/1.1\r\nHost: test\r\nConnection: close\r\nContent-Length: 4\r\n\
+        Expect: 100-continue\r\n\r\n";
+    client.write_all(head.as_bytes()).await.expect("sends");
+    let mut asked = [0; 25];
+    client.read_exact(&mut asked).await.expect("goes on");
+    assert_eq!(&asked, b"HTTP/1.1 100 Continue\r\n\r\n");
+    client
+}
+
+#[tokio::test]
+async fn a_plain_request_from_before_a_reset_is_not_kept_but_one_from_before_a_purge_is() {
+    let options = Options {
+        admin_api: Some(AdminApi {
+            token: Some("test-token".to_owned()),
+            cors_origins: Vec::new(),
+        }),
+        ..Options::default()
+    };
+    let routes = [route("post", "x", "answer")];
+    let server = start_with(environment(&routes, json!({})), options).await;
+
+    let client = begun(&server).await;
+    server.server.reset().expect("resets");
+    assert_eq!(exchange(client, "body").await.text(), "answer");
+    assert!(server.server.transactions().list().is_empty());
+
+    for what in ["logs", "state"] {
+        let client = begun(&server).await;
+        let purge = format!(
+            "POST /mockoon-admin/{what}/purge HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\
+             Authorization: Bearer test-token\r\nContent-Length: 0\r\n\r\n"
+        );
+        assert_eq!(send(server.address(), &purge).await.status, 200);
+        assert_eq!(exchange(client, "body").await.text(), "answer");
+        assert_eq!(server.server.transactions().list().len(), 1, "{what}");
+    }
 }

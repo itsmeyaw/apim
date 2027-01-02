@@ -7,7 +7,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::limit::{self, fit};
-use super::{Done, routes};
+use super::schema::{data, kind, method, object, only, path, reads, route, told};
+use super::{Done, Mocks, Tool, arguments, fingerprint, routes};
 
 /// How many Data Buckets a summary names.
 const BUCKETS: usize = 100;
@@ -16,13 +17,46 @@ const BUCKETS: usize = 100;
 const HIDDEN: &str = "[REDACTED]";
 
 #[derive(Deserialize)]
-pub(super) struct Get {
-    pub(super) data: String,
+struct Get {
+    data: String,
     method: Option<String>,
     path: Option<String>,
     route: Option<String>,
-    #[serde(default)]
-    summary: bool,
+    summary: Option<bool>,
+}
+
+pub(super) fn tool() -> Tool {
+    Tool {
+        name: "get_mock",
+        description: limit::description(
+            "Gives the content of a local mock file as Environment JSON: routes, \
+             responses, rules and data. With method and path, only that Route; with \
+             summary, only the Routes and their Responses in short. An OpenAPI file \
+             is given as the Environment it becomes. TLS passphrase and proxy \
+             credentials are hidden.",
+        ),
+        input: only(
+            json!({
+                "data": data(),
+                "method": method(),
+                "path": path(),
+                "route": route(),
+                "summary": told("boolean", "Give a summary instead of the whole file"),
+            }),
+            &["data"],
+        ),
+        output: object(
+            json!({
+                "environment": kind("object"),
+                "route": kind("object"),
+                "summary": kind("object"),
+                "cut": told("string", "What was left out and why"),
+            }),
+            &[],
+        ),
+        annotations: reads(true),
+        action: |mocks, given| Box::pin(async move { mocks.get(&arguments::<Get>(given)?).await }),
+    }
 }
 
 fn hide_passwords(environment: &mut Environment) {
@@ -113,8 +147,9 @@ fn shown(kind: &str, value: &Value, cut: Option<String>) -> Result<Done, String>
     Ok(done)
 }
 
-pub(super) fn get(mut environment: Environment, asked: &Get) -> Result<Done, String> {
+fn get(mut environment: Environment, asked: &Get) -> Result<Done, String> {
     hide_passwords(&mut environment);
+    let short = asked.summary.unwrap_or_default();
     let cut = "Long texts are cut to keep the result small.";
     let route = match (&asked.method, &asked.path) {
         (Some(method), Some(path)) => {
@@ -139,7 +174,7 @@ pub(super) fn get(mut environment: Environment, asked: &Get) -> Result<Done, Str
             shown("summary", &summary, Some(note))
         };
     }
-    if !asked.summary {
+    if !short {
         let value = serde_json::to_value(&environment).map_err(|error| error.to_string())?;
         if let Some((value, was_cut)) = fit(value) {
             let note = format!("{cut} Ask for one Route with `method` and `path`.");
@@ -148,7 +183,7 @@ pub(super) fn get(mut environment: Environment, asked: &Get) -> Result<Done, Str
     }
     let (summary, left_out) = summary(&environment);
     let mut notes: Vec<_> = left_out.into_iter().collect();
-    if !asked.summary {
+    if !short {
         notes.insert(
             0,
             "The file is too large to give whole; this is its summary. Ask for one Route with \
@@ -158,4 +193,14 @@ pub(super) fn get(mut environment: Environment, asked: &Get) -> Result<Done, Str
     }
     let notes = (!notes.is_empty()).then(|| notes.join(" "));
     shown("summary", &summary, notes)
+}
+
+impl Mocks {
+    async fn get(&mut self, asked: &Get) -> Result<Done, String> {
+        let loaded = self.load(&asked.data).await?;
+        let done = get(loaded.environment, asked)?;
+        let fingerprint = fingerprint(&loaded.content);
+        self.seen.insert(loaded.file, fingerprint);
+        Ok(done)
+    }
 }

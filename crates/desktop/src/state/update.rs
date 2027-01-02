@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use super::{Action, Effect, Workspace};
+use super::{Action, BackgroundEffect, Effect, SaveAction, WindowEffect, Workspace};
 
 /// How often a running app asks itself whether the daily check is due. An hour, not a day, as a
 /// timer does not run on while the computer sleeps.
@@ -142,15 +142,15 @@ impl Workspace {
     pub(super) fn quit_effect(&mut self) -> Effect {
         if matches!(self.update.step, Step::Installing(_)) {
             self.quitting = false;
-            Effect::AppUpdate(UpdateEffect::HandOff)
+            BackgroundEffect::AppUpdate(UpdateEffect::HandOff).into()
         } else {
-            Effect::Quit
+            WindowEffect::Quit.into()
         }
     }
 
     pub(super) fn check_automatically(&self) -> Option<Effect> {
         let due = self.update.install.is_some() && self.settings.check_for_updates;
-        due.then_some(Effect::AppUpdate(UpdateEffect::Check { manual: false }))
+        due.then_some(BackgroundEffect::AppUpdate(UpdateEffect::Check { manual: false }).into())
     }
 
     fn checked(&mut self, manual: bool, result: Result<UpdateFound, String>) -> Vec<Effect> {
@@ -179,7 +179,9 @@ impl Workspace {
             update.waiting = release;
         }
         let said = update.said().filter(|_| new);
-        said.map(Effect::Announce).into_iter().collect()
+        said.map(|said| WindowEffect::Announce(said).into())
+            .into_iter()
+            .collect()
     }
 
     fn ask(&mut self) -> Vec<Effect> {
@@ -193,7 +195,7 @@ impl Workspace {
             return Vec::new();
         }
         update.step = Step::Checking;
-        vec![Effect::AppUpdate(UpdateEffect::Check { manual: true })]
+        vec![BackgroundEffect::AppUpdate(UpdateEffect::Check { manual: true }).into()]
     }
 
     fn download(&mut self) -> Vec<Effect> {
@@ -206,7 +208,7 @@ impl Workspace {
         }
         update.step = Step::Downloading(release.clone(), None);
         update.attempt += 1;
-        vec![Effect::AppUpdate(UpdateEffect::Download(update.attempt))]
+        vec![BackgroundEffect::AppUpdate(UpdateEffect::Download(update.attempt)).into()]
     }
 
     fn downloaded(&mut self, attempt: u64, result: Result<Release, String>) -> Vec<Effect> {
@@ -217,7 +219,10 @@ impl Workspace {
         match result {
             Ok(release) => {
                 update.step = Step::Ready(release);
-                update.said().map(Effect::Announce).into_iter().collect()
+                let said = update.said();
+                said.map(|said| WindowEffect::Announce(said).into())
+                    .into_iter()
+                    .collect()
             }
             Err(reason) => {
                 update.step = Step::Failed(reason);
@@ -236,7 +241,7 @@ impl Workspace {
         if self.unsaved().next().is_none() {
             return vec![self.quit_effect()];
         }
-        self.save(Action::Quit)
+        self.save(SaveAction::Quit)
     }
 
     /// Takes back the agreement to restart, when the app is not to quit after all.
@@ -252,11 +257,12 @@ impl Workspace {
                 // Or the quit that follows would start the installer again.
                 self.update.step = Step::Idle;
                 self.update.open = false;
-                vec![if relaunch {
-                    Effect::Relaunch
+                let end = if relaunch {
+                    WindowEffect::Relaunch
                 } else {
-                    Effect::Quit
-                }]
+                    WindowEffect::Quit
+                };
+                vec![end.into()]
             }
             Err(reason) => {
                 self.update.step = Step::Failed(reason);
@@ -271,7 +277,7 @@ impl Workspace {
             return Vec::new();
         };
         self.update.step = Step::Available(release.clone());
-        vec![Effect::AppUpdate(UpdateEffect::Cancel)]
+        vec![BackgroundEffect::AppUpdate(UpdateEffect::Cancel).into()]
     }
 
     pub(super) fn update(&mut self, action: UpdateAction) -> Vec<Effect> {
@@ -279,14 +285,16 @@ impl Workspace {
         match action {
             A::Launched => match self.update.install {
                 // Before the first check, which must not offer what was just put back.
-                Some(Install::Itself) => vec![Effect::AppUpdate(UpdateEffect::Restored)],
+                Some(Install::Itself) => {
+                    vec![BackgroundEffect::AppUpdate(UpdateEffect::Restored).into()]
+                }
                 Some(_) => self.update(A::Due),
                 None => Vec::new(),
             },
             A::Due => {
                 let mut effects: Vec<Effect> = self.check_automatically().into_iter().collect();
                 let due = Box::new(Action::AppUpdate(A::Due));
-                effects.push(Effect::Later(LOOK, due));
+                effects.push(BackgroundEffect::Later(LOOK, due).into());
                 effects
             }
             A::Ask => self.ask(),

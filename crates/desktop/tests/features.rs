@@ -14,19 +14,10 @@ use std::thread;
 
 use common::{Folder, port, shown, wait, window};
 use mockaw_desktop::Window;
-use mockaw_desktop::state::{Action, LibraryAction, OpenEnvironment};
+use mockaw_desktop::state::{Action, LibraryAction, OpenEnvironment, Server};
 use rune::Runtime;
 use serde_json::{Value, json};
-use ui::{choose, click, loaded, on_disk, retype, saved, server, step, type_text};
-
-fn open(folder: &Folder, environment: &Value) -> (Runtime<Window>, PathBuf) {
-    let file = folder.environment("shop.json", environment);
-    let mut rt = window(folder, &[&file]);
-    wait(&mut rt, "the file", loaded);
-    ui::show_route(&mut rt);
-    step(&mut rt);
-    (rt, file)
-}
+use ui::{choose, click, loaded, on_disk, open, retype, saved, server, step, type_text};
 
 fn route(number: u8, method: &str, path: &str, responses: usize) -> Value {
     let responses: Vec<Value> = (0..responses)
@@ -181,6 +172,16 @@ fn a_get_route_of_a_running_server_opens_in_the_browser() {
         off(&rt).as_deref(),
         Some("Open in browser. Start the Mock Server first.")
     );
+    // Nobody can start it while it is on its way.
+    for (on_its_way, why) in [
+        (Server::Starting, "The Mock Server is starting."),
+        (Server::Stopping, "The Mock Server is stopping."),
+    ] {
+        rt.update(|window, _| window.workspace.environments[0].server = on_its_way);
+        step(&mut rt);
+        assert_eq!(off(&rt), Some(format!("Open in browser. {why}")));
+    }
+    rt.update(|window, _| window.workspace.environments[0].server = Server::Stopped);
 
     server(&mut rt, "Start");
     wait(&mut rt, "the start", |w| w.workspace.route_url().is_some());

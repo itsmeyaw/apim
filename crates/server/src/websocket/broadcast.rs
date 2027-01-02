@@ -5,19 +5,17 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use mockaw_core::Route;
-use tokio::sync::broadcast::{Receiver, Sender};
+use tokio::sync::broadcast::{self, Receiver, Sender};
+use tokio::task::AbortHandle;
 
-use super::push::{self, Push};
-use super::session::ticks;
-use crate::request_data::RequestData;
-use crate::server::Live;
+use super::follow::{Ended, Follow, ticks};
+use super::push::Push;
 use crate::template::Globals;
 
 /// Messages a slow client may fall behind before it misses some.
 const BACKLOG: usize = 16;
 
 /// Where a Route is in its Responses.
-#[derive(Clone)]
 struct Position {
     /// The global variables it counts under. A reset, and only a reset, makes new ones. Weak, so
     /// that an idle channel does not keep the old ones.
@@ -30,9 +28,20 @@ struct Channel {
     route: Arc<Route>,
     /// Where the last ticker left off. A running one has its own.
     position: Position,
+    running: Option<Running>,
+}
+
+/// A ticker, and what it feeds. Dropping it ends both, so the clients of a channel that is
+/// replaced do not wait for ever, and its ticker does not go on if the Route is changed back.
+struct Running {
     sender: Sender<Push>,
-    /// Whether a ticker feeds `sender`.
-    running: bool,
+    ticker: AbortHandle,
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.ticker.abort();
+    }
 }
 
 /// The channels of one Mock Server, by the UUID of their Route.
@@ -47,57 +56,54 @@ impl Broadcasts {
 
     /// Listens to a Route, starting its ticker if this is its only client. Mockoon makes every
     /// message for the request of the first client; so does the ticker, until all have left.
-    pub(super) fn join(
-        &self,
-        live: &Arc<Live>,
-        route: &Arc<Route>,
-        request: impl FnOnce() -> RequestData,
-    ) -> Receiver<Push> {
+    pub(super) fn join(&self, client: &Follow) -> Result<Receiver<Push>, Ended> {
         let mut channels = self.lock();
+        // Looked up under the lock, so that a client from before a change cannot take the channel
+        // of the changed Route.
+        let now = client.now()?;
+        let route = &client.route;
         let new = || Channel {
             route: Arc::clone(route),
             position: Position {
                 globals: Weak::new(),
                 number: 1,
             },
-            sender: Sender::new(BACKLOG),
-            running: false,
+            running: None,
         };
         let channel = channels.entry(route.uuid.clone()).or_insert_with(new);
         // A changed Route starts again.
         if channel.route != *route {
             *channel = new();
         }
-        if channel.running {
-            return channel.sender.subscribe();
+        if let Some(running) = &channel.running {
+            return Ok(running.sender.subscribe());
         }
-        channel.sender = Sender::new(BACKLOG);
-        channel.running = true;
-        let receiver = channel.sender.subscribe();
+        let (sender, receiver) = broadcast::channel(BACKLOG);
+        let mut follow = client.again();
+        follow.read_path(&now);
+        follow.number = channel.position.number;
         let ticker = Ticker {
-            live: Arc::clone(live),
-            route: Arc::clone(route),
-            position: channel.position.clone(),
-            sender: channel.sender.clone(),
-            request: request(),
+            follow,
+            globals: channel.position.globals.clone(),
+            sender: sender.clone(),
         };
-        tokio::spawn(ticker.run());
-        receiver
+        let ticker = tokio::spawn(ticker.run()).abort_handle();
+        channel.running = Some(Running { sender, ticker });
+        Ok(receiver)
     }
 }
 
 struct Ticker {
-    live: Arc<Live>,
-    route: Arc<Route>,
-    position: Position,
+    follow: Follow,
+    /// Those of its [`Position`].
+    globals: Weak<Globals>,
     sender: Sender<Push>,
-    request: RequestData,
 }
 
 impl Ticker {
     /// Until no client listens, or the Route changes.
     async fn run(mut self) {
-        let mut ticks = ticks(&self.route);
+        let mut ticks = ticks(&self.follow.route);
         loop {
             tokio::select! {
                 _ = ticks.tick() => {}
@@ -108,7 +114,7 @@ impl Ticker {
                     continue;
                 }
             }
-            if let Err(RouteChanged) = self.send_next().await {
+            if self.send_next().await.is_err() {
                 self.stop(true);
                 return;
             }
@@ -118,36 +124,38 @@ impl Ticker {
     /// Marks the channel as without a ticker, unless a client has just joined it, and leaves the
     /// position there for the next one.
     fn stop(&self, anyway: bool) -> bool {
-        let mut channels = self.live.sockets.broadcasts.lock();
+        let mut channels = self.follow.live.broadcasts.lock();
         if !anyway && self.sender.receiver_count() > 0 {
             return false;
         }
-        let channel = channels.get_mut(&self.route.uuid);
-        if let Some(channel) = channel.filter(|c| c.sender.same_channel(&self.sender)) {
-            channel.running = false;
-            channel.position = self.position.clone();
+        let own = |running: &Running| running.sender.same_channel(&self.sender);
+        let channel = channels.get_mut(&self.follow.route.uuid);
+        if let Some(channel) = channel.filter(|c| c.running.as_ref().is_some_and(own)) {
+            channel.running = None;
+            channel.position = Position {
+                globals: self.globals.clone(),
+                number: self.follow.number,
+            };
         }
         true
     }
 
     /// Rendered once, for all clients.
-    async fn send_next(&mut self) -> Result<(), RouteChanged> {
-        let shared = self.live.current();
-        let route = shared.routes.unchanged(&self.route).ok_or(RouteChanged)?;
+    async fn send_next(&mut self) -> Result<(), Ended> {
+        let now = self.follow.now()?;
+        let templates = &now.shared.templates;
         // Other global variables than those counted under mean that there was a reset.
-        let globals = Arc::downgrade(&shared.templates.globals);
-        if !self.position.globals.ptr_eq(&globals) {
-            self.position = Position { globals, number: 1 };
+        let globals = Arc::downgrade(&templates.globals);
+        if !self.globals.ptr_eq(&globals) {
+            self.globals = globals;
+            self.follow.number = 1;
         }
-        let number = &mut self.position.number;
-        if let Some(push) = push::next(&shared, route, &self.request, number).await {
+        if let Some(push) = self.follow.next(&now).await {
             // Making it can take long (a file, a Template). What a reset has overtaken is not
             // sent. An error means that all have just left.
             let send = || drop(self.sender.send(push));
-            self.live.unless_reset(&shared.templates.globals, send);
+            self.follow.live.unless_reset(&templates.globals, send);
         }
         Ok(())
     }
 }
-
-struct RouteChanged;

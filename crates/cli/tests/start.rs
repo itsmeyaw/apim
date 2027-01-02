@@ -642,6 +642,31 @@ fn a_watched_file_is_served_again_after_a_change() {
 const BEARER: &str = "Authorization: Bearer secret\r\n";
 
 #[test]
+fn a_generated_token_and_the_flags_hold_after_a_change() {
+    let folder = folder("watch-kept");
+    write(&folder, "env.json", &environment("kept", "{{baseUrl}} old"));
+    let args = "start -d env.json -p 0 -X --watch --polling-interval 50 \
+        --public-base-url https://example.com";
+    let server = Running::new(&folder, &args.split_whitespace().collect::<Vec<_>>());
+    // The line of a request may come before it.
+    let token = || loop {
+        let line = server.line();
+        let message = line["message"].as_str().expect("message");
+        if let Some(token) = message.strip_prefix("Admin API token (auto-generated): ") {
+            break token.to_owned();
+        }
+    };
+    let answer = |port| get(port, "/api/test").1;
+    assert_eq!(answer(server.started()), "https://example.com/api old");
+    let first = token();
+
+    write(&folder, "env.json", &environment("kept", "{{baseUrl}} new"));
+
+    assert_eq!(answer(server.started()), "https://example.com/api new");
+    assert_eq!(token(), first);
+}
+
+#[test]
 fn a_change_that_cannot_be_served_keeps_what_was_served() {
     let folder = folder("watch-unservable");
     let mut content = environment("watched", "before");

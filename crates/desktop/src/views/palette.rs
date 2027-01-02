@@ -14,7 +14,7 @@ use super::routes::method_label;
 use crate::Window;
 use crate::state::{Action, EnvironmentId};
 use crate::theme::{self, Theme, size, space};
-use crate::views::widgets::{dialog, lucide, route_words};
+use crate::views::widgets::{lucide, route_words};
 use crate::views::{found_line, muted};
 
 const WIDTH: f32 = 600.0;
@@ -340,10 +340,7 @@ fn field(palette: &Palette, active: Option<usize>, k: &Kit) -> El {
         .key("palette-input")
 }
 
-pub(super) fn view(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
-    let Some(palette) = &window.palette else {
-        return;
-    };
+pub(super) fn view(window: &Window, palette: &Palette, theme: &Theme) -> Dialog {
     let k = &theme.kit;
     let hits = hits(window, palette);
     let active = palette.active.min(hits.len().min(SHOWN).saturating_sub(1));
@@ -368,14 +365,16 @@ pub(super) fn view(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
         .child(row().w_full().px(space::NEAR).child(input))
         .child(line)
         .child(found);
-    let palette = Dialog::new("palette", "Command Palette")
+    Dialog::new("palette", "Command Palette")
         .width(WIDTH)
         .header(false)
-        .open(true)
         .on_close(|window: &mut Window| window.palette = None)
-        .child(body);
-    dialog(palette, theme, layer);
-    // Its field stays in place while the list under it gets shorter.
+        .child(body)
+}
+
+/// Keeps the field of the palette, the last in `layer`, in place while the list under it gets
+/// shorter.
+pub(super) fn keep_at_top(layer: &mut Vec<El>) {
     if let Some(over) = layer.pop() {
         layer.push(over.justify_start().pt(TOP));
     }

@@ -193,7 +193,10 @@ Mockoon has none: it ignores `streamingMode` on an HTTP Route. Mockaw streams it
   targets answer uncompressed unless they compress anyway.
 - A header that HTTP cannot carry is left out; in Mockoon the whole Callback fails.
 - A host name with characters that are not ASCII is not converted, so the Callback fails.
-- A user name or password in a URL is replaced by `[REDACTED]` in the record.
+- A user name or password in a URL is replaced by `[REDACTED]` in the record and in errors, also if
+  it is not escaped or the scheme is missing. An `@` after something that reads as a host is taken
+  for a part of the path or query, so `http://first.last:12/x@host` and `http://name/x@host` are
+  shown whole, and `http://u:p@s.s/w@host` as `http://[REDACTED]@s.s/w@host`.
 - The recorded request headers are those sent. Mockoon leaves out the ones `fetch` adds.
 - Only the first 64 KiB of the answer are kept, as for other Transactions.
 
@@ -253,6 +256,9 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
   where Node may still guess one. Local time comes from the system's time zone data.
 - Years after 9999 and before -9999 are invalid dates.
 - In a request body, a multipart field name may have 32 parts and XML may nest 100 elements.
+- The fields `a[k]` and `a` in turn, in a query string or a form, nest one level deeper at each `a`,
+  but at most five times, and the value of each further `a` is then added to the outermost object under
+  a number; Mockoon nests them once at most.
 
 ## `start`
 
@@ -360,6 +366,8 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
   data, sent both as text and as data.
 - Ports in messages are the ones really listened on.
 - The tool descriptions are our own.
+- A tool refuses an argument that it does not have, and names it. `null` for an optional argument
+  is the same as leaving it out.
 - A message of more than 4 MiB ends the program.
 - No tool reads a file over 64 MiB. `list_mocks` names those it leaves out.
 - `get_guide` gives the guide of `mockaw skill`, and the server's `instructions` point to it.
@@ -479,6 +487,8 @@ A Route made from a Transaction gives the same status, headers and body again.
   placeholder.
 - A body of which only the first 64 KiB were kept, or one sent from a file, is refused with the
   reason. Mockoon records the cut or missing text.
+- A body whose text is `#######BINARY-CONTENT#######` is shown, copied and exported as that text.
+  Mockoon takes it for a file, as it marks those with the same text.
 - A request that a Route answered gets the new Route in front of it, so that the new one answers.
 - Headers of the connection (such as `Connection` and `Transfer-Encoding`) are left out.
 - Recording makes no Route for a request that a Route answered. Mockoon makes one unless a Route with

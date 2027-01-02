@@ -6,6 +6,15 @@ use serde_json::Value;
 /// and as `structuredContent`, so a result can be somewhat over twice this long.
 pub(super) const RESULT: usize = 64 * 1024;
 
+/// The description of a tool whose results can be long.
+pub(super) fn description(text: &str) -> String {
+    format!(
+        "{text} A long result is cut to about {} KiB of data, sent both as text and as \
+         structured data.",
+        RESULT / 1024
+    )
+}
+
 /// The bytes of a value as a result writes it.
 pub(super) fn size(value: &Value) -> usize {
     serde_json::to_string_pretty(value).map_or(usize::MAX, |text| text.len())

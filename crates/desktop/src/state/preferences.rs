@@ -2,9 +2,9 @@
 
 use std::path::PathBuf;
 
-use mockaw_server::{AdminApi, MAX_TRANSACTIONS, Options};
+use mockaw_server::MAX_TRANSACTIONS;
 
-use super::{Effect, Workspace};
+use super::{BackgroundEffect, Effect, FileEffect, WindowEffect, Workspace};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ThemeChoice {
@@ -48,9 +48,6 @@ impl WatchMode {
         }
     }
 }
-
-/// The settings a Mock Server reads when it starts.
-pub(super) type Served = (Option<u64>, String, [bool; 3]);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[expect(
@@ -96,16 +93,6 @@ impl Default for Settings {
     }
 }
 
-impl Settings {
-    pub(super) fn served(&self) -> Served {
-        (
-            self.faker_seed,
-            self.env_vars_prefix.clone(),
-            [self.admin_api, self.proxy_verify_tls, self.random_latency],
-        )
-    }
-}
-
 impl Workspace {
     /// The state at the start of the app.
     pub fn configured(
@@ -129,38 +116,18 @@ impl Workspace {
         self.settings.storage_folder.clone().or_else(own)
     }
 
-    /// The options of a Mock Server for an Environment File in `folder`.
-    pub(super) fn server_options(&self, folder: PathBuf, disabled_routes: Vec<String>) -> Options {
-        let settings = &self.settings;
-        let admin_api = settings.admin_api.then(|| AdminApi {
-            token: self.admin_token.clone(),
-            ..AdminApi::default()
-        });
-        Options {
-            folder,
-            disabled_routes,
-            random_latency: settings.random_latency,
-            admin_api,
-            max_transactions: settings.max_transactions,
-            proxy_verify_tls: settings.proxy_verify_tls,
-            env_vars_prefix: settings.env_vars_prefix.clone(),
-            faker_seed: settings.faker_seed,
-            ..Options::default()
-        }
-    }
-
     pub(super) fn prefer(&mut self, settings: Settings) -> Vec<Effect> {
         let old = std::mem::replace(&mut self.settings, settings);
         let new = &self.settings;
         if old == *new {
             return Vec::new();
         }
-        let mut effects = vec![Effect::SaveSettings(Box::new(new.clone()))];
+        let mut effects = vec![FileEffect::SaveSettings(Box::new(new.clone())).into()];
         if old.theme != new.theme {
-            effects.push(Effect::Theme(new.theme));
+            effects.push(WindowEffect::Theme(new.theme).into());
         }
         if (old.watch == WatchMode::Off) != (new.watch == WatchMode::Off) {
-            effects.push(Effect::Watching(new.watch != WatchMode::Off));
+            effects.push(BackgroundEffect::Watching(new.watch != WatchMode::Off).into());
         }
         if new.check_for_updates && !old.check_for_updates {
             effects.extend(self.check_automatically());

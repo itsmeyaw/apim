@@ -9,4 +9,5 @@ allow-panic-in-tests = true
 
 disallowed-methods = [
     { path = "std::result::Result::unwrap_or_default", reason = "it hides the error; handle or return it" },
+    { path = "rune_kit::Dialog::build", reason = "commands and dropped files do not wait for it; add it to views/over.rs" },
 ]
