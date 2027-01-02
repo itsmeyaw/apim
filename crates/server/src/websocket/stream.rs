@@ -13,6 +13,7 @@ use tokio::sync::{mpsc, watch};
 
 use super::push::{self, Push};
 use super::session::{Source, Unasked, stopped};
+use crate::handler::Shared;
 use crate::request_data::RequestData;
 use crate::response::BoxError;
 use crate::routing::Compiled;
@@ -27,7 +28,7 @@ pub(crate) fn body(
     // One chunk: a client that does not read stops more from being made.
     let (sender, mut receiver) = mpsc::channel(1);
     let streaming = Streaming {
-        changed: live.sockets.changed.subscribe(),
+        changed: live.follow(),
         source: Source::new(live, route.route(), || request.again()),
         live: Arc::clone(live),
         route: Arc::clone(route.route()),
@@ -47,7 +48,7 @@ struct Streaming {
     /// Kept for the Templates and Rules of each chunk.
     request: RequestData,
     source: Source,
-    changed: watch::Receiver<()>,
+    changed: watch::Receiver<Arc<Shared>>,
     /// The number of the next chunk of a `UNICAST` Route, as Rules count them.
     number: u64,
 }

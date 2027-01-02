@@ -122,7 +122,7 @@ impl Ticker {
     /// Marks the channel as without a ticker, unless a client has just joined it, and leaves the
     /// position there for the next one.
     fn stop(&self, anyway: bool) -> bool {
-        let mut channels = self.live.sockets.broadcasts.lock();
+        let mut channels = self.live.broadcasts.lock();
         if !anyway && self.sender.receiver_count() > 0 {
             return false;
         }

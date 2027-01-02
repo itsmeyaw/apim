@@ -145,7 +145,7 @@ impl Source {
             None => Source::Replies,
             Some(StreamingMode::Unicast) => Source::Own(ticks(route)),
             Some(StreamingMode::Broadcast) => {
-                let joined = live.sockets.broadcasts.join(live, route, request);
+                let joined = live.broadcasts.join(live, route, request);
                 // A Route that has changed sends nothing more.
                 joined.map_or(Source::Replies, Source::Shared)
             }
@@ -324,7 +324,7 @@ impl Client {
 
     async fn serve(&mut self) -> Result<std::convert::Infallible, End> {
         // Before the check, so that no change is missed.
-        let mut changed = self.connected.live.sockets.changed.subscribe();
+        let mut changed = self.connected.live.follow();
         self.check_route()?;
         let mut source = self.source();
         let mut pending = FuturesUnordered::new();
