@@ -7,6 +7,7 @@ pub(crate) mod commands;
 mod data;
 mod dialogs;
 mod environments;
+mod file_question;
 mod fuzzy;
 mod header;
 mod headers;

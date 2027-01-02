@@ -201,8 +201,6 @@ pub enum Action {
     Filter(String),
     /// Changes the selected Environment.
     Edit(Edit),
-    /// The answer to a question asked while this was selected, such as which file.
-    Chosen(Box<Selection>, Box<Action>),
     /// Copies the selected Route into this other Environment and goes there.
     CopyRoute(EnvironmentId),
     Logs(LogsAction),
@@ -448,16 +446,6 @@ impl Workspace {
         }
     }
 
-    /// Carries out `action` if what it was meant for is still selected.
-    fn chosen(&mut self, asked_for: &Selection, action: Action) -> Vec<Effect> {
-        if *asked_for == self.selection() {
-            return self.carry_out(action);
-        }
-        let message = "The file you chose was not used, because something else is selected now.";
-        self.messages.push(message.to_owned());
-        Vec::new()
-    }
-
     fn carry_out(&mut self, action: Action) -> Vec<Effect> {
         self.disarm_for(&action);
         match action {
@@ -487,7 +475,6 @@ impl Workspace {
             Action::Filter(filter) => self.go_to(self.view, |d| d.set_filter(filter)),
             Action::ToggleFolder(uuid) => self.toggle_folder(&uuid),
             Action::Edit(edit) => self.edit(edit),
-            Action::Chosen(asked_for, action) => self.chosen(&asked_for, *action),
             Action::CopyRoute(to) => self.copy_route(to),
             Action::Logs(action) => self.logs(action),
             Action::Undo => self.undo(),

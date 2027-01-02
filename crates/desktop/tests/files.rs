@@ -29,7 +29,7 @@ use mockaw_desktop::state::{
 };
 use rune::Runtime;
 use serde_json::{Value, json};
-use ui::{click, loaded, step, type_text};
+use ui::{click, loaded, show_route, step, type_text};
 
 const HELLO: &str = "11111111-1111-4111-8111-111111111111";
 
@@ -738,6 +738,196 @@ fn a_specification_waits_for_an_open_file_dialog() {
     rt.resolve_file_dialog_files(None).expect("closed");
     step(&mut rt);
     asked_to_save(&mut rt, "pets.json");
+}
+
+const NOT_USED: &str = "was not used, because something else is selected now.";
+
+/// Two Environments, whose Responses send a file.
+fn shop_and_bank(data: &Folder, folder: &Folder) -> Runtime<Window> {
+    let file = |name: &str| {
+        let mut environment = shop(name, 0);
+        environment["routes"][0]["responses"][0]["bodyType"] = json!("FILE");
+        folder.environment(&format!("{}.json", name.to_lowercase()), &environment)
+    };
+    let mut rt = window(data, &[&file("Shop"), &file("Bank")]);
+    wait(&mut rt, "the files", loaded);
+    select(&mut rt, "Shop");
+    rt
+}
+
+/// Goes to an Environment and its Route.
+fn select(rt: &mut Runtime<Window>, name: &str) {
+    let id = id(&rt.state, name);
+    send(rt, Action::Select(id));
+    show_route(rt);
+}
+
+fn from_menu_of(rt: &mut Runtime<Window>, button: &str, choice: &str) {
+    click(rt, "button", button);
+    click(rt, "menuitem", choice);
+}
+
+fn body_path(window: &Window, name: &str) -> String {
+    let environment = &named(window, name).document().expect("loaded").environment;
+    environment.routes[0].responses[0].file_path.clone()
+}
+
+#[test]
+fn a_late_path_is_not_put_on_what_was_selected_since() {
+    let folder = Folder::new();
+    let data = Folder::new();
+    let mut rt = shop_and_bank(&data, &folder);
+    click(&mut rt, "button", "Browse for the file path");
+    select(&mut rt, "Bank");
+    answer(&mut rt, Some(folder.0.join("body.txt")));
+    for name in ["Shop", "Bank"] {
+        assert_eq!(body_path(&rt.state, name), "", "{name}");
+    }
+    assert!(shown(&rt).contains(NOT_USED));
+
+    click(&mut rt, "button", "Browse for the file path");
+    answer(&mut rt, Some(folder.0.join("body.txt")));
+    assert!(body_path(&rt.state, "Bank").ends_with("body.txt"));
+    assert_eq!(rt.state.workspace.messages.len(), 1);
+}
+
+#[test]
+fn a_late_answer_is_taken_where_it_says_itself_what_it_is_for() {
+    let folder = Folder::new();
+    let data = Folder::new();
+    let mut rt = shop_and_bank(&data, &folder);
+    let export = folder.0.join("export.yaml");
+    from_menu_of(&mut rt, "Actions for Shop", "Export as OpenAPI (YAML)…");
+    select(&mut rt, "Bank");
+    answer(&mut rt, Some(export.clone()));
+    wait(&mut rt, "the export", |_| export.exists());
+    let written = fs::read_to_string(&export).expect("the export");
+    assert!(written.contains("Shop"), "{written}");
+
+    click(&mut rt, "button", "Settings");
+    click(&mut rt, "button", "Choose the folder for new Environments");
+    click(&mut rt, "button", "Close");
+    answer(&mut rt, Some(folder.0.clone()));
+    let chosen = &rt.state.workspace.settings.storage_folder;
+    assert_eq!(chosen.as_ref(), Some(&folder.0));
+    assert_eq!(rt.state.workspace.messages, [""; 0]);
+}
+
+/// A question for a file: how it is asked, its title, and the way round it.
+type Question = (fn(&mut Runtime<Window>), &'static str, &'static str);
+
+const QUESTIONS: [Question; 9] = [
+    (
+        |rt| from_menu_of(rt, "Add", "Open a file…"),
+        "Open Environment Files",
+        " You can name files on the command line.",
+    ),
+    (
+        |rt| from_menu_of(rt, "Add", "New Environment…"),
+        "New Environment",
+        "",
+    ),
+    (
+        |rt| from_menu_of(rt, "Actions for Shop", "Duplicate…"),
+        "Save a Copy",
+        "",
+    ),
+    (
+        |rt| from_menu_of(rt, "Actions for Shop", "Export as OpenAPI (JSON)…"),
+        "Export as OpenAPI",
+        " You can export it with the command `mockaw export`.",
+    ),
+    (
+        |rt| from_menu_of(rt, "Import", "OpenAPI…"),
+        "Import an OpenAPI Specification",
+        " You can import it from a URL, or name the file on the command line.",
+    ),
+    (
+        |rt| {
+            from_menu_of(rt, "Import", "Copy from Mockoon…");
+            click(rt, "button", "Choose folder…");
+        },
+        "Mockoon's Data Folder",
+        "",
+    ),
+    (
+        |rt| {
+            from_menu_of(rt, "Actions for Shop", "Reimport OpenAPI…");
+            click(rt, "button", "Choose file…");
+        },
+        "Reimport an OpenAPI Specification",
+        " You can type the path or a URL.",
+    ),
+    (
+        |rt| {
+            click(rt, "button", "Settings");
+            click(rt, "button", "Choose the folder for new Environments");
+        },
+        "Folder for New Environments",
+        "",
+    ),
+    (
+        |rt| click(rt, "button", "Browse for the file path"),
+        "Choose the file path",
+        " You can type the path.",
+    ),
+];
+
+#[test]
+fn a_cancelled_question_changes_nothing_and_one_that_cannot_be_shown_is_explained() {
+    for (ask, title, way_round) in QUESTIONS {
+        let folder = Folder::new();
+        let data = Folder::new();
+        let mut rt = shop_and_bank(&data, &folder);
+        ask(&mut rt);
+        assert_eq!(asked(&mut rt).0, title);
+        let before = shown(&rt);
+        answer(&mut rt, None);
+        assert_eq!(shown(&rt), before, "{title}");
+        assert!(rt.state.workspace.messages.is_empty(), "{title}");
+        drop(rt);
+
+        let mut rt = shop_and_bank(&data, &folder);
+        ask(&mut rt);
+        assert_eq!(asked(&mut rt).0, title);
+        rt.refuse_file_dialog("no portal");
+        step(&mut rt);
+        let problem = format!("Cannot show the file dialog: no portal.{way_round}");
+        assert_eq!(rt.state.workspace.messages, [problem], "{title}");
+        assert_eq!(names(&rt.state), ["Shop", "Bank"]);
+    }
+}
+
+#[test]
+fn an_import_whose_question_cannot_be_shown_leaves_the_next_one_its_turn() {
+    let folder = Folder::new();
+    let pets = specification(&folder, "pets.yaml", "Pets");
+    let cars = specification(&folder, "cars.yaml", "Cars");
+    let data = Folder::new();
+    let mut rt = window(&data, &[]);
+    pause(&mut rt);
+    drop_on(&mut rt, vec![pets]);
+    asked_to_save(&mut rt, "pets.json");
+    drop_on(&mut rt, vec![cars]);
+    pause(&mut rt);
+    rt.refuse_file_dialog("no portal");
+    step(&mut rt);
+    let problem = "Cannot show the file dialog: no portal. You can import it with the command \
+                   `mockaw import`.";
+    assert_eq!(rt.state.workspace.messages, [problem]);
+    asked_to_save(&mut rt, "cars.json");
+}
+
+#[test]
+fn a_question_while_a_file_dialog_is_open_is_no_failure() {
+    let folder = Folder::new();
+    let data = Folder::new();
+    let mut rt = shop_and_bank(&data, &folder);
+    from_menu_of(&mut rt, "Add", "Open a file…");
+    click(&mut rt, "button", "Browse for the file path");
+    assert_eq!(asked(&mut rt).0, "Open Environment Files");
+    assert_eq!(rt.state.workspace.messages, [""; 0]);
+    assert!(noted("Close the open file dialog first")(&rt.state));
 }
 
 #[test]

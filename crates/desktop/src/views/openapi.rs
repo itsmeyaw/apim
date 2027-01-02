@@ -1,12 +1,13 @@
 //! Reading an `OpenAPI` specification from a URL, and reimporting one into an open Environment.
 
 use mockaw_server::is_url;
-use rune::{El, FileDialogOptions, TextEdit, Tx, col, row, text};
+use rune::{El, TextEdit, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Dialog};
 
 use crate::Window;
 use crate::state::{Action, Addition, EnvironmentId, LibraryAction, OpenEnvironment, Reimporting};
 use crate::theme::{Theme, space};
+use crate::views::file_question::{FileQuestion, SPECIFICATION};
 use crate::views::status::CODES;
 use crate::views::widgets::{WIDE, dialog, input, labelled, route_words};
 use crate::views::{library, read, scrolling_within};
@@ -65,20 +66,14 @@ fn submit(window: &mut Window, tx: &mut Tx) {
 }
 
 fn choose_file(_: &mut Window, tx: &mut Tx) {
-    let options = FileDialogOptions {
-        title: "Reimport an OpenAPI Specification".into(),
-        ..FileDialogOptions::default()
-    }
-    .filter("OpenAPI", &["json", "yaml", "yml"]);
-    tx.open_file(options, |window: &mut Window, answer, tx| match answer {
-        Ok(Some(path)) => {
+    FileQuestion::file("Reimport an OpenAPI Specification")
+        .types("OpenAPI", SPECIFICATION)
+        .way_round("You can type the path or a URL.")
+        .ask(tx, |window, path, _| {
             if let Some(source) = &mut window.specification {
                 source.edit = TextEdit::new(path.display().to_string());
             }
-        }
-        Ok(None) => {}
-        Err(error) => library::dialog_failed(window, &error, tx),
-    });
+        });
 }
 
 fn source_footer(source: &Source, go: &str, theme: &Theme) -> El {

@@ -1,7 +1,7 @@
 //! The dialog of the app's own settings. Every change applies at once, as in Mockoon.
 
 use mockaw_server::MAX_TRANSACTIONS;
-use rune::{El, FileDialogOptions, TextEdit, Tx, col, row, text};
+use rune::{El, TextEdit, Tx, col, row, text};
 use rune_kit::{
     Button, ButtonVariant, ControlSize, Dialog, Field, Kit, NumberField, NumberFieldState,
     SegmentedControl, SelectOption, TextInput,
@@ -11,6 +11,7 @@ use crate::Window;
 use crate::motion::sliding;
 use crate::state::{Action, Settings, ThemeChoice, WatchMode};
 use crate::theme::{Theme, space};
+use crate::views::file_question::FileQuestion;
 use crate::views::widgets::{
     Choice, copy_line, dialog, explain, explained, halves, labelled, named, select, toggle,
 };
@@ -107,19 +108,11 @@ fn watch_mode(window: &Window, theme: &Theme, layer: &mut Vec<El>) -> El {
 }
 
 fn choose_folder(window: &mut Window, tx: &mut Tx) {
-    let options = FileDialogOptions {
-        title: "Folder for New Environments".into(),
-        directory: window.workspace.storage_folder(),
-        ..FileDialogOptions::default()
-    };
-    tx.open_folder(options, |window: &mut Window, answer, tx| match answer {
-        Ok(Some(folder)) => change(window, tx, |s| s.storage_folder = Some(folder)),
-        Ok(None) => {}
-        Err(error) => {
-            let message = format!("Cannot show the folder dialog: {error}.");
-            window.dispatch(Action::Failed(message), tx);
-        }
-    });
+    FileQuestion::folder("Folder for New Environments")
+        .directory(window.workspace.storage_folder())
+        .ask(tx, |window, folder, tx| {
+            change(window, tx, |s| s.storage_folder = Some(folder));
+        });
 }
 
 fn storage_folder(window: &Window, theme: &Theme) -> El {

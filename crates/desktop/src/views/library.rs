@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use mockaw_core::openapi::Format;
 use mockaw_server::is_url;
-use rune::{El, FileDialogOptions, Icon, Tx, col, row, text};
+use rune::{El, Icon, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Checkbox, CheckboxColors, Dialog, Kit, MenuItem};
 
 use crate::Window;
@@ -14,6 +14,7 @@ use crate::state::{
 };
 use crate::theme::{Theme, space};
 use crate::views::commands::{self, Command};
+use crate::views::file_question::{Answer, FileQuestion, SPECIFICATION};
 use crate::views::widgets::{
     self, MenuAt, OpenMenu, WIDER, Way, blank, dialog, logo, lucide, says, ways,
 };
@@ -23,35 +24,6 @@ fn library(
     action: impl Fn() -> LibraryAction + 'static,
 ) -> impl Fn(&mut Window, &mut Tx) + 'static {
     send(move || Action::Library(action()))
-}
-
-pub(super) fn dialog_failed(window: &mut Window, error: &dyn std::fmt::Display, tx: &mut Tx) {
-    let message = format!("Cannot show the file dialog: {error}.");
-    window.dispatch(Action::Failed(message), tx);
-}
-
-/// How Rune refuses a file dialog while one is open.
-const DIALOG_IS_OPEN: &str = "a file dialog is already open";
-
-/// Asks where to write a file, then sends what `chosen` makes of the answer.
-pub(super) fn save_to(
-    tx: &mut Tx,
-    title: &str,
-    directory: Option<PathBuf>,
-    file_name: String,
-    chosen: impl FnOnce(PathBuf) -> Action + 'static,
-) {
-    let options = FileDialogOptions {
-        title: title.into(),
-        directory,
-        file_name: Some(file_name),
-        ..FileDialogOptions::default()
-    };
-    tx.save_file(options, |window: &mut Window, answer, tx| match answer {
-        Ok(Some(path)) => window.dispatch(chosen(path), tx),
-        Ok(None) => {}
-        Err(error) => dialog_failed(window, &error, tx),
-    });
 }
 
 /// The folder and the name without its extension of an open Environment's file.
@@ -68,12 +40,14 @@ pub(super) fn choose_copy(window: &mut Window, id: EnvironmentId, keep_mine: boo
         return;
     };
     let name = format!("{stem}-{}.json", if keep_mine { "mine" } else { "copy" });
-    save_to(tx, "Save a Copy", folder, name, move |path| {
-        if keep_mine {
+    let question = FileQuestion::new_file("Save a Copy", name).directory(folder);
+    question.ask(tx, move |window, path, tx| {
+        let action = if keep_mine {
             Action::Disk(id, DiskAction::SaveCopy(path))
         } else {
             Action::Library(LibraryAction::Duplicate(id, path))
-        }
+        };
+        window.dispatch(action, tx);
     });
 }
 
@@ -86,22 +60,22 @@ pub(super) fn choose_export(window: &mut Window, id: EnvironmentId, format: Form
         Format::Yaml => "openapi.yaml",
     };
     let name = format!("{stem}.{extension}");
-    save_to(tx, "Export as OpenAPI", folder, name, move |path| {
-        Action::Library(LibraryAction::Export(id, path, format))
-    });
+    FileQuestion::new_file("Export as OpenAPI", name)
+        .directory(folder)
+        .way_round("You can export it with the command `mockaw export`.")
+        .ask(tx, move |window, path, tx| {
+            let export = LibraryAction::Export(id, path, format);
+            window.dispatch(Action::Library(export), tx);
+        });
 }
 
 pub(super) fn choose_specification(_: &mut Window, tx: &mut Tx) {
-    let options = FileDialogOptions {
-        title: "Import an OpenAPI Specification".into(),
-        ..FileDialogOptions::default()
-    }
-    .filter("OpenAPI", &["json", "yaml", "yml"]);
-    tx.open_file(options, |window: &mut Window, answer, tx| match answer {
-        Ok(Some(specification)) => import(window, specification.display().to_string(), tx),
-        Ok(None) => {}
-        Err(error) => dialog_failed(window, &error, tx),
-    });
+    FileQuestion::file("Import an OpenAPI Specification")
+        .types("OpenAPI", SPECIFICATION)
+        .way_round("You can import it from a URL, or name the file on the command line.")
+        .ask(tx, |window, specification, tx| {
+            import(window, specification.display().to_string(), tx);
+        });
 }
 
 /// Asks where to save the Environment made from a specification, after those that wait.
@@ -118,23 +92,17 @@ pub(crate) fn ask_destination(window: &mut Window, specification: &str, tx: &mut
         let stem = Path::new(specification).file_stem().unwrap_or_default();
         format!("{}.json", stem.to_string_lossy())
     };
-    let options = FileDialogOptions {
-        title: "Save the New Environment".into(),
-        directory: window.workspace.storage_folder(),
-        file_name: Some(name),
-        ..FileDialogOptions::default()
-    };
-    tx.save_file(options, |window: &mut Window, answer, tx| {
-        let step = match answer {
-            Err(error) if error.0 == DIALOG_IS_OPEN => ImportStep::Busy,
-            Ok(into) => ImportStep::Answered(into),
-            Err(error) => {
-                dialog_failed(window, &error, tx);
-                ImportStep::Answered(None)
-            }
-        };
-        window.dispatch(Action::Library(LibraryAction::Queue(step)), tx);
-    });
+    FileQuestion::new_file("Save the New Environment", name)
+        .directory(window.workspace.storage_folder())
+        .way_round("You can import it with the command `mockaw import`.")
+        .ask_to_the_end(tx, |window, answer, tx| {
+            let step = match answer {
+                Answer::Chosen(into) => ImportStep::Answered(into.into_iter().next()),
+                Answer::Nothing => ImportStep::Answered(None),
+                Answer::Busy => ImportStep::Busy,
+            };
+            window.dispatch(Action::Library(LibraryAction::Queue(step)), tx);
+        });
 }
 
 /// An item of the menu of Add or of Import.
@@ -194,18 +162,11 @@ pub(super) fn menu(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
 }
 
 fn choose_mockoon_folder(_: &mut Window, tx: &mut Tx) {
-    let options = FileDialogOptions {
-        title: "Mockoon's Data Folder".into(),
-        ..FileDialogOptions::default()
-    };
-    tx.open_folder(options, |window: &mut Window, answer, tx| match answer {
-        Ok(Some(folder)) => {
-            let find = Action::Library(LibraryAction::FindMockoon(Some(folder)));
-            window.dispatch(find, tx);
-        }
-        Ok(None) => {}
-        Err(error) => dialog_failed(window, &error, tx),
-    });
+    FileQuestion::folder("Mockoon's Data Folder")
+        .ask(tx, |window, folder, tx| {
+            let find = LibraryAction::FindMockoon(Some(folder));
+            window.dispatch(Action::Library(find), tx);
+        });
 }
 
 fn candidate(index: usize, candidate: &Candidate, theme: &Theme) -> El {

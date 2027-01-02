@@ -505,23 +505,6 @@ fn a_change_on_disk_during_the_load_is_looked_at_again() {
     );
 }
 
-#[test]
-fn a_value_asked_for_is_not_put_on_what_was_selected_since() {
-    let mut workspace = workspace(&["/a", "/b"]);
-    let path = || Action::Edit(Edit::Setting(Setting::Name("Chosen".to_owned())));
-    let asked_for = workspace.selection();
-    let other = workspace.environments[1].id;
-    workspace.apply(Action::Select(other));
-    let effects = workspace.apply(Action::Chosen(Box::new(asked_for), Box::new(path())));
-    assert!(effects.is_empty(), "{effects:?}");
-    assert_eq!(workspace.environments[1].name(), "Shop");
-    assert_eq!(workspace.messages.len(), 1);
-
-    let asked_for = workspace.selection();
-    workspace.apply(Action::Chosen(Box::new(asked_for), Box::new(path())));
-    assert_eq!(workspace.environments[1].name(), "Chosen");
-}
-
 #[expect(clippy::panic, reason = "a test helper fails the test")]
 fn give_up(effects: Vec<Effect>) -> Action {
     let found = effects.into_iter().find_map(|effect| match effect {
