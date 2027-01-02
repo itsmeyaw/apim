@@ -1,7 +1,7 @@
 //! What is wrong with an Environment.
 
 use mockaw_core::Environment;
-use mockaw_server::{ProblemKind, problems, taken_routes};
+use mockaw_server::{ProblemKind, Taken, problems, taken_routes};
 use serde_json::{Value, json};
 
 use crate::support::{response, route, start};
@@ -387,7 +387,22 @@ fn checks_all_of_a_header_that_is_sent_as_written() {
 enum Share {
     Nothing,
     Some,
+    /// All of it, but not for sure or not alone.
+    Together,
     All,
+}
+
+impl Share {
+    fn of(taken: &Taken<'_>) -> Self {
+        match (taken.all, taken.alone) {
+            (true, true) => Self::All,
+            (true, false) => Self::Together,
+            (false, alone) => {
+                assert!(!alone, "{taken:?}");
+                Self::Some
+            }
+        }
+    }
 }
 
 /// A Route of a type other than HTTP.
@@ -412,7 +427,7 @@ fn share(prefix: &str, earlier: &Value, later: &Value) -> Share {
         None => Share::Nothing,
         Some(taken) => {
             assert_eq!(taken.by.uuid, *first);
-            if taken.all { Share::All } else { Share::Some }
+            Share::of(taken)
         }
     }
 }
@@ -474,30 +489,41 @@ fn fallback(path: &str, body: &str, rules: &Value) -> Value {
     route
 }
 
-/// Routes of which the last is asked about: which earlier one is named, by its body, and whether all
-/// is taken. Then requests, and whose body answers them.
+/// Routes of which the last is asked about: which earlier one is named, by its body, and how much is
+/// taken. Then requests, and whose body answers them.
 type Case = (
     Vec<Value>,
-    Option<(&'static str, bool)>,
+    Option<(&'static str, Share)>,
     &'static [(&'static str, &'static str)],
 );
 
-fn fallback_cases() -> Vec<Case> {
-    let plain = |path: &str, body: &str| route("get", path, body);
+fn plain(path: &str, body: &str) -> Value {
+    route("get", path, body)
+}
+
+/// One that answers with `a=1` in the query.
+fn maybe(path: &str, body: &str) -> Value {
     let rule = json!({ "target": "query", "modifier": "a", "value": "1", "operator": "equals" });
-    let maybe = |path: &str, body: &str| fallback(path, body, &json!([rule]));
-    let always = json!([{ "target": "method", "value": "get", "operator": "equals" }]);
+    fallback(path, body, &json!([rule]))
+}
+
+/// The Rules of one that answers every request with this method.
+fn method(name: &str) -> Value {
+    json!([{ "target": "method", "value": name, "operator": "equals" }])
+}
+
+fn fallback_cases() -> Vec<Case> {
     let never = fallback("a/:x", "1", &json!([]));
     // The Rules are on a Response that is not the default one.
     let mut other = never.clone();
     let mut second = response("other");
     second["default"] = json!(false);
-    second["rules"] = json!([rule]);
+    second["rules"] = maybe("a", "")["responses"][0]["rules"].clone();
     other["responses"] = json!([other["responses"][0], second]);
     let mut crud = maybe("a", "crud");
     crud["type"] = json!("crud");
 
-    let some = Some(("1", false));
+    let some = Some(("1", Share::Some));
     vec![
         // On the default Response, which needs them fulfilled as any other.
         (
@@ -512,7 +538,7 @@ fn fallback_cases() -> Vec<Case> {
         ),
         // Whether Rules always match is not worked out.
         (
-            vec![fallback("a/:x", "1", &always), plain("a/b", "2")],
+            vec![fallback("a/:x", "1", &method("get")), plain("a/b", "2")],
             some,
             &[("/a/b", "1")],
         ),
@@ -521,26 +547,50 @@ fn fallback_cases() -> Vec<Case> {
             None,
             &[("/a/b", "2"), ("/a/b?a=1", "2")],
         ),
-        // One that may answer does not hide one that does.
+        (
+            vec![crud, plain("a/b", "2")],
+            Some(("crud", Share::Some)),
+            &[("/a/b", "2"), ("/a/b?a=1", "crud")],
+        ),
+    ]
+}
+
+/// With two earlier Routes.
+fn cases_of_two() -> Vec<Case> {
+    vec![
+        // One that may answer is named, and does not hide one that does.
+        (
+            vec![
+                fallback("a/:x", "1", &method("get")),
+                plain("a/:y", "2"),
+                plain("a/b", "3"),
+            ],
+            Some(("1", Share::Together)),
+            &[("/a/b", "1")],
+        ),
+        (
+            vec![
+                fallback("a/:x", "1", &method("post")),
+                plain("a/:y", "2"),
+                plain("a/b", "3"),
+            ],
+            Some(("1", Share::Together)),
+            &[("/a/b", "2")],
+        ),
         (
             vec![maybe("a/:x", "1"), plain("a/:y", "2"), plain("a/b", "3")],
-            Some(("2", true)),
+            Some(("1", Share::Together)),
             &[("/a/b", "2"), ("/a/b?a=1", "1")],
         ),
         (
             vec![plain("a/:x", "1"), maybe("a/:y", "2"), plain("a/b", "3")],
-            Some(("1", true)),
+            Some(("1", Share::All)),
             &[("/a/b", "1"), ("/a/b?a=1", "1")],
         ),
         (
             vec![maybe("a", "1"), plain("a/b", "2"), plain("a{/:x}", "3")],
-            some,
+            Some(("1", Share::Some)),
             &[("/a", "3"), ("/a?a=1", "1"), ("/a/b", "2"), ("/a/c", "3")],
-        ),
-        (
-            vec![crud, plain("a/b", "2")],
-            Some(("crud", false)),
-            &[("/a/b", "2"), ("/a/b?a=1", "crud")],
         ),
     ]
 }
@@ -548,14 +598,14 @@ fn fallback_cases() -> Vec<Case> {
 /// The Mock Server has to agree.
 #[tokio::test]
 async fn a_fallback_route_takes_what_its_rules_may_match() {
-    for (routes, expected, requests) in fallback_cases() {
+    for (routes, expected, requests) in fallback_cases().into_iter().chain(cases_of_two()) {
         let case = json!(routes).to_string();
         let opened = Environment::parse_or_repair(&json!({ "routes": routes }).to_string());
         let environment = opened.expect("an Environment").environment;
         let last = environment.routes.last().expect("a Route");
         let taken = taken_routes(&environment);
         let taken = taken.get(last.uuid.as_str());
-        let taken = taken.map(|taken| (taken.by.responses[0].body.as_str(), taken.all));
+        let taken = taken.map(|taken| (taken.by.responses[0].body.as_str(), Share::of(taken)));
         assert_eq!(taken, expected, "{case}");
 
         let server = start(&routes, json!({})).await;
@@ -627,7 +677,7 @@ fn several_earlier_routes_can_take_all_requests_together() {
         [3, 0, 1, 2].map(|at: usize| json!({ "type": "route", "uuid": routes[at]["uuid"] }));
     let in_list = json!({ "routes": routes, "rootChildren": order });
     let as_written = json!({ "routes": routes, "rootChildren": [] });
-    let taken = |file: &Value| -> Vec<(String, String, bool)> {
+    let taken = |file: &Value| -> Vec<(String, String, Share)> {
         let opened = Environment::parse_or_repair(&file.to_string()).expect("an Environment");
         let environment = opened.environment;
         let taken = taken_routes(&environment);
@@ -636,11 +686,11 @@ fn several_earlier_routes_can_take_all_requests_together() {
             .filter_map(|route| {
                 let taken = taken.get(route.uuid.as_str())?;
                 let [later, by] = [route, taken.by].map(|one| one.responses[0].body.clone());
-                Some((later, by, taken.all))
+                Some((later, by, Share::of(taken)))
             })
             .collect()
     };
-    let expected = |all: &[(&str, &str, bool)]| -> Vec<(String, String, bool)> {
+    let expected = |all: &[(&str, &str, Share)]| -> Vec<(String, String, Share)> {
         let all = all.iter();
         all.map(|&(later, by, whole)| (later.to_owned(), by.to_owned(), whole))
             .collect()
@@ -648,11 +698,11 @@ fn several_earlier_routes_can_take_all_requests_together() {
 
     assert_eq!(
         taken(&as_written),
-        expected(&[("4", "2", true)]),
+        expected(&[("4", "2", Share::Together)]),
         "the second takes `/a/1`, and the third `/a`"
     );
     assert_eq!(
         taken(&in_list),
-        expected(&[("1", "4", true), ("2", "4", true)])
+        expected(&[("1", "4", Share::All), ("2", "4", Share::All)])
     );
 }

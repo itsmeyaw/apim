@@ -462,6 +462,29 @@ fn a_route_whose_requests_another_path_takes_is_marked() {
     assert_eq!(marks(&rt), 0);
 }
 
+/// A `FALLBACK` Route may answer first, so that not all requests go to the one after it.
+#[test]
+fn a_route_that_earlier_ones_take_together_names_none_of_them() {
+    let folder = Folder::new();
+    let mut maybe = route(1, "get", "users/:id", 1);
+    maybe["responseMode"] = json!("FALLBACK");
+    maybe["responses"][0]["rules"] = json!([{ "target": "query", "modifier": "a", "value": "1" }]);
+    let environment = shop(&[
+        maybe,
+        route(2, "get", "users/:name", 1),
+        route(3, "get", "users/me", 1),
+    ]);
+    let (mut rt, _) = open(&folder, &environment);
+    let text = shown(&rt);
+    assert_eq!(text.matches("Duplicate of an earlier Route").count(), 1);
+
+    click(&mut rt, "treeitem", "GET /users/me");
+    let text = shown(&rt);
+    let all = "Earlier Routes take all requests to this path, so none gets to this one.";
+    assert!(text.contains(all), "{text}");
+    assert!(!text.contains("go to that one"), "{text}");
+}
+
 #[test]
 fn a_path_that_cannot_be_served_is_said_for_every_type_and_with_the_prefix() {
     let of = |kind: &str, method: &str, path: &str| {

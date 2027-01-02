@@ -29,14 +29,15 @@ pub(super) fn title(environment: &Environment, route: &Route) -> String {
 pub(super) fn answering_first(environment: &Environment, route: &Route) -> Option<String> {
     let taken = taken_routes(environment);
     let taken = taken.get(route.uuid.as_str())?;
-    let answers = if taken.all {
-        "answers requests"
+    let answers = if taken.alone { "answers" } else { "may answer" };
+    let never = if taken.all && !taken.alone {
+        " Earlier Routes take all of them, so this Route is never reached."
     } else {
-        "may answer requests"
+        ""
     };
     let first = title(environment, taken.by);
     Some(format!(
-        "An earlier Route, {first}, {answers} to this path first."
+        "An earlier Route, {first}, {answers} requests to this path first.{never}"
     ))
 }
 

@@ -41,9 +41,9 @@ pub struct Document {
     pub disabled: BTreeSet<String>,
     /// Only Routes that match it are listed.
     pub filter: String,
-    /// UUIDs of Routes whose requests an earlier Route of the list takes, each with that of the
-    /// earlier one.
-    pub duplicates: HashMap<String, String>,
+    /// UUIDs of Routes whose requests earlier Routes of the list take, each with that of the
+    /// earlier one if it takes them alone.
+    pub duplicates: HashMap<String, Option<String>>,
     /// Whether `duplicates` is of before the last edits.
     unsettled: bool,
     /// The Route list in the order it is shown.
@@ -138,11 +138,14 @@ fn drop_empty_folders(list: &mut Vec<Row>) {
 }
 
 /// The Routes that never answer, as earlier ones take all their requests.
-fn duplicates(environment: &Environment) -> HashMap<String, String> {
+fn duplicates(environment: &Environment) -> HashMap<String, Option<String>> {
     let taken = taken_routes(environment).into_iter();
     taken
         .filter(|(_, taken)| taken.all)
-        .map(|(uuid, taken)| (uuid.to_owned(), taken.by.uuid.clone()))
+        .map(|(uuid, taken)| {
+            let by = taken.alone.then(|| taken.by.uuid.clone());
+            (uuid.to_owned(), by)
+        })
         .collect()
 }
 
@@ -330,9 +333,9 @@ impl Document {
         responses.iter().find(|r| &r.uuid == uuid)
     }
 
-    /// The earlier Route of the list that takes the requests of this one.
+    /// The earlier Route of the list that takes all requests of this one alone.
     pub fn taker(&self, route: &Route) -> Option<&Route> {
-        let taker = self.duplicates.get(&route.uuid)?;
+        let taker = self.duplicates.get(&route.uuid)?.as_ref()?;
         self.environment.routes.iter().find(|r| r.uuid == *taker)
     }
 

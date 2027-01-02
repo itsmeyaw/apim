@@ -12,10 +12,13 @@ use crate::routing::{Listing, Matcher, answers, item_path, route_path};
 /// What earlier Routes take of the requests that a Route is for.
 #[derive(Clone, Copy, Debug)]
 pub struct Taken<'a> {
-    /// The first Route that answers one of them or, if none is sure to, that may answer one.
+    /// The first Route of the list that may answer one of them.
     pub by: &'a Route,
-    /// Whether none of them is left, so that the Route never answers.
+    /// Whether an earlier Route, not always the same, is sure to answer each of them, so that this
+    /// one never does.
     pub all: bool,
+    /// Whether `by` is that Route for all of them.
+    pub alone: bool,
 }
 
 /// The Routes some of whose requests an earlier one takes, by UUID. Switched off Routes count as the
@@ -42,12 +45,15 @@ pub fn taken_routes(environment: &Environment) -> HashMap<&str, Taken<'_>> {
         let takers: Vec<_> = takers
             .map(|(method, path)| earlier.first(method, path))
             .collect();
-        let sure = |taker: &&Tried| !taker.passes_on;
-        let some = || takers.iter().copied().flatten();
-        if let Some(by) = some().find(sure).or_else(|| some().next()) {
-            let all = takers.iter().all(|taker| taker.as_ref().is_some_and(sure));
-            let by = by.route;
-            found.insert(route.uuid.as_str(), Taken { by, all });
+        if let Some(place) = takers.iter().filter_map(|&(first, _)| first).min() {
+            let Tried {
+                route: by,
+                passes_on,
+                ..
+            } = earlier.routes[place];
+            let all = takers.iter().all(|&(_, sure)| sure);
+            let alone = all && !passes_on && takers.iter().all(|&(first, _)| first == Some(place));
+            found.insert(route.uuid.as_str(), Taken { by, all, alone });
             // What it could take of later ones is taken already.
             if all {
                 continue;
@@ -156,8 +162,9 @@ impl<'a> Earlier<'a> {
         self.routes.push(tried);
     }
 
-    /// The Route that answers this request or, if none is sure to, the first that may.
-    fn first(&self, method: &str, path: &str) -> Option<&Tried<'a>> {
+    /// The place of the first Route that may answer this request, and whether that one or a later
+    /// one is sure to.
+    fn first(&self, method: &str, path: &str) -> (Option<usize>, bool) {
         let lower = path.to_ascii_lowercase();
         let mut found = self.places.open.clone();
         let mut places = vec![&self.places];
@@ -178,14 +185,16 @@ impl<'a> Earlier<'a> {
         found.extend(places.iter().flat_map(|place| &place.ended));
         found.sort_unstable();
         found.dedup();
-        let tried = found.iter().map(|&place| &self.routes[place]);
-        let mut may = None;
-        for tried in tried.filter(|tried| tried.takes(method, path)) {
-            if !tried.passes_on {
-                return Some(tried);
+        let mut first = None;
+        for place in found {
+            let tried = &self.routes[place];
+            if tried.takes(method, path) {
+                first = first.or(Some(place));
+                if !tried.passes_on {
+                    return (first, true);
+                }
             }
-            may = may.or(Some(tried));
         }
-        may
+        (first, false)
     }
 }

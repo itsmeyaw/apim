@@ -1521,6 +1521,30 @@ fn an_earlier_route_that_takes_a_method_of_a_crud_route_is_named() {
 }
 
 #[test]
+fn a_route_that_earlier_ones_take_together_is_said_to_be_never_reached() {
+    let home = Home::new("shadow-together");
+    let mut mock = environment(FIRST, "First");
+    add_route(&mut mock, SECOND, "get", "both/:x");
+    mock["routes"][1]["responseMode"] = "FALLBACK".into();
+    mock["routes"][1]["responses"][0]["rules"] =
+        json!([{ "target": "query", "modifier": "a", "value": "1" }]);
+    add_route(&mut mock, THIRD, "get", "both/:y");
+    add_route(&mut mock, FOURTH, "get", "both/me");
+    let file = whole_environment(&home, "named/first.json", &mock);
+    let mut client = Client::new(home.command(&["--data-dir", "named"]));
+
+    let arguments = json!({ "data": file, "method": "get", "path": "/both/me", "latency": 1 });
+    let done = client.structured("set_response", &arguments);
+
+    assert_eq!(
+        done["note"],
+        "An earlier Route, GET /both/:x, may answer requests to this path first. Earlier Routes \
+         take all of them, so this Route is never reached."
+    );
+    client.close();
+}
+
+#[test]
 fn a_choice_that_is_not_made_is_not_guessed() {
     let home = Home::new("choose");
     let mut mock = environment(FIRST, "First");

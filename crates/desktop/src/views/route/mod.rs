@@ -87,7 +87,13 @@ fn path_warning(document: &Document, route: &Route) -> Option<String> {
     if query.is_some_and(|query| query.contains('=')) {
         return Some("A path cannot contain query parameters. Add them to the request.".to_owned());
     }
-    let taker = document.taker(route)?;
+    if !document.duplicates.contains_key(&route.uuid) {
+        return None;
+    }
+    let Some(taker) = document.taker(route) else {
+        let all = "Earlier Routes take all requests to this path, so none gets to this one.";
+        return Some(all.to_owned());
+    };
     let why = if (taker.kind, &taker.endpoint) != (route.kind, path) {
         let method = method_label(taker);
         format!(
