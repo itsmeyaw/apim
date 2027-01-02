@@ -15,7 +15,7 @@ mod schema;
 
 pub use edit::{Place, Removed};
 pub use file::{OpenError, Opened, check};
-pub use folders::{APP_ID, app_data_folder, file_within};
+pub use folders::{APP_ID, app_data_folder, file_within, read_real_file};
 pub use migrations::NEWEST as NEWEST_MIGRATION;
 pub use model::{
     BodyType, Callback, CallbackInvocation, ChildType, DataBucket, Environment, Extra, Folder,

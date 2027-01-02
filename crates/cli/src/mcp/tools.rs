@@ -16,14 +16,12 @@ mod start_mock;
 mod stop_mock;
 
 use std::collections::HashMap;
-use std::fs::File;
 use std::hash::{DefaultHasher, Hasher as _};
-use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, LazyLock};
 
-use mockaw_core::file_within;
+use mockaw_core::{file_within, read_real_file};
 use mockaw_server::{MockServer, OpenedFile, References, STOP_LIMIT, open_text};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -111,16 +109,10 @@ fn warnings(opened: &OpenedFile) -> Vec<String> {
     warnings
 }
 
-/// What a mock file holds.
+/// What a mock file holds. Its path is one that [`file_within`] gave.
 fn read(file: &Path) -> Result<Vec<u8>, String> {
-    let mut content = Vec::new();
-    File::open(file)
-        .and_then(|file| file.take(MAX_FILE as u64 + 1).read_to_end(&mut content))
-        .map_err(|error| error.to_string())?;
-    if content.len() > MAX_FILE {
-        return Err(format!("it is {TOO_LARGE}"));
-    }
-    Ok(content)
+    let content = read_real_file(file, MAX_FILE).map_err(|error| error.to_string())?;
+    content.ok_or_else(|| format!("it is {TOO_LARGE}"))
 }
 
 /// Content that a file had, to tell whether it has changed since.

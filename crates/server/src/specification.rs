@@ -1,12 +1,14 @@
 //! Where `OpenAPI` specifications are read from: paths and URLs, and what their `$ref`s name.
 
 use std::collections::HashMap;
+use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use http_body_util::LengthLimitError;
 pub use mockaw_core::openapi::is_url;
-use mockaw_core::openapi::{self, Document};
+use mockaw_core::openapi::{Document, referenced_file};
+use mockaw_core::read_real_file;
 use tokio::runtime::Handle;
 
 use crate::client::{FetchError, fetch_within, resolve_url};
@@ -24,6 +26,10 @@ fn too_large() -> String {
     )
 }
 
+fn too_many() -> String {
+    format!("the import is over the limit of {MAX_DOCUMENTS} documents")
+}
+
 fn too_late() -> String {
     format!(
         "the import took longer than {} s to load",
@@ -34,61 +40,80 @@ fn too_late() -> String {
 /// Loads what the `$ref`s of `specification` name: over HTTP for URLs and for anything referred
 /// to from a URL, otherwise from the specification's folder.
 ///
-/// `read` is the size of the specification and `started` when reading it began: both count against
-/// the limits of the whole import. No file of more than `largest` bytes is read.
+/// `specification` is a URL, or a path in a folder whose links and `..` were followed. That is not
+/// done again, as the folder may lead elsewhere since it was checked.
+///
+/// `text` is what the specification holds and `started` when reading it began: both count against
+/// the limits of the whole import. No document of more than `largest` bytes is loaded, and none
+/// twice, the specification included.
 ///
 /// Call it on a tokio runtime, and use what it returns on a thread that may wait for that runtime.
 pub fn reference_loader(
     specification: &str,
-    read: usize,
+    text: String,
     started: Instant,
     largest: usize,
 ) -> impl FnMut(Option<&str>, &str) -> Result<Document, String> + Send + use<> {
-    let mut files = openapi::file_loader(Path::new(specification), largest);
-    let url = is_url(specification).then(|| specification.to_owned());
+    let specification = specification.to_owned();
     let runtime = Handle::current();
-    let mut bytes_left = MAX_BYTES.saturating_sub(read);
-    // By location, so that each counts once. Downloads are kept, so that none is made twice.
-    let mut loaded: HashMap<String, Option<String>> = HashMap::new();
+    let mut bytes_left = MAX_BYTES.saturating_sub(text.len());
+    let folder = Path::new(&specification).parent().map(Path::to_owned);
+    let folder = folder.unwrap_or_default();
+    // As what it refers to is written.
+    let itself = if is_url(&specification) {
+        resolve_url(&specification, &specification)
+    } else {
+        let real = fs::canonicalize(&specification).ok();
+        real.map(|real| real.to_string_lossy().into_owned())
+    };
+    // By location, with links and `..` followed.
+    let mut loaded = HashMap::from([(itself.unwrap_or_else(|| specification.clone()), text)]);
     move |from, reference| {
         let time_left = MAX_TIME.saturating_sub(started.elapsed());
         if time_left.is_zero() {
             return Err(too_late());
         }
-        let base = from.or(url.as_deref()).filter(|base| is_url(base));
-        let target = match base {
-            Some(base) => Some(resolve_url(base, reference).ok_or_else(|| "not a URL".to_owned())?),
-            None => is_url(reference).then(|| reference.to_owned()),
+        let base = from.unwrap_or(&specification);
+        let url = if is_url(base) {
+            Some(resolve_url(base, reference).ok_or_else(|| "not a URL".to_owned())?)
+        } else {
+            is_url(reference).then(|| reference.to_owned())
         };
-        let document = match target {
-            None => files(from, reference)?,
-            Some(location) => {
-                if let Some(Some(content)) = loaded.get(&location) {
-                    let content = content.clone();
-                    return Ok(Document { location, content });
-                }
-                let fetched = fetch_within(&location, None, bytes_left, time_left);
-                let content = runtime.block_on(fetched).map_err(|error| match error {
-                    FetchError::Failed(cause) if cause.is::<LengthLimitError>() => too_large(),
-                    _ if started.elapsed() >= MAX_TIME => too_late(),
-                    error => error.to_string(),
-                })?;
-                Document { location, content }
-            }
+        let (location, file) = if let Some(url) = url {
+            (url, None)
+        } else {
+            let file = referenced_file(&folder, from.map(Path::new), reference);
+            let file = file.map_err(|error| error.to_string())?;
+            (file.to_string_lossy().into_owned(), Some(file))
         };
-        if !loaded.contains_key(&document.location) {
-            // The specification is one of them.
-            if loaded.len() + 1 >= MAX_DOCUMENTS {
-                return Err(format!(
-                    "the import is over the limit of {MAX_DOCUMENTS} documents"
-                ));
-            }
-            bytes_left = bytes_left
-                .checked_sub(document.content.len())
-                .ok_or_else(too_large)?;
-            let kept = is_url(&document.location).then(|| document.content.clone());
-            loaded.insert(document.location.clone(), kept);
+        if let Some(content) = loaded.get(&location) {
+            let content = content.clone();
+            return Ok(Document { location, content });
         }
-        Ok(document)
+        if loaded.len() >= MAX_DOCUMENTS {
+            return Err(too_many());
+        }
+        let most = bytes_left.min(largest);
+        let over = || {
+            if largest <= bytes_left {
+                format!("it is larger than {} MiB", largest >> 20)
+            } else {
+                too_large()
+            }
+        };
+        let content = if let Some(file) = file {
+            let content = read_real_file(&file, most).map_err(|error| error.to_string())?;
+            String::from_utf8(content.ok_or_else(over)?).map_err(|error| error.to_string())?
+        } else {
+            let fetched = fetch_within(&location, None, most, time_left);
+            runtime.block_on(fetched).map_err(|error| match error {
+                FetchError::Failed(cause) if cause.is::<LengthLimitError>() => over(),
+                _ if started.elapsed() >= MAX_TIME => too_late(),
+                error => error.to_string(),
+            })?
+        };
+        bytes_left = bytes_left.saturating_sub(content.len());
+        loaded.insert(location.clone(), content.clone());
+        Ok(Document { location, content })
     }
 }

@@ -35,7 +35,15 @@ impl Drop for Folder {
 /// The body of the only Route, following references to files.
 fn import(specification: &Path) -> Result<String, ImportError> {
     let text = fs::read_to_string(specification).expect("reads");
-    let mut load = openapi::file_loader(specification, 1 << 20);
+    let folder = fs::canonicalize(specification.parent().expect("a folder")).expect("is there");
+    let mut load = |from: Option<&str>, reference: &str| {
+        let path = openapi::referenced_file(&folder, from.map(Path::new), reference);
+        let path = path.map_err(|error| error.to_string())?;
+        Ok(Document {
+            content: fs::read_to_string(&path).expect("reads"),
+            location: path.to_string_lossy().into_owned(),
+        })
+    };
     let environment = openapi::import(&text, Some(&mut load))?.environment;
     Ok(environment.routes[0].responses[0].body.clone())
 }

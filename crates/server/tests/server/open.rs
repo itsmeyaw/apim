@@ -127,3 +127,37 @@ async fn a_reference_is_followed_to_files_up_to_a_size() {
         "{failure:?}"
     );
 }
+
+/// A link to a specification is in another folder than that, and its references start there.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn references_start_from_where_the_path_to_a_specification_is() {
+    use std::os::unix::fs::symlink;
+
+    let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("open-links");
+    drop(fs::remove_dir_all(&folder));
+    fs::create_dir_all(folder.join("real")).expect("creates");
+    let answer = |file: &str| {
+        let schema = json!({ "schema": { "$ref": format!("{file}#/Pet") } });
+        json!({ "get": { "responses": { "200": { "content": { "application/json": schema } } } } })
+    };
+    let text = json!({
+        "openapi": "3.0.0",
+        "paths": { "/pet": answer("pet.json"), "/self": answer("./same.json") },
+        "Pet": { "type": "string", "example": "itself" },
+    });
+    fs::write(folder.join("api.json"), text.to_string()).expect("writes");
+    let pet = json!({ "Pet": { "type": "string", "example": "Rex" } });
+    fs::write(folder.join("real/pet.json"), pet.to_string()).expect("writes");
+    symlink("real", folder.join("link")).expect("links");
+    fs::write(folder.join("real/same.json"), text.to_string()).expect("writes");
+    symlink("../api.json", folder.join("real/api.json")).expect("links");
+
+    let from = folder.join("link/../link/api.json");
+    let from = from.to_str().expect("UTF-8");
+    let opened = open(from, None, References::Followed).await;
+
+    let routes = opened.expect("opens").environment.routes;
+    let bodies = routes.iter().map(|route| &*route.responses[0].body);
+    assert_eq!(bodies.collect::<Vec<_>>(), ["\"Rex\"", "\"itself\""]);
+}
