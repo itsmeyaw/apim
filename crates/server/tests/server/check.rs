@@ -1,7 +1,10 @@
 //! What is wrong with an Environment.
 
-use mockaw_server::{ProblemKind, problems};
+use mockaw_core::Environment;
+use mockaw_server::{ProblemKind, problems, taken_routes};
 use serde_json::{Value, json};
+
+use crate::support::{route, start};
 
 /// The example of the guide after `change`.
 #[expect(clippy::expect_used, reason = "a test helper fails the test")]
@@ -377,4 +380,180 @@ fn checks_all_of_a_header_that_is_sent_as_written() {
     });
 
     assert_eq!(lines.len(), 1, "{lines:?}");
+}
+
+/// How much of what the later Route is for an earlier one takes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Share {
+    Nothing,
+    Some,
+    All,
+}
+
+/// A Route of a type other than HTTP.
+fn typed(kind: &str, endpoint: &str, body: &str) -> Value {
+    let mut route = route("", endpoint, body);
+    route["type"] = json!(kind);
+    route
+}
+
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+fn share(prefix: &str, earlier: &Value, later: &Value) -> Share {
+    let order = [earlier, later].map(|route| json!({ "type": "route", "uuid": route["uuid"] }));
+    let file = json!({
+        "endpointPrefix": prefix, "routes": [earlier, later], "rootChildren": order,
+    });
+    let opened = Environment::parse_or_repair(&file.to_string()).expect("an Environment");
+    let environment = opened.environment;
+    let taken = taken_routes(&environment);
+    let [first, second] = [0, 1].map(|at| &environment.routes[at].uuid);
+    assert!(!taken.contains_key(first.as_str()), "nothing is before it");
+    match taken.get(second.as_str()) {
+        None => Share::Nothing,
+        Some(taken) => {
+            assert_eq!(taken.by.uuid, *first);
+            if taken.all { Share::All } else { Share::Some }
+        }
+    }
+}
+
+/// The paths of two `GET` Routes, what the first takes of the second, and a request that the second
+/// is for with whether the first answers it. The Mock Server has to agree.
+#[tokio::test]
+async fn an_earlier_route_takes_what_the_server_gives_it() {
+    for (earlier, later, expected, request, first) in [
+        ("users/:id", "users/me", Share::All, "/users/me", true),
+        ("users/me", "users/:id", Share::Nothing, "/users/1", false),
+        ("users/:id", "users/:name", Share::All, "/users/1", true),
+        ("Users", "users", Share::All, "/users", true),
+        ("users", "users/", Share::All, "/users/", true),
+        ("*", "users/:id/orders", Share::All, "/users/1/orders", true),
+        ("files/:name", "files/*", Share::Some, "/files/a/b", false),
+        ("files/:a/*", "files/*", Share::Some, "/files/a", false),
+        ("files/*", "files/:a/:b", Share::All, "/files/a/b", true),
+        ("files/*", "files/*/end", Share::All, "/files/a/end", true),
+        ("users/:id", "users/:id?", Share::Some, "/users", false),
+        ("users/:id?", "users", Share::All, "/users", true),
+        ("a/:x-:y", "a/:x", Share::Nothing, "/a/1", false),
+        ("a/:x", "a/:x-:y", Share::All, "/a/1-2", true),
+        ("a/v:x", "a/v1", Share::All, "/a/v1", true),
+        ("ab?c", "ac", Share::All, "/ac", true),
+        ("a/b", "a", Share::Nothing, "/a", false),
+        ("a", "a/b", Share::Nothing, "/a/b", false),
+        ("", "", Share::All, "/", true),
+        // It cannot be served, so it takes nothing.
+        ("users/(", "users", Share::Nothing, "/users", false),
+    ] {
+        let routes = [
+            route("get", earlier, "first"),
+            route("get", later, "second"),
+        ];
+        let case = format!("{earlier} before {later}");
+
+        assert_eq!(share("", &routes[0], &routes[1]), expected, "{case}");
+        assert_eq!(
+            share("v1/:tenant", &routes[0], &routes[1]),
+            expected,
+            "{case}, prefix"
+        );
+        let server = start(&routes, json!({})).await;
+        let answer = server.get(request).await;
+        assert_eq!(
+            answer.text(),
+            if first { "first" } else { "second" },
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn an_earlier_route_takes_only_requests_of_its_methods() {
+    let fallback = |mut route: Value| {
+        route["responseMode"] = json!("FALLBACK");
+        route
+    };
+    let bare = |mut route: Value| {
+        route["responses"] = json!([]);
+        route
+    };
+    let http = |method: &str, path: &str| route(method, path, "http");
+    let crud = |path: &str| typed("crud", path, "crud");
+    let ws = |path: &str| typed("ws", path, "ws");
+    for (earlier, later, expected) in [
+        (http("get", "a"), http("post", "a"), Share::Nothing),
+        (http("all", "a"), http("post", "a"), Share::All),
+        (http("get", "a"), http("all", "a"), Share::Nothing),
+        (crud("a"), typed("crud", "a", "other"), Share::All),
+        (http("all", "a/:id?"), crud("a"), Share::All),
+        (http("delete", "a/:id"), crud("a"), Share::Some),
+        (crud("a"), http("get", "a/1"), Share::All),
+        (crud("a"), http("post", "a/1"), Share::Nothing),
+        (crud("a/"), http("get", "a/1"), Share::All),
+        // They are asked for apart.
+        (http("all", "*"), ws("a"), Share::Nothing),
+        (ws("a"), http("get", "a"), Share::Nothing),
+        (ws("a/:id"), ws("a/me"), Share::All),
+        // It passes on what no Rule of it selects, but a WebSocket cannot be passed on.
+        (
+            fallback(http("get", "a")),
+            route("get", "a", "other"),
+            Share::Nothing,
+        ),
+        (fallback(ws("a/:id")), ws("a/me"), Share::All),
+        // The server leaves it out.
+        (
+            bare(http("get", "a")),
+            route("get", "a", "other"),
+            Share::Nothing,
+        ),
+    ] {
+        assert_eq!(
+            share("", &earlier, &later),
+            expected,
+            "{earlier} before {later}"
+        );
+    }
+}
+
+/// The order is that of the list, and each request goes to the first Route that is for it.
+#[test]
+fn several_earlier_routes_can_take_all_requests_together() {
+    let routes = [
+        route("get", "a/b", "1"),
+        route("get", "a/:x", "2"),
+        route("get", ":y", "3"),
+        route("get", "a{/:x}", "4"),
+    ];
+    let order =
+        [3, 0, 1, 2].map(|at: usize| json!({ "type": "route", "uuid": routes[at]["uuid"] }));
+    let in_list = json!({ "routes": routes, "rootChildren": order });
+    let as_written = json!({ "routes": routes, "rootChildren": [] });
+    let taken = |file: &Value| -> Vec<(String, String, bool)> {
+        let opened = Environment::parse_or_repair(&file.to_string()).expect("an Environment");
+        let environment = opened.environment;
+        let taken = taken_routes(&environment);
+        let routes = environment.routes.iter();
+        routes
+            .filter_map(|route| {
+                let taken = taken.get(route.uuid.as_str())?;
+                let [later, by] = [route, taken.by].map(|one| one.responses[0].body.clone());
+                Some((later, by, taken.all))
+            })
+            .collect()
+    };
+    let expected = |all: &[(&str, &str, bool)]| -> Vec<(String, String, bool)> {
+        let all = all.iter();
+        all.map(|&(later, by, whole)| (later.to_owned(), by.to_owned(), whole))
+            .collect()
+    };
+
+    assert_eq!(
+        taken(&as_written),
+        expected(&[("4", "2", true)]),
+        "the second takes `/a/1`, and the third `/a`"
+    );
+    assert_eq!(
+        taken(&in_list),
+        expected(&[("1", "4", true), ("2", "4", true)])
+    );
 }

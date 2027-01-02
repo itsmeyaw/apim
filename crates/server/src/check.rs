@@ -1,6 +1,8 @@
 //! What is wrong with an Environment: what the format does not allow, and what it allows but a Mock
 //! Server would stumble over. Whoever shows it only decides how.
 
+mod taken;
+
 use std::collections::{HashMap, HashSet};
 
 use mockaw_core::{AS_WRITTEN, Problem, as_number, did_you_mean};
@@ -10,6 +12,8 @@ use crate::pattern::{Pattern, never_requested};
 use crate::response::{header_name, header_value, status};
 use crate::routing::route_path;
 use crate::template::{HELPER_NAMES, unknown_in_template};
+
+pub use taken::{Taken, taken_routes};
 
 /// What kind of problem it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -42,14 +42,14 @@ use std::sync::{Mutex, MutexGuard, PoisonError, TryLockError};
 
 pub use admin::AdminApi;
 pub use callback::callback_path;
-pub use check::{Found, ProblemKind, path_problem, problems};
+pub use check::{Found, ProblemKind, Taken, path_problem, problems, taken_routes};
 pub use client::{FetchError, HttpClient, fetch_text, http_client, resolve_url};
 pub use events::{Event, RouteRef};
 pub use har::{Har, har, har_file_name};
 /// Set on a Route made from a Transaction, so that it gives the answer that was recorded.
 pub use mockaw_core::AS_WRITTEN;
 pub use response::{BINARY_BODY, not_found_page};
-pub use routing::{first_route, route_path};
+pub use routing::route_path;
 pub use server::{MockServer, Options, STOP_LIMIT, StartError};
 pub use shown_url::without_credentials;
 pub use specification::{is_url, reference_loader};

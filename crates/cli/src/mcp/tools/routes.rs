@@ -3,7 +3,7 @@
 use std::cmp::Reverse;
 
 use mockaw_core::{Environment, Route, RouteType};
-use mockaw_server::{first_route, route_path};
+use mockaw_server::{route_path, taken_routes};
 
 /// The method of a Route, or its type if it has none.
 pub(super) fn method(route: &Route) -> &'static str {
@@ -25,34 +25,11 @@ pub(super) fn title(environment: &Environment, route: &Route) -> String {
     format!("{method} {}", path(environment, route))
 }
 
-/// What a CRUD Route serves: a method, and whether it is on an item under the path.
-const CRUD: [(&str, bool); 9] = [
-    ("get", false),
-    ("post", false),
-    ("put", false),
-    ("patch", false),
-    ("delete", false),
-    ("get", true),
-    ("put", true),
-    ("patch", true),
-    ("delete", true),
-];
-
 /// A Route that is tried before this one for some request that this one is for, if there is one.
 pub(super) fn answering_first(environment: &Environment, route: &Route) -> Option<String> {
-    let path = path(environment, route);
-    let served = if route.kind == RouteType::Crud {
-        let item = route_path(&path, ":id");
-        let on = |one: bool| if one { item.clone() } else { path.clone() };
-        CRUD.map(|(method, one)| (method, on(one))).to_vec()
-    } else {
-        vec![(route.method.as_str(), path)]
-    };
-    served.iter().find_map(|(method, path)| {
-        let first = first_route(environment, method, path)?;
-        let first = environment.routes.iter().find(|one| one.uuid == first)?;
-        (first.uuid != route.uuid).then(|| title(environment, first))
-    })
+    let taken = taken_routes(environment);
+    let taken = taken.get(route.uuid.as_str())?;
+    Some(title(environment, taken.by))
 }
 
 /// The Routes with this method and path, with or without the Environment's prefix.

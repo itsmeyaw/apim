@@ -50,6 +50,19 @@ impl Operation {
     }
 }
 
+/// Each request that [`Operation::of`] knows.
+pub(crate) const REQUESTS: [(&str, bool); 9] = [
+    ("get", false),
+    ("post", false),
+    ("put", false),
+    ("patch", false),
+    ("delete", false),
+    ("get", true),
+    ("put", true),
+    ("patch", true),
+    ("delete", true),
+];
+
 pub(crate) struct Answer {
     /// `None` keeps the status of the Response.
     pub(crate) status: Option<StatusCode>,
