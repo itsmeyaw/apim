@@ -73,10 +73,12 @@ impl Workspace {
             }
             // A file that could not be opened is read again when it changes.
             Content::Failed(_) => {
-                return match found {
-                    OnDisk::Changed(_, read) => self.loaded(id, read),
-                    _ => Vec::new(),
+                let OnDisk::Changed(stamp, read) = found else {
+                    return Vec::new();
                 };
+                let mut effects = vec![FileEffect::Known(entry.path.clone(), stamp).into()];
+                effects.extend(self.loaded(id, read));
+                return effects;
             }
         };
         match found {

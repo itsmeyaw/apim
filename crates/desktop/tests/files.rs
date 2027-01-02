@@ -1129,3 +1129,62 @@ fn a_change_that_cannot_be_served_stops_the_mock_server_and_says_why() {
     assert!(answer.ends_with("theirs"), "{answer}");
     assert!(!shown(&rt).contains(&reason));
 }
+
+#[test]
+fn a_file_that_opens_after_a_fix_is_saved_without_a_question() {
+    let folder = Folder::new();
+    let file = folder.environment("shop.json", &shop("Shop", 0));
+    let good = fs::read_to_string(&file).expect("the file");
+    fs::write(&file, "{ half").expect("broken");
+    let mut rt = window(&folder, &[&file]);
+    wait(&mut rt, "the failure", loaded);
+    pause(&mut rt);
+    fs::write(&file, good).expect("fixed");
+    wait(&mut rt, "the file", |w| {
+        w.workspace.environments[0].document().is_some()
+    });
+    pause(&mut rt);
+
+    edit_name(&mut rt, "Mine");
+    wait(&mut rt, "the save or a question", |w| {
+        !named(w, "Mine").save.dirty() || named(w, "Mine").disk.is_some()
+    });
+    assert!(
+        named(&rt.state, "Mine").disk.is_none(),
+        "nothing changed it"
+    );
+}
+
+#[test]
+fn a_file_made_after_it_was_listed_is_not_written_over_once_changed() {
+    let folder = Folder::new();
+    let file = folder.environment("shop.json", &shop("Shop", 0));
+    let good = fs::read_to_string(&file).expect("the file");
+    fs::remove_file(&file).expect("not there yet");
+    let mut rt = window(&folder, &[&file]);
+    wait(&mut rt, "the failure", loaded);
+    pause(&mut rt);
+    fs::write(&file, good).expect("made");
+    wait(&mut rt, "the file", |w| {
+        w.workspace.environments[0].document().is_some()
+    });
+    pause(&mut rt);
+    stop_watching(&mut rt);
+    change(&file, "theirs");
+    let theirs = fs::read_to_string(&file).expect("the file");
+
+    edit_name(&mut rt, "Mine");
+    wait(&mut rt, "the save or a question", |w| {
+        !named(w, "Mine").save.dirty() || named(w, "Mine").disk.is_some()
+    });
+    assert_eq!(fs::read_to_string(&file).expect("the file"), theirs);
+}
+
+/// Nobody tells the app of changes, so that only the next write can notice them.
+fn stop_watching(rt: &mut Runtime<Window>) {
+    let settings = Settings {
+        watch: WatchMode::Off,
+        ..rt.state.workspace.settings.clone()
+    };
+    send(rt, Action::Prefer(Box::new(settings)));
+}
