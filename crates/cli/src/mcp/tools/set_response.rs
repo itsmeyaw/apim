@@ -5,14 +5,14 @@ use std::fs;
 use std::path::Path;
 
 use mockaw_core::{
-    BodyType, Environment, Header, Method, Problem, RouteResponse, RouteType, replace_file_if,
+    BodyType, Environment, Header, Method, Problem, RouteResponse, RouteType, fingerprint,
 };
 use mockaw_server::{route_path, sendable_header, sendable_status};
 use serde::{Deserialize, de::IntoDeserializer as _};
 use serde_json::{Value, json};
 
 use super::schema::{changes, integer, kind, method, object, only, path, route, told};
-use super::{Done, Mocks, Tool, arguments, fingerprint, read, routes};
+use super::{Done, Mocks, Tool, arguments, read, routes};
 use crate::strict;
 
 /// The Routes named when the one asked for is not there.
@@ -444,8 +444,8 @@ impl Mocks {
                     .to_owned(),
             )
         };
-        let seen = self.seen.get(&file);
-        if seen.is_some_and(|&seen| seen != fingerprint(&old)) {
+        let known = self.known.get(&file);
+        if known.is_some_and(|known| known != fingerprint(&old)) {
             return Err(changed());
         }
         let mut environment = editable(&old).map_err(failed)?;
@@ -454,15 +454,15 @@ impl Mocks {
             .map_err(|error| failed(error.to_string()))?;
         let applied = asked.apply(&mut environment)?;
         let new = checked(&before, &environment)?;
+        // What was changed is what may be written over, also if the client never looked at it.
+        self.known.remember(&file, &old);
         // Nor if a link has taken its place, which could lead out of the allowed folders.
-        let unchanged =
-            || Ok(fs::canonicalize(&file)? == file && read(&file).is_ok_and(|now| now == old));
-        let saved = replace_file_if(&file, new.as_bytes(), unchanged)
-            .map_err(|error| failed(error.to_string()))?;
+        let in_place = || Ok(fs::canonicalize(&file)? == file);
+        let saved = self.known.save(&file, new.as_bytes(), in_place);
+        let saved = saved.map_err(|error| failed(error.to_string()))?;
         if !saved {
             return Err(changed());
         }
-        self.seen.insert(file.clone(), fingerprint(new.as_bytes()));
         self.say(&file, &environment, &applied)
     }
 

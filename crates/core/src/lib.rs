@@ -25,5 +25,5 @@ pub use model::{
     RouteType, Rule, RuleOperator, RuleTarget, StreamingMode, TlsOptions, TlsType,
 };
 pub use reimport::Reimport;
-pub use save::{replace_file, replace_file_if, replace_file_with};
+pub use save::{replace_file, replace_file_with};
 pub use schema::{AS_WRITTEN, Problem, did_you_mean, json_schema, unknown_properties, was_missing};

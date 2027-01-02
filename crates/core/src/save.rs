@@ -77,7 +77,7 @@ pub fn replace_file_with(
 
 /// Like [`replace_file`], but asks `still` when only the rename is left to do, so that a file which
 /// another program changed in the meantime can be left alone. `false` if `still` said no.
-pub fn replace_file_if(
+pub(crate) fn replace_file_if(
     path: &Path,
     content: &[u8],
     still: impl FnOnce() -> io::Result<bool>,

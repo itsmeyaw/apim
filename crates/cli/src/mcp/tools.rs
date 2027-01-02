@@ -15,15 +15,13 @@ mod set_response;
 mod start_mock;
 mod stop_mock;
 
-use std::collections::HashMap;
 use std::fs::File;
-use std::hash::{DefaultHasher, Hasher as _};
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, LazyLock};
 
-use mockaw_core::file_within;
+use mockaw_core::{KnownFiles, file_within};
 use mockaw_server::{MockServer, OpenedFile, References, STOP_LIMIT, open_text};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -123,13 +121,6 @@ fn read(file: &Path) -> Result<Vec<u8>, String> {
     Ok(content)
 }
 
-/// Content that a file had, to tell whether it has changed since.
-fn fingerprint(content: &[u8]) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    hasher.write(content);
-    hasher.finish()
-}
-
 /// Reads the arguments of a tool. Null for an optional one means "not given", as many clients send
 /// it. That is tolerated on purpose, and the schemas do not advertise it.
 fn arguments<'a, T: Deserialize<'a>>(given: &'a Value) -> Result<T, String> {
@@ -157,8 +148,9 @@ struct Loaded {
 pub(super) struct Mocks {
     folders: Vec<PathBuf>,
     running: Vec<Running>,
-    /// What each file held when the client last saw or wrote it.
-    seen: HashMap<PathBuf, u64>,
+    /// What each file held when the client last saw or wrote it, by its path with links and `..`
+    /// followed.
+    known: KnownFiles,
 }
 
 impl Mocks {
@@ -166,7 +158,7 @@ impl Mocks {
         Self {
             folders,
             running: Vec::new(),
-            seen: HashMap::new(),
+            known: KnownFiles::default(),
         }
     }
 

@@ -9,9 +9,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::schema::{changes, data, integer, kind, only, running, told, warnings};
-use super::{
-    Done, Loaded, Mocks, Running, Tool, arguments, fingerprint, get_requests, limit, shown,
-};
+use super::{Done, Loaded, Mocks, Running, Tool, arguments, get_requests, limit, shown};
 use crate::log::{Console, Log};
 use crate::strict;
 
@@ -150,9 +148,9 @@ impl Mocks {
         log.info(&format!("Server started on port {port}"));
         let address = format!("{scheme}://{}", server.address());
         // It has not been shown, so what was seen of it before stays.
-        self.seen
-            .entry(file.clone())
-            .or_insert_with(|| fingerprint(text.as_bytes()));
+        if self.known.get(&file).is_none() {
+            self.known.remember(&file, text.as_bytes());
+        }
         let running = Running {
             file,
             uuid,

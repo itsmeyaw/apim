@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use super::limit::{self, fit};
 use super::schema::{data, kind, method, object, only, path, reads, route, told, warnings};
-use super::{Done, Loaded, Mocks, Tool, arguments, fingerprint, routes};
+use super::{Done, Loaded, Mocks, Tool, arguments, routes};
 
 /// How many Data Buckets a summary names.
 const BUCKETS: usize = 100;
@@ -202,10 +202,9 @@ impl Mocks {
         let Loaded { file, opened } = self.load(&asked.data)?;
         let warnings = super::warnings(&opened);
         let room = limit::RESULT.saturating_sub(limit::size(&json!(warnings)));
-        let fingerprint = fingerprint(opened.text.as_bytes());
         let mut done = get(opened.environment, asked, room)?;
         done.warn(&warnings);
-        self.seen.insert(file, fingerprint);
+        self.known.remember(&file, opened.text.as_bytes());
         Ok(done)
     }
 }
