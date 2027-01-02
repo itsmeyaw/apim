@@ -17,6 +17,41 @@ file, press **Start**, and your code gets its answers from your own computer: th
 ones and the broken ones. There is no account and no cloud, and the file is plain JSON that you can
 commit.
 
+## Small and fast
+
+Mockaw next to Mockoon 9.12.0, both with the same files:
+
+| Desktop app on a Mac | Mockaw | Mockoon | Mockaw is |
+|---|--:|--:|---|
+| Download | **20 MB** | 131 MB | 6.5× smaller |
+| Opens Stripe's API and answers the first request | **0.7 s** | 2.7 s | 4× faster |
+| Memory with Stripe's API open | **179 MB** | 657 MB | 3.7× lighter |
+| Memory with a small mock open | **47 MB** | 225 MB | 4.8× lighter |
+| Processor at 200 requests a second | **13%** of a core | 143% of a core | 11× less |
+
+| Command on Linux | Mockaw | Mockoon | Mockaw is |
+|---|--:|--:|---|
+| Starts and answers the first request | **4 ms** | 448 ms | 100× faster |
+| Memory when idle | **7 MB** | 102 MB | 15× lighter |
+| Requests a second, fixed answer | **277,000** | 3,400 | 80× faster |
+| Requests a second, answer with Templates | **47,700** | 1,200 | 39× faster |
+| Container image to download | **6 MB** | 101 MB | 18× smaller |
+
+<details>
+<summary>How this was measured</summary>
+
+January 2027, with Mockaw 0.1.0. All values are medians, and both programs gave the same answers.
+
+- **Desktop app:** Apple M1 Pro with 16 GB, other apps open, a Mock Server running. 10 starts, and 3
+  runs for memory and processor. Stripe's API is its OpenAPI file, imported once: 612 Routes. Memory is
+  the footprint of all processes of the app after 30 seconds. Processor use is with Stripe's API open.
+- **Command:** Intel Xeon 8488C. Each program had 4 cores, and the load of 64 connections came from
+  others. 20 starts, 5 runs for memory and 3 for requests. Mockoon ran on Node.js 24.
+- **On one core** Mockaw answered 5 times as many requests with Templates and 44 times as many with a
+  fixed answer. Mockoon does most of its work on one core, and Mockaw uses all of them.
+
+</details>
+
 ## Features
 
 <table>
