@@ -779,14 +779,15 @@ async fn stopping_the_server_cancels_what_waits() {
     assert!(got.is_err(), "{got:?}");
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn a_callback_has_a_time_limit() {
     let mut target = target("").await;
     let server = sending(callback("hung", "get", &target.url, json!({})), json!({})).await;
     server.get("/go").await;
     target.next().await;
 
-    // The paused clock runs ahead while all wait.
+    // The paused clock runs ahead while all wait, also for a socket, so not before this.
+    pause();
     sleep(Duration::from_secs(61)).await;
 
     let record = records(&server, 1).await.remove(0);
