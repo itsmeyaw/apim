@@ -20,15 +20,15 @@ pub(super) fn only(properties: Value, required: &[&str]) -> Value {
 const INEXACT: f64 = 1_125_899_906_842_624.0;
 
 /// Writes a whole number such as `1.0` as an integer, which JSON Schema says it is and serde does
-/// not. One that is negative or may not be exact is refused.
+/// not. Any other decimal is refused: one with a fraction, below zero or that may not be exact.
 fn make_whole(given: &mut Value) -> Result<(), String> {
-    let number = given.as_f64().filter(|number| number.fract() == 0.0);
-    if let Some(number) = number.filter(|_| given.is_f64()) {
+    if let Some(number) = given.as_f64().filter(|_| given.is_f64()) {
+        let whole = number.fract() == 0.0 && (0.0..INEXACT).contains(&number);
         // Without the sign, for `-0.0`.
-        let whole: Option<u64> = format!("{:.0}", number.abs()).parse().ok();
-        let whole = whole.filter(|_| (0.0..INEXACT).contains(&number));
+        let digits = format!("{:.0}", number.abs());
+        let whole: Option<u64> = digits.parse().ok().filter(|_| whole);
         *given = whole
-            .ok_or_else(|| format!("{given} is out of range"))?
+            .ok_or_else(|| format!("{given} is not a whole number in range"))?
             .into();
     }
     Ok(())

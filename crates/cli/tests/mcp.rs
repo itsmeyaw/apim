@@ -2295,7 +2295,7 @@ fn a_whole_number_may_be_written_as_a_decimal() {
 }
 
 #[test]
-fn a_decimal_that_may_stand_for_another_number_is_refused() {
+fn a_decimal_that_is_not_surely_a_whole_number_is_refused_by_name() {
     let home = Home::new("exact");
     let file = whole_environment(&home, "named/first.json", &environment(FIRST, "First"));
     let mut client = Client::new(home.command(&["--data-dir", "named"]));
@@ -2322,8 +2322,11 @@ fn a_decimal_that_may_stand_for_another_number_is_refused() {
             "{number}: {latency:?} {text}"
         );
     }
-    // From 2^50 on, a decimal may be read as another number, such as 2^53 + 1 as 2^53.
+    // From 2^50 on, a decimal may be read as another number, such as 2^53 + 1 as 2^53, or with a
+    // fraction, as the second is.
     for number in [
+        "1.5",
+        "1928893932076604.00",
         "1125899906842624.0",
         "9007199254740991.0",
         "9007199254740992.0",
