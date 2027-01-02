@@ -1,18 +1,20 @@
-//! What Environment Files held when they were last read or written, so that a file which another
-//! program changed since is not written over.
+//! What Environment Files held when they were last read or written, so that a file found changed by
+//! another program since is not written over. A change in the instant between the last look and the
+//! replacing is not found, and lost.
 
 use std::collections::HashMap;
+use std::fs::{self, File};
 use std::hash::{DefaultHasher, Hasher as _};
+use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::{fs, io};
 
 use crate::save::replace_file_if;
 
 /// Tells one content of a file from another: its length and a hash.
 pub type Stamp = (usize, u64);
 
-/// What is expected where no file is, so that one made in the meantime is not written over.
+/// What is expected where no file is, so that one found there is not written over.
 pub const MISSING: Stamp = (usize::MAX, 0);
 
 pub fn fingerprint(content: &[u8]) -> Stamp {
@@ -21,13 +23,42 @@ pub fn fingerprint(content: &[u8]) -> Stamp {
     (content.len(), hasher.finish())
 }
 
-/// What is at `path` now.
-fn look(path: &Path) -> io::Result<Stamp> {
-    match fs::read(path) {
-        Ok(content) => Ok(fingerprint(&content)),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(MISSING),
-        Err(error) => Err(error),
+/// The file at `path` and its length. `None` if nothing is there.
+fn open(path: &Path) -> io::Result<Option<(File, u64)>> {
+    match fs::metadata(path) {
+        // Asked before opening it, as that could block for a pipe.
+        Ok(found) if !found.is_file() => return Err(io::Error::other("it is not a file")),
+        Ok(_) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
     }
+    let file = File::open(path)?;
+    let length = file.metadata()?.len();
+    Ok(Some((file, length)))
+}
+
+/// The fingerprint of a file of this length. If it grows meanwhile, no more is read than tells so.
+fn read(file: File, length: u64) -> io::Result<Stamp> {
+    let mut content = Vec::new();
+    file.take(length.saturating_add(1))
+        .read_to_end(&mut content)?;
+    Ok(fingerprint(&content))
+}
+
+/// Whether what is at `path` is as long as `expected`, without reading it.
+fn is_as_long(path: &Path, expected: Stamp) -> io::Result<bool> {
+    let found = open(path)?;
+    Ok(found.map_or(expected == MISSING, |(_, length)| {
+        length == expected.0 as u64
+    }))
+}
+
+/// Whether `path` holds what is `expected`. Only a file of that length is read.
+fn holds(path: &Path, expected: Stamp) -> io::Result<bool> {
+    let Some((file, length)) = open(path)? else {
+        return Ok(expected == MISSING);
+    };
+    Ok(length == expected.0 as u64 && read(file, length)? == expected)
 }
 
 /// What each file held when it was last read or written. Paths are told apart as they are given: a
@@ -36,17 +67,17 @@ fn look(path: &Path) -> io::Result<Stamp> {
 pub struct KnownFiles(Mutex<HashMap<PathBuf, Stamp>>);
 
 impl KnownFiles {
-    fn list(&self) -> MutexGuard<'_, HashMap<PathBuf, Stamp>> {
+    fn stamps(&self) -> MutexGuard<'_, HashMap<PathBuf, Stamp>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub fn get(&self, path: &Path) -> Option<Stamp> {
-        self.list().get(path).copied()
+        self.stamps().get(path).copied()
     }
 
     /// From now on `path` is expected to hold what `stamp` tells of.
     pub fn expect(&self, path: &Path, stamp: Stamp) {
-        self.list().insert(path.to_owned(), stamp);
+        self.stamps().insert(path.to_owned(), stamp);
     }
 
     /// `content` was read from `path`, or written to it.
@@ -56,17 +87,21 @@ impl KnownFiles {
 
     /// Takes what is at `path` now as known, so that it may be replaced.
     pub fn accept(&self, path: &Path) -> io::Result<()> {
-        self.expect(path, look(path)?);
+        let stamp = match open(path)? {
+            Some((file, length)) => read(file, length)?,
+            None => MISSING,
+        };
+        self.expect(path, stamp);
         Ok(())
     }
 
     pub fn forget(&self, path: &Path) {
-        self.list().remove(path);
+        self.stamps().remove(path);
     }
 
     /// Replaces what `path` holds with `content` and remembers that. `false`, with nothing written,
-    /// if it does not hold what is known of it, or if `wanted` says no. A file of which nothing is
-    /// known is written only where none is.
+    /// if it is found to hold something else than what is known of it, or if `wanted` says no. A
+    /// file of which nothing is known is written only where none is found.
     pub fn save(
         &self,
         path: &Path,
@@ -74,11 +109,16 @@ impl KnownFiles {
         wanted: impl Fn() -> io::Result<bool>,
     ) -> io::Result<bool> {
         let expected = self.get(path).unwrap_or(MISSING);
-        let unchanged = || Ok(wanted()? && look(path)? == expected);
-        // Asked again when only the rename is left, as writing the new content takes a while.
+        // Before anything is written, as writing fails where the folder is gone or the file has
+        // become read-only, and the change is what the user has to hear of then.
+        if !(wanted()? && is_as_long(path, expected)?) {
+            return Ok(false);
+        }
+        // Read when only the rename is left, as writing the new content takes a while.
         // shortcut: a write by another program between this look and the rename is still lost; file
         // systems have no "replace only if unchanged".
-        let saved = unchanged()? && replace_file_if(path, content, unchanged)?;
+        let unchanged = || Ok(wanted()? && holds(path, expected)?);
+        let saved = replace_file_if(path, content, unchanged)?;
         if saved {
             self.remember(path, content);
         }

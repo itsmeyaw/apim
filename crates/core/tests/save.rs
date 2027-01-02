@@ -164,6 +164,16 @@ fn a_deleted_file_is_written_only_where_none_is_expected() {
 }
 
 #[test]
+fn a_file_that_went_with_its_folder_is_gone_and_not_a_failure() {
+    let directory = Directory::new("known-folder-gone");
+    let path = directory.0.join("gone/env.json");
+    let known = KnownFiles::default();
+    known.remember(&path, b"read");
+
+    assert!(!save(&known, &path, "mine"));
+}
+
+#[test]
 fn a_file_of_which_nothing_is_known_is_not_written_over() {
     let directory = Directory::new("known-nothing");
     let path = directory.0.join("env.json");
@@ -300,6 +310,34 @@ mod unix {
 
         assert_eq!(error.to_string(), "the file is read-only");
         assert_eq!(fs::read_to_string(&path).expect("read"), "old");
+    }
+
+    #[test]
+    fn a_file_that_grew_too_large_to_read_is_refused_without_reading_it() {
+        let directory = Directory::new("known-grown");
+        let path = directory.0.join("env.json");
+        let known = KnownFiles::default();
+        known.remember(&path, b"read");
+        let file = fs::File::create(&path).expect("create");
+        // Takes no room on the disk.
+        file.set_len(1 << 40).expect("grown");
+
+        assert!(!save(&known, &path, "mine"));
+        assert_eq!(fs::metadata(&path).expect("metadata").len(), 1 << 40);
+        assert_eq!(directory.names(), ["env.json"]);
+    }
+
+    #[test]
+    fn a_folder_in_the_place_of_a_file_is_an_error() {
+        let directory = Directory::new("known-folder");
+        let path = directory.0.join("env.json");
+        let known = KnownFiles::default();
+        known.remember(&path, b"read");
+        fs::create_dir(&path).expect("create");
+
+        let error = known.save(&path, b"mine", || Ok(true));
+        error.expect_err("what is there cannot be shown");
+        known.accept(&path).expect_err("nor be replaced");
     }
 
     #[test]
