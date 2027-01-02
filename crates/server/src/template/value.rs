@@ -1,6 +1,6 @@
 //! Values as JavaScript sees them: what Handlebars passes to Helpers and prints.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use indexmap::IndexMap;
 
@@ -33,6 +33,25 @@ pub(crate) enum Value {
 pub(crate) struct Compound<T> {
     pub(crate) items: T,
     depth: usize,
+    /// [`Value::size`], once something asked for it.
+    size: OnceLock<usize>,
+}
+
+impl<T> Compound<T> {
+    fn new(items: T, depth: usize) -> Self {
+        Self {
+            items,
+            depth,
+            size: OnceLock::new(),
+        }
+    }
+
+    /// The items to change, when what is put in nests `holds` deep.
+    fn items_mut(&mut self, holds: usize) -> &mut T {
+        self.depth = self.depth.max(holds + 1);
+        self.size = OnceLock::new();
+        &mut self.items
+    }
 }
 
 fn compound<T>(items: T, depth: usize) -> Result<Arc<Compound<T>>, Error> {
@@ -41,7 +60,7 @@ fn compound<T>(items: T, depth: usize) -> Result<Arc<Compound<T>>, Error> {
             "values nest deeper than {MAX_VALUE_DEPTH} levels"
         )));
     }
-    Ok(Arc::new(Compound { items, depth }))
+    Ok(Arc::new(Compound::new(items, depth)))
 }
 
 impl Value {
@@ -73,13 +92,13 @@ impl Value {
     /// An array that how it was made keeps within [`MAX_VALUE_DEPTH`].
     pub(crate) fn shallow_array(items: Vec<Value>) -> Self {
         let depth = 1 + items.iter().map(Self::depth).max().unwrap_or(0);
-        Self::Array(Arc::new(Compound { items, depth }))
+        Self::Array(Arc::new(Compound::new(items, depth)))
     }
 
     /// An object that how it was made keeps within [`MAX_VALUE_DEPTH`].
     pub(crate) fn shallow_object(items: Object) -> Self {
         let depth = 1 + items.values().map(Self::depth).max().unwrap_or(0);
-        Self::Object(Arc::new(Compound { items, depth }))
+        Self::Object(Arc::new(Compound::new(items, depth)))
     }
 
     /// The items of an array to change, copied first if something else shares them. `holds` is
@@ -88,9 +107,7 @@ impl Value {
         let Self::Array(array) = self else {
             return None;
         };
-        let array = Arc::make_mut(array);
-        array.depth = array.depth.max(holds + 1);
-        Some(&mut array.items)
+        Some(Arc::make_mut(array).items_mut(holds))
     }
 
     /// [`Value::items_mut`] for the properties of an object.
@@ -98,9 +115,7 @@ impl Value {
         let Self::Object(object) = self else {
             return None;
         };
-        let object = Arc::make_mut(object);
-        object.depth = object.depth.max(holds + 1);
-        Some(&mut object.items)
+        Some(Arc::make_mut(object).items_mut(holds))
     }
 
     pub(crate) fn depth(&self) -> usize {
@@ -187,6 +202,20 @@ impl Value {
             Self::Array(array) => array.items.len(),
             Self::Object(object) => object.items.len(),
             _ => 0,
+        }
+    }
+
+    /// The bytes of text and the values in it, however deep.
+    pub(crate) fn size(&self) -> usize {
+        fn all<'a>(values: impl Iterator<Item = &'a Value>) -> usize {
+            values.fold(0, |size, value| {
+                size.saturating_add(value.size()).saturating_add(1)
+            })
+        }
+        match self {
+            Self::Array(array) => *array.size.get_or_init(|| all(array.items.iter())),
+            Self::Object(object) => *object.size.get_or_init(|| all(object.items.values())),
+            value => value.weight(),
         }
     }
 
@@ -455,5 +484,32 @@ impl Json {
             self.line(level)?;
         }
         self.push("}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_size_counts_what_is_inside_and_follows_a_change() {
+        let inner = Value::array(vec![Value::string("four"), Value::Null]).expect("an array");
+        let mut value = Value::array(vec![inner]).expect("an array");
+        assert_eq!(value.size(), 7);
+
+        let items = value.items_mut(0).expect("an array");
+        items.push(Value::string("five5"));
+
+        assert_eq!(value.size(), 13);
+    }
+
+    #[test]
+    fn a_value_shared_again_and_again_has_a_size() {
+        let mut value = Value::Null;
+        for _ in 0..MAX_VALUE_DEPTH {
+            value = Value::array(vec![value.clone(), value]).expect("an array");
+        }
+
+        assert_eq!(value.size(), usize::MAX);
     }
 }

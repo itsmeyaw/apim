@@ -100,24 +100,26 @@ fn each_of(render: &mut Render<'_>, value: &Value, block: Block<'_>) -> Result<V
     let last = entries.len() - 1;
     render.in_frame(false, |render| {
         let mut out = String::new();
-        for (index, (key, item)) in entries.into_iter().enumerate() {
-            render.step()?;
-            let key = if is_array {
-                Value::count(index)
-            } else {
-                Value::String(key)
-            };
-            render.set_var("key", key.clone());
-            render.set_var("index", Value::count(index));
-            render.set_var("first", Value::Bool(index == 0));
-            render.set_var("last", Value::Bool(index == last));
-            let params: Vec<_> = block.params.iter().zip([item.clone(), key]).collect();
-            push(
-                &mut out,
-                &render.run(block.program, item, &params)?,
-                MAX_OUTPUT,
-            )?;
-        }
+        render.each(
+            entries.into_iter().enumerate(),
+            |render, (index, (key, item))| {
+                let key = if is_array {
+                    Value::count(index)
+                } else {
+                    Value::String(key)
+                };
+                render.set_var("key", key.clone());
+                render.set_var("index", Value::count(index));
+                render.set_var("first", Value::Bool(index == 0));
+                render.set_var("last", Value::Bool(index == last));
+                let params: Vec<_> = block.params.iter().zip([item.clone(), key]).collect();
+                push(
+                    &mut out,
+                    &render.run(block.program, item, &params)?,
+                    MAX_OUTPUT,
+                )
+            },
+        )?;
         Ok(Value::safe(out))
     })
 }
@@ -206,9 +208,8 @@ fn repeat(render: &mut Render<'_>, args: &Args<'_>) -> Result<Value, Error> {
     let comma = !matches!(args.hash.get("comma"), Some(Value::Bool(false)));
     render.in_frame(true, |render| {
         let mut out = String::new();
-        let mut index = 0_u32;
-        while f64::from(index) < count {
-            render.step()?;
+        let indexes = (0_u32..).take_while(|&index| f64::from(index) < count);
+        render.each(indexes, |render, index| {
             let last = f64::from(index) >= count - 1.0;
             render.set_var("index", Value::Number(index.into()));
             render.set_var("total", Value::Number(count));
@@ -223,8 +224,8 @@ fn repeat(render: &mut Render<'_>, args: &Args<'_>) -> Result<Value, Error> {
             if comma {
                 separate(&mut out, last)?;
             }
-            index += 1;
-        }
+            Ok(())
+        })?;
         Ok(Value::safe(out))
     })
 }

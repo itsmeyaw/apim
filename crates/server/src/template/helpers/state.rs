@@ -222,7 +222,7 @@ fn data(render: &mut Render<'_>, args: &Args<'_>) -> Result<Value, Error> {
         return Ok(Value::Undefined);
     };
     let text = if value.is_object_type() {
-        value.to_json(0, MAX_OUTPUT)?.unwrap_or_default()
+        render.json(&value)?.unwrap_or_default()
     } else {
         value.to_text(MAX_OUTPUT)?
     };
