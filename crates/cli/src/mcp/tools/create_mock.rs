@@ -33,7 +33,10 @@ pub(super) fn tool() -> Tool {
                      Mockaw app's data folder or one given with --data-dir",
                 ),
                 "name": told("string", "Name of the mock"),
-                "port": told("integer", "Port the file names; 3000 without it"),
+                "port": told(
+                    "integer",
+                    &format!("Port the file names; {} without it", init::PORT),
+                ),
             }),
             &["data", "name"],
         ),

@@ -9,8 +9,9 @@ pub(super) const RESULT: usize = 64 * 1024;
 /// The description of a tool whose results can be long.
 pub(super) fn description(text: &str) -> String {
     format!(
-        "{text} A long result is cut to about 64 KiB of data, sent both as text and as \
-         structured data."
+        "{text} A long result is cut to about {} KiB of data, sent both as text and as \
+         structured data.",
+        RESULT / 1024
     )
 }
 

@@ -10,6 +10,8 @@ use super::{Done, Mocks, Tool, arguments};
 
 /// How many requests each mock keeps, so that memory stays low.
 pub(super) const KEPT: usize = 100;
+/// How many are given when the client does not say.
+const GIVEN: usize = 10;
 /// Bytes of each text of a request in a result.
 const TEXT: usize = 4096;
 
@@ -24,11 +26,11 @@ struct Requests {
 pub(super) fn tool() -> Tool {
     Tool {
         name: "get_requests",
-        description: limit::description(
+        description: limit::description(&format!(
             "Gives the requests that a mock started in this session received, newest \
              first, each with the answer it got, as in the log: secret headers are \
-             hidden. Each mock keeps its newest 100.",
-        ),
+             hidden. Each mock keeps its newest {KEPT}.",
+        )),
         input: object(
             json!({
                 "uuid": uuid(),
@@ -38,7 +40,10 @@ pub(super) fn tool() -> Tool {
                     "Only requests to this path, such as /users/42, or answered by the Route \
                      with this path, such as /users/:id",
                 ),
-                "limit": told("integer", "How many to give, at most 100; 10 without it"),
+                "limit": told(
+                    "integer",
+                    &format!("How many to give, at most {KEPT}; {GIVEN} without it"),
+                ),
             }),
             &["uuid"],
         ),
@@ -88,7 +93,7 @@ impl Mocks {
     fn requests(&self, asked: &Requests) -> Result<Done, String> {
         let kept = self.find(&asked.uuid)?.server.transactions().list();
         let matching: Vec<_> = kept.iter().filter(|one| asked.wants(one)).collect();
-        let wanted = asked.limit.unwrap_or(10).clamp(1, KEPT);
+        let wanted = asked.limit.unwrap_or(GIVEN).clamp(1, KEPT);
         let wanted = wanted.min(matching.len());
 
         let mut size = 0;

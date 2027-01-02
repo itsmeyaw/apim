@@ -23,6 +23,9 @@ pub(crate) struct Args {
 /// The file, with the UUIDs it was written with.
 const EXAMPLE: &str = include_str!("../../../skills/mockaw/assets/example.json");
 
+/// The port of the example, if none is given.
+pub(crate) const PORT: u16 = 3000;
+
 /// The example with UUIDs of its own, under `name` if one is given.
 pub(crate) fn example(name: Option<&str>, port: Option<u16>) -> Result<Environment, String> {
     let opened = Environment::parse(EXAMPLE).map_err(|error| error.to_string())?;
@@ -34,9 +37,7 @@ pub(crate) fn example(name: Option<&str>, port: Option<u16>) -> Result<Environme
     if let Some(name) = name {
         name.clone_into(&mut environment.name);
     }
-    if let Some(port) = port {
-        environment.port = port;
-    }
+    environment.port = port.unwrap_or(PORT);
     Ok(environment)
 }
 
