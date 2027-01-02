@@ -28,14 +28,14 @@ fn stream(endpoint: &str, mode: &str, bodies: &[&str]) -> Value {
     route
 }
 
-struct Client {
+pub(crate) struct Client {
     stream: TcpStream,
     received: Vec<u8>,
 }
 
 #[expect(clippy::expect_used, reason = "a test helper fails the test")]
 impl Client {
-    async fn get(address: SocketAddr, path: &str) -> Self {
+    pub(crate) async fn get(address: SocketAddr, path: &str) -> Self {
         let mut stream = TcpStream::connect(address).await.expect("connects");
         let request = format!("GET {path} HTTP/1.1\r\nHost: test\r\n\r\n");
         stream.write_all(request.as_bytes()).await.expect("sends");
@@ -76,7 +76,7 @@ impl Client {
         (head.to_ascii_lowercase(), chunks)
     }
 
-    async fn chunks(&mut self, count: usize) -> Vec<String> {
+    pub(crate) async fn chunks(&mut self, count: usize) -> Vec<String> {
         while self.parts().1.len() < count {
             assert!(self.read().await, "ended early: {}", self.text());
         }
