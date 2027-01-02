@@ -15,12 +15,12 @@ use std::time::{Duration, Instant};
 use common::{Folder, named, port, shown, wait, window};
 use mockaw_desktop::Window;
 use mockaw_desktop::state::{
-    Action, BackgroundEffect, Content, Effect, LibraryAction, LogsAction, Report, Server, Settings,
-    View,
+    Action, BackgroundEffect, Effect, LibraryAction, LogsAction, Report, Server, ServerAction,
+    Settings, View,
 };
 use rune::{ElementInfo, Key, KeyEvent, Mods, Runtime};
 use serde_json::{Value, json};
-use ui::server;
+use ui::{click, loaded, server, settle};
 
 /// `{"zipped":"{{kept}}"}`, gzip.
 const ZIPPED: [u8; 41] = [
@@ -113,19 +113,6 @@ fn environment(name: &str, port: u16, routes: &[Value]) -> Value {
         "rootChildren": children,
         "headers": [],
     })
-}
-
-fn loaded(window: &Window) -> bool {
-    let entries = &window.workspace.environments;
-    !entries.is_empty()
-        && entries
-            .iter()
-            .all(|e| !matches!(e.content, Content::Loading))
-}
-
-fn click(rt: &mut Runtime<Window>, role: &str, name: &str) {
-    rt.click_by_role(role, name);
-    rt.frame(1.0 / 60.0);
 }
 
 /// The button of the menu for all requests, and that for the one in detail.
@@ -885,9 +872,7 @@ fn says_copied(rt: &Runtime<Window>, key: &str) -> bool {
 /// Picks the tab of the request or of the answer, and lets it arrive.
 fn half(rt: &mut Runtime<Window>, name: &str) {
     rt.click_by_role_in("exchange-tabs", "tab", name);
-    for _ in 0..60 {
-        rt.frame(1.0 / 60.0);
-    }
+    settle(rt);
 }
 
 #[test]
@@ -914,7 +899,8 @@ fn a_button_that_copies_says_so_itself_for_three_seconds_and_nothing_moves() {
         ("Copy the body", "copy-response-body"),
     ] {
         let pressed = Instant::now();
-        click(&mut rt, "button", name);
+        rt.click_by_role("button", name);
+        rt.frame(1.0 / 60.0);
         rt.frame(1.0 / 60.0);
         assert!(says_copied(&rt, key), "{name}");
         assert_eq!(places(&rt), before, "{name}");
@@ -1363,9 +1349,7 @@ fn a_tab_of_an_exchange_comes_from_its_side_and_another_request_is_there_at_once
     get(port, "/second");
     show_logs(&mut rt);
     wait(&mut rt, "the requests", |w| listed(w) == 2);
-    for _ in 0..60 {
-        rt.frame(1.0 / 60.0);
-    }
+    settle(&mut rt);
     for (name, part, way) in [
         ("Response", "response-headers", 1.0),
         ("Request", "request-headers", -1.0),
@@ -1373,17 +1357,14 @@ fn a_tab_of_an_exchange_comes_from_its_side_and_another_request_is_there_at_once
         rt.click_by_role_in("exchange-tabs", "tab", name);
         rt.frame(1.0 / 60.0);
         let first = place(&rt, part)[0];
-        for _ in 0..60 {
-            rt.frame(1.0 / 60.0);
-        }
+        settle(&mut rt);
         let way = (first - place(&rt, part)[0]) * way;
         assert!((4.0..=12.0).contains(&way), "{name} comes from {way}");
     }
-    click(&mut rt, "option", "GET /first 404");
+    rt.click_by_role("option", "GET /first 404");
+    rt.frame(1.0 / 60.0);
     let at_once = place(&rt, "request-headers");
-    for _ in 0..60 {
-        rt.frame(1.0 / 60.0);
-    }
+    settle(&mut rt);
     assert_eq!(at_once, place(&rt, "request-headers"));
 }
 
@@ -1401,9 +1382,7 @@ fn new_requests_do_not_move_what_is_read() {
     click(&mut rt, "option", "GET /old-35 404");
     let [x, y, ..] = place(&rt, "log-list");
     rt.wheel(x + 20.0, y + 20.0, -300.0);
-    for _ in 0..60 {
-        rt.frame(1.0 / 60.0);
-    }
+    settle(&mut rt);
     let read = row(&rt, "GET /old-30 404").rect;
     for number in 0..5 {
         get(port, &format!("/new-{number}"));
@@ -1414,12 +1393,6 @@ fn new_requests_do_not_move_what_is_read() {
     }
     assert_eq!(row(&rt, "GET /old-30 404").rect, read);
     assert!(shown(&rt).contains("/old-35"), "the detail stays");
-}
-
-fn frames(rt: &mut Runtime<Window>) {
-    for _ in 0..40 {
-        rt.frame(1.0 / 60.0);
-    }
 }
 
 /// How far the row of a request lies under the top of the list.
@@ -1447,7 +1420,7 @@ fn reading(folder: &Folder) -> (Runtime<Window>, u16) {
     click(&mut rt, "option", "GET /old-35 404");
     let key = row(&rt, "GET /old-35 404").key;
     rt.update(move |_, tx| tx.focus(key.unwrap_or_default(), true));
-    frames(&mut rt);
+    settle(&mut rt);
     assert_eq!(focused(&rt).as_deref(), Some("GET /old-35 404"));
     (rt, port)
 }
@@ -1463,7 +1436,7 @@ fn keep_at_most(rt: &mut Runtime<Window>, count: usize) {
         ..rt.state.workspace.settings.clone()
     };
     rt.update(move |window, tx| window.dispatch(Action::Prefer(Box::new(settings)), tx));
-    frames(rt);
+    settle(rt);
 }
 
 #[test]
@@ -1475,7 +1448,7 @@ fn a_list_at_its_top_shows_the_newest_request() {
     burst(port, 300);
     get(port, "/last");
     wait(&mut rt, "the burst", |w| newest(w) == Some("/last"));
-    frames(&mut rt);
+    settle(&mut rt);
     assert_eq!(under_top(&rt, "GET /last 404"), top);
     assert_eq!(title(&rt), "/old-35", "it stays selected");
     // The keyboard goes on from the row it was in, which is out of sight now.
@@ -1484,25 +1457,25 @@ fn a_list_at_its_top_shows_the_newest_request() {
             key: Key::Down,
             mods: Mods::default(),
         });
-        frames(rt);
+        settle(rt);
     };
     down(&mut rt);
     assert_eq!(focused(&rt).as_deref(), Some("GET /old-34 404"));
     let [x, y, ..] = place(&rt, "log-list");
     rt.wheel(x + 20.0, y + 20.0, 99999.0);
-    frames(&mut rt);
+    settle(&mut rt);
 
     filter(&mut rt, "old");
-    frames(&mut rt);
+    settle(&mut rt);
     assert_eq!(under_top(&rt, "GET /old-39 404"), top);
     get(port, "/hidden");
     get(port, "/old-new");
     wait(&mut rt, "the one found", |w| newest(w) == Some("/old-new"));
-    frames(&mut rt);
+    settle(&mut rt);
     assert_eq!(under_top(&rt, "GET /old-new 404"), top);
     assert_eq!(title(&rt), "/old-35");
     filter(&mut rt, "");
-    frames(&mut rt);
+    settle(&mut rt);
 
     // The oldest fall out, the one that is read too.
     keep_at_most(&mut rt, 30);
@@ -1510,7 +1483,7 @@ fn a_list_at_its_top_shows_the_newest_request() {
         get(port, &format!("/more-{number}"));
     }
     wait(&mut rt, "the last", |w| newest(w) == Some("/more-34"));
-    frames(&mut rt);
+    settle(&mut rt);
     assert_eq!(listed(&rt.state), 30);
     assert_eq!(under_top(&rt, "GET /more-34 404"), top);
     assert_eq!(title(&rt), "/old-35");
@@ -1523,7 +1496,7 @@ fn a_list_that_is_scrolled_keeps_its_place_through_a_burst_a_filter_and_the_limi
     let scroll = |rt: &mut Runtime<Window>| {
         let [x, y, ..] = place(rt, "log-list");
         rt.wheel(x + 20.0, y + 20.0, -150.0);
-        frames(rt);
+        settle(rt);
     };
     scroll(&mut rt);
     let read = under_top(&rt, "GET /old-32 404");
@@ -1536,7 +1509,7 @@ fn a_list_that_is_scrolled_keeps_its_place_through_a_burst_a_filter_and_the_limi
     burst(port, 300);
     get(port, "/last");
     wait(&mut rt, "the burst", |w| newest(w) == Some("/last"));
-    frames(&mut rt);
+    settle(&mut rt);
     stays(&rt, read, "a burst");
 
     // The 20 oldest of 341 fall out while new ones come.
@@ -1544,21 +1517,21 @@ fn a_list_that_is_scrolled_keeps_its_place_through_a_burst_a_filter_and_the_limi
     get(port, "/a");
     get(port, "/b");
     wait(&mut rt, "two more", |w| newest(w) == Some("/b"));
-    frames(&mut rt);
+    settle(&mut rt);
     assert_eq!(listed(&rt.state), 321);
     stays(&rt, read, "the limit");
 
     filter(&mut rt, "old");
-    frames(&mut rt);
+    settle(&mut rt);
     let [x, y, ..] = place(&rt, "log-list");
     rt.wheel(x + 20.0, y + 20.0, 9000.0);
-    frames(&mut rt);
+    settle(&mut rt);
     scroll(&mut rt);
     let read = under_top(&rt, "GET /old-32 404");
     get(port, "/hidden");
     get(port, "/old-new");
     wait(&mut rt, "the one found", |w| newest(w) == Some("/old-new"));
-    frames(&mut rt);
+    settle(&mut rt);
     stays(&rt, read, "a filter");
 }
 
@@ -1596,7 +1569,7 @@ fn when_the_focused_request_falls_out_the_nearest_one_left_has_the_keyboard() {
         }
         let last = format!("/{name}-{}", count - 1);
         wait(rt, "the last", |w| newest(w) == Some(&last));
-        frames(rt);
+        settle(rt);
     };
     // The list stays at its top, so the nearest one is the last in sight.
     let top = under_top(&rt, "GET /old-39 404");
@@ -1618,29 +1591,29 @@ fn when_the_focused_request_falls_out_the_nearest_one_left_has_the_keyboard() {
     // At the end of the list that is the oldest left.
     let [x, y, ..] = place(&rt, "log-list");
     rt.wheel(x + 20.0, y + 20.0, -99999.0);
-    frames(&mut rt);
+    settle(&mut rt);
     let oldest = |w: &Window| {
         let logs = &w.workspace.selected_environment()?.logs;
         Some(format!("entry-{}", logs.rows.last()?.id))
     };
     let key = oldest(&rt.state).unwrap_or_default();
     rt.update(move |_, tx| tx.focus(key, true));
-    frames(&mut rt);
+    settle(&mut rt);
     send(&mut rt, "one", 1);
     assert_eq!(keyboard(&rt).map(|(key, _)| key), oldest(&rt.state));
     assert_eq!(title(&rt), "/old-35");
 
     // The filter is left when it finds nothing any more.
     filter(&mut rt, "more");
-    frames(&mut rt);
+    settle(&mut rt);
     let key = row(&rt, "GET /more-0 404").key.unwrap_or_default();
     rt.update(move |_, tx| tx.focus(key, true));
-    frames(&mut rt);
+    settle(&mut rt);
     for number in 0..31 {
         get(port, &format!("/other-{number}"));
     }
     wait(&mut rt, "an empty list", |w| listed(w) == 0);
-    frames(&mut rt);
+    settle(&mut rt);
     assert_eq!(keyboard(&rt), Some(("log-filter".to_owned(), true)));
 }
 
@@ -1650,11 +1623,11 @@ fn new_requests_take_the_keyboard_from_nothing_else() {
     let (mut rt, port) = reading(&folder);
     keep_at_most(&mut rt, 30);
     rt.update(|_, tx| tx.focus("log-filter", true));
-    frames(&mut rt);
+    settle(&mut rt);
     burst(port, 60);
     get(port, "/last");
     wait(&mut rt, "the last", |w| newest(w) == Some("/last"));
-    frames(&mut rt);
+    settle(&mut rt);
     assert_eq!(keyboard(&rt), Some(("log-filter".to_owned(), true)));
 }
 
@@ -1664,12 +1637,12 @@ fn a_cleared_list_leaves_the_keyboard_on_its_menu() {
     let (mut rt, _) = reading(&folder);
     // As the Admin API does it, with the keyboard still in the list.
     rt.update(|window, tx| window.dispatch(Action::Logs(LogsAction::Clear), tx));
-    frames(&mut rt);
+    settle(&mut rt);
     assert_eq!(keyboard(&rt), Some(("logs-actions".to_owned(), true)));
 
     let (mut rt, _) = reading(&folder);
     clear(&mut rt);
-    frames(&mut rt);
+    settle(&mut rt);
     let key = keyboard(&rt).map(|(key, _)| key);
     assert_eq!(key.as_deref(), Some("logs-actions"));
 }
@@ -1681,15 +1654,15 @@ fn after_clear_the_list_starts_at_its_top_again() {
     let top = under_top(&rt, "GET /old-39 404");
     let [x, y, ..] = place(&rt, "log-list");
     rt.wheel(x + 20.0, y + 20.0, -600.0);
-    frames(&mut rt);
+    settle(&mut rt);
     clear(&mut rt);
-    frames(&mut rt);
+    settle(&mut rt);
     for number in 0..40 {
         get(port, &format!("/new-{number}"));
         rt.frame(1.0 / 60.0);
     }
     wait(&mut rt, "the new ones", |w| newest(w) == Some("/new-39"));
-    frames(&mut rt);
+    settle(&mut rt);
     assert_eq!(under_top(&rt, "GET /new-39 404"), top);
 }
 
@@ -1809,16 +1782,70 @@ fn one_thing_scrolls_in_a_tab_with_a_long_body() {
     assert!(before[3] > 9000.0, "all of it is laid out: {before:?}");
     let [x, y, width, _] = place(&rt, "response-headers");
     rt.wheel(x + width / 2.0, y + 10.0, -600.0);
-    for _ in 0..60 {
-        rt.frame(1.0 / 60.0);
-    }
+    settle(&mut rt);
     let moved = place(&rt, "response-body");
     assert!(moved[1] < before[1] - 300.0, "{before:?} {moved:?}");
     // With the pointer over the text, the same thing scrolls on.
     rt.wheel(x + width / 2.0, y + 40.0, -600.0);
-    for _ in 0..60 {
-        rt.frame(1.0 / 60.0);
-    }
+    settle(&mut rt);
     let again = place(&rt, "response-body");
     assert!(again[1] < moved[1] - 300.0, "{moved:?} {again:?}");
+}
+
+#[test]
+fn record_picked_in_the_menu_while_the_server_stops_records() {
+    let folder = Folder::new();
+    let slow = route(
+        1,
+        "get",
+        "slow",
+        json!({ "body": "late", "latency": 60_000 }),
+    );
+    let file = folder.environment("mock.json", &environment("Mock", 0, &[slow]));
+    let mut rt = started(&folder, &[&file], &["Mock"]);
+    // A request in flight makes the stop take its full time limit.
+    let mut held = TcpStream::connect(("127.0.0.1", port(&rt.state, "Mock"))).expect("a client");
+    held.write_all(b"GET /slow HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .expect("a request");
+    thread::sleep(Duration::from_millis(100));
+    show_logs(&mut rt);
+    let id = named(&rt.state, "Mock").id;
+    rt.update(move |window, tx| window.dispatch(Action::Server(ServerAction::Stop(id)), tx));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(named(&rt.state, "Mock").server, Server::Stopping);
+
+    click(&mut rt, "button", ALL);
+    click(&mut rt, "menuitem", "Record requests as Routes");
+    assert_eq!(named(&rt.state, "Mock").server, Server::Stopping);
+    wait(&mut rt, "the next start", |w| {
+        matches!(named(w, "Mock").server, Server::Running { .. })
+    });
+    assert!(named(&rt.state, "Mock").logs.recording);
+
+    get(port(&rt.state, "Mock"), "/new");
+    wait(&mut rt, "the request", |w| listed(w) > 0);
+}
+
+#[test]
+fn logs_say_to_start_the_mock_server_only_when_that_can_be_done() {
+    let folder = Folder::new();
+    let file = folder.environment("mock.json", &environment("Mock", 0, &[]));
+    let mut rt = started(&folder, &[&file], &[]);
+    show_logs(&mut rt);
+    let to_start = "Start the Mock Server and send it one.";
+    for (server, words) in [
+        (Server::Stopped, to_start),
+        (Server::Starting, "Send one to see it here."),
+        (Server::Running { port: 3000 }, "Send one to see it here."),
+        (Server::Stopping, "The Mock Server is stopping."),
+        (Server::Failed("no".to_owned()), to_start),
+    ] {
+        let at = format!("{server:?}");
+        rt.update(|window, _| window.workspace.environments[0].server = server);
+        settle(&mut rt);
+        let shown = shown(&rt);
+        assert!(shown.contains(words), "{at}: {shown}");
+        assert_eq!(shown.contains(to_start), words == to_start, "{at}");
+        assert_eq!(has(&rt, "start-from-logs"), words == to_start, "{at}");
+    }
 }

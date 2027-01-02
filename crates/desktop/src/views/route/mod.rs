@@ -157,7 +157,14 @@ fn open_button(window: &Window, k: &Kit) -> El {
         }
     };
     let off = workspace.route_closed();
-    icon_button(&lucide::EXTERNAL_LINK, "Open in browser", off, open, k).key("open-in-browser")
+    icon_button(
+        &lucide::EXTERNAL_LINK,
+        "Open in browser",
+        off.as_deref(),
+        open,
+        k,
+    )
+    .key("open-in-browser")
 }
 
 /// Method and path, and what can be done with the Route.

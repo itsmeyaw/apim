@@ -130,6 +130,9 @@ pub struct Logs {
     /// Kept even after the list drops it, so that it can still be read.
     selected: Option<LogRow>,
     pub recording: bool,
+    /// It was switched on with no Mock Server running: it starts one, once the last one has stopped,
+    /// and goes off again if that fails.
+    pub(super) needs_start: bool,
     /// The newest Transaction that recording has dealt with.
     recorded: Option<Arc<Transaction>>,
     /// Whether each Transaction matches `filter`, as bodies are slow to search.
@@ -150,6 +153,7 @@ impl Default for Logs {
             version: 0,
             selected: None,
             recording: false,
+            needs_start: false,
             recorded: None,
             matches: HashMap::new(),
             notice: None,
@@ -453,7 +457,8 @@ impl Workspace {
         entry.logs.forget();
     }
 
-    /// Recording starts the Mock Server if it is not running, as in Mockoon.
+    /// Recording starts the Mock Server if it is not running, as in Mockoon. One that is stopping
+    /// starts again after that.
     fn set_recording(&mut self, on: bool) -> Vec<Effect> {
         let Some(id) = self.selected else {
             return Vec::new();
@@ -465,6 +470,7 @@ impl Workspace {
             return Vec::new();
         }
         entry.logs.recording = on;
+        entry.logs.needs_start = on && !entry.server.is_up();
         entry.logs.recorded = entry.logs.store.list().pop();
         let name = entry.name();
         let said = if on {

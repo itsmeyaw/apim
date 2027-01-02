@@ -1,6 +1,8 @@
 //! The window, driven headless, with real Mock Servers and files.
 
 mod common;
+#[expect(dead_code, reason = "shared with the other tests")]
+mod ui;
 
 use std::io::{Read as _, Write as _};
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -12,14 +14,7 @@ use mockaw_desktop::state::{Action, Content, MAX_PROBLEMS, Server};
 use mockaw_desktop::{Launch, Places, Window};
 use rune::{Key, KeyEvent, Mods, Runtime};
 use serde_json::json;
-
-fn loaded(window: &Window) -> bool {
-    let entries = &window.workspace.environments;
-    !entries.is_empty()
-        && entries
-            .iter()
-            .all(|e| !matches!(e.content, Content::Loading))
-}
+use ui::{click, loaded, step};
 
 fn running(name: &str) -> impl Fn(&Window) -> bool {
     move |window| matches!(named(window, name).server, Server::Running { .. })
@@ -27,11 +22,6 @@ fn running(name: &str) -> impl Fn(&Window) -> bool {
 
 fn stopped(name: &str) -> impl Fn(&Window) -> bool {
     move |window| named(window, name).server == Server::Stopped
-}
-
-fn click(rt: &mut Runtime<Window>, role: &str, name: &str) {
-    rt.click_by_role(role, name);
-    rt.frame(1.0 / 60.0);
 }
 
 #[test]
@@ -541,9 +531,7 @@ fn the_first_messages_are_told_and_all_of_them_are_in_a_dialog() {
     for files in [vec![], vec![&*file]] {
         let data = Folder::new();
         let mut rt = window(&data, &files);
-        for _ in 0..3 {
-            rt.frame(1.0 / 60.0);
-        }
+        step(&mut rt);
         let fail = |rt: &mut Runtime<Window>, number: u32| {
             let failed = Action::Failed(format!("Failure {number}."));
             rt.update(move |window, tx| window.dispatch(failed, tx));

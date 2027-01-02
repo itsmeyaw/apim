@@ -130,8 +130,8 @@ fn notes(release: &Release, k: &Kit) -> Option<El> {
 fn question(window: &Window, k: &Kit) -> Vec<El> {
     let mut lines = Vec::new();
     let workspace = &window.workspace;
-    let running = workspace.environments.iter().filter(|e| e.server.is_up());
-    let names = names(running);
+    let serving = workspace.environments.iter().filter(|e| e.serving());
+    let names = names(serving);
     if !names.is_empty() {
         lines.push(words(format!("These Mock Servers will stop: {names}."), k).key("stops"));
     }

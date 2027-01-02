@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use mockaw_core::{Environment, Opened, RouteType};
 use mockaw_desktop::state::{
-    Action, BackgroundEffect, DiskAction, Dismiss, Document, Edit, Effect, EnvironmentId,
+    Action, BackgroundEffect, Content, DiskAction, Dismiss, Document, Edit, Effect, EnvironmentId,
     FileEffect, ImportStep, Install, Job, LibraryAction, LogsAction, MAX_PROBLEMS, OnDisk, Release,
     Remembered, Report, SaveAction, Server, ServerAction, ServerEffect, Setting, Settings, Step,
     UpdateAction, UpdateEffect, View, WatchMode, WindowEffect, Workspace,
@@ -1057,4 +1057,259 @@ fn a_folder_that_a_moved_route_opens_is_remembered() {
     let effects = workspace.apply(Action::Edit(Edit::MoveIn(ROUTE.to_owned())));
     let remembered = list_of(&effects).expect("the list is saved");
     assert!(remembered.collapsed_folders.is_empty(), "{effects:?}");
+}
+
+fn record(workspace: &mut Workspace, on: bool) -> Vec<Effect> {
+    workspace.apply(Action::Logs(LogsAction::Record(on)))
+}
+
+/// A workspace with one Environment, whose Mock Server was asked to stop and still does.
+fn stopping() -> (Workspace, EnvironmentId) {
+    let mut workspace = workspace(&["/a"]);
+    let id = workspace.environments[0].id;
+    workspace.apply(Action::Server(ServerAction::Start(id)));
+    workspace.apply(Action::Server(ServerAction::Started(id, Ok(3000))));
+    workspace.apply(Action::Server(ServerAction::Stop(id)));
+    assert_eq!(workspace.environments[0].server, Server::Stopping);
+    (workspace, id)
+}
+
+fn starts(effects: &[Effect]) -> bool {
+    effects.iter().any(|effect| {
+        matches!(
+            effect,
+            Effect::Background(BackgroundEffect::Server(_, ServerEffect::Start { .. }))
+        )
+    })
+}
+
+#[test]
+fn recording_switched_on_while_the_server_stops_starts_it_again() {
+    let (mut workspace, id) = stopping();
+    assert!(!starts(&record(&mut workspace, true)));
+    assert_eq!(workspace.environments[0].server, Server::Stopping);
+
+    let effects = workspace.apply(Action::Server(ServerAction::Stopped(id)));
+    assert!(starts(&effects), "{effects:?}");
+    assert_eq!(workspace.environments[0].server, Server::Starting);
+    workspace.apply(Action::Server(ServerAction::Started(id, Ok(3000))));
+    assert!(workspace.environments[0].logs.recording);
+
+    // The next stop is one again.
+    workspace.apply(Action::Server(ServerAction::Stop(id)));
+    let effects = workspace.apply(Action::Server(ServerAction::Stopped(id)));
+    assert!(!starts(&effects), "{effects:?}");
+    assert_eq!(workspace.environments[0].server, Server::Stopped);
+}
+
+#[test]
+fn recording_switched_off_or_an_environment_closed_before_the_stop_is_over_starts_nothing() {
+    let (mut workspace, id) = stopping();
+    record(&mut workspace, true);
+    record(&mut workspace, false);
+    let effects = workspace.apply(Action::Server(ServerAction::Stopped(id)));
+    assert!(!starts(&effects), "{effects:?}");
+    assert_eq!(workspace.environments[0].server, Server::Stopped);
+
+    let (mut workspace, id) = stopping();
+    record(&mut workspace, true);
+    workspace.apply(Action::Save(SaveAction::Close(id)));
+    let effects = workspace.apply(Action::Server(ServerAction::Stopped(id)));
+    assert!(effects.is_empty(), "{effects:?}");
+}
+
+#[test]
+fn recording_goes_off_when_the_start_it_asked_for_fails() {
+    let failed = || Err("port 3000 is in use".to_owned());
+    let (mut stops, id) = stopping();
+    record(&mut stops, true);
+    stops.apply(Action::Server(ServerAction::Stopped(id)));
+    let mut stopped = workspace(&["/a"]);
+    record(&mut stopped, true);
+
+    for mut workspace in [stops, stopped] {
+        let id = workspace.environments[0].id;
+        assert_eq!(workspace.environments[0].server, Server::Starting);
+        workspace.apply(Action::Server(ServerAction::Started(id, failed())));
+        let entry = &workspace.environments[0];
+        assert!(!entry.logs.recording);
+        let reason = "port 3000 is in use".to_owned();
+        assert_eq!(entry.server, Server::Failed(reason));
+    }
+}
+
+/// A change of the settings, and whether the options of a start have it.
+type Preference = (fn(&mut Settings), fn(&Options) -> bool);
+
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+fn options_of_a_restart(workspace: &mut Workspace, id: EnvironmentId) -> Options {
+    let effects = workspace.apply(Action::Server(ServerAction::Restart(id)));
+    let options = effects.into_iter().find_map(|effect| match effect {
+        Effect::Background(BackgroundEffect::Server(_, ServerEffect::Start { options, .. })) => {
+            Some(*options)
+        }
+        _ => None,
+    });
+    workspace.apply(Action::Server(ServerAction::Started(id, Ok(3000))));
+    options.expect("a start")
+}
+
+#[test]
+fn what_a_server_reads_at_its_start_asks_for_a_restart_and_what_it_shares_does_not() {
+    let at_the_start: [Preference; 5] = [
+        (|s| s.faker_seed = Some(7), |o| o.faker_seed == Some(7)),
+        (
+            |s| s.env_vars_prefix = "SHOP_".to_owned(),
+            |o| o.env_vars_prefix == "SHOP_",
+        ),
+        (|s| s.admin_api = true, |o| o.admin_api.is_some()),
+        (|s| s.proxy_verify_tls = true, |o| o.proxy_verify_tls),
+        (|s| s.random_latency = true, |o| o.random_latency),
+    ];
+    let shared: Preference = (|s| s.max_transactions = 7, |o| o.max_transactions == 7);
+    let all = at_the_start.map(|preference| (preference, true));
+    for (at, ((change, arrives), restarts)) in all.into_iter().chain([(shared, false)]).enumerate()
+    {
+        let mut workspace = workspace(&["/a"]);
+        let id = workspace.environments[0].id;
+        workspace.apply(Action::Server(ServerAction::Start(id)));
+        workspace.apply(Action::Server(ServerAction::Started(id, Ok(3000))));
+        assert!(!arrives(&options_of_a_restart(&mut workspace, id)), "{at}");
+
+        let mut settings = workspace.settings.clone();
+        change(&mut settings);
+        workspace.apply(Action::Prefer(Box::new(settings)));
+        assert_eq!(workspace.environments[0].needs_restart, restarts, "{at}");
+        assert!(arrives(&options_of_a_restart(&mut workspace, id)), "{at}");
+        assert!(!workspace.environments[0].needs_restart, "{at}");
+    }
+}
+
+/// What is said of a Mock Server, its main control, what that does and why it is off.
+type Shown = (
+    &'static str,
+    &'static str,
+    Option<fn(&ServerAction) -> bool>,
+    Option<&'static str>,
+);
+
+const START: fn(&ServerAction) -> bool = |a| matches!(a, ServerAction::Start(_));
+const RESTART: fn(&ServerAction) -> bool = |a| matches!(a, ServerAction::Restart(_));
+const STOP: fn(&ServerAction) -> bool = |a| matches!(a, ServerAction::Stop(_));
+
+/// Each state of a Mock Server, and what is shown of it: as it was started, and in need of a
+/// restart.
+fn states() -> [(Server, Shown, Shown); 7] {
+    let same = |server, shown: Shown| (server, shown, shown);
+    let starting = Some("The Mock Server is starting.");
+    let restarting = Some("The Mock Server is restarting.");
+    let stopping = Some("The Mock Server is stopping.");
+    let quick = Server::Restarting {
+        port: 3000,
+        slow: false,
+    };
+    let slow = Server::Restarting {
+        port: 3000,
+        slow: true,
+    };
+    [
+        same(Server::Stopped, ("Stopped", "Start", Some(START), None)),
+        same(Server::Starting, ("Starting", "Starting", None, starting)),
+        (
+            Server::Running { port: 3000 },
+            ("Running", "Stop", Some(STOP), None),
+            ("Needs restart", "Restart", Some(RESTART), None),
+        ),
+        (
+            quick,
+            ("Running", "Restarting", None, restarting),
+            ("Needs restart", "Restarting", None, restarting),
+        ),
+        same(slow, ("Restarting", "Restarting", None, restarting)),
+        same(Server::Stopping, ("Stopping", "Stopping", None, stopping)),
+        same(
+            Server::Failed("no".to_owned()),
+            ("Did not start", "Start", Some(START), None),
+        ),
+    ]
+}
+
+#[test]
+fn every_state_says_what_goes_on_and_what_its_control_does() {
+    let mut workspace = workspace(&["/a"]);
+    for (server, started, stale) in states() {
+        for (needs_restart, (words, control, does, off)) in [(false, started), (true, stale)] {
+            let entry = &mut workspace.environments[0];
+            entry.server = server.clone();
+            entry.needs_restart = needs_restart;
+            let at = format!("{server:?}, needs a restart: {needs_restart}");
+            assert_eq!(entry.status().words(), words, "{at}");
+            let shown = entry.control().expect("a control");
+            assert_eq!(shown.words(), control, "{at}");
+            assert_eq!(shown.why_off().as_deref(), off, "{at}");
+            let action = shown.ready().map(|press| press.action(entry.id));
+            assert_eq!(action.is_some(), does.is_some(), "{at}");
+            assert!(action.zip(does).is_none_or(|(a, is)| is(&a)), "{at}");
+        }
+    }
+
+    workspace.environments[0].server = Server::Stopped;
+    for (content, words) in [
+        (Content::Loading, "Loading"),
+        (Content::Failed("no".to_owned()), "Cannot open"),
+    ] {
+        let entry = &mut workspace.environments[0];
+        entry.content = content;
+        assert_eq!(entry.status().words(), words);
+        assert!(entry.control().is_none());
+        assert!(workspace.control_all().1.is_empty());
+    }
+}
+
+#[test]
+fn the_control_for_all_starts_or_restarts_before_it_stops() {
+    let running = || (Server::Running { port: 3000 }, false);
+    let stale = || (Server::Running { port: 3000 }, true);
+    let cases = [
+        (
+            [(Server::Stopped, false), stale()],
+            "Start",
+            vec![START, RESTART],
+        ),
+        ([(Server::Stopped, false), running()], "Start", vec![START]),
+        ([stale(), running()], "Restart", vec![RESTART]),
+        ([running(), running()], "Stop", vec![STOP, STOP]),
+        ([running(), (Server::Stopping, false)], "Stop", vec![STOP]),
+        (
+            [(Server::Starting, false), (Server::Stopping, false)],
+            "Start",
+            vec![],
+        ),
+        (
+            [
+                (Server::Starting, false),
+                (
+                    Server::Restarting {
+                        port: 3000,
+                        slow: false,
+                    },
+                    false,
+                ),
+            ],
+            "Stop",
+            vec![],
+        ),
+    ];
+    for (servers, words, does) in cases {
+        let at = format!("{servers:?}");
+        let mut workspace = workspace(&["/a", "/b"]);
+        for (entry, (server, stale)) in workspace.environments.iter_mut().zip(servers) {
+            entry.server = server;
+            entry.needs_restart = stale;
+        }
+        let (press, actions) = workspace.control_all();
+        assert_eq!(press.words(), words, "{at}");
+        assert_eq!(actions.len(), does.len(), "{at}");
+        assert!(actions.iter().zip(does).all(|(a, is)| is(a)), "{at}");
+    }
 }

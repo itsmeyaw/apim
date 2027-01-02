@@ -14,8 +14,8 @@ use crate::Window;
 use crate::form::BodyField;
 use crate::motion::{self, side};
 use crate::state::{
-    Action, Document, Entry, HarExport, LogRow, Logs, LogsAction, Notice, OpenEnvironment, Server,
-    ServerAction, after_prefix, local_time,
+    Action, Document, Entry, HarExport, LogRow, Logs, LogsAction, Notice, OpenEnvironment, Status,
+    after_prefix, local_time,
 };
 use crate::theme::{Theme, naming, size, space, syntax};
 use crate::views::commands::Command;
@@ -1136,45 +1136,41 @@ fn detail(window: &Window, environment: &OpenEnvironment, theme: &Theme) -> El {
 fn first_step(window: &Window, environment: &OpenEnvironment, theme: &Theme) -> Option<El> {
     let k = &theme.kit;
     let id = environment.id;
-    match environment.server {
-        Server::Stopped | Server::Failed(_) => {
-            let start = Button::new("Start")
-                .variant(ButtonVariant::Submit)
-                .on_press(send(move || Action::Server(ServerAction::Start(id))))
-                .build(k)
-                .label("Start the Mock Server")
-                .key("start-from-logs");
-            Some(start)
-        }
-        Server::Running { .. } | Server::Restarting { .. } => {
-            let command = environment.sample_command()?;
-            let shown = text(command.clone())
-                .key("sample-command")
-                .font(k.ty.mono)
-                .color(k.c.text_base)
-                .selectable(true)
-                .wrap();
-            let copy = copy_line(window, "Copy", command, k)
-                .label("Copy the command")
-                .key("copy-command");
-            let line = row()
-                .gap(space::NEAR)
-                .items_center()
-                .child(col().min_w(0.0).shrink().child(shown))
-                .child(copy);
-            Some(line)
-        }
-        Server::Starting | Server::Stopping => None,
+    if environment.server.is_up() {
+        let command = environment.sample_command()?;
+        let shown = text(command.clone())
+            .key("sample-command")
+            .font(k.ty.mono)
+            .color(k.c.text_base)
+            .selectable(true)
+            .wrap();
+        let copy = copy_line(window, "Copy", command, k)
+            .label("Copy the command")
+            .key("copy-command");
+        let line = row()
+            .gap(space::NEAR)
+            .items_center()
+            .child(col().min_w(0.0).shrink().child(shown))
+            .child(copy);
+        return Some(line);
     }
+    let press = environment.control()?.ready()?;
+    let start = Button::new(press.words())
+        .variant(ButtonVariant::Submit)
+        .on_press(send(move || Action::Server(press.action(id))))
+        .build(k)
+        .label(press.help())
+        .key("start-from-logs");
+    Some(start)
 }
 
 /// What is shown before the first request.
 fn no_requests(window: &Window, environment: &OpenEnvironment, theme: &Theme) -> El {
     let k = &theme.kit;
-    let hint = if environment.server.is_up() || environment.server == Server::Starting {
-        "Send one to see it here."
-    } else {
-        "Start the Mock Server and send it one."
+    let hint = match environment.status() {
+        Status::Stopped | Status::Failed => "Start the Mock Server and send it one.".to_owned(),
+        Status::Stopping => Status::Stopping.sentence(),
+        _ => "Send one to see it here.".to_owned(),
     };
     let words = says("No requests yet", [muted(hint, theme)], theme);
     let step = first_step(window, environment, theme);
