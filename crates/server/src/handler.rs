@@ -185,6 +185,7 @@ where
         return Ok(unrecorded(response));
     }
     let (head, body) = request.into_parts();
+    let head = Arc::new(head);
     let limit = shared.max_request_body_size;
     // Copies, as the head moves on with the request.
     let (method, uri) = (head.method.clone(), head.uri.clone());

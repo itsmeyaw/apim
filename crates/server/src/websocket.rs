@@ -5,6 +5,7 @@
 //! `server.ts`, MIT licence, see `THIRD_PARTY_NOTICES.md`.
 
 mod broadcast;
+mod follow;
 mod handshake;
 mod push;
 mod session;
@@ -17,10 +18,9 @@ use hyper::Request;
 use hyper::http::request::Parts;
 use mockaw_core::Route;
 use serde_json::{Value, json};
-use tokio::sync::watch;
 use uuid::Uuid;
 
-use self::broadcast::Broadcasts;
+pub(crate) use self::broadcast::Broadcasts;
 pub(crate) use self::handshake::requested;
 use self::session::Session;
 pub(crate) use self::stream::body as streaming_body;
@@ -29,14 +29,6 @@ use crate::request_data::query_params;
 use crate::response::Response;
 use crate::server::Live;
 use crate::transaction::{Headers, redacted};
-
-/// What the connections of one Mock Server share.
-#[derive(Default)]
-pub(crate) struct Sockets {
-    broadcasts: Broadcasts,
-    /// Told when the Environment is replaced.
-    pub(crate) changed: watch::Sender<()>,
-}
 
 /// Where the handler leaves the connection it has accepted, for the task that serves it.
 pub(crate) type Slot = Arc<Mutex<Option<Session>>>;
@@ -117,7 +109,7 @@ pub(crate) fn accept<B>(
     };
     let upgrade = hyper::upgrade::on(&mut request);
     let (head, _) = request.into_parts();
-    let session = Session::new(Arc::clone(live), upgrade, head, peer, route);
+    let session = Session::new(live, upgrade, head, peer, route);
     *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(session);
     response
 }
