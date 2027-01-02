@@ -166,11 +166,13 @@ impl Workspace {
                 format!("{name} is running on port {port}"),
             ),
             Err(reason) => {
+                entry.logs.recording &= !entry.logs.needs_start;
                 let said = format!("{name} did not start: {reason}");
                 (Server::Failed(reason), said)
             }
         };
         entry.server = server;
+        entry.logs.needs_start = false;
         let stale = mem::take(&mut entry.stale);
         let update = stale.then(|| self.update_server(id)).flatten();
         let mut effects: Vec<Effect> = update.into_iter().collect();
@@ -179,13 +181,21 @@ impl Workspace {
     }
 
     fn stopped(&mut self, id: EnvironmentId) -> Vec<Effect> {
-        match self.environment_mut(id) {
-            Some(entry) if entry.server == Server::Stopping => {
-                entry.server = Server::Stopped;
-                vec![WindowEffect::Announce(format!("{} stopped", entry.name())).into()]
-            }
-            _ => Vec::new(),
+        let Some(entry) = self.environment_mut(id) else {
+            return Vec::new();
+        };
+        if entry.server != Server::Stopping {
+            return Vec::new();
         }
+        entry.server = Server::Stopped;
+        let said = format!("{} stopped", entry.name());
+        let mut effects = if entry.logs.needs_start {
+            self.start(id, false)
+        } else {
+            Vec::new()
+        };
+        effects.push(WindowEffect::Announce(said).into());
+        effects
     }
 
     /// Gives a running Mock Server the Environment as it is now. One that is starting gets it

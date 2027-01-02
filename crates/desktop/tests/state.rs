@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use mockaw_core::{Environment, Opened};
 use mockaw_desktop::state::{
     Action, BackgroundEffect, DiskAction, Dismiss, Edit, Effect, EnvironmentId, FileEffect,
-    ImportStep, Install, Job, LibraryAction, MAX_PROBLEMS, OnDisk, Release, Remembered, Report,
-    SaveAction, Server, ServerAction, ServerEffect, Setting, Settings, Step, UpdateAction,
+    ImportStep, Install, Job, LibraryAction, LogsAction, MAX_PROBLEMS, OnDisk, Release, Remembered,
+    Report, SaveAction, Server, ServerAction, ServerEffect, Setting, Settings, Step, UpdateAction,
     UpdateEffect, WatchMode, WindowEffect, Workspace,
 };
 
@@ -614,4 +614,83 @@ fn a_restart_that_takes_long_is_said_to_be_one() {
     assert_eq!(slow(&workspace), Some(false));
     workspace.apply(Action::Server(ServerAction::RestartSlow(id, second)));
     assert_eq!(slow(&workspace), Some(true));
+}
+
+fn record(workspace: &mut Workspace, on: bool) -> Vec<Effect> {
+    workspace.apply(Action::Logs(LogsAction::Record(on)))
+}
+
+/// A workspace with one Environment, whose Mock Server was asked to stop and still does.
+fn stopping() -> (Workspace, EnvironmentId) {
+    let mut workspace = workspace(&["/a"]);
+    let id = workspace.environments[0].id;
+    workspace.apply(Action::Server(ServerAction::Start(id)));
+    workspace.apply(Action::Server(ServerAction::Started(id, Ok(3000))));
+    workspace.apply(Action::Server(ServerAction::Stop(id)));
+    assert_eq!(workspace.environments[0].server, Server::Stopping);
+    (workspace, id)
+}
+
+fn starts(effects: &[Effect]) -> bool {
+    effects.iter().any(|effect| {
+        matches!(
+            effect,
+            Effect::Background(BackgroundEffect::Server(_, ServerEffect::Start { .. }))
+        )
+    })
+}
+
+#[test]
+fn recording_switched_on_while_the_server_stops_starts_it_again() {
+    let (mut workspace, id) = stopping();
+    assert!(!starts(&record(&mut workspace, true)));
+    assert_eq!(workspace.environments[0].server, Server::Stopping);
+
+    let effects = workspace.apply(Action::Server(ServerAction::Stopped(id)));
+    assert!(starts(&effects), "{effects:?}");
+    assert_eq!(workspace.environments[0].server, Server::Starting);
+    workspace.apply(Action::Server(ServerAction::Started(id, Ok(3000))));
+    assert!(workspace.environments[0].logs.recording);
+
+    // The next stop is one again.
+    workspace.apply(Action::Server(ServerAction::Stop(id)));
+    let effects = workspace.apply(Action::Server(ServerAction::Stopped(id)));
+    assert!(!starts(&effects), "{effects:?}");
+    assert_eq!(workspace.environments[0].server, Server::Stopped);
+}
+
+#[test]
+fn recording_switched_off_or_an_environment_closed_before_the_stop_is_over_starts_nothing() {
+    let (mut workspace, id) = stopping();
+    record(&mut workspace, true);
+    record(&mut workspace, false);
+    let effects = workspace.apply(Action::Server(ServerAction::Stopped(id)));
+    assert!(!starts(&effects), "{effects:?}");
+    assert_eq!(workspace.environments[0].server, Server::Stopped);
+
+    let (mut workspace, id) = stopping();
+    record(&mut workspace, true);
+    workspace.apply(Action::Save(SaveAction::Close(id)));
+    let effects = workspace.apply(Action::Server(ServerAction::Stopped(id)));
+    assert!(effects.is_empty(), "{effects:?}");
+}
+
+#[test]
+fn recording_goes_off_when_the_start_it_asked_for_fails() {
+    let failed = || Err("port 3000 is in use".to_owned());
+    let (mut stops, id) = stopping();
+    record(&mut stops, true);
+    stops.apply(Action::Server(ServerAction::Stopped(id)));
+    let mut stopped = workspace(&["/a"]);
+    record(&mut stopped, true);
+
+    for mut workspace in [stops, stopped] {
+        let id = workspace.environments[0].id;
+        assert_eq!(workspace.environments[0].server, Server::Starting);
+        workspace.apply(Action::Server(ServerAction::Started(id, failed())));
+        let entry = &workspace.environments[0];
+        assert!(!entry.logs.recording);
+        let reason = "port 3000 is in use".to_owned();
+        assert_eq!(entry.server, Server::Failed(reason));
+    }
 }

@@ -15,7 +15,8 @@ use std::time::{Duration, Instant};
 use common::{Folder, named, port, shown, wait, window};
 use mockaw_desktop::Window;
 use mockaw_desktop::state::{
-    Action, BackgroundEffect, Effect, LibraryAction, LogsAction, Report, Server, Settings, View,
+    Action, BackgroundEffect, Effect, LibraryAction, LogsAction, Report, Server, ServerAction,
+    Settings, View,
 };
 use rune::{ElementInfo, Key, KeyEvent, Mods, Runtime};
 use serde_json::{Value, json};
@@ -1789,4 +1790,38 @@ fn one_thing_scrolls_in_a_tab_with_a_long_body() {
     settle(&mut rt);
     let again = place(&rt, "response-body");
     assert!(again[1] < moved[1] - 300.0, "{moved:?} {again:?}");
+}
+
+#[test]
+fn record_picked_in_the_menu_while_the_server_stops_records() {
+    let folder = Folder::new();
+    let slow = route(
+        1,
+        "get",
+        "slow",
+        json!({ "body": "late", "latency": 60_000 }),
+    );
+    let file = folder.environment("mock.json", &environment("Mock", 0, &[slow]));
+    let mut rt = started(&folder, &[&file], &["Mock"]);
+    // A request in flight makes the stop take its full time limit.
+    let mut held = TcpStream::connect(("127.0.0.1", port(&rt.state, "Mock"))).expect("a client");
+    held.write_all(b"GET /slow HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .expect("a request");
+    thread::sleep(Duration::from_millis(100));
+    show_logs(&mut rt);
+    let id = named(&rt.state, "Mock").id;
+    rt.update(move |window, tx| window.dispatch(Action::Server(ServerAction::Stop(id)), tx));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(named(&rt.state, "Mock").server, Server::Stopping);
+
+    click(&mut rt, "button", ALL);
+    click(&mut rt, "menuitem", "Record requests as Routes");
+    assert_eq!(named(&rt.state, "Mock").server, Server::Stopping);
+    wait(&mut rt, "the next start", |w| {
+        matches!(named(w, "Mock").server, Server::Running { .. })
+    });
+    assert!(named(&rt.state, "Mock").logs.recording);
+
+    get(port(&rt.state, "Mock"), "/new");
+    wait(&mut rt, "the request", |w| listed(w) > 0);
 }
