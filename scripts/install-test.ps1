@@ -195,10 +195,27 @@ try {
     New-Exe "$root\bin\mockaw.exe" 'mockaw in the app' 0
     New-Item $uninstallKey -Force | Out-Null
     New-ItemProperty $uninstallKey InstallLocation -Value $root | Out-Null
-    Succeeds
-    Assert ((Get-UserPath) -ceq "$kept$root\bin;") "Path: $(Get-UserPath)"
-    Assert (-not (Test-Path $standalone)) 'the old copy is left'
+    Set-Content "$standalone\mine.txt" 'mine'
+    # The old copy runs, as it does for an agent.
+    Copy-Item "$env:WINDIR\System32\PING.EXE" "$standalone\mockaw.exe" -Force
+    $busy = Start-Process "$standalone\mockaw.exe" -ArgumentList '-n', '30', '127.0.0.1' -PassThru -WindowStyle Hidden
+    Start-Sleep 1
+    try { Succeeds }
+    finally {
+        Stop-Process -Id $busy.Id -ErrorAction SilentlyContinue
+        $busy.WaitForExit()
+    }
+    Assert (-not (Test-Path "$standalone\mockaw.exe")) 'the old copy is left'
+    Assert (-not (Test-Path "$standalone\LICENSE")) 'a notice of the old copy is left'
+    Assert ((Get-Content "$standalone\mine.txt") -eq 'mine') 'removed a file of the user'
+    Assert ((Get-UserPath) -ceq "$kept$standalone;$root\bin;") "Path: $(Get-UserPath)"
     Assert ((Find-Mockaw) -eq "$root\bin\mockaw.exe") 'a new terminal does not find the app''s mockaw'
+
+    $case = 'and again, once the file of the user is gone'
+    Remove-Item "$standalone\mine.txt"
+    Succeeds
+    Assert (-not (Test-Path $standalone)) 'the old folder is left'
+    Assert ((Get-UserPath) -ceq "$kept$root\bin;") "Path: $(Get-UserPath)"
 
     foreach ($tampered in 'windows-x64-setup.exe', 'windows-x64.zip') {
         $case = "wrong checksum of the $tampered"

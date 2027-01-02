@@ -105,10 +105,10 @@
             if (Test-Path "$root\bin\mockaw.exe") { $folder = "$root\bin" }
         }
 
+        # Not Expand-Archive: its module does not load where scripts are not allowed.
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [IO.Compression.ZipFile]::ExtractToDirectory($zip, "$tmp\cli")
         if ($folder -eq $standalone) {
-            # Not Expand-Archive: its module does not load where scripts are not allowed.
-            Add-Type -AssemblyName System.IO.Compression.FileSystem
-            [IO.Compression.ZipFile]::ExtractToDirectory($zip, "$tmp\cli")
             New-Item -ItemType Directory $standalone -Force | Out-Null
             Copy-Item "$tmp\cli\*\*" $standalone -Exclude mockaw.exe -Force
             $exe = "$standalone\mockaw.exe"
@@ -124,13 +124,24 @@
             Remove-Item "$exe.old" -Force -ErrorAction SilentlyContinue
         }
         Set-PathEntry $folder
-        # The app brings the command now: the copy from an earlier run goes.
+        # The app brings the command now: what an earlier run put in its own folder goes, and nothing
+        # else there.
         if (-not $cliOnly -and $folder -ne $standalone) {
-            Set-PathEntry $standalone -remove
-            $env:Path = @($env:Path -split ';' | Where-Object { -not (Test-Folder $_ $standalone) }) -join ';'
-            if (Test-Path $standalone) {
-                try { Remove-Item $standalone -Recurse -Force }
-                catch { Write-Warning "Remove $standalone yourself: $_" }
+            $exe = "$standalone\mockaw.exe"
+            # A program that runs can be renamed, but not removed. A later run removes it.
+            if (Test-Path $exe) {
+                try { Move-Item $exe "$exe.old" -Force }
+                catch { Write-Warning "Remove $exe yourself: $_" }
+            }
+            foreach ($name in @(Get-ChildItem "$tmp\cli\*\*" -File | ForEach-Object Name) + 'mockaw.exe.old', 'mockaw.exe.new') {
+                Remove-Item "$standalone\$name" -Force -ErrorAction SilentlyContinue
+            }
+            if ((Test-Path $standalone) -and -not (Get-ChildItem $standalone -Force)) {
+                Remove-Item $standalone -Force -ErrorAction SilentlyContinue
+            }
+            if (-not (Test-Path $standalone)) {
+                Set-PathEntry $standalone -remove
+                $env:Path = @($env:Path -split ';' | Where-Object { -not (Test-Folder $_ $standalone) }) -join ';'
             }
         }
         if (-not ($env:Path -split ';' | Where-Object { Test-Folder $_ $folder })) {
