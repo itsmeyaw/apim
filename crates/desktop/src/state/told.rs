@@ -61,7 +61,7 @@ impl Told {
 pub(super) fn repairs(opened: &mut Opened) -> Vec<Told> {
     let explained = std::mem::take(&mut opened.explained).into_iter();
     explained
-        .map(|full| Told::repair(full, &opened.environment))
+        .map(|repair| Told::repair(repair.words, &opened.environment))
         .collect()
 }
 
@@ -245,6 +245,6 @@ mod tests {
             );
         }
         let full = told.iter().map(|told| &told.full);
-        assert!(full.eq(&explained));
+        assert!(full.eq(explained.iter().map(|repair| &repair.words)));
     }
 }

@@ -6,7 +6,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use mockaw_core::openapi::{self, ImportError, LoadReference, is_specification};
-use mockaw_core::{Environment, OpenError, Opened};
+use mockaw_core::{Environment, Explained, OpenError, Opened};
 
 use crate::client::fetch_text;
 use crate::specification::{MAX_BYTES, is_url, reference_loader};
@@ -21,8 +21,8 @@ pub struct OpenedFile {
     pub text: String,
     /// What the import left out of a specification, one line for each kind.
     pub left_out: Vec<String>,
-    /// What was replaced in an Environment File, worded for a person.
-    pub repairs: Vec<String>,
+    /// What was replaced in an Environment File.
+    pub repairs: Vec<Explained>,
 }
 
 impl OpenedFile {

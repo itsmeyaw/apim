@@ -121,13 +121,15 @@ fn each_repair_is_also_worded_for_a_person() {
         "\"rootChildren[0]\" could not be used and was removed",
     ] {
         assert!(
-            opened.explained.iter().any(|repair| repair == line),
+            opened.explained.iter().any(
+                |repair| repair.words == line && repair.missing == line.contains("was missing")
+            ),
             "{line} not in {:#?}",
             opened.explained
         );
     }
-    let text = opened.explained.join("\n");
-    assert!(!text.contains("is required"), "{text}");
+    let mut all = opened.explained.iter();
+    assert!(!all.any(|repair| repair.words.contains("is required")));
 }
 
 #[test]
@@ -157,7 +159,7 @@ fn what_would_have_been_allowed_is_worded_for_a_person_with_empty_and_not_set() 
         ),
     ] {
         let explained = &opened.explained;
-        assert!(explained.iter().any(|l| l == line), "{explained:#?}");
+        assert!(explained.iter().any(|l| l.words == line), "{explained:#?}");
         // `validate` keeps to Mockoon's wording.
         let repairs = &opened.repairs;
         assert!(repairs.iter().any(|r| r == problem), "{repairs:#?}");

@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use mockaw_core::{Environment, OpenError};
+use mockaw_core::{Environment, Explained, OpenError};
 use mockaw_server::{OpenFailure, OpenedFile, References, open, open_text, recognize};
 use serde_json::{Value, json};
 
@@ -38,7 +38,7 @@ async fn a_specification_comes_with_what_its_import_left_out() {
         opened.left_out,
         ["1 status code(s) that are not a number left out: GET /pets 2XX"]
     );
-    assert_eq!(opened.repairs, [""; 0]);
+    assert_eq!(opened.repairs, []);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -56,7 +56,10 @@ async fn an_environment_file_comes_with_what_was_replaced() {
     assert_eq!(opened.left_out, [""; 0]);
     assert_eq!(
         opened.repairs,
-        ["\"port\" must be a number, so it is now 3000"]
+        [Explained {
+            words: "\"port\" must be a number, so it is now 3000".to_owned(),
+            missing: false
+        }]
     );
 }
 

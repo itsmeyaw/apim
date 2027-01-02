@@ -5,7 +5,7 @@ use std::io::{self, Write as _};
 use std::path::Path;
 
 use mockaw_core::openapi::{self, Format};
-use mockaw_core::{OpenError, replace_file, was_missing};
+use mockaw_core::{OpenError, replace_file};
 use mockaw_server::{OpenFailure, OpenedFile, References};
 
 use crate::{data, unless_closed};
@@ -110,9 +110,9 @@ pub(crate) fn rescue(
 /// What was replaced in a file, in no more lines than someone reads. What was missing is only
 /// counted, as a file written by hand can lack much.
 pub(crate) fn repairs(opened: &OpenedFile) -> Vec<String> {
-    let all = opened.repairs.iter();
-    let (missing, invalid): (Vec<&String>, Vec<&String>) = all.partition(|line| was_missing(line));
-    let mut lines: Vec<String> = invalid.iter().take(REPAIRS).copied().cloned().collect();
+    let (missing, invalid): (Vec<_>, Vec<_>) = opened.repairs.iter().partition(|one| one.missing);
+    let named = invalid.iter().take(REPAIRS);
+    let mut lines: Vec<String> = named.map(|one| one.words.clone()).collect();
     if let Some(more @ 1..) = invalid.len().checked_sub(REPAIRS) {
         lines.push(format!("{more} more invalid value(s) replaced"));
     }
