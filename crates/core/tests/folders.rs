@@ -60,6 +60,24 @@ fn what_took_the_place_of_a_checked_file_is_not_read() {
     assert_eq!(error.to_string(), "it is not a file");
 }
 
+/// Its name differs in case only, which is another folder on a file system that minds case.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_link_to_a_twin_of_the_allowed_folder_is_not_followed() {
+    let root = folders("twin");
+    let (allowed, twin) = (root.join("allowed"), root.join("Allowed"));
+    fs::rename(root.join("in"), &allowed).expect("renames");
+    fs::rename(root.join("out"), &twin).expect("renames");
+    let file = allowed.join("sub/file");
+    let file = file_within(std::slice::from_ref(&allowed), &file).expect("allowed");
+
+    fs::remove_dir_all(allowed.join("sub")).expect("removes");
+    symlink(twin.join("sub"), allowed.join("sub")).expect("links");
+
+    let error = read_real_file(&file, 100).expect_err("not read");
+    assert_eq!(error.to_string(), "another file took its place");
+}
+
 /// Opening a socket fails, and opening a terminal where there is none: neither is tried.
 #[cfg(target_os = "linux")]
 #[test]

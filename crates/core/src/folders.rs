@@ -130,14 +130,22 @@ fn open_by_handle(path: &Path, handles: &Path) -> io::Result<Option<File>> {
         .transpose()
 }
 
-/// Whether both are the same but for upper and lower case, which some file systems ignore.
+/// Whether both are the same but for upper and lower case, and lead through the same files where
+/// they differ, as on a file system that ignores case.
 ///
-/// Safe enough where it is not ignored: only a twin of an allowed folder, such as `Mocks` beside
-/// `mocks`, could be taken for it.
+/// A program that may only write in an allowed folder cannot change what is at or above it, so a
+/// twin of that, such as `Mocks` beside `mocks`, is told apart. Below it, the place is inside.
 #[cfg(target_os = "linux")]
 fn is_spelling(place: &Path, path: &Path) -> bool {
     let lower = |path: &Path| path.to_str().map(str::to_lowercase);
-    place == path || lower(place).is_some_and(|place| Some(place) == lower(path))
+    let same = |(one, other): (&Path, &Path)| {
+        let look = fs::symlink_metadata;
+        one == other
+            || matches!((look(one), look(other)), (Ok(one), Ok(other)) if is_same(&one, &other))
+    };
+    place == path
+        || lower(place).is_some_and(|place| Some(place) == lower(path))
+            && place.ancestors().zip(path.ancestors()).all(same)
 }
 
 /// Opens the file at `path` and then looks whether it is the one there.
@@ -179,14 +187,16 @@ fn is_same(one: &Metadata, other: &Metadata) -> bool {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
+    use std::fs;
     use std::io::ErrorKind;
+    use std::os::unix::fs::symlink;
     use std::path::Path;
 
     use super::{is_spelling, open_and_compare, open_by_handle, read_opened};
 
     #[test]
     fn without_proc_a_file_is_only_read_where_no_folders_are_set() {
-        let file = std::env::current_exe().and_then(std::fs::canonicalize);
+        let file = std::env::current_exe().and_then(fs::canonicalize);
         let file = file.expect("a file");
 
         let refused = open_by_handle(&file, Path::new("/missing")).expect_err("refused");
@@ -198,14 +208,26 @@ mod tests {
     }
 
     #[test]
-    fn a_place_may_differ_from_the_path_in_upper_and_lower_case_only() {
-        let same = |place: &str, path: &str| is_spelling(Path::new(place), Path::new(path));
+    fn a_place_in_another_case_has_to_be_the_same_file() {
+        let folder = std::env::temp_dir().join(format!("mockaw-case-{}", std::process::id()));
+        fs::create_dir_all(&folder).expect("creates");
+        let folder = fs::canonicalize(folder).expect("is there");
+        let at = |name: &str| folder.join(name);
+        // A second name of a file stands in for a file system that ignores case.
+        for (name, other) in [("Ä.json", "ä.JSON"), ("İ", "i\u{307}")] {
+            fs::write(at(name), "").expect("writes");
+            fs::hard_link(at(name), at(other)).expect("links");
+            assert!(is_spelling(&at(name), &at(other)), "{name}");
+        }
+        fs::write(at("a.json"), "").expect("writes");
+        fs::write(at("A.json"), "").expect("writes");
+        symlink("a.json", at("a.JSON")).expect("links");
 
-        assert!(same("/mnt/c/Mocks/Ä.json", "/mnt/c/mocks/ä.JSON"));
-        assert!(!same("/mnt/c/mocks/a.json", "/mnt/c/mocks/b.json"));
-        assert!(!same(
-            "/mnt/c/mocks/a.json (deleted)",
-            "/mnt/c/mocks/a.json"
-        ));
+        // Another file, a link to it, none, another name, and another number of parts.
+        for other in ["A.json", "a.JSON", "A.JSON", "Ä.json", "a.json/b"] {
+            assert!(!is_spelling(&at("a.json"), &at(other)), "{other}");
+        }
+        assert!(!is_spelling(&at("a.json (deleted)"), &at("a.json")));
+        fs::remove_dir_all(folder).expect("removes");
     }
 }
