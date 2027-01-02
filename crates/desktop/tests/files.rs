@@ -1069,3 +1069,43 @@ fn quitting_without_saving_leaves_the_queued_writes_undone() {
     let kind = fs::metadata(&bank_file).expect("still there").file_type();
     assert!(kind.is_fifo(), "the file was written after all");
 }
+
+#[test]
+fn a_change_that_cannot_be_served_stops_the_mock_server_and_says_why() {
+    let folder = Folder::new();
+    let (mut rt, file) = shop_window(&folder);
+    let shop_id = id(&rt.state, "Shop");
+    send(&mut rt, Action::Start(shop_id));
+    wait(&mut rt, "the start", |w| {
+        matches!(named(w, "Shop").server, Server::Running { .. })
+    });
+    let before = port(&rt.state, "Shop");
+
+    let taken = TcpListener::bind("127.0.0.1:0").expect("a port");
+    let busy = taken.local_addr().expect("an address").port();
+    let mut theirs: Value = serde_json::from_str(&with_body(&file, "theirs")).expect("JSON");
+    theirs["port"] = busy.into();
+    fs::write(&file, theirs.to_string()).expect("their change");
+    wait(&mut rt, "the failure", |w| {
+        matches!(named(w, "Shop").server, Server::Failed(_))
+    });
+
+    // What was served before is not served again, as in Mockoon's app.
+    assert!(get(before, "/hello").is_err(), "the old one is gone");
+    let reason = format!("Port {busy} is already in use");
+    assert_eq!(
+        named(&rt.state, "Shop").server,
+        Server::Failed(reason.clone())
+    );
+    assert!(shown(&rt).contains(&reason));
+
+    drop(taken);
+    send(&mut rt, Action::Start(shop_id));
+    wait(&mut rt, "the start", |w| {
+        matches!(named(w, "Shop").server, Server::Running { .. })
+    });
+    assert_eq!(port(&rt.state, "Shop"), busy);
+    let answer = get(busy, "/hello").expect("an answer");
+    assert!(answer.ends_with("theirs"), "{answer}");
+    assert!(!shown(&rt).contains(&reason));
+}
