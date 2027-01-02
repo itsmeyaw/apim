@@ -58,6 +58,7 @@ impl Started {
             }),
             proxy_verify_tls: *proxy_verify_tls,
             random_latency: *random_latency,
+            // What the app has no setting for stays as the server has it.
             ..Options::default()
         }
     }
@@ -94,15 +95,30 @@ impl OpenEnvironment {
     /// What its Mock Server would be started with now.
     fn to_start(&self, settings: &Settings) -> Option<Started> {
         let environment = &self.document()?.environment;
+        // In full, so that for a new setting somebody has to say whether it belongs to a start.
+        let Settings {
+            faker_seed,
+            env_vars_prefix,
+            admin_api,
+            proxy_verify_tls,
+            random_latency,
+            // A running Mock Server shares the list that this limits.
+            max_transactions: _,
+            theme: _,
+            watch: _,
+            storage_folder: _,
+            check_for_updates: _,
+            mockoon_offered: _,
+        } = settings;
         Some(Started {
             hostname: environment.hostname.clone(),
             port: environment.port,
             tls: environment.tls_options.clone(),
-            faker_seed: settings.faker_seed,
-            env_vars_prefix: settings.env_vars_prefix.clone(),
-            admin_api: settings.admin_api,
-            proxy_verify_tls: settings.proxy_verify_tls,
-            random_latency: settings.random_latency,
+            faker_seed: *faker_seed,
+            env_vars_prefix: env_vars_prefix.clone(),
+            admin_api: *admin_api,
+            proxy_verify_tls: *proxy_verify_tls,
+            random_latency: *random_latency,
         })
     }
 
