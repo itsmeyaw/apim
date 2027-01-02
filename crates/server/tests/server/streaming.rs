@@ -10,6 +10,7 @@ use tokio::net::TcpStream;
 use tokio::task::yield_now;
 use tokio::time::timeout;
 
+use crate::callbacks::until;
 use crate::support::{
     Server, environment, is_first_again, positions, response, route, start, start_with, tasks,
     until_tasks,
@@ -225,6 +226,27 @@ async fn a_client_that_leaves_ends_its_stream_and_its_transaction_is_kept() {
         "{sent}"
     );
     assert_eq!(transaction.status, 200);
+}
+
+#[tokio::test]
+async fn a_stream_from_before_a_reset_is_not_kept_after_it() {
+    let server = start(&[stream("uni", "UNICAST", &["u;"])], json!({})).await;
+    let mut client = Client::get(server.address(), "/uni").await;
+    client.chunks(1).await;
+
+    server.server.reset().expect("resets");
+    let count = client.parts().1.len();
+    client.chunks(count + 1).await;
+    drop(client);
+    // The owner is told after the Transaction is kept or dropped.
+    until(|| {
+        let events = server.events.lock().expect("lock");
+        let told = |event: &Event| matches!(event, Event::Transaction(_));
+        events.iter().any(told).then_some(())
+    })
+    .await;
+
+    assert!(server.server.transactions().list().is_empty());
 }
 
 #[tokio::test]

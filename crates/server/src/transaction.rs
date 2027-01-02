@@ -11,14 +11,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use hyper::StatusCode;
 use hyper::body::Bytes;
-use hyper::header::{self, HeaderMap, HeaderValue};
-use hyper::http::request::Parts;
+use hyper::header::{HeaderMap, HeaderValue};
 use serde_json::{Map, Value, json};
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
 use crate::request_data::{query_params, separator};
-use crate::response::{BINARY_BODY, Logged, Response};
+use crate::response::BINARY_BODY;
 
 /// How many Transactions a Mock Server keeps unless told otherwise.
 pub const MAX_TRANSACTIONS: usize = 1000;
@@ -146,6 +145,12 @@ impl Body {
         }
     }
 
+    /// All of a body.
+    pub(crate) fn whole(bytes: Bytes, encoding: Option<HeaderValue>) -> Self {
+        let length = bytes.len();
+        Self::new(bytes, Some(length), encoding)
+    }
+
     /// How long the body was before any decompression, if that is known.
     pub(crate) fn length(&self) -> Option<usize> {
         self.length
@@ -223,33 +228,6 @@ pub(crate) fn new_uuid() -> Uuid {
 }
 
 impl Transaction {
-    /// Takes what `response` carries for it. The bodies not known yet are left to the caller,
-    /// and so is the response, which is handed back.
-    pub(crate) fn new(head: &Parts, mut response: Response, proxied: bool) -> (Self, Response) {
-        let logged = response.extensions_mut().remove::<Logged>();
-        let route = response.extensions_mut().remove::<Matched>();
-        let encoding = response.headers().get(header::CONTENT_ENCODING);
-        let response_body = logged
-            .map(|Logged(bytes)| Body::new(bytes.clone(), Some(bytes.len()), encoding.cloned()));
-        let transaction = Self {
-            uuid: new_uuid(),
-            time: SystemTime::now(),
-            duration: Duration::ZERO,
-            method: head.method.as_str().to_owned(),
-            path: head.uri.path().to_owned(),
-            query: head.uri.query().unwrap_or("").to_owned(),
-            request_headers: Headers::new(&head.headers),
-            request_body: None,
-            status: response.status().as_u16(),
-            response_headers: Headers::new(response.headers()),
-            response_body,
-            route,
-            proxied,
-            callback: None,
-        };
-        (transaction, response)
-    }
-
     /// The status in words, such as `Not Found`.
     pub fn status_message(&self) -> &'static str {
         if self.callback.is_some() && self.status == 0 {
@@ -405,7 +383,7 @@ impl Transactions {
         let over = kept.len().saturating_sub(limit);
         let evicted: Vec<_> = kept.drain(..over).collect();
         drop(kept);
-        // Freed only now, as in `push`.
+        // Freed only now, as in `push_if`.
         drop(evicted);
     }
 
@@ -419,10 +397,6 @@ impl Transactions {
 
     pub fn clear(&self) {
         self.kept().clear();
-    }
-
-    pub(crate) fn push(&self, transaction: Arc<Transaction>) {
-        self.push_if(transaction, || true);
     }
 
     /// Adds `transaction` if `wanted`, which is asked while nothing else can change the list.

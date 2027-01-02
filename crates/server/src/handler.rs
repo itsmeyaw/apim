@@ -5,7 +5,7 @@ use std::convert::Infallible;
 use std::io;
 use std::net::IpAddr;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use http_body_util::Full;
 use hyper::body::{Body, Bytes};
@@ -24,15 +24,15 @@ use crate::data_bucket::body_text;
 use crate::events::{Event, Events, RouteRef};
 use crate::file::{self, FileAccess, Unserved};
 use crate::proxy::Proxy;
-use crate::record::{Copied, Tee, record};
+use crate::record::{Copied, Recorder, Tee, unrecorded};
 use crate::request::{dedup_slashes, read_body, streamed_body, undecodable_segment};
 use crate::request_data::RequestData;
-use crate::response::{self, BoxError, Response};
+use crate::response::{self, BoxError, Outgoing, Response};
 use crate::routing::{Compiled, Hit, Routes};
 use crate::rules::{Counters, Looked};
 use crate::server::{Live, Options};
 use crate::template::{Scope, Templates};
-use crate::transaction::{Matched, Transaction};
+use crate::transaction::Matched;
 use crate::websocket;
 
 /// What a header whose Template fails is given instead, as in Mockoon.
@@ -187,16 +187,18 @@ pub(crate) async fn handle<B>(
     peer: IpAddr,
     socket: websocket::Slot,
     request: Request<B>,
-) -> Result<Response, Infallible>
+) -> Result<Outgoing, Infallible>
 where
     B: Body<Data = Bytes> + Send + Sync + Unpin + 'static,
     B::Error: Into<BoxError>,
 {
-    let started = Instant::now();
     let shared = live.current();
+    let recorder = Recorder::start(live, shared);
+    let (live, shared) = (&recorder.live, &recorder.shared);
     // Without a WebSocket Route an upgrade request is answered as any other.
     if shared.routes.has_web_sockets() && websocket::requested(request.headers()) {
-        return Ok(websocket::accept(&live, &shared, peer, request, &socket));
+        let response = websocket::accept(live, shared, peer, request, &socket);
+        return Ok(unrecorded(response));
     }
     let (head, body) = request.into_parts();
     let limit = shared.max_request_body_size;
@@ -210,7 +212,7 @@ where
                 Ok(body) => {
                     let (body, sent) = Tee::new(body);
                     let data = RequestData::new(head, Bytes::new(), peer);
-                    let response = forward(&shared, proxy, &data, body).await;
+                    let response = forward(shared, proxy, &data, body).await;
                     (response, data.head, Some(sent), true)
                 }
                 Err(error) => (response::refuse(&error), head, None, false),
@@ -219,7 +221,7 @@ where
                 Ok(body) => {
                     let sent = Copied::whole(&body);
                     let mut data = RequestData::new(head, body, peer);
-                    let (response, proxied) = serve(&live, &shared, &mut data, own).await;
+                    let (response, proxied) = serve(live, shared, &mut data, own).await;
                     (response, data.head, Some(sent), proxied)
                 }
                 Err(error) => (response::refuse(&error), head, None, false),
@@ -227,11 +229,9 @@ where
         };
     // Mockoon records nothing under the Admin API's path, even with the API disabled.
     if head.uri.path().starts_with(admin::PREFIX) {
-        return Ok(response);
+        return Ok(unrecorded(response));
     }
-    let (mut transaction, response) = Transaction::new(&head, response, proxied);
-    transaction.duration = started.elapsed();
-    Ok(record(live, shared, transaction, sent, response))
+    Ok(recorder.received(&head, sent, response, proxied))
 }
 
 /// Answers a request that was read in full, and says whether it was forwarded after all.
@@ -365,7 +365,7 @@ async fn serve_route(
         response::add_route_metadata(&mut headers, route.uuid(), number, &chosen.uuid);
     }
     let matched = |mut response: Response| {
-        response.extensions_mut().insert(Matched {
+        response.body_mut().route = Some(Matched {
             route_uuid: route.uuid().to_owned(),
             response_uuid: chosen.uuid.clone(),
             path: route.path().to_owned(),

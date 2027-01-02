@@ -25,7 +25,7 @@ use tokio::time::{Instant, interval_at};
 
 use crate::query;
 use crate::request_data::{RequestData, query_params};
-use crate::response::{self, BoxError, Response};
+use crate::response::{self, BoxError, Response, Shown};
 use crate::server::Live;
 use crate::transaction::Transaction;
 
@@ -314,9 +314,8 @@ fn events(live: &Arc<Live>, mut headers: HeaderMap, parameters: &Value) -> Respo
         headers.insert(name, HeaderValue::from_static(value));
     }
     headers.insert("x-accel-buffering", HeaderValue::from_static("no"));
-    let mut response = hyper::Response::new(Stream(receiver).boxed());
-    *response.headers_mut() = headers;
-    response
+    let body = Stream(receiver).boxed();
+    response::boxed(StatusCode::OK, headers, body, Shown::Nothing)
 }
 
 /// A response body that is sent as it is produced.

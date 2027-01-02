@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use mockaw_server::{Event, MAX_STORED_BODY, Options, Transaction};
+use mockaw_server::{AdminApi, Event, MAX_STORED_BODY, Options, Transaction};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
@@ -792,4 +792,61 @@ async fn a_callback_has_a_time_limit() {
     let record = records(&server, 1).await.remove(0);
     let entry = record.log_entry();
     assert_eq!(entry["response"]["body"], "no answer within 60 seconds");
+}
+
+/// Gives a server whose Callback has arrived at a target that has not answered yet.
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+async fn with_a_callback_on_its_way() -> (Server, TcpStream) {
+    let target = TcpListener::bind("127.0.0.1:0").await.expect("binds");
+    let uri = format!("http://{}/slow", target.local_addr().expect("address"));
+    let options = Options {
+        admin_api: Some(AdminApi {
+            token: Some("test-token".to_owned()),
+            cors_origins: Vec::new(),
+        }),
+        ..Options::default()
+    };
+    let routes = [calling("go", "answered", &[("slow", 0)], json!({}))];
+    let callbacks = json!({ "callbacks": [callback("slow", "get", &uri, json!({}))] });
+    let server = start_with(environment(&routes, callbacks), options).await;
+    server.get("/go").await;
+    let (mut sent, _) = target.accept().await.expect("sent");
+    read_request(&mut sent).await.expect("a Callback");
+    (server, sent)
+}
+
+#[tokio::test]
+async fn a_callback_sent_before_a_reset_is_not_kept_after_it() {
+    let (server, mut sent) = with_a_callback_on_its_way().await;
+
+    server.server.reset().expect("resets");
+    sent.write_all(OK.as_bytes()).await.expect("answers");
+    // The event comes after the record is kept or dropped.
+    until(|| {
+        let events = server.events.lock().expect("lock");
+        events
+            .iter()
+            .any(|e| matches!(e, Event::Transaction(t) if t.callback.is_some()))
+            .then_some(())
+    })
+    .await;
+
+    let kept = server.server.transactions().list();
+    assert!(kept.is_empty(), "{kept:?}");
+}
+
+#[tokio::test]
+async fn a_callback_sent_before_a_purge_is_kept_after_it() {
+    for what in ["logs", "state"] {
+        let (server, mut sent) = with_a_callback_on_its_way().await;
+        let path = format!("/mockoon-admin/{what}/purge");
+        let purge = post(&path, "Authorization: Bearer test-token\r\n", "");
+        assert_eq!(send(server.address(), &purge).await.status, 200);
+
+        sent.write_all(OK.as_bytes()).await.expect("answers");
+
+        records(&server, 1).await;
+        // The request that led to it was answered before the purge.
+        assert_eq!(server.server.transactions().list().len(), 1, "{what}");
+    }
 }
