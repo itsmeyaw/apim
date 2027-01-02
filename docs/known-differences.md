@@ -363,6 +363,8 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
   data, sent both as text and as data.
 - Ports in messages are the ones really listened on.
 - The tool descriptions are our own.
+- A tool refuses an argument that it does not have, and names it. `null` for an optional argument
+  is the same as leaving it out.
 - A message of more than 4 MiB ends the program.
 - No tool reads a file over 64 MiB. `list_mocks` names those it leaves out.
 - `get_guide` gives the guide of `mockaw skill`, and the server's `instructions` point to it.

@@ -1,23 +1,67 @@
-//! What a running mock has received, and putting it back to how it was at its start.
+//! `get_requests`: what a running mock has received.
 
 use mockaw_server::Transaction;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::limit::{self, cut_strings};
-use super::{Done, Mocks};
+use super::schema::{array, integer, kind, object, only, reads, told, uuid};
+use super::{Done, Mocks, Tool, arguments};
 
 /// How many requests each mock keeps, so that memory stays low.
 pub(super) const KEPT: usize = 100;
+/// How many are given when the client does not say.
+const GIVEN: usize = 10;
 /// Bytes of each text of a request in a result.
 const TEXT: usize = 4096;
 
 #[derive(Deserialize)]
-pub(super) struct Requests {
+struct Requests {
     uuid: String,
     method: Option<String>,
     path: Option<String>,
     limit: Option<usize>,
+}
+
+pub(super) fn tool() -> Tool {
+    Tool {
+        name: "get_requests",
+        description: limit::description(&format!(
+            "Gives the requests that a mock started in this session received, newest \
+             first, each with the answer it got, as in the log: secret headers are \
+             hidden. Each mock keeps its newest {KEPT}.",
+        )),
+        input: only(
+            json!({
+                "uuid": uuid(),
+                "method": told("string", "Only requests with this method"),
+                "path": told(
+                    "string",
+                    "Only requests to this path, such as /users/42, or answered by the Route \
+                     with this path, such as /users/:id",
+                ),
+                "limit": integer(
+                    0,
+                    None,
+                    &format!("How many to give, at most {KEPT}; {GIVEN} without it"),
+                ),
+            }),
+            &["uuid"],
+        ),
+        output: object(
+            json!({
+                "requests": array(&kind("object")),
+                "matching": told("integer", "How many of the kept requests pass the filters"),
+                "kept": told("integer", "How many requests are kept"),
+                "cut": told("string", "What was left out and why"),
+            }),
+            &["requests", "matching", "kept"],
+        ),
+        annotations: reads(false),
+        action: |mocks, given| {
+            Box::pin(async move { mocks.requests(&arguments::<Requests>(given)?) })
+        },
+    }
 }
 
 impl Requests {
@@ -47,10 +91,10 @@ fn entry(request: &Transaction) -> Value {
 }
 
 impl Mocks {
-    pub(super) fn requests(&self, asked: &Requests) -> Result<Done, String> {
+    fn requests(&self, asked: &Requests) -> Result<Done, String> {
         let kept = self.find(&asked.uuid)?.server.transactions().list();
         let matching: Vec<_> = kept.iter().filter(|one| asked.wants(one)).collect();
-        let wanted = asked.limit.unwrap_or(10).clamp(1, KEPT);
+        let wanted = asked.limit.unwrap_or(GIVEN).clamp(1, KEPT);
         let wanted = wanted.min(matching.len());
 
         let mut size = 0;
@@ -84,21 +128,5 @@ impl Mocks {
             data["cut"] = cut.join(" ").into();
         }
         Ok(Done::new(data.to_string(), data))
-    }
-
-    pub(super) fn reset(&self, uuid: &str) -> Result<Done, String> {
-        let running = self.find(uuid)?;
-        let name = &running.name;
-        let reset = running.server.reset();
-        reset.map_err(|error| format!("Failed to reset mock server '{name}': {error}"))?;
-        running.log.info("Server reset");
-        Ok(Done::new(
-            format!(
-                "Mock server '{name}' was reset: Data Buckets, sequences and global variables are \
-                 as after a start. A connection that stays open keeps its own count (UNICAST, \
-                 replies). Its requests were cleared too."
-            ),
-            json!({ "uuid": uuid, "name": name, "requestsCleared": true }),
-        ))
     }
 }

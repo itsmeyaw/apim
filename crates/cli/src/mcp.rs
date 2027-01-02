@@ -4,7 +4,6 @@
 //! Both kinds of client are served: those that open with `initialize` (up to 2025-11-25) and those
 //! that name the version with each request (2026-07-28). Only protocol messages go to stdout.
 
-mod definitions;
 mod tools;
 
 use std::io::{self, BufRead as _, IsTerminal as _, Read as _, Write as _};
@@ -123,7 +122,7 @@ async fn dispatch(mocks: &mut Mocks, method: &str, params: &Value) -> Result<Val
             "capabilities": { "tools": {} },
             "instructions": INSTRUCTIONS,
         }))),
-        "tools/list" => Ok(cached(json!({ "tools": definitions::definitions() }))),
+        "tools/list" => Ok(cached(json!({ "tools": tools::definitions() }))),
         "tools/call" => {
             let name = params["name"].as_str().unwrap_or_default();
             let outcome = mocks.call(name, &params["arguments"]).await;
