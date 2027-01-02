@@ -17,9 +17,10 @@ use tokio::time::sleep;
 
 use crate::admin;
 use crate::callback::{self, Triggered};
+use crate::content::{Content, Contents, unservable};
 use crate::cors;
 use crate::crud;
-use crate::data_bucket::{Bucket, body_text};
+use crate::data_bucket::body_text;
 use crate::events::{Event, Events, RouteRef};
 use crate::file::{self, FileAccess, Unserved};
 use crate::proxy::Proxy;
@@ -30,7 +31,7 @@ use crate::response::{self, BoxError, Response};
 use crate::routing::{Compiled, Hit, Routes};
 use crate::rules::{Counters, Looked};
 use crate::server::{Live, Options};
-use crate::template::{Rendered, Scope, Templates};
+use crate::template::{Scope, Templates};
 use crate::transaction::{Matched, Transaction};
 use crate::websocket;
 
@@ -129,19 +130,13 @@ impl Shared {
         }
     }
 
-    /// A Response's body, its Template rendered unless the Response says not to.
-    fn render_body<'a>(&self, response: &'a RouteResponse, request: &RequestData) -> Rendered<'a> {
-        if response.disable_templating {
-            return Rendered {
-                text: Ok(Cow::Borrowed(&response.body)),
-                status: None,
-            };
+    /// What Responses and Callbacks send for `request`.
+    pub(crate) fn contents<'a>(&'a self, request: &'a RequestData) -> Contents<'a> {
+        Contents {
+            templates: &self.templates,
+            files: &self.files,
+            request,
         }
-        let scope = Scope {
-            request: Some(request),
-            response: true,
-        };
-        self.templates.render(&response.body, scope)
     }
 
     /// What a CRUD Route does with its Data Bucket: the status if the operation has one of its
@@ -154,7 +149,7 @@ impl Shared {
         headers: &mut HeaderMap,
     ) -> Option<Result<CrudAnswer, (StatusCode, String)>> {
         let operation = hit.operation?;
-        let bucket = data_bucket_of(&self.templates, chosen, request)?;
+        let bucket = self.contents(request).data_bucket(chosen)?;
         response::set_content_type(headers, "application/json");
         let call = crud::Call {
             templates: &self.templates,
@@ -170,10 +165,7 @@ impl Shared {
         }
         Some(match body_text(&answer.body) {
             Ok(body) => Ok((answer.status, Cow::Owned(body.into_owned()))),
-            Err(error) => Err((
-                StatusCode::INTERNAL_SERVER_ERROR,
-                unservable(&error.to_string()),
-            )),
+            Err(error) => Err((StatusCode::INTERNAL_SERVER_ERROR, unservable(&error))),
         })
     }
 
@@ -395,20 +387,13 @@ async fn serve_route(
                 body,
             ))
         }
-        // A file Response without a path gives its inline body, as in Mockoon.
-        Some(status) if chosen.body_type == BodyType::File && !chosen.file_path.is_empty() => {
-            file::respond(shared, chosen, request, status, &mut headers).await
-        }
-        Some(status) => shared
-            .crud(&hit, (number, chosen), request, &mut headers)
-            .map_or_else(
-                || inline(shared, chosen, request, status),
-                |answer| answer.map(|(own, body)| (own.unwrap_or(status), body)),
-            )
-            .map(|(status, body)| {
-                let headers = std::mem::take(&mut headers);
+        Some(status) => match shared.crud(&hit, (number, chosen), request, &mut headers) {
+            Some(answer) => answer.map(|(own, body)| {
+                let (status, headers) = (own.unwrap_or(status), std::mem::take(&mut headers));
                 send_body(written, &request.head.method, status, headers, &body)
             }),
+            None => send_content(shared, chosen, request, (status, written), &mut headers).await,
+        },
     };
     let (status, message) = match answered {
         Ok(mut response) => {
@@ -425,6 +410,38 @@ async fn serve_route(
     };
     shared.report_route(route, message.clone());
     matched(response::text(status, headers, &message))
+}
+
+/// Sends what the Response holds. `Err` is the status to answer with and why.
+async fn send_content(
+    shared: &Shared,
+    chosen: &RouteResponse,
+    request: &RequestData,
+    (status, written): (StatusCode, bool),
+    headers: &mut HeaderMap,
+) -> Result<Response, (StatusCode, String)> {
+    let answer = shared.contents(request).answer(chosen).await;
+    if let Some(file) = &answer.file {
+        file::describe(headers, chosen, file);
+    }
+    let status = answer.status.unwrap_or(status);
+    match answer.content {
+        Ok(Content::Text(body)) => {
+            let headers = std::mem::take(headers);
+            Ok(send_body(
+                written,
+                &request.head.method,
+                status,
+                headers,
+                &body,
+            ))
+        }
+        Ok(Content::File(file, size)) => {
+            let mime = answer.file.and_then(|file| file.mime);
+            Ok(file::stream((file, size), mime, request, status, headers))
+        }
+        Err(message) => Err((status, message)),
+    }
 }
 
 fn send_body(
@@ -461,51 +478,3 @@ fn add_response_headers(
 
 /// The status a CRUD operation sets, if any, and the body.
 type CrudAnswer = (Option<StatusCode>, Cow<'static, str>);
-
-/// The Data Bucket a Response takes its body from.
-fn data_bucket_of(
-    templates: &Templates,
-    chosen: &RouteResponse,
-    request: &RequestData,
-) -> Option<Arc<Bucket>> {
-    let named = chosen.body_type == BodyType::DataBucket && !chosen.data_bucket_id.is_empty();
-    named
-        .then(|| templates.data_bucket(&chosen.data_bucket_id, request))
-        .flatten()
-}
-
-fn unservable(problem: &str) -> String {
-    format!("Error while serving the content: {problem}")
-}
-
-/// The status and rendered inline body of a Response, or the status to answer with and why it
-/// cannot be served.
-pub(crate) fn inline<'a>(
-    shared: &Shared,
-    chosen: &'a RouteResponse,
-    request: &RequestData,
-    status: StatusCode,
-) -> Result<(StatusCode, Cow<'a, str>), (StatusCode, String)> {
-    let failed = |problem: &str| (StatusCode::INTERNAL_SERVER_ERROR, unservable(problem));
-    if chosen.body_type == BodyType::DataBucket && !chosen.data_bucket_id.is_empty() {
-        // Without the Data Bucket, the body is sent as written.
-        let content =
-            data_bucket_of(&shared.templates, chosen, request).and_then(|bucket| bucket.content());
-        let Some(content) = content else {
-            return Ok((status, Cow::Borrowed(&chosen.body)));
-        };
-        let body = body_text(&content.value).map_err(|error| failed(&error.to_string()))?;
-        return Ok((status, Cow::Owned(body.into_owned())));
-    }
-    let rendered = shared.render_body(chosen, request);
-    let status = match rendered.status {
-        Some(code) => response::status(code)
-            .ok_or_else(|| failed(&format!("status {code} cannot be sent")))?,
-        None => status,
-    };
-    // A Template that fails is answered with the Response's status, as Mockoon does.
-    match rendered.text {
-        Ok(body) => Ok((status, body)),
-        Err(error) => Err((status, unservable(&error.to_string()))),
-    }
-}

@@ -2,6 +2,7 @@
 
 mod admin;
 mod callbacks;
+mod content;
 mod crud;
 mod faker;
 mod files;

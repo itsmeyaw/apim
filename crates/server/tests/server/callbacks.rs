@@ -149,7 +149,7 @@ fn post(path: &str, headers: &str, body: &str) -> String {
 
 /// Waits until `found` gives something.
 #[expect(clippy::expect_used, reason = "a test helper fails the test")]
-async fn until<T>(mut found: impl FnMut() -> Option<T>) -> T {
+pub(crate) async fn until<T>(mut found: impl FnMut() -> Option<T>) -> T {
     let waiting = async {
         loop {
             if let Some(found) = found() {

@@ -5,6 +5,7 @@
 mod admin;
 mod callback;
 mod client;
+mod content;
 mod cors;
 mod crud;
 mod data_bucket;

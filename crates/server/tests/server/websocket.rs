@@ -44,9 +44,9 @@ fn socket(endpoint: &str, responses: &[Value], changes: Value) -> Value {
     route
 }
 
-type Client = WebSocketStream<TcpStream>;
+pub(crate) type Client = WebSocketStream<TcpStream>;
 
-async fn connect(address: SocketAddr, path: &str) -> Client {
+pub(crate) async fn connect(address: SocketAddr, path: &str) -> Client {
     connect_with(address, path, &[]).await
 }
 
@@ -65,7 +65,7 @@ async fn connect_with(address: SocketAddr, path: &str, headers: &[(&str, &str)])
 }
 
 #[expect(clippy::expect_used, reason = "a test helper fails the test")]
-async fn say(client: &mut Client, text: &str) {
+pub(crate) async fn say(client: &mut Client, text: &str) {
     client.send(Message::text(text)).await.expect("sends");
 }
 
@@ -84,7 +84,7 @@ async fn next(client: &mut Client) -> Message {
 }
 
 #[expect(clippy::expect_used, reason = "a test helper fails the test")]
-async fn hear(client: &mut Client) -> String {
+pub(crate) async fn hear(client: &mut Client) -> String {
     let message = next(client).await;
     message.into_text().expect("text").as_str().to_owned()
 }

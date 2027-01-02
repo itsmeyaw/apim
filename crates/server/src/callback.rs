@@ -12,14 +12,13 @@ use http_body_util::{BodyExt as _, Full};
 use hyper::body::{Bytes, Incoming};
 use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
 use hyper::{Method, Request, StatusCode, Uri};
-use mockaw_core::{BodyType, Callback, CallbackInvocation};
+use mockaw_core::{Callback, CallbackInvocation};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::{sleep, timeout};
 
 use crate::client::{HttpClient, causes, proxy_client, resolve_url};
-use crate::data_bucket::body_text;
+use crate::content::{self, Problem};
 use crate::events::Event;
-use crate::file;
 use crate::handler::Shared;
 use crate::proxy::set_headers;
 use crate::query::parse_int;
@@ -351,53 +350,31 @@ impl Job {
     /// The body as the Callback describes it. `headers` may get the file's content type.
     async fn body(&self, request: &RequestData, headers: &mut HeaderMap) -> Result<Sent, String> {
         let callback = self.callback();
-        let templated = |source: &str| {
-            if !self.templating {
-                return Ok(Sent::As(Bytes::copy_from_slice(source.as_bytes())));
-            }
-            let text = self.render(source, request);
-            let text = text.map_err(|error| self.failure(&error))?;
-            Ok(Sent::As(Bytes::from(text.into_owned())))
+        let file = content::sends_file(callback);
+        let _reading = if file {
+            // Never closed.
+            self.live.callbacks.reading.acquire().await.ok()
+        } else {
+            None
         };
-        match callback.body_type {
-            BodyType::DataBucket if !callback.data_bucket_id.is_empty() => {
-                let bucket = self
-                    .shared
-                    .templates
-                    .data_bucket(&callback.data_bucket_id, request);
-                let Some(content) = bucket.and_then(|bucket| bucket.content()) else {
-                    // Without the Data Bucket, the body is sent as written.
-                    return Ok(Sent::As(Bytes::copy_from_slice(callback.body.as_bytes())));
-                };
-                let text = body_text(&content.value).map_err(|error| self.failure(&error))?;
-                Ok(Sent::As(Bytes::from(text.into_owned())))
-            }
-            BodyType::File if !callback.file_path.is_empty() => {
-                // Never closed.
-                let _reading = self.live.callbacks.reading.acquire().await;
-                let (content, mime) = file::read(&self.shared, &callback.file_path, request)
-                    .await
-                    .map_err(|problem| {
-                        format!(
-                            "Error while attaching file to callback request: {problem} \
-                             (callback `{}`)",
-                            callback.name
-                        )
-                    })?;
-                if !callback.send_file_as_body {
-                    return Ok(Sent::Form(content.into()));
-                }
-                if let Some(mime) = mime.and_then(|mime| HeaderValue::from_str(mime).ok()) {
-                    headers.entry(header::CONTENT_TYPE).or_insert(mime);
-                }
-                if self.templating && mime.is_some_and(file::is_templated) {
-                    templated(&String::from_utf8_lossy(&content))
-                } else {
-                    Ok(Sent::As(content.into()))
-                }
-            }
-            _ => templated(&callback.body),
+        let made = self.shared.contents(request);
+        let (body, mime) = made
+            .callback(callback, self.templating)
+            .await
+            .map_err(|problem| match problem {
+                Problem::File(problem) => format!(
+                    "Error while attaching file to callback request: {problem} (callback `{}`)",
+                    callback.name
+                ),
+                Problem::Body(problem) => self.failure(&problem),
+            })?;
+        if file && !callback.send_file_as_body {
+            return Ok(Sent::Form(body));
         }
+        if let Some(mime) = mime.and_then(|mime| HeaderValue::from_str(mime).ok()) {
+            headers.entry(header::CONTENT_TYPE).or_insert(mime);
+        }
+        Ok(Sent::As(body))
     }
 
     /// Keeps the Transaction and tells the owner.
