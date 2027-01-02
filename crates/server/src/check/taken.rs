@@ -23,7 +23,7 @@ pub struct Taken<'a> {
 
 /// The Routes some of whose requests an earlier one takes, by UUID. Switched off Routes count as the
 /// others do. A `FALLBACK` Route passes on what fulfils no Rule, so it never takes all, and nothing
-/// without Rules.
+/// without Rules. What its Rules ask for is not looked at, so one that nothing fulfils counts too.
 pub fn taken_routes(environment: &Environment) -> HashMap<&str, Taken<'_>> {
     let mut found = HashMap::new();
     // WebSocket Routes are asked for apart from the others.
