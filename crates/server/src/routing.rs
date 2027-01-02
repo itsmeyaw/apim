@@ -64,18 +64,16 @@ impl Compiled {
         Ok(found)
     }
 
-    /// The match of a path, for a Route that does not look at the method.
-    fn hit(&self) -> Hit<'_> {
-        Hit {
+    /// The parameters of a path this Route matches, as Templates and Rules read them. For a Route
+    /// that does not look at the method.
+    pub(crate) fn template_params(&self, path: &str) -> Object {
+        let hit = Hit {
             route: self,
             pattern: &self.pattern,
+            path,
             operation: None,
-        }
-    }
-
-    /// The parameters of a path this Route matches, as Templates and Rules read them.
-    pub(crate) fn template_params(&self, path: &str) -> Object {
-        self.hit().template_params(path)
+        };
+        hit.template_params()
     }
 
     /// The Response of a WebSocket Route for this request, which is its `number`th, and the
@@ -117,11 +115,12 @@ impl Compiled {
     }
 
     /// The ways this request matches: a CRUD Route has one for its list and one for an item.
-    fn hits<'a>(&'a self, method: &str, path: &str) -> [Option<Hit<'a>>; 2] {
+    fn hits<'a>(&'a self, method: &str, path: &'a str) -> [Option<Hit<'a>>; 2] {
         let hit = |pattern: &'a Pattern, operation| {
             pattern.matches(path).then_some(Hit {
                 route: self,
                 pattern,
+                path,
                 operation,
             })
         };
@@ -142,18 +141,19 @@ impl Compiled {
 pub(crate) struct Hit<'a> {
     pub(crate) route: &'a Compiled,
     pattern: &'a Pattern,
+    path: &'a str,
     /// What it asks of a CRUD Route.
     pub(crate) operation: Option<Operation>,
 }
 
 impl<'a> Hit<'a> {
-    pub(crate) fn params(&self, path: &str) -> Vec<(String, String)> {
-        self.pattern.params(path)
+    pub(crate) fn params(&self) -> Vec<(String, String)> {
+        self.pattern.params(self.path)
     }
 
     /// Express's `req.params`, as Templates and Rules read them.
-    pub(crate) fn template_params(&self, path: &str) -> Object {
-        let params = self.pattern.params(path).into_iter();
+    pub(crate) fn template_params(&self) -> Object {
+        let params = self.params().into_iter();
         params
             .map(|(name, value)| (name.into(), Value::string(value)))
             .collect()
