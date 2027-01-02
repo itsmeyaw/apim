@@ -1,72 +1,47 @@
 //! Reading and writing Environment Files. One task writes, so that no two writes of a file ever
 //! run at once. Everything here blocks.
 
-use std::collections::{HashMap, HashSet};
-use std::hash::{DefaultHasher, Hasher as _};
-use std::path::{Path, PathBuf};
+use std::collections::HashSet;
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::{fs, io};
 
-use mockaw_core::{Environment, Opened, replace_file_if};
+use mockaw_core::{Environment, KnownFiles, Opened, Stamp, fingerprint};
 use mockaw_server::recognize;
 
-use crate::state::{EnvironmentId, MISSING, OnDisk, Problem, Stamp};
+use crate::state::{EnvironmentId, OnDisk, Problem};
 
 #[derive(Default)]
-struct Seen {
-    /// What a file held when it was last read or written, to notice that another program changed
-    /// it.
-    stamps: HashMap<PathBuf, Stamp>,
+struct Shared {
+    known: KnownFiles,
     /// Whose writes are not wanted any more. Ids are never used again.
-    abandoned: HashSet<EnvironmentId>,
+    abandoned: Mutex<HashSet<EnvironmentId>>,
 }
 
 /// What the tasks share about the files.
 #[derive(Clone, Default)]
-pub(crate) struct Files(Arc<Mutex<Seen>>);
-
-fn fingerprint(content: &[u8]) -> Stamp {
-    let mut hasher = DefaultHasher::new();
-    hasher.write(content);
-    (content.len(), hasher.finish())
-}
-
-/// What is at `path` now.
-fn look(path: &Path) -> io::Result<Stamp> {
-    match fs::read(path) {
-        Ok(content) => Ok(fingerprint(&content)),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(MISSING),
-        Err(error) => Err(error),
-    }
-}
+pub(crate) struct Files(Arc<Shared>);
 
 impl Files {
-    fn seen(&self) -> MutexGuard<'_, Seen> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn known(&self, path: &Path) -> Option<Stamp> {
-        self.seen().stamps.get(path).copied()
+    fn given_up(&self) -> MutexGuard<'_, HashSet<EnvironmentId>> {
+        let abandoned = self.0.abandoned.lock();
+        abandoned.unwrap_or_else(PoisonError::into_inner)
     }
 
     pub(crate) fn expect(&self, path: &Path, stamp: Stamp) {
-        self.seen().stamps.insert(path.to_owned(), stamp);
+        self.0.known.expect(path, stamp);
     }
 
     pub(crate) fn forget(&self, path: &Path) {
-        self.seen().stamps.remove(path);
+        self.0.known.forget(path);
     }
 
     pub(crate) fn abandon(&self, id: EnvironmentId) {
-        self.seen().abandoned.insert(id);
+        self.given_up().insert(id);
     }
 
     pub(crate) fn abandoned(&self, id: EnvironmentId) -> bool {
-        self.seen().abandoned.contains(&id)
-    }
-
-    fn remember(&self, path: &Path, content: &[u8]) {
-        self.expect(path, fingerprint(content));
+        self.given_up().contains(&id)
     }
 
     /// Compares a file with what was last read or written, without taking the new content as
@@ -78,7 +53,7 @@ impl Files {
             Err(_) => return None,
         };
         let stamp = fingerprint(&content);
-        if self.known(path) == Some(stamp) {
+        if self.0.known.get(path) == Some(stamp) {
             return Some(OnDisk::Same);
         }
         let read = match str::from_utf8(&content) {
@@ -95,7 +70,7 @@ impl Files {
         let Ok(text) = str::from_utf8(&content) else {
             return Err(neither.to_owned());
         };
-        self.remember(path, &content);
+        self.0.known.remember(path, &content);
         recognize(text).map_err(|error| {
             // It may be a damaged Environment File, whose error says enough.
             if text.trim_start().starts_with('{') {
@@ -115,23 +90,16 @@ impl Files {
         environment: &Environment,
         replace: bool,
     ) -> Result<(), Problem> {
-        let failed = |error: &dyn std::fmt::Display| Problem::Failed(error.to_string());
-        if replace {
-            self.expect(path, look(path).map_err(|error| failed(&error))?);
+        let text = environment.to_json();
+        let text = text.map_err(|error| Problem::Failed(error.to_string()))?;
+        let known = &self.0.known;
+        let accepted = if replace { known.accept(path) } else { Ok(()) };
+        let saved =
+            accepted.and_then(|()| known.save(path, text.as_bytes(), || Ok(!self.abandoned(id))));
+        match saved {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(Problem::Changed),
+            Err(error) => Err(Problem::Failed(error.to_string())),
         }
-        let expected = self.known(path).unwrap_or(MISSING);
-        let unchanged = || Ok(!self.abandoned(id) && look(path)? == expected);
-        if !unchanged().map_err(|error: io::Error| failed(&error))? {
-            return Err(Problem::Changed);
-        }
-        let text = environment.to_json().map_err(|error| failed(&error))?;
-        // Asked again, as writing the new content takes a while.
-        // shortcut: a write by another program between this look and the rename is still lost; file
-        // systems have no "replace only if unchanged".
-        if !replace_file_if(path, text.as_bytes(), unchanged).map_err(|error| failed(&error))? {
-            return Err(Problem::Changed);
-        }
-        self.remember(path, text.as_bytes());
-        Ok(())
     }
 }

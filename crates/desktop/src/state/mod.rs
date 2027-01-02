@@ -27,7 +27,7 @@ use std::time::Duration;
 
 use mockaw_core::{Environment, Opened, Removed};
 
-pub use disk::{Disk, DiskAction, MISSING, OnDisk, Stamp};
+pub use disk::{Disk, DiskAction, OnDisk};
 pub use document::{Document, Row, RowItem};
 pub use edit::{Edit, HeaderChange, HeaderList, ResponseField, RouteField, Setting, clean_path};
 pub use effect::{BackgroundEffect, Effect, FileEffect, ServerEffect, WindowEffect};

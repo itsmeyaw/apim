@@ -3,19 +3,13 @@
 
 use std::path::PathBuf;
 
-use mockaw_core::Opened;
+use mockaw_core::{MISSING, Opened, Stamp};
 
 use super::told::repairs;
 use super::{
     Content, Document, Effect, EnvironmentId, FileEffect, Problem, Server, WatchMode, WindowEffect,
     Workspace,
 };
-
-/// Tells one content of a file from another: its length and a hash.
-pub type Stamp = (usize, u64);
-
-/// What is expected where no file is, so that one made in the meantime is not written over.
-pub const MISSING: Stamp = (usize::MAX, 0);
 
 /// What a look at an Environment File found.
 #[derive(Debug)]

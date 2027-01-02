@@ -5,10 +5,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use mockaw_core::Environment;
+use mockaw_core::{Environment, Stamp};
 use mockaw_server::{Options, Transactions};
 
-use super::{Action, EnvironmentId, Job, Remembered, Settings, Stamp, ThemeChoice, UpdateEffect};
+use super::{Action, EnvironmentId, Job, Remembered, Settings, ThemeChoice, UpdateEffect};
 
 /// Work to do outside the state.
 #[derive(Debug)]
