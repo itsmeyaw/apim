@@ -13,7 +13,7 @@ use mockaw_desktop::state::{Action, Document, LogsAction, Server, View};
 use mockaw_desktop::{Launch, Places, Window};
 use rune::{ElementInfo, Env, Key, KeyEvent, Mods, Runtime};
 use serde_json::{Value, json};
-use ui::{click, loaded, press, step, tab};
+use ui::{click, loaded, press, settle, step, tab};
 
 const CMD: Mods = Mods {
     cmd: true,
@@ -66,12 +66,6 @@ fn opened(folder: &Folder, size: (f32, f32)) -> Runtime<Window> {
     ui::show_route(&mut rt);
     settle(&mut rt);
     rt
-}
-
-fn settle(rt: &mut Runtime<Window>) {
-    for _ in 0..60 {
-        rt.frame(1.0 / 60.0);
-    }
 }
 
 #[expect(clippy::expect_used, reason = "a test helper fails the test")]

@@ -14,7 +14,7 @@ use mockaw_desktop::Window;
 use mockaw_desktop::state::{Action, Columns, Server, View};
 use rune::{ElementInfo, Key, KeyEvent, Mods, Runtime};
 use serde_json::{Value, json};
-use ui::{loaded, route};
+use ui::{loaded, route, settle};
 
 const FRAME: f64 = 1.0 / 60.0;
 /// Frames after which nothing may still be moving: a third of a second.
@@ -47,19 +47,13 @@ fn shop() -> Value {
     })
 }
 
-fn rest(rt: &mut Runtime<Window>) {
-    for _ in 0..60 {
-        rt.frame(FRAME);
-    }
-}
-
 fn open(folder: &Folder) -> Runtime<Window> {
     let shop = folder.environment("shop.json", &shop());
     let bank = folder.environment("bank.json", &common::shop("Bank", 0));
     let mut rt = window(folder, &[&shop, &bank]);
     wait(&mut rt, "the files", loaded);
     ui::show_route(&mut rt);
-    rest(&mut rt);
+    settle(&mut rt);
     rt
 }
 
@@ -142,7 +136,7 @@ fn tab(rt: &mut Runtime<Window>, within: &str, name: &str) {
 /// Clicks the menu entry `name` as a hand does, over a few frames.
 #[expect(clippy::expect_used, reason = "a test helper fails the test")]
 fn pick(rt: &mut Runtime<Window>, name: &str) {
-    rest(rt);
+    settle(rt);
     let entry = rt
         .elements()
         .into_iter()
@@ -191,7 +185,7 @@ fn a_tab_comes_from_its_own_side() {
     for (within, name, comes, way) in cases {
         if within == "callback-tabs" {
             show(&mut rt, Action::Show(View::Callbacks));
-            rest(&mut rt);
+            settle(&mut rt);
         }
         tab(&mut rt, within, name);
         let film = film(&mut rt, LONG);
@@ -213,7 +207,7 @@ fn a_choice_made_in_the_middle_of_a_move_goes_on_from_there() {
     let settings = || {
         let mut rt = open(&folder);
         rt.click("app-settings");
-        rest(&mut rt);
+        settle(&mut rt);
         rt
     };
     let mut rt = settings();
@@ -237,7 +231,7 @@ fn a_choice_made_in_the_middle_of_a_move_goes_on_from_there() {
         "jumps by {turned} after {way}: {all:?}"
     );
     only(&film, &["theme/indicator"]);
-    rest(&mut rt);
+    settle(&mut rt);
     assert_eq!(at_first, places(&rt));
 }
 
@@ -283,7 +277,7 @@ fn the_tabs_of_routes_fade_in_and_close_up() {
     let [x, y, width, height] = close(&rt, 2);
     let at = (x + width / 2.0, y + height / 2.0);
     rt.pointer_move(at.0, at.1);
-    rest(&mut rt);
+    settle(&mut rt);
     rt.pointer_down(at.0, at.1);
     rt.pointer_up(at.0, at.1);
     let film = film(&mut rt, LONG);
@@ -302,7 +296,7 @@ fn what_the_keyboard_does_is_done_at_once() {
     let folder = Folder::new();
     let mut rt = open(&folder);
     tab(&mut rt, "response-tabs", "Headers");
-    rest(&mut rt);
+    settle(&mut rt);
     let shortcuts = [
         (Key::Right, false),
         (Key::Left, false),
@@ -332,7 +326,7 @@ fn a_notice_comes_from_the_edge_it_is_at() {
     assert!(x.abs() < 0.1 && (-6.0..-2.0).contains(&y) && fade < -0.5);
 
     rt.click("route-more");
-    rest(&mut rt);
+    settle(&mut rt);
     rt.click_by_role("menuitem", "Delete");
     only(&self::film(&mut rt, LONG), &[]);
     rt.click_by_role("menuitem", "Confirm delete");
@@ -432,7 +426,7 @@ fn the_buttons_of_what_is_hovered_fade_in_and_are_gone_at_once() {
     let mut rt = open(&folder);
     // A tab that is not the one shown.
     rt.click(&format!("route-list-item-{}", route(2)));
-    rest(&mut rt);
+    settle(&mut rt);
     let button = |rt: &Runtime<Window>, name: &str| {
         let mut all = rt.elements().into_iter();
         let button = all.find(|e| {
@@ -453,7 +447,7 @@ fn the_buttons_of_what_is_hovered_fade_in_and_are_gone_at_once() {
         rt.set_system_reduced_motion(less);
         for name in names {
             rt.pointer_move(1.0, 1.0);
-            rest(&mut rt);
+            settle(&mut rt);
             let there = button(&rt, name);
             assert!(there.opacity < 0.01, "{name} shows");
             let [x, y, width, height] = there.rect;
@@ -482,7 +476,7 @@ fn nothing_moves_for_who_wants_less_motion() {
     let folder = Folder::new();
     let mut rt = open(&folder);
     rt.set_system_reduced_motion(true);
-    rest(&mut rt);
+    settle(&mut rt);
     let still = |rt: &mut Runtime<Window>| {
         for (path, [x, y, _]) in moves(&film(rt, LONG)) {
             assert!(x.abs() < 0.1 && y.abs() < 0.1, "{path} moves by {x}, {y}");
@@ -516,7 +510,7 @@ fn what_moves_is_at_its_end_once_less_motion_is_wanted() {
         ("a Response tab", |rt| tab(rt, "response-tabs", "Rules")),
         ("a switch", |rt| {
             tab(rt, "response-tabs", "Settings");
-            rest(rt);
+            settle(rt);
             rt.click_by_role("switch", "Disable templating");
         }),
         ("a notice", |rt| {
@@ -602,7 +596,7 @@ fn the_server_button_keeps_the_focus() {
     let folder = Folder::new();
     let mut rt = window(&folder, &[&folder.environment("shop.json", &shop)]);
     wait(&mut rt, "the file", loaded);
-    rest(&mut rt);
+    settle(&mut rt);
     for _ in 0..40 {
         if server_button(&rt).focused {
             break;
@@ -614,7 +608,7 @@ fn the_server_button_keeps_the_focus() {
         key(&mut rt, Key::Enter, false);
         assert!(server_button(&rt).focused, "until {name}");
         wait(&mut rt, name, |w| done(&w.workspace.environments[0].server));
-        rest(&mut rt);
+        settle(&mut rt);
         let button = server_button(&rt);
         assert_eq!(button.accessible_name.as_deref(), Some(name));
         assert!(button.focused, "{name}");

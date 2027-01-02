@@ -32,6 +32,14 @@ pub fn step(rt: &mut Runtime<Window>) {
     }
 }
 
+/// Lets everything that moves arrive and a tooltip open: a second. A test of how long something
+/// takes counts its own frames.
+pub fn settle(rt: &mut Runtime<Window>) {
+    for _ in 0..60 {
+        rt.frame(1.0 / 60.0);
+    }
+}
+
 pub fn click(rt: &mut Runtime<Window>, role: &str, name: &str) {
     rt.click_by_role(role, name);
     step(rt);

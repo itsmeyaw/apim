@@ -16,7 +16,7 @@ use rune::{Key, KeyEvent, Mods, QuitReason, QuitResponse, Runtime};
 use serde_json::{Value, json};
 use ui::{
     choose, click, confirm, delete_from_menu, from_menu, loaded, overview, press, response_menu,
-    retype, saved, search, server, step, tab, tap, type_text, view,
+    retype, saved, search, server, settle, step, tab, tap, type_text, view,
 };
 
 const HELLO: &str = "11111111-1111-4111-8111-111111111111";
@@ -340,9 +340,7 @@ fn drag(rt: &mut Runtime<Window>, from: &str, to: &str, at: f32) {
         step(rt);
     }
     rt.pointer_up(x, end);
-    for _ in 0..60 {
-        rt.frame(1.0 / 60.0);
-    }
+    settle(rt);
 }
 
 #[expect(clippy::expect_used, reason = "a test helper fails the test")]
@@ -625,9 +623,7 @@ fn only_the_rows_in_sight_of_2000_routes_are_built() {
     tap(&mut rt, "filter");
     retype(&mut rt, "filter", "");
     // The selected Route is scrolled into sight.
-    for _ in 0..60 {
-        rt.frame(1.0 / 60.0);
-    }
+    settle(&mut rt);
     assert!(rt.find_by_role("treeitem", "GET /r1999").is_ok());
 }
 
