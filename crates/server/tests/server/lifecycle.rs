@@ -241,9 +241,9 @@ async fn no_more_connections_are_open_than_the_limit() {
 }
 
 /// Sends `slow`, then `GET /fast`, to a server with one worker thread, and tells which of the two
-/// was answered first.
+/// was answered first, and the slow answer.
 #[expect(clippy::expect_used, reason = "a test helper fails the test")]
-async fn answered_first(slow_route: Value, slow: String, changes: Value) -> String {
+async fn answered_first(slow_route: Value, slow: String, changes: Value) -> (String, String) {
     let routes = [slow_route, route("get", "fast", "here")];
     let server = start_with(environment(&routes, changes), Options::default()).await;
     let address = server.address();
@@ -256,13 +256,14 @@ async fn answered_first(slow_route: Value, slow: String, changes: Value) -> Stri
     )
     .await;
     assert_eq!(fast.text(), "here");
-    assert_eq!(slow.await.expect("answers").status, 200);
+    let slow = slow.await.expect("answers");
+    assert_eq!(slow.status, 200);
     let events = server.events.lock().expect("lock");
     let mut paths = events.iter().filter_map(|event| match event {
         Event::Transaction(transaction) => Some(transaction.path.clone()),
         _ => None,
     });
-    paths.next().expect("recorded")
+    (paths.next().expect("recorded"), slow.text().to_owned())
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
@@ -275,7 +276,7 @@ async fn a_slow_template_does_not_hold_up_other_requests() {
     });
     let request = "GET /slow HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n".to_owned();
 
-    let first = answered_first(
+    let (first, answer) = answered_first(
         route("get", "slow", &shuffles),
         request,
         json!({ "data": [numbers] }),
@@ -283,6 +284,8 @@ async fn a_slow_template_does_not_hold_up_other_requests() {
     .await;
 
     assert_eq!(first, "/fast");
+    // `data` gives the numbers as JSON text, so its characters are shuffled.
+    assert_eq!(answer.matches("200001").count(), 40, "{answer}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
@@ -291,9 +294,11 @@ async fn a_loop_that_the_request_makes_long_does_not_hold_up_other_requests() {
     let request =
         "GET /slow?times=200000 HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n".to_owned();
 
-    let first = answered_first(route("get", "slow", names), request, json!({})).await;
+    let (first, answer) = answered_first(route("get", "slow", names), request, json!({})).await;
 
     assert_eq!(first, "/fast");
+    // An error is a short text with status 200 too.
+    assert!(answer.len() > 1_000_000, "{answer}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
@@ -302,9 +307,11 @@ async fn short_loops_that_add_up_do_not_hold_up_other_requests() {
     let names = format!("{{{{#repeat 40000}}}}{name}{{{{/repeat}}}}");
     let request = "GET /slow HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n".to_owned();
 
-    let first = answered_first(route("get", "slow", &names), request, json!({})).await;
+    let (first, answer) = answered_first(route("get", "slow", &names), request, json!({})).await;
 
     assert_eq!(first, "/fast");
+    // An error is a short text with status 200 too.
+    assert!(answer.len() > 1_000_000, "{answer}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
@@ -326,9 +333,10 @@ async fn a_slow_rule_does_not_hold_up_other_requests() {
         body.len()
     );
 
-    let first = answered_first(slow, request, json!({})).await;
+    let (first, answer) = answered_first(slow, request, json!({})).await;
 
     assert_eq!(first, "/fast");
+    assert_eq!(answer, "unmatched");
 }
 
 #[tokio::test]
