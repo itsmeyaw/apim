@@ -8,4 +8,5 @@ In-app updates are verified with our own Ed25519 key through `rune-update`, and 
 
 - The public key is built into every release. If the private key is lost, installed apps cannot accept further updates and users must reinstall. If it leaks, someone else can sign an update.
 - Installs from Homebrew, Scoop, `.deb` or the portable `.zip` only show that there is a new version and how to get it, because another tool or the user owns those files.
+- The install scripts check a download against `SHA256SUMS` only, which does not prove who built it. An app they install updates itself, with our key.
 - MSIX packages and the official Homebrew cask stay unavailable until we have certificates.

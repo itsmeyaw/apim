@@ -102,14 +102,53 @@ January 2027, with Mockaw 0.1.0. All values are medians, and both programs gave 
 
 ## Install
 
-**macOS** 13 or later on Apple Silicon, with [Homebrew](https://github.com/itsmeyaw/homebrew-tap):
+**macOS** 13 or later on Apple Silicon, and **Linux** on x64 or arm64:
+
+```sh
+curl -fsSL https://mockaw.itsmeyaw.id/install.sh | sh
+```
+
+**Windows** 10 or later on x64, in PowerShell:
+
+```powershell
+irm https://mockaw.itsmeyaw.id/install.ps1 | iex
+```
+
+The script installs the desktop app and the `mockaw` command from the latest release, and checks each
+download against its `SHA256SUMS`. Run it again to update.
+
+| System | Desktop app | `mockaw` command |
+|---|---|---|
+| macOS | `/Applications`, or `~/Applications` if you cannot write there | `/usr/local/bin/mockaw`, with your password if that folder needs it |
+| Windows | For your user, without administrator rights | On your `Path` |
+| Linux, x64 | `~/Applications/Mockaw.AppImage`, with a menu entry | `~/.local/bin/mockaw` |
+| Linux, arm64 | None | `~/.local/bin/mockaw` |
+
+For only the command:
+
+```sh
+curl -fsSL https://mockaw.itsmeyaw.id/install.sh | MOCKAW_CLI_ONLY=1 sh
+```
+
+```powershell
+$env:MOCKAW_CLI_ONLY = 1; irm https://mockaw.itsmeyaw.id/install.ps1 | iex
+```
+
+On Linux the app uses the libraries of your system: glibc 2.35 or later, `libxkbcommon0`,
+`libxkbcommon-x11-0`, `libwayland-client0`, `libx11-6` and `libfontconfig1`.
+
+### Homebrew and Scoop
+
+Use these if you keep your programs with them. The script leaves an app that they installed alone.
+
+**macOS**, with [Homebrew](https://github.com/itsmeyaw/homebrew-tap):
 
 ```sh
 brew install --cask itsmeyaw/tap/mockaw         # the desktop app and the mockaw command
 brew install itsmeyaw/tap/mockaw-cli            # or only the command
 ```
 
-**Windows** 10 or later on x64, with [Scoop](https://github.com/itsmeyaw/scoop-bucket):
+**Windows**, with [Scoop](https://github.com/itsmeyaw/scoop-bucket):
 
 ```powershell
 scoop bucket add itsmeyaw https://github.com/itsmeyaw/scoop-bucket
@@ -117,7 +156,7 @@ scoop install itsmeyaw/mockaw                   # the desktop app
 scoop install itsmeyaw/mockaw-cli               # the mockaw command
 ```
 
-**Linux**: the desktop app is a [download](#download). The command also comes with Homebrew:
+**Linux**: Homebrew has only the command.
 
 ```sh
 brew install itsmeyaw/tap/mockaw-cli            # x64 and arm64
@@ -135,14 +174,18 @@ Everything is also on the [releases page](https://github.com/itsmeyaw/mockaw/rel
 | Linux, arm64 | None | `.tar.gz` |
 
 > [!IMPORTANT]
-> The packages are not signed, so macOS and Windows warn at the first start of a download. The release
-> notes say what to do. Installing with Homebrew or Scoop skips that check.
+> The packages are not signed, so macOS and Windows warn at the first start of a file that you
+> downloaded in a browser. The release notes say what to do. The script, Homebrew and Scoop skip that
+> check.
 
 ### Updates
 
 The desktop app looks for a new version at the start and once a day, which **Settings** can switch
 off. It installs one only after you agree. If it came from Homebrew, Scoop, a `.deb` or the portable
 `.zip`, it tells you how to update instead.
+
+The app that the script installed updates itself. On macOS the command is inside the app and updates
+with it. On Windows and Linux, run the script again to update the command.
 
 ## First use
 
