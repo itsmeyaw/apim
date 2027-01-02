@@ -158,7 +158,7 @@ fn the_fields_of_the_environment_say_what_they_do() {
         "HTTP and CRUD Routes",
     );
     explains(&mut rt, "prefix", "input", "answers at /api/v1/users");
-    // handler.rs `answer`: only with `cors` on.
+    // server/src/answerer.rs `decide`: only with `cors` on.
     explains(&mut rt, "", "cors", "When on, an OPTIONS request");
 }
 
@@ -349,8 +349,8 @@ fn a_fallback_route_needs_proxy_mode_to_forward() {
     let mut environment = environment();
     environment["routes"][0]["responseMode"] = "FALLBACK".into();
     let mut rt = open_as(&folder, &environment);
-    // server/src/rules.rs `select` passes the Route over; handler.rs `serve` forwards only with a
-    // proxy.
+    // server/src/rules.rs `select` passes the Route over; answerer.rs `decide` names
+    // the proxy only if there is one.
     let words = "the proxy if Proxy Mode is on";
     explains(&mut rt, "", "response-mode-trigger", words);
 }

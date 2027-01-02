@@ -10,6 +10,7 @@ use hyper::body::Bytes;
 use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
 use mockaw_core::{AS_WRITTEN, Header, RouteResponse};
 
+use crate::callback::Triggered;
 use crate::request::BodyError;
 use crate::transaction::Matched;
 
@@ -24,6 +25,10 @@ pub(crate) struct Answer {
     pub(crate) shown: Shown,
     /// The Route and Response that answered.
     pub(crate) route: Option<Matched>,
+    /// It stands in for a file that cannot be given, so no Callbacks are sent.
+    pub(crate) unserved: bool,
+    /// The Callbacks to send after it.
+    pub(crate) triggered: Option<Triggered>,
 }
 
 /// What a Transaction shows as the body of an answer.
@@ -58,6 +63,8 @@ pub(crate) fn boxed(
         body,
         shown,
         route: None,
+        unserved: false,
+        triggered: None,
     }));
     *response.status_mut() = status;
     *response.headers_mut() = headers;

@@ -22,7 +22,7 @@ use crate::cors;
 use crate::crud;
 use crate::data_bucket::body_text;
 use crate::events::{Event, Events, RouteRef};
-use crate::file::{self, FileAccess, Unserved};
+use crate::file::{self, FileAccess};
 use crate::proxy::Proxy;
 use crate::record::{Copied, Recorder, Tee, unrecorded};
 use crate::request::{dedup_slashes, read_body, streamed_body};
@@ -247,7 +247,7 @@ async fn serve<'a, H: Iterator<Item = Hit<'a>>>(
     }
     match outcome {
         Ok(mut response) => {
-            if let Some(triggered) = response.extensions_mut().remove::<Triggered>() {
+            if let Some(triggered) = response.body_mut().triggered.take() {
                 callback::send(live, shared, &triggered, request);
             }
             (response, false)
@@ -384,9 +384,9 @@ async fn serve_route(
     };
     let (status, message) = match answered {
         Ok(mut response) => {
-            let served = response.extensions().get::<Unserved>().is_none();
-            if served && !chosen.callbacks.is_empty() {
-                response.extensions_mut().insert(Triggered {
+            let answer = response.body_mut();
+            if !answer.unserved && !chosen.callbacks.is_empty() {
+                answer.triggered = Some(Triggered {
                     invocations: chosen.callbacks.clone(),
                     templating: !chosen.disable_templating,
                 });

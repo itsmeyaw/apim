@@ -45,7 +45,6 @@ const TIME_LIMIT: Duration = Duration::from_secs(60);
 const MAX_REDIRECTS: usize = 20;
 
 /// The Callbacks of a Response that was served, carried to where the request is at hand.
-#[derive(Clone)]
 pub(crate) struct Triggered {
     pub(crate) invocations: Vec<CallbackInvocation>,
     /// Whether the Response renders Templates, which decides it for the bodies too.
