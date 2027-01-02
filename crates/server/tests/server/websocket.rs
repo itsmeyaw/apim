@@ -921,20 +921,12 @@ async fn a_client_that_joins_during_a_change_leaves_the_broadcast_of_the_changed
             json!({}),
         )
     };
-    let (opened, mut waiting) = tokio::sync::mpsc::unbounded_channel();
-    let (release, released) = mpsc::channel::<()>();
-    let released = Mutex::new(released);
     let connections = AtomicUsize::new(0);
-    let events = move |event| {
-        // The first client waits between its upgrade and its first look at the Route.
-        let first = || connections.fetch_add(1, Ordering::Relaxed) == 0;
-        if matches!(event, Event::WebSocketOpened(_)) && first() {
-            opened.send(()).expect("the test waits");
-            let released = released.lock().expect("lock");
-            // Over too when the test fails and drops `release`.
-            block_in_place(|| released.recv_timeout(PATIENCE).unwrap_or_else(drop));
-        }
-    };
+    // The first client waits between its upgrade and its first look at the Route.
+    let (events, mut waiting, release) = holding(move |event| {
+        matches!(event, Event::WebSocketOpened(_))
+            && connections.fetch_add(1, Ordering::Relaxed) == 0
+    });
     let server = MockServer::start(broadcast("old"), Options::default(), events)
         .await
         .expect("starts");
@@ -980,4 +972,62 @@ async fn a_reset_leaves_the_count_of_a_connection_as_it_is() {
         message = hear(&mut streamed).await;
     }
     assert_eq!(message, "later 1");
+}
+
+/// Holds the first event that `held` picks: tells of it, and returns from it when released.
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+fn holding(
+    held: impl Fn(&Event) -> bool + Send + Sync + 'static,
+) -> (
+    impl Fn(Event) + Send + Sync + 'static,
+    tokio::sync::mpsc::UnboundedReceiver<()>,
+    mpsc::Sender<()>,
+) {
+    let (reached, waiting) = tokio::sync::mpsc::unbounded_channel();
+    let (release, released) = mpsc::channel::<()>();
+    let released = Mutex::new(released);
+    let events = move |event| {
+        if held(&event) {
+            reached.send(()).expect("the test waits");
+            let released = released.lock().expect("lock");
+            // Over too when the test fails and drops `release`.
+            block_in_place(|| released.recv_timeout(PATIENCE).unwrap_or_else(drop));
+        }
+    };
+    (events, waiting, release)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_broadcast_reads_the_path_as_the_route_is_served_when_it_starts() {
+    let body = "{{queryParam 'x'}} {{urlParam 'id'}} {{urlParam 'p'}}";
+    let under = |prefix: &str| {
+        let route = socket("br/:id", &[response(body)], streaming("BROADCAST"));
+        environment(&[route], json!({ "endpointPrefix": prefix }))
+    };
+    let connections = AtomicUsize::new(0);
+    let (events, mut waiting, release) = holding(move |event| {
+        // The second client waits before it joins.
+        matches!(event, Event::WebSocketOpened(_))
+            && connections.fetch_add(1, Ordering::Relaxed) == 1
+    });
+    let server = MockServer::start(under("pre"), Options::default(), events)
+        .await
+        .expect("starts");
+    let idle = tasks();
+    let mut first = connect(server.address(), "/pre/br/7?x=A").await;
+    assert_eq!(hear(&mut first).await, "A 7 ");
+    // A broadcast that runs keeps what it has read.
+    server.update(under(":p"), Vec::new()).expect("updates");
+    hears(&mut first, 20).await;
+    assert_eq!(hear(&mut first).await, "A 7 ");
+    drop(first);
+    until_tasks(idle).await;
+    server.update(under("pre"), Vec::new()).expect("updates");
+
+    let mut second = connect(server.address(), "/pre/br/8?x=B").await;
+    let held = timeout(PATIENCE, waiting.recv()).await;
+    held.expect("in time").expect("is held");
+    server.update(under(":p"), Vec::new()).expect("updates");
+    release.send(()).expect("is held");
+    assert_eq!(hear(&mut second).await, "B 8 pre");
 }

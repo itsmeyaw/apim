@@ -135,9 +135,7 @@ impl Session {
         route: &Compiled,
     ) -> Self {
         let connection = Arc::new(WebSocketConnection::new(&head, route.route()));
-        let params = route.template_params(head.uri.path());
-        let mut request = RequestData::socket(head, peer, &route.route().endpoint);
-        request.set_params(params);
+        let request = RequestData::socket(head, peer, &route.route().endpoint);
         Self {
             upgrade,
             follow: Follow::new(live, route.route(), request),

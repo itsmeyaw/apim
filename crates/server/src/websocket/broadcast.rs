@@ -48,7 +48,7 @@ impl Broadcasts {
         let mut channels = self.lock();
         // Looked up under the lock, so that a client from before a change cannot take the channel
         // of the changed Route.
-        client.now()?;
+        let now = client.now()?;
         let route = &client.route;
         let new = || Channel {
             route: Arc::clone(route),
@@ -71,6 +71,7 @@ impl Broadcasts {
         channel.running = true;
         let receiver = channel.sender.subscribe();
         let mut follow = client.again();
+        follow.read_path(&now);
         follow.number = channel.position.number;
         let ticker = Ticker {
             follow,

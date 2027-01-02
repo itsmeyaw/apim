@@ -154,7 +154,7 @@ impl Follow {
 
     /// A WebSocket's parameters are those of the path that the Route has now: the prefix of the
     /// Environment can change under it.
-    fn read_path(&mut self, now: &Now) {
+    pub(super) fn read_path(&mut self, now: &Now) {
         if self.request.socket_path().is_some() {
             let params = now.route.template_params(self.request.head.uri.path());
             self.request.set_params(params);
