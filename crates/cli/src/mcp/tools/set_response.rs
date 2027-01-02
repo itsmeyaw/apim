@@ -7,13 +7,12 @@ use std::path::Path;
 use mockaw_core::{
     BodyType, Environment, Header, Method, Problem, RouteResponse, RouteType, replace_file_if,
 };
-use mockaw_server::{route_path, sendable_header, sendable_status};
+use mockaw_server::{ProblemKind, problems, route_path, sendable_header, sendable_status};
 use serde::{Deserialize, de::IntoDeserializer as _};
 use serde_json::{Value, json};
 
 use super::schema::{changes, integer, kind, method, object, only, path, route, told};
 use super::{Done, Mocks, Tool, arguments, fingerprint, read, routes};
-use crate::strict;
 
 /// The Routes named when the one asked for is not there.
 const CLOSEST: usize = 5;
@@ -375,9 +374,9 @@ impl Set {
     }
 }
 
-/// What tells one problem of a file from another: its kind, place, message and, for a Template
-/// that cannot be read, the text. A header may move in its list, so its number does not count.
-type Key = (&'static str, String, String, Option<Value>);
+/// What tells one problem of a file from another: its kind, place and subject. A header may move in
+/// its list, so its number does not count.
+type Key = (ProblemKind, String, String);
 
 /// A path without the numbers of headers.
 fn any_header(path: &str) -> String {
@@ -391,20 +390,11 @@ fn any_header(path: &str) -> String {
 }
 
 /// What `validate --strict` reports of a file.
-fn problems(json: &str) -> Result<Vec<(Key, Problem)>, String> {
-    let file: Value = serde_json::from_str(json).map_err(|error| error.to_string())?;
-    let found = strict::report(json, true).map_err(|error| error.to_string())?;
-    let found = found.into_iter().map(|(kind, problem)| {
-        let pointer = problem.path.replace(['.', '['], "/").replace(']', "");
-        // The message of a Template that cannot be read only gives its line; others name what is
-        // wrong.
-        let text = problem
-            .message
-            .starts_with("is not a Template")
-            .then(|| file.pointer(&format!("/{pointer}")).cloned())
-            .flatten();
-        let place = any_header(&problem.path);
-        ((kind, place, problem.message.clone(), text), problem)
+fn reported(json: &str) -> Result<Vec<(Key, Problem)>, String> {
+    let found = problems(json, true).map_err(|error| error.to_string())?;
+    let found = found.into_iter().map(|found| {
+        let place = any_header(&found.problem.path);
+        ((found.kind, place, found.subject), found.problem)
     });
     Ok(found.collect())
 }
@@ -412,8 +402,8 @@ fn problems(json: &str) -> Result<Vec<(Key, Problem)>, String> {
 /// The content to save, unless it has a problem that the content `before` did not have.
 fn checked(before: &str, environment: &Environment) -> Result<String, String> {
     let json = environment.to_json().map_err(|error| error.to_string())?;
-    let mut had: Vec<Key> = problems(before)?.into_iter().map(|(key, _)| key).collect();
-    let added: Vec<_> = problems(&json)?
+    let mut had: Vec<Key> = reported(before)?.into_iter().map(|(key, _)| key).collect();
+    let added: Vec<_> = reported(&json)?
         .into_iter()
         .filter(|(key, _)| {
             let known = had.iter().position(|one| one == key);

@@ -75,8 +75,9 @@ fn method(window: &Window, route: &Route, theme: &Theme, layer: &mut Vec<El>) ->
 /// Why the path of a Route cannot be served.
 fn path_problem(route: &Route) -> Option<String> {
     (route.kind == RouteType::Http)
-        .then(|| mockaw_server::path_problem(&route.endpoint))
+        .then(|| mockaw_server::path_problem("", &route.endpoint))
         .flatten()
+        .map(|reason| format!("Invalid route path: {reason}"))
 }
 
 /// Why requests for the Route do not reach it, if the Route itself shows that.

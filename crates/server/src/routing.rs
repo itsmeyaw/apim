@@ -11,7 +11,7 @@ use mockaw_core::{
 
 use crate::crud::{self, Operation};
 use crate::events::{Event, RouteRef};
-use crate::pattern::{Pattern, PatternError, never_requested};
+use crate::pattern::{Pattern, PatternError};
 use crate::request::dedup_slashes;
 use crate::rules::{Counters, Looked, Selector};
 use crate::template::value::{Object, Value};
@@ -243,16 +243,6 @@ pub fn first_route(environment: &Environment, method: &str, path: &str) -> Optio
 pub fn route_path(prefix: &str, endpoint: &str) -> String {
     let endpoint = endpoint.replace(' ', "%20");
     dedup_slashes(&format!("/{prefix}/{endpoint}")).into_owned()
-}
-
-/// Why a Route with this path is never served, if so.
-pub fn path_problem(endpoint: &str) -> Option<String> {
-    let path = format!("/{}", endpoint.replace(' ', "%20"));
-    let reason = match Pattern::new(&path).and_then(|_| never_requested(&path)) {
-        Ok(never) => format!("a request path never holds \"{}\"", never?.escape_debug()),
-        Err(error) => error.to_string(),
-    };
-    Some(format!("Invalid route path: {reason}"))
 }
 
 /// Walks the Folders in the order they are listed.

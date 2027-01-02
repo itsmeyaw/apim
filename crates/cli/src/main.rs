@@ -10,7 +10,6 @@ mod openapi;
 mod readme;
 mod skill;
 mod start;
-mod strict;
 mod validate;
 
 use std::io::{self, Write as _};

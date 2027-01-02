@@ -4,6 +4,7 @@
 
 mod admin;
 mod callback;
+mod check;
 mod client;
 mod content;
 mod cors;
@@ -41,19 +42,18 @@ use std::sync::{Mutex, MutexGuard, PoisonError, TryLockError};
 
 pub use admin::AdminApi;
 pub use callback::callback_path;
+pub use check::{Found, ProblemKind, path_problem, problems};
 pub use client::{FetchError, HttpClient, fetch_text, http_client, resolve_url};
 pub use events::{Event, RouteRef};
 pub use har::{Har, har, har_file_name};
 /// Set on a Route made from a Transaction, so that it gives the answer that was recorded.
 pub use mockaw_core::AS_WRITTEN;
 pub use response::{BINARY_BODY, not_found_page, sendable_header, sendable_status};
-pub use routing::{first_route, path_problem, route_path};
+pub use routing::{first_route, route_path};
 pub use server::{MockServer, Options, STOP_LIMIT, StartError};
 pub use shown_url::without_credentials;
 pub use specification::{is_url, reference_loader};
-pub use template::{
-    HELPER_NAMES, TagRole, Unknown, reads_request, template_tags, unknown_in_template,
-};
+pub use template::{TagRole, reads_request, template_tags};
 pub use transaction::{
     Body, Decoded, Headers, MAX_STORED_BODY, MAX_TRANSACTIONS, Matched, Transaction, Transactions,
     readable,

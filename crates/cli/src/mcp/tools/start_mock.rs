@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use mockaw_core::Environment;
-use mockaw_server::{MockServer, Options};
+use mockaw_server::{MockServer, Options, problems};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -13,7 +13,6 @@ use super::{
     Done, Head, Loaded, Mocks, Running, Tool, arguments, fingerprint, get_requests, limit, shown,
 };
 use crate::log::{Console, Log};
-use crate::strict;
 
 #[derive(Deserialize)]
 struct Start {
@@ -74,10 +73,10 @@ fn reported(content: &[u8]) -> Vec<String> {
         return Vec::new();
     }
     // A file that was loaded is JSON.
-    let Ok(found) = strict::report(text, true) else {
+    let Ok(found) = problems(text, true) else {
         return Vec::new();
     };
-    let found = found.iter().map(|(_, problem)| problem.to_string());
+    let found = found.iter().map(|found| found.problem.to_string());
     found.collect()
 }
 
