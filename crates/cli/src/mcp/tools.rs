@@ -168,14 +168,10 @@ impl Mocks {
 
     /// The result of a tool, `Err` with what to say if it failed. `None` for a tool we do not
     /// have.
-    pub(super) async fn call(&mut self, name: &str, given: &Value) -> Option<Result<Done, String>> {
+    pub(super) async fn call(&mut self, name: &str, given: Value) -> Option<Result<Done, String>> {
         let tool = TOOLS.iter().find(|tool| tool.name == name)?;
         // A call without arguments is one with none.
-        let mut given = if given.is_null() {
-            json!({})
-        } else {
-            given.clone()
-        };
+        let mut given = if given.is_null() { json!({}) } else { given };
         if let Err(error) = schema::check(&tool.input, &mut given) {
             return Some(Err(format!("Invalid arguments: {error}")));
         }

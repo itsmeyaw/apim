@@ -16,10 +16,10 @@ use hyper::http::request::Parts;
 use crate::request::percent_decode;
 use crate::template::value::{Object, Value};
 
-/// A clone shares the body and what was already parsed.
+/// A clone shares the head, the body and what was already parsed.
 #[derive(Clone)]
 pub(crate) struct RequestData {
-    pub(crate) head: Parts,
+    pub(crate) head: Arc<Parts>,
     raw: Bytes,
     peer: IpAddr,
     /// Set once the Route that answers is known.
@@ -39,7 +39,7 @@ fn latin1(bytes: &[u8]) -> String {
 }
 
 impl RequestData {
-    pub(crate) fn new(head: Parts, raw: Bytes, peer: IpAddr) -> Self {
+    pub(crate) fn new(head: Arc<Parts>, raw: Bytes, peer: IpAddr) -> Self {
         Self {
             head,
             raw,
@@ -54,21 +54,32 @@ impl RequestData {
         }
     }
 
-    /// The upgrade request of a WebSocket Route with a message as its body, or with none.
-    pub(crate) fn socket(head: Parts, message: Bytes, peer: IpAddr, route_path: &str) -> Self {
+    /// The upgrade request of a WebSocket Route.
+    pub(crate) fn socket(head: Arc<Parts>, peer: IpAddr, route_path: &str) -> Self {
         let slash = if route_path.starts_with('/') { "" } else { "/" };
         Self {
             socket: Some(format!("{slash}{route_path}").into()),
-            ..Self::new(head, message, peer)
+            ..Self::new(head, Bytes::new(), peer)
         }
     }
 
     /// This request once more, for what outlives its answer.
     pub(crate) fn again(&self) -> Self {
+        self.with_message(self.raw.clone())
+    }
+
+    /// The upgrade request of a WebSocket with a message as its body.
+    pub(crate) fn with_message(&self, message: Bytes) -> Self {
         Self {
             params: self.params.clone(),
-            ..Self::new(self.head.clone(), self.raw.clone(), self.peer)
+            socket: self.socket.clone(),
+            ..Self::new(Arc::clone(&self.head), message, self.peer)
         }
+    }
+
+    /// Frees what was parsed. It is parsed again when it is next read.
+    pub(crate) fn forget_parsed(&mut self) {
+        *self = self.again();
     }
 
     pub(crate) fn socket_path(&self) -> Option<&str> {

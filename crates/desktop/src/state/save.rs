@@ -2,8 +2,7 @@
 //! and quitting. The writes themselves happen one at a time outside the state.
 
 use super::{
-    Action, BackgroundEffect, Content, Effect, EnvironmentId, FileEffect, SAVE_DELAY, WindowEffect,
-    Workspace,
+    BackgroundEffect, Content, Effect, EnvironmentId, FileEffect, WindowEffect, Workspace,
 };
 
 /// Why an Environment File does not hold the latest edits.
@@ -41,7 +40,7 @@ pub struct Save {
     pub(super) revision: u64,
     /// The last edit that is in the file.
     pub(super) saved: u64,
-    /// The last edit nothing followed for a while.
+    /// The last edit that does not wait for its timer.
     due: u64,
     /// The last edit sent to be written.
     writing: Option<u64>,
@@ -57,22 +56,21 @@ impl Save {
     pub fn dirty(&self) -> bool {
         self.revision != self.saved
     }
+
+    /// Gives what is saved a new number, so that it is written again. Returns whether the last edit
+    /// still waited for its timer, which does nothing for an old number.
+    pub(super) fn write_again(&mut self) -> bool {
+        let waited = self.due != self.revision;
+        self.revision += 1;
+        self.due = self.revision;
+        waited
+    }
 }
 
 impl Workspace {
     /// The Environments with edits their files do not hold.
     pub fn unsaved(&self) -> impl Iterator<Item = &super::OpenEnvironment> {
         self.environments.iter().filter(|e| e.save.dirty())
-    }
-
-    /// Records an edit.
-    pub(super) fn edited(&mut self, id: EnvironmentId) -> Vec<Effect> {
-        let Some(entry) = self.environment_mut(id) else {
-            return Vec::new();
-        };
-        entry.save.revision += 1;
-        let due = Box::new(Action::Save(SaveAction::Due(id, entry.save.revision)));
-        vec![BackgroundEffect::Later(SAVE_DELAY, due).into()]
     }
 
     /// A write of what is unsaved now, unless the file must not be written.
@@ -102,6 +100,8 @@ impl Workspace {
     pub(super) fn write_new(&mut self, id: EnvironmentId) -> Option<Effect> {
         let entry = self.environment_mut(id)?;
         entry.save.revision += 1;
+        // Written at once: no timer follows.
+        entry.save.due = entry.save.revision;
         entry.save.force = true;
         entry.save.new = true;
         self.write(id)

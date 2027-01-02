@@ -2177,6 +2177,7 @@ fn samples() -> Vec<Value> {
         json!(0),
         json!(1),
         json!(-1.0),
+        json!(-0.0),
         json!(0.0),
         json!(1.0),
         json!(1.5),
@@ -2317,6 +2318,55 @@ fn a_whole_number_may_be_written_as_a_decimal() {
         );
     }
     assert_eq!(std::fs::read(&file).ok(), before);
+    client.close();
+}
+
+#[test]
+fn a_number_that_is_not_surely_a_whole_one_is_refused_by_name() {
+    let home = Home::new("exact");
+    let file = whole_environment(&home, "named/first.json", &environment(FIRST, "First"));
+    let mut client = Client::new(home.command(&["--data-dir", "named"]));
+    let arguments = json!({ "data": file, "method": "get", "path": "/test", "latency": "NUMBER" });
+    let request = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": { "name": "set_response", "arguments": arguments } });
+    // As text, since a `Value` holds a decimal rounded already.
+    let mut send = |number: &str| {
+        client.send_line(&request.to_string().replace("\"NUMBER\"", number));
+        let result = client.receive()["result"].take();
+        let text = result["content"][0]["text"].as_str().unwrap_or_default();
+        let latency = json_in(&file)["routes"][0]["responses"][0]["latency"].as_u64();
+        (result["isError"] == true, text.to_owned(), latency)
+    };
+
+    for (number, saved) in [
+        // Without a decimal point every number is exact.
+        ("9007199254740993", 9_007_199_254_740_993),
+        ("1125899906842623.0", 1_125_899_906_842_623),
+    ] {
+        let (failed, text, latency) = send(number);
+        assert!(
+            !failed && latency == Some(saved),
+            "{number}: {latency:?} {text}"
+        );
+    }
+    // From 2^50 on, a decimal may be read as another number, so the message has the one that was
+    // read.
+    for (number, read) in [
+        ("1.5", "1.5"),
+        ("1928893932076604.00", "1928893932076604.2"),
+        ("-1", "-1"),
+        ("-1.0", "-1.0"),
+        ("1125899906842624.0", "1125899906842624.0"),
+        ("9007199254740991.0", "9007199254740990.0"),
+        ("9007199254740992.0", "9007199254740992.0"),
+        ("9007199254740993.0", "9007199254740994.0"),
+        ("18446744073709551615.0", "1.8446744073709552e+19"),
+    ] {
+        let (failed, text, latency) = send(number);
+        let why = format!("Invalid arguments: `latency`: {read} is not a whole number in range");
+        assert_eq!((failed, text), (true, why), "{number}");
+        assert_eq!(latency, Some(1_125_899_906_842_623), "{number}");
+    }
     client.close();
 }
 

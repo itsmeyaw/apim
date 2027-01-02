@@ -648,11 +648,13 @@ fn a_generated_token_and_the_flags_hold_after_a_change() {
     let args = "start -d env.json -p 0 -X --watch --polling-interval 50 \
         --public-base-url https://example.com";
     let server = Running::new(&folder, &args.split_whitespace().collect::<Vec<_>>());
-    let token = || {
+    // The line of a request may come before it.
+    let token = || loop {
         let line = server.line();
         let message = line["message"].as_str().expect("message");
-        let token = message.strip_prefix("Admin API token (auto-generated): ");
-        token.expect("a token").to_owned()
+        if let Some(token) = message.strip_prefix("Admin API token (auto-generated): ") {
+            break token.to_owned();
+        }
     };
     let answer = |port| get(port, "/api/test").1;
     assert_eq!(answer(server.started()), "https://example.com/api old");

@@ -3,22 +3,23 @@
 use mockaw_core::openapi::Format;
 use rune::text::measure;
 use rune::{
-    Color, Cx, El, FileDialogOptions, Icon, Key, KeyEvent, LiveRegion, ScrollFade, Tx, col, el,
-    memo, row, text,
+    Color, Cx, El, Icon, Key, KeyEvent, LiveRegion, ScrollFade, Tx, col, el, memo, row, text,
 };
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, MenuItem};
 
 use crate::Window;
 use crate::motion;
 use crate::state::{
-    Action, Content, Disk, EnvironmentId, FEW, Listed, OpenEnvironment, SaveAction, Server,
-    ServerAction, Workspace,
+    Action, Content, Disk, EnvironmentId, FEW, Listed, OpenEnvironment, Press, SaveAction, Server,
+    Status, Workspace,
 };
 use crate::theme::{Theme, size, space};
 use crate::views::commands::{self, Command};
+use crate::views::file_question::{FileQuestion, SPECIFICATION};
+use crate::views::over::Menu;
 use crate::views::widgets::{
-    CARET, MenuAt, OpenMenu, in_row, input, late, lucide, mark, menu, more_in_row, on_hover,
-    with_keys, working,
+    CARET, MenuAt, OpenMenu, in_row, input, late, lucide, mark, menu, menu_item, more_in_row,
+    on_hover, with_keys, working,
 };
 use crate::views::{
     RING, ROW_PADDING, found, found_line, library, muted, openapi, preferences, reveal, scrolling,
@@ -26,42 +27,24 @@ use crate::views::{
 };
 
 pub(super) fn choose_files(_: &mut Window, tx: &mut Tx) {
-    let options = FileDialogOptions {
-        title: "Open Environment Files".into(),
-        ..FileDialogOptions::default()
-    }
-    .filter(
-        "Environment Files and OpenAPI specifications",
-        &["json", "yaml", "yml"],
-    );
-    tx.open_files(options, |window: &mut Window, answer, tx| {
-        let action = match answer {
-            Ok(Some(paths)) => Action::Open(paths),
-            Ok(None) => return,
-            Err(error) => Action::Failed(format!(
-                "Cannot show the file dialog: {error}. You can name files on the command line."
-            )),
-        };
-        window.dispatch(action, tx);
-    });
+    FileQuestion::files("Open Environment Files")
+        .types(
+            "Environment Files and OpenAPI specifications",
+            SPECIFICATION,
+        )
+        .way_round("You can drop files on this window.")
+        .ask_for_all(tx, |window, paths, tx| {
+            window.dispatch(Action::Open(paths), tx);
+        });
 }
 
 pub(super) fn choose_new_file(window: &mut Window, tx: &mut Tx) {
-    let options = FileDialogOptions {
-        title: "New Environment".into(),
-        directory: window.workspace.storage_folder(),
-        file_name: Some("new-environment.json".into()),
-        ..FileDialogOptions::default()
-    }
-    .filter("Environment Files", &["json"]);
-    tx.save_file(options, |window: &mut Window, answer, tx| {
-        let action = match answer {
-            Ok(Some(path)) => Action::Create(path),
-            Ok(None) => return,
-            Err(error) => Action::Failed(format!("Cannot show the file dialog: {error}.")),
-        };
-        window.dispatch(action, tx);
-    });
+    FileQuestion::new_file("New Environment", "new-environment.json".into())
+        .directory(window.workspace.storage_folder())
+        .types("Environment Files", &["json"])
+        .ask(tx, |window, path, tx| {
+            window.dispatch(Action::Create(path), tx);
+        });
 }
 
 /// The dot before a name.
@@ -74,22 +57,18 @@ const BUTTONS: f32 = 2.0 * size::SMALL + space::TIGHT;
 const SQUARE: f32 = 14.0;
 
 /// A state that comes by itself. The others leave it room, so that the address does not move then.
-const LONG_STATE: &str = "Restarting";
+const LONG_STATE: &str = Status::Restarting.words();
 
-/// The state of an Environment in words, and the colour that stands for it, if one does.
-fn status(environment: &OpenEnvironment, k: &Kit) -> (&'static str, Option<Color>) {
+/// The colour that stands for a state, if one does.
+fn color(status: Status, k: &Kit) -> Option<Color> {
     let c = &k.c;
-    let (good, busy, bad) = (c.success.border, c.warning.border, c.danger.border);
-    match (&environment.content, &environment.server) {
-        (Content::Failed(_), _) => ("Cannot open", Some(bad)),
-        (Content::Loading, _) => ("Loading", None),
-        (_, Server::Stopped) => ("Stopped", None),
-        (_, Server::Starting) => ("Starting", Some(busy)),
-        (_, Server::Restarting { slow: true, .. }) => ("Restarting", Some(busy)),
-        (_, server) if server.is_up() && environment.needs_restart => ("Needs restart", Some(busy)),
-        (_, Server::Running { .. } | Server::Restarting { .. }) => ("Running", Some(good)),
-        (_, Server::Stopping) => ("Stopping", Some(busy)),
-        (_, Server::Failed(_)) => ("Did not start", Some(bad)),
+    match status {
+        Status::Loading | Status::Stopped => None,
+        Status::Running => Some(c.success.border),
+        Status::Starting | Status::NeedsRestart | Status::Restarting | Status::Stopping => {
+            Some(c.warning.border)
+        }
+        Status::Unread | Status::Failed => Some(c.danger.border),
     }
 }
 
@@ -146,31 +125,21 @@ fn troubles(environment: &OpenEnvironment) -> Vec<String> {
 /// The button that does what its Mock Server needs next. It is one button all the time, so that it
 /// keeps the focus.
 fn run_button(environment: &OpenEnvironment, name: &str, selected: bool, k: &Kit) -> Option<El> {
-    type Does = fn(EnvironmentId) -> Action;
     let id = environment.id;
-    let start = (&lucide::PLAY_BOLD, size::ICON);
-    let stop = (&lucide::SQUARE_BOLD, SQUARE);
-    let restart = (&lucide::ROTATE_CW_BOLD, size::ICON);
-    let stale = environment.needs_restart;
-    let run: Does = |id| Action::Server(ServerAction::Start(id));
-    let run_again: Does = |id| Action::Server(ServerAction::Restart(id));
-    let end: Does = |id| Action::Server(ServerAction::Stop(id));
-    let (words, (glyph, points), does): (_, _, Option<Does>) =
-        match (&environment.content, &environment.server) {
-            (Content::Loading, _) => return None,
-            (Content::Failed(_), _) => {
-                let again = (&lucide::REFRESH_CW_BOLD, size::ICON);
-                ("Try again to open", again, Some(Action::Retry))
-            }
-            (_, Server::Stopped | Server::Failed(_)) => ("Start", start, Some(run)),
-            (_, Server::Running { .. }) if stale => ("Restart", restart, Some(run_again)),
-            (_, Server::Running { .. }) => ("Stop", stop, Some(end)),
-            (_, Server::Starting) => ("Starting", start, None),
-            (_, Server::Restarting { .. }) if stale => ("Restarting", restart, None),
-            (_, Server::Restarting { .. }) => ("Restarting", stop, None),
-            (_, Server::Stopping) => ("Stopping", stop, None),
-        };
-    let busy = does.is_none();
+    let control = environment.control();
+    let (words, glyph, points) = match control {
+        Some(control) => {
+            let (glyph, points) = match control.press {
+                Press::Start => (&lucide::PLAY_BOLD, size::ICON),
+                Press::Restart => (&lucide::ROTATE_CW_BOLD, size::ICON),
+                Press::Stop => (&lucide::SQUARE_BOLD, SQUARE),
+            };
+            (control.words(), glyph, points)
+        }
+        None if matches!(environment.content, Content::Loading) => return None,
+        None => ("Try again to open", &lucide::REFRESH_CW_BOLD, size::ICON),
+    };
+    let busy = control.is_some_and(|control| control.doing.is_some());
     let kit = k.clone();
     let mut button =
         IconButton::from_el_with(move |color| working(glyph, points, busy, color, &kit))
@@ -178,12 +147,15 @@ fn run_button(environment: &OpenEnvironment, name: &str, selected: bool, k: &Kit
             .variant(IconButtonVariant::Ghost)
             .help(format!("{words} {name}"))
             .aria_disabled(busy);
-    if let Some(does) = does {
-        button = button.on_press(send(move || does(id)));
+    if !busy {
+        button = button.on_press(send(move || match control {
+            Some(control) => Action::Server(control.press.action(id)),
+            None => Action::Retry(id),
+        }));
     }
     let button = button.build(k).busy(busy).key("run");
     // The shortcut is for the selected one.
-    let keys = selected && !busy && environment.document().is_some();
+    let keys = selected && !busy && control.is_some();
     Some(if keys {
         with_keys(button, Command::StartStop)
     } else {
@@ -230,7 +202,7 @@ fn buttons(environment: &OpenEnvironment, name: &str, look: Look<'_>, k: &Kit) -
     let key = format!("actions-{id:?}");
     let at = MenuAt::Button(key.clone());
     let open = move |window: &mut Window, _: &mut Tx| {
-        window.environment_menu = Some((id, at.clone()));
+        window.menu = Some((Menu::Environment(id), at.clone()));
     };
     let actions = in_row(
         more_in_row(format!("Actions for {name}"), look.menu, open, k),
@@ -260,7 +232,7 @@ fn line(words: String, color: Color, k: &Kit) -> El {
 /// The state, the address and the number of Routes, and under them what is wrong.
 fn about(environment: &OpenEnvironment, k: &Kit) -> Vec<El> {
     let c = &k.c;
-    let (state, _) = status(environment, k);
+    let state = environment.status().words();
     let host = host(environment).map(|host| {
         line(host.clone(), c.text_muted, k)
             .key("host")
@@ -328,10 +300,10 @@ fn host(environment: &OpenEnvironment) -> Option<String> {
 }
 
 /// What the line under a name and the marks beside it say, for screen readers.
-fn said(environment: &OpenEnvironment, k: &Kit) -> String {
+fn said(environment: &OpenEnvironment) -> String {
     let marks = marks(environment).into_iter();
     let marks = marks.map(|(words, _)| words.to_owned());
-    let (state, _) = status(environment, k);
+    let state = environment.status().words();
     let said: Vec<String> = std::iter::once(state.to_owned())
         .chain(host(environment))
         .chain(routes(environment).map(|(_, said)| said))
@@ -343,17 +315,17 @@ fn said(environment: &OpenEnvironment, k: &Kit) -> String {
 
 /// The first line of a row. The buttons stand over its end, and leave the lines under it whole.
 fn title(environment: &OpenEnvironment, name: &str, look: Look<'_>, k: &Kit) -> El {
-    let (state, color) = status(environment, k);
+    let status = environment.status();
     let port = environment.document().filter(|_| look.low).map(|d| {
         // One that was started stays here while the list is in use, and nothing else says so.
-        if environment.server == Server::Stopped {
+        if status == Status::Stopped {
             let port = d.environment.port.to_string();
             line(port, k.c.text_muted, k).shrink_by(0.0)
         } else {
-            line(state.to_owned(), k.c.text_muted, k)
+            line(status.words().to_owned(), k.c.text_muted, k)
                 .min_w(0.0)
                 .shrink()
-                .help_when_truncated(state)
+                .help_when_truncated(status.words())
         }
     });
     let marks = marks(environment);
@@ -393,7 +365,7 @@ fn title(environment: &OpenEnvironment, name: &str, look: Look<'_>, k: &Kit) -> 
         .pr(buttons + space::NEAR)
         .gap(space::NEAR)
         .items_center()
-        .child(dot(color, k))
+        .child(dot(color(status, k), k))
         .child(words)
         .children(port.map(|port| port.key("port")))
         .children(marks)
@@ -413,7 +385,7 @@ fn entry(environment: &OpenEnvironment, look: Look<'_>, k: &Kit) -> El {
         .key("trigger")
         .role("button")
         .label(name.clone())
-        .description(said(environment, k))
+        .description(said(environment))
         .w_full()
         .min_h(size::CONTROL)
         .justify_center()
@@ -446,7 +418,7 @@ fn entry(environment: &OpenEnvironment, look: Look<'_>, k: &Kit) -> El {
         .child(look.lit(trigger))
         .child(buttons)
         .on_secondary_press(move |window: &mut Window, at, _| {
-            window.environment_menu = Some((id, MenuAt::Pointer(at)));
+            window.menu = Some((Menu::Environment(id), MenuAt::Pointer(at)));
         })
         .key(format!("{id:?}"));
     let entry = if low {
@@ -463,20 +435,6 @@ fn entry(environment: &OpenEnvironment, look: Look<'_>, k: &Kit) -> El {
     }
 }
 
-/// An item of an Environment's menu, which closes it.
-fn item(
-    label: &str,
-    icon: &'static Icon,
-    run: impl Fn(&mut Window, &mut Tx) + 'static,
-) -> MenuItem {
-    MenuItem::new(label)
-        .icon(icon)
-        .on_select_tx(move |window: &mut Window, tx: &mut Tx| {
-            window.environment_menu = None;
-            run(window, tx);
-        })
-}
-
 /// A menu item that does nothing, with the reason why, stays in reach of the keyboard.
 fn off(item: MenuItem, why: Option<&str>) -> MenuItem {
     match why {
@@ -488,12 +446,12 @@ fn off(item: MenuItem, why: Option<&str>) -> MenuItem {
 /// What can be done with an Environment and `OpenAPI`.
 fn openapi_actions(id: EnvironmentId) -> [MenuItem; 3] {
     let export = |label: &str, format| {
-        item(label, &lucide::FILE_OUTPUT, move |window, tx| {
+        menu_item(label, &lucide::FILE_OUTPUT, move |window, tx| {
             library::choose_export(window, id, format, tx);
         })
     };
     [
-        item(
+        menu_item(
             "Reimport OpenAPI…",
             &lucide::REFRESH_CW,
             move |window, tx| {
@@ -514,14 +472,14 @@ fn actions(window: &Window, id: EnvironmentId) -> Vec<Vec<MenuItem>> {
     };
     let loaded = environment.document().is_some();
     let listed = |label: &str, icon, change: Listed| {
-        item(label, icon, move |window, tx| {
+        menu_item(label, icon, move |window, tx| {
             window.dispatch(Action::Listed(id, change), tx);
         })
     };
-    let duplicate = item("Duplicate…", &lucide::COPY_PLUS, move |window, tx| {
+    let duplicate = menu_item("Duplicate…", &lucide::COPY_PLUS, move |window, tx| {
         library::choose_copy(window, id, false, tx);
     });
-    let show = item(
+    let show = menu_item(
         "Show in file manager",
         &lucide::FOLDER_OPEN,
         move |window, tx| {
@@ -537,7 +495,7 @@ fn actions(window: &Window, id: EnvironmentId) -> Vec<Vec<MenuItem>> {
         &lucide::CHEVRON_DOWN,
         Listed::Move { down: true },
     );
-    let close = item("Close", &lucide::X, move |window, tx| {
+    let close = menu_item("Close", &lucide::X, move |window, tx| {
         window.dispatch(Action::Save(SaveAction::Close(id)), tx);
     });
     // The shortcuts are for the selected one.
@@ -570,19 +528,9 @@ fn all(workspace: &Workspace, k: &Kit) -> El {
         .font(k.ty.small)
         .color(k.c.text_muted)
         .live_region(LiveRegion::Polite);
-    let actions = commands::all(workspace);
-    let has = |kind: fn(&ServerAction) -> bool| actions.iter().any(kind);
-    let words = if has(|a| matches!(a, ServerAction::Start(_))) {
-        "Start all"
-    } else if has(|a| matches!(a, ServerAction::Restart(_))) {
-        "Restart all"
-    } else if running > 0 {
-        "Stop all"
-    } else {
-        "Start all"
-    };
+    let (press, actions) = workspace.control_all();
     let muted = k.c.text_muted;
-    let button = Button::new(words)
+    let button = Button::new(format!("{} all", press.words()))
         .variant(ButtonVariant::Ghost)
         .control_size(ControlSize::Small)
         .skin_with(move |skin| skin.ink(muted))
@@ -648,7 +596,7 @@ fn opens(words: &str, icon: &'static Icon, key: &'static str, k: &Kit) -> El {
         .trailing(chevron)
         .variant(ButtonVariant::Neutral)
         .on_press(move |window: &mut Window| {
-            window.files_menu = Some(MenuAt::Button(key.to_owned()));
+            window.menu = Some((Menu::Files, MenuAt::Button(key.to_owned())));
         })
         .build(k)
         .px(space::NEAR)
@@ -702,7 +650,10 @@ fn rows(window: &Window, theme: &Theme) -> Vec<El> {
         first.retain(|e| matches(e, &words));
         stopped.retain(|e| matches(e, &words));
     }
-    let menu = window.environment_menu.as_ref().map(|(id, _)| *id);
+    let menu = match window.menu {
+        Some((Menu::Environment(id), _)) => Some(id),
+        _ => None,
+    };
     let row = |e: &OpenEnvironment, low| {
         let look = Look {
             selected: workspace.selected == Some(e.id),
@@ -713,7 +664,7 @@ fn rows(window: &Window, theme: &Theme) -> Vec<El> {
         };
         // Kept until something of its version changes, which has to have all that it shows.
         let version = (
-            (e.name(), said(e, k), troubles(e)),
+            (e.name(), said(e), troubles(e)),
             (&e.server, e.needs_restart),
             e.document().map(|d| d.environment.port),
             (look.selected, look.low, look.menu, look.wanted),
@@ -807,12 +758,11 @@ pub(super) fn view(window: &Window, cx: &Cx<Window>, theme: &Theme, layer: &mut 
         .child(scrolling(list(rows, cx), k))
         .child(foot(workspace, theme));
     library::menu(window, theme, layer);
-    if let Some((id, at)) = &window.environment_menu {
+    if let Some((Menu::Environment(id), at)) = &window.menu {
         let open = OpenMenu {
             key: "environment-menu",
             label: "Environment actions",
             at,
-            close: |window| window.environment_menu = None,
         };
         menu(open, actions(window, *id), k, layer);
     }

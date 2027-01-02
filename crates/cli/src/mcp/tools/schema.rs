@@ -15,16 +15,20 @@ pub(super) fn only(properties: Value, required: &[&str]) -> Value {
     schema
 }
 
+/// 2^50. Below it, `serde_json` never reads a whole number as another one. It rounds more than f64
+/// has to, so that it already reads `9007199254740991.0`, which is 2^53 - 1, as one less.
+const INEXACT: f64 = 1_125_899_906_842_624.0;
+
 /// Writes a whole number such as `1.0` as an integer, which JSON Schema says it is and serde does
-/// not. One that is negative or does not fit in 64 bits is refused.
+/// not. Any other number that is not a `u64` is refused. What is no number is left to serde.
 fn make_whole(given: &mut Value) -> Result<(), String> {
-    let number = given.as_f64().filter(|number| number.fract() == 0.0);
-    if let Some(number) = number.filter(|_| given.is_f64()) {
-        // By its digits, as a cast would change a number that does not fit.
-        let whole = format!("{number:.0}").parse().ok();
-        let whole = whole.and_then(|whole: i128| u64::try_from(whole).ok());
+    if given.is_number() && !given.is_u64() {
+        let whole = given.as_f64().filter(|number| number.fract() == 0.0);
+        let whole = whole.filter(|number| (0.0..INEXACT).contains(number));
+        // Without the sign, for `-0.0`.
+        let whole = whole.and_then(|number| format!("{:.0}", number.abs()).parse::<u64>().ok());
         *given = whole
-            .ok_or_else(|| format!("{given} is out of range"))?
+            .ok_or_else(|| format!("{given} is not a whole number in range"))?
             .into();
     }
     Ok(())

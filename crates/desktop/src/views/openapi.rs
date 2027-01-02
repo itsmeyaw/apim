@@ -1,14 +1,15 @@
 //! Reading an `OpenAPI` specification from a URL, and reimporting one into an open Environment.
 
 use mockaw_server::is_url;
-use rune::{El, FileDialogOptions, TextEdit, Tx, col, row, text};
+use rune::{El, TextEdit, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Dialog};
 
 use crate::Window;
 use crate::state::{Action, Addition, EnvironmentId, LibraryAction, OpenEnvironment, Reimporting};
 use crate::theme::{Theme, space};
+use crate::views::file_question::{FileQuestion, SPECIFICATION};
 use crate::views::status::CODES;
-use crate::views::widgets::{WIDE, dialog, input, labelled, route_words};
+use crate::views::widgets::{WIDE, input, labelled, route_words};
 use crate::views::{library, read, scrolling_within};
 
 /// The question where to read a specification from.
@@ -64,21 +65,22 @@ fn submit(window: &mut Window, tx: &mut Tx) {
     library::import(window, from, tx);
 }
 
-fn choose_file(_: &mut Window, tx: &mut Tx) {
-    let options = FileDialogOptions {
-        title: "Reimport an OpenAPI Specification".into(),
-        ..FileDialogOptions::default()
-    }
-    .filter("OpenAPI", &["json", "yaml", "yml"]);
-    tx.open_file(options, |window: &mut Window, answer, tx| match answer {
-        Ok(Some(path)) => {
+fn choose_file(window: &mut Window, tx: &mut Tx) {
+    let Some(asked_for) = window.specification.as_ref().map(|s| s.reimport) else {
+        return;
+    };
+    FileQuestion::file("Reimport an OpenAPI Specification")
+        .types("OpenAPI", SPECIFICATION)
+        .way_round("You can type the path or a URL.")
+        .only_if(move |window| {
+            let source = window.specification.as_ref();
+            source.is_some_and(|source| source.reimport == asked_for)
+        })
+        .ask(tx, |window, path, _| {
             if let Some(source) = &mut window.specification {
                 source.edit = TextEdit::new(path.display().to_string());
             }
-        }
-        Ok(None) => {}
-        Err(error) => library::dialog_failed(window, &error, tx),
-    });
+        });
 }
 
 fn source_footer(source: &Source, go: &str, theme: &Theme) -> El {
@@ -119,7 +121,8 @@ fn source_footer(source: &Source, go: &str, theme: &Theme) -> El {
         .child(go)
 }
 
-fn source_dialog(window: &Window, source: &Source, theme: &Theme, layer: &mut Vec<El>) {
+/// Where to read a specification from.
+pub(super) fn source(window: &Window, source: &Source, theme: &Theme) -> Dialog {
     let k = &theme.kit;
     let name = source.reimport.and_then(|id| {
         let environment = window.workspace.environment(id)?;
@@ -154,15 +157,13 @@ fn source_dialog(window: &Window, source: &Source, theme: &Theme, layer: &mut Ve
     .build(k)
     .key("specification");
     let footer = source_footer(source, go, theme);
-    let source = Dialog::new("openapi-source", title)
+    Dialog::new("openapi-source", title)
         .description(words)
         .width(WIDE)
         .body_padded(true)
-        .open(true)
         .on_close(|window: &mut Window| window.specification = None)
         .child(labelled(label, field, k))
-        .footer(footer);
-    dialog(source, theme, layer);
+        .footer(footer)
 }
 
 fn dismiss(window: &mut Window, tx: &mut Tx) {
@@ -226,7 +227,8 @@ fn added(index: usize, new: &Addition, theme: &Theme) -> El {
         .key(format!("new-{index}"))
 }
 
-fn preview(window: &Window, reimporting: &Reimporting, theme: &Theme, layer: &mut Vec<El>) {
+/// What a reimport would add.
+pub(super) fn preview(window: &Window, reimporting: &Reimporting, theme: &Theme) -> Dialog {
     let k = &theme.kit;
     let name = window.workspace.environment(reimporting.id);
     let name = name.map_or_default(OpenEnvironment::name);
@@ -250,22 +252,11 @@ fn preview(window: &Window, reimporting: &Reimporting, theme: &Theme, layer: &mu
         .description(words)
         .width(WIDE)
         .body_padded(found.is_some())
-        .open(true)
         .on_close_tx(dismiss)
         .footer(footer);
-    let preview = match found {
+    match found {
         Some(_) => preview.child(list),
         None => preview,
-    };
-    dialog(preview, theme, layer);
-}
-
-pub(super) fn view(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
-    if let Some(source) = &window.specification {
-        source_dialog(window, source, theme, layer);
-    }
-    if let Some(reimporting) = &window.workspace.reimport {
-        preview(window, reimporting, theme, layer);
     }
 }
 

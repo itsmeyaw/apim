@@ -3,6 +3,7 @@
 //! [`MockServer::start`] runs one Environment on the caller's tokio runtime.
 
 mod admin;
+mod answerer;
 mod callback;
 mod check;
 mod client;
@@ -48,7 +49,7 @@ pub use events::{Event, RouteRef};
 pub use har::{Har, har, har_file_name};
 /// Set on a Route made from a Transaction, so that it gives the answer that was recorded.
 pub use mockaw_core::AS_WRITTEN;
-pub use response::{BINARY_BODY, not_found_page};
+pub use response::not_found_page;
 pub use routing::route_path;
 pub use server::{MockServer, Options, STOP_LIMIT, StartError};
 pub use shown_url::without_credentials;

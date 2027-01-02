@@ -29,7 +29,7 @@ use mockaw_desktop::state::{
 };
 use rune::Runtime;
 use serde_json::{Value, json};
-use ui::{click, loaded, step, type_text};
+use ui::{click, loaded, show_route, step, type_text};
 
 const HELLO: &str = "11111111-1111-4111-8111-111111111111";
 
@@ -740,6 +740,305 @@ fn a_specification_waits_for_an_open_file_dialog() {
     asked_to_save(&mut rt, "pets.json");
 }
 
+const NOT_USED: &str =
+    "was not used, because something changed in Mockaw while the file dialog was open.";
+
+/// Two Environments, whose Responses send a file.
+fn shop_and_bank(data: &Folder, folder: &Folder) -> Runtime<Window> {
+    let file = |name: &str| {
+        let mut environment = shop(name, 0);
+        environment["routes"][0]["responses"][0]["bodyType"] = json!("FILE");
+        folder.environment(&format!("{}.json", name.to_lowercase()), &environment)
+    };
+    let mut rt = window(data, &[&file("Shop"), &file("Bank")]);
+    wait(&mut rt, "the files", loaded);
+    select(&mut rt, "Shop");
+    rt
+}
+
+/// Goes to an Environment and its Route.
+fn select(rt: &mut Runtime<Window>, name: &str) {
+    let id = id(&rt.state, name);
+    send(rt, Action::Select(id));
+    show_route(rt);
+}
+
+fn from_menu_of(rt: &mut Runtime<Window>, button: &str, choice: &str) {
+    click(rt, "button", button);
+    click(rt, "menuitem", choice);
+}
+
+fn body_path(window: &Window, name: &str) -> String {
+    let environment = &named(window, name).document().expect("loaded").environment;
+    environment.routes[0].responses[0].file_path.clone()
+}
+
+#[test]
+fn a_late_specification_does_not_go_into_the_dialog_of_another_environment() {
+    let folder = Folder::new();
+    let pets = specification(&folder, "pets.yaml", "Pets");
+    let data = Folder::new();
+    let mut rt = shop_and_bank(&data, &folder);
+    let reimport = |rt: &mut Runtime<Window>, name: &str| {
+        from_menu_of(rt, &format!("Actions for {name}"), "Reimport OpenAPI…");
+    };
+    let others: [fn(&mut Runtime<Window>); 3] = [
+        |rt| from_menu_of(rt, "Actions for Bank", "Reimport OpenAPI…"),
+        |rt| from_menu_of(rt, "Import", "OpenAPI from a URL…"),
+        |_| {},
+    ];
+    for (told, open_another) in (1..).zip(others) {
+        reimport(&mut rt, "Shop");
+        click(&mut rt, "button", "Choose file…");
+        assert_eq!(asked(&mut rt).0, "Reimport an OpenAPI Specification");
+        click(&mut rt, "button", "Cancel");
+        open_another(&mut rt);
+        answer(&mut rt, Some(pets.clone()));
+
+        let text = shown(&rt);
+        assert!(!text.contains("pets.yaml"), "Shop's file is used: {text}");
+        let messages = &rt.state.workspace.messages;
+        assert_eq!(messages.len(), told, "{messages:?}");
+        assert!(messages[told - 1].ends_with(NOT_USED), "{messages:?}");
+        if told < 3 {
+            click(&mut rt, "button", "Cancel");
+        }
+    }
+
+    reimport(&mut rt, "Shop");
+    click(&mut rt, "button", "Choose file…");
+    answer(&mut rt, Some(pets));
+    assert!(shown(&rt).contains("pets.yaml"));
+}
+
+#[test]
+fn a_late_path_is_not_put_on_what_was_selected_since() {
+    let folder = Folder::new();
+    let data = Folder::new();
+    let mut rt = shop_and_bank(&data, &folder);
+    click(&mut rt, "button", "Browse for the file path");
+    select(&mut rt, "Bank");
+    answer(&mut rt, Some(folder.0.join("body.txt")));
+    for name in ["Shop", "Bank"] {
+        assert_eq!(body_path(&rt.state, name), "", "{name}");
+    }
+    assert!(shown(&rt).contains(NOT_USED));
+
+    click(&mut rt, "button", "Browse for the file path");
+    answer(&mut rt, Some(folder.0.join("body.txt")));
+    assert!(body_path(&rt.state, "Bank").ends_with("body.txt"));
+    assert_eq!(rt.state.workspace.messages.len(), 1);
+
+    // Also in the same Environment, and if it was not the user who changed what is shown.
+    wait(&mut rt, "the save", |w| !named(w, "Bank").save.dirty());
+    click(&mut rt, "button", "Browse for the file path");
+    let mut other = shop("Bank", 0);
+    other["routes"][0]["uuid"] = json!("22222222-2222-4222-8222-222222222222");
+    folder.environment("bank.json", &other);
+    wait(&mut rt, "the reload", |w| {
+        let document = named(w, "Bank").document();
+        document.is_some_and(|d| d.environment.routes[0].uuid.starts_with('2'))
+    });
+    answer(&mut rt, Some(folder.0.join("other.txt")));
+    assert_eq!(body_path(&rt.state, "Bank"), "");
+    assert_eq!(rt.state.workspace.messages.len(), 2);
+}
+
+#[test]
+fn a_late_mockoon_folder_does_not_bring_back_a_dismissed_offer() {
+    let folder = Folder::new();
+    let theirs = mockoon(&folder);
+    let data = Folder::new();
+    let mut rt = window(&data, &[]);
+    pause(&mut rt);
+    let offered = |w: &Window| w.workspace.offer.as_ref().is_some_and(|o| !o.searching);
+
+    click(&mut rt, "button", "Copy from Mockoon…");
+    wait(&mut rt, "the offer", offered);
+    click(&mut rt, "button", "Choose folder…");
+    click(&mut rt, "button", "Not now");
+    answer(&mut rt, Some(theirs.clone()));
+    pause(&mut rt);
+    assert!(rt.state.workspace.offer.is_none());
+    let text = shown(&rt);
+    assert!(text.contains(&format!("The folder you chose {NOT_USED}")));
+
+    click(&mut rt, "button", "Copy from Mockoon…");
+    wait(&mut rt, "the offer", offered);
+    click(&mut rt, "button", "Choose folder…");
+    answer(&mut rt, Some(theirs));
+    wait(&mut rt, "Mockoon's Environments", |w| {
+        let offer = w.workspace.offer.as_ref();
+        offer.is_some_and(|o| !o.candidates.is_empty())
+    });
+}
+
+#[test]
+fn a_late_answer_is_taken_where_it_says_itself_what_it_is_for() {
+    let folder = Folder::new();
+    let data = Folder::new();
+    let mut rt = shop_and_bank(&data, &folder);
+    let export = folder.0.join("export.yaml");
+    from_menu_of(&mut rt, "Actions for Shop", "Export as OpenAPI (YAML)…");
+    select(&mut rt, "Bank");
+    answer(&mut rt, Some(export.clone()));
+    wait(&mut rt, "the export", |_| export.exists());
+    let written = fs::read_to_string(&export).expect("the export");
+    assert!(written.contains("Shop"), "{written}");
+
+    click(&mut rt, "button", "Settings");
+    click(&mut rt, "button", "Choose the folder for new Environments");
+    click(&mut rt, "button", "Close");
+    answer(&mut rt, Some(folder.0.clone()));
+    let chosen = &rt.state.workspace.settings.storage_folder;
+    assert_eq!(chosen.as_ref(), Some(&folder.0));
+    assert_eq!(rt.state.workspace.messages, [""; 0]);
+}
+
+#[test]
+fn a_late_file_for_an_environment_closed_since_is_not_used_and_this_is_said() {
+    for choice in ["Duplicate…", "Export as OpenAPI (YAML)…"] {
+        let folder = Folder::new();
+        let data = Folder::new();
+        let mut rt = shop_and_bank(&data, &folder);
+        from_menu_of(&mut rt, "Actions for Shop", choice);
+        from_menu_of(&mut rt, "Actions for Shop", "Close");
+        assert_eq!(names(&rt.state), ["Bank"]);
+        let chosen = folder.0.join("chosen");
+        answer(&mut rt, Some(chosen.clone()));
+        pause(&mut rt);
+        let problem = format!("The file you chose {NOT_USED}");
+        assert_eq!(rt.state.workspace.messages, [problem], "{choice}");
+        assert!(!chosen.exists(), "{choice}");
+        assert_eq!(names(&rt.state), ["Bank"]);
+    }
+}
+
+/// A question for a file: how it is asked, its title, and the way round it.
+type Question = (fn(&mut Runtime<Window>), &'static str, &'static str);
+
+const QUESTIONS: [Question; 10] = [
+    (
+        |rt| from_menu_of(rt, "Add", "Open a file…"),
+        "Open Environment Files",
+        " You can drop files on this window.",
+    ),
+    (
+        |rt| from_menu_of(rt, "Add", "New Environment…"),
+        "New Environment",
+        "",
+    ),
+    (
+        |rt| from_menu_of(rt, "Actions for Shop", "Duplicate…"),
+        "Save a Copy",
+        "",
+    ),
+    (
+        |rt| from_menu_of(rt, "Actions for Shop", "Export as OpenAPI (JSON)…"),
+        "Export as OpenAPI",
+        " If the mockaw command is installed, you can run `mockaw export --input environment.json \
+         --output openapi.json` with your file names.",
+    ),
+    (
+        |rt| from_menu_of(rt, "Actions for Shop", "Export as OpenAPI (YAML)…"),
+        "Export as OpenAPI",
+        " If the mockaw command is installed, you can run `mockaw export --input environment.json \
+         --output openapi.yaml --format yaml` with your file names.",
+    ),
+    (
+        |rt| from_menu_of(rt, "Import", "OpenAPI…"),
+        "Import an OpenAPI Specification",
+        " You can drop the file on this window, or import it from a URL.",
+    ),
+    (
+        |rt| {
+            from_menu_of(rt, "Import", "Copy from Mockoon…");
+            click(rt, "button", "Choose folder…");
+        },
+        "Mockoon's Data Folder",
+        "",
+    ),
+    (
+        |rt| {
+            from_menu_of(rt, "Actions for Shop", "Reimport OpenAPI…");
+            click(rt, "button", "Choose file…");
+        },
+        "Reimport an OpenAPI Specification",
+        " You can type the path or a URL.",
+    ),
+    (
+        |rt| {
+            click(rt, "button", "Settings");
+            click(rt, "button", "Choose the folder for new Environments");
+        },
+        "Folder for New Environments",
+        "",
+    ),
+    (
+        |rt| click(rt, "button", "Browse for the file path"),
+        "Choose the file path",
+        " You can type the path.",
+    ),
+];
+
+#[test]
+fn a_cancelled_question_changes_nothing_and_one_that_cannot_be_shown_is_explained() {
+    for (ask, title, way_round) in QUESTIONS {
+        let folder = Folder::new();
+        let data = Folder::new();
+        let mut rt = shop_and_bank(&data, &folder);
+        ask(&mut rt);
+        assert_eq!(asked(&mut rt).0, title);
+        let before = shown(&rt);
+        answer(&mut rt, None);
+        assert_eq!(shown(&rt), before, "{title}");
+        assert!(rt.state.workspace.messages.is_empty(), "{title}");
+        drop(rt);
+
+        let mut rt = shop_and_bank(&data, &folder);
+        ask(&mut rt);
+        assert_eq!(asked(&mut rt).0, title);
+        rt.refuse_file_dialog("no portal");
+        step(&mut rt);
+        let problem = format!("Cannot show the file dialog: no portal.{way_round}");
+        assert_eq!(rt.state.workspace.messages, [problem], "{title}");
+        assert_eq!(names(&rt.state), ["Shop", "Bank"]);
+    }
+}
+
+#[test]
+fn an_import_whose_question_cannot_be_shown_leaves_the_next_one_its_turn() {
+    let folder = Folder::new();
+    let pets = specification(&folder, "pets.yaml", "Pets");
+    let cars = specification(&folder, "cars.yaml", "Cars");
+    let data = Folder::new();
+    let mut rt = window(&data, &[]);
+    pause(&mut rt);
+    drop_on(&mut rt, vec![pets]);
+    asked_to_save(&mut rt, "pets.json");
+    drop_on(&mut rt, vec![cars]);
+    pause(&mut rt);
+    rt.refuse_file_dialog("no portal");
+    step(&mut rt);
+    let problem = "Cannot show the file dialog: no portal. If the mockaw command is installed, \
+                   you can run `mockaw import --input openapi.yaml --output environment.json` \
+                   with your file names.";
+    assert_eq!(rt.state.workspace.messages, [problem]);
+    asked_to_save(&mut rt, "cars.json");
+}
+
+#[test]
+fn a_question_while_a_file_dialog_is_open_is_no_failure() {
+    let folder = Folder::new();
+    let data = Folder::new();
+    let mut rt = shop_and_bank(&data, &folder);
+    from_menu_of(&mut rt, "Add", "Open a file…");
+    click(&mut rt, "button", "Browse for the file path");
+    assert_eq!(asked(&mut rt).0, "Open Environment Files");
+    assert_eq!(rt.state.workspace.messages, [""; 0]);
+    assert!(noted("Close the open file dialog first")(&rt.state));
+}
+
 #[test]
 fn a_drag_over_a_dialog_of_the_app_is_told_that_it_has_to_wait() {
     let folder = Folder::new();
@@ -1098,4 +1397,35 @@ fn a_change_that_cannot_be_served_stops_the_mock_server_and_says_why() {
     let answer = get(port(&rt.state, "Shop"), "/hello").expect("an answer");
     assert!(answer.ends_with("theirs"), "{answer}");
     assert!(!shown(&rt).contains(&reason));
+}
+
+#[test]
+fn the_dialog_of_all_repairs_does_not_come_back_by_itself() {
+    let folder = Folder::new();
+    let file = folder.0.join("shop.json");
+    let broken = r#"{"lastMigration":33,"name":1,"port":"x","latency":"x","hostname":1,
+        "endpointPrefix":1,"proxyMode":"x","cors":"x"}"#;
+    fs::write(&file, broken).expect("a file");
+    let fixed = fs::read_to_string(folder.environment("fixed.json", &shop("Shop", 0)));
+    let fixed = fixed.expect("the file");
+    let mut rt = window(&folder, &[&file]);
+    wait(&mut rt, "the file", loaded);
+    ui::tap(&mut rt, "show-repairs");
+    assert!(rt.find_by_role("dialog", "Values replaced on open").is_ok());
+
+    fs::write(&file, fixed).expect("their change");
+    wait(&mut rt, "the reload", |w| {
+        w.workspace.environments[0].repairs.is_empty()
+    });
+    step(&mut rt);
+    fs::write(&file, broken).expect("their change");
+    wait(&mut rt, "the second reload", |w| {
+        !w.workspace.environments[0].repairs.is_empty()
+    });
+    step(&mut rt);
+    assert!(
+        rt.find_by_role("dialog", "Values replaced on open")
+            .is_err(),
+        "nobody asked for it again"
+    );
 }

@@ -1,38 +1,38 @@
-//! From one request to its answer, in the order of Mockoon's middleware.
+//! From one request to its answer.
 
 use std::borrow::Cow;
 use std::convert::Infallible;
 use std::io;
 use std::net::IpAddr;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use http_body_util::Full;
 use hyper::body::{Body, Bytes};
 use hyper::header::HeaderValue;
-use hyper::http::request::Parts;
 use hyper::{HeaderMap, Method, Request, StatusCode};
 use mockaw_core::{BodyType, Environment, RouteResponse};
 use tokio::time::sleep;
 
 use crate::admin;
+use crate::answerer::{Answerer, Otherwise, decide};
 use crate::callback::{self, Triggered};
 use crate::content::{Content, Contents, unservable};
 use crate::cors;
 use crate::crud;
 use crate::data_bucket::body_text;
 use crate::events::{Event, Events, RouteRef};
-use crate::file::{self, FileAccess, Unserved};
+use crate::file::{self, FileAccess};
 use crate::proxy::Proxy;
-use crate::record::{Copied, Tee, record};
-use crate::request::{dedup_slashes, read_body, streamed_body, undecodable_segment};
+use crate::record::{Copied, Recorder, Tee, unrecorded};
+use crate::request::{dedup_slashes, read_body, streamed_body};
 use crate::request_data::RequestData;
-use crate::response::{self, BoxError, Response};
+use crate::response::{self, BoxError, Outgoing, Response};
 use crate::routing::{Compiled, Hit, Routes};
 use crate::rules::{Counters, Looked};
 use crate::server::{Live, Options};
 use crate::template::{Scope, Templates};
-use crate::transaction::{Matched, Transaction};
+use crate::transaction::Matched;
 use crate::websocket;
 
 /// What a header whose Template fails is given instead, as in Mockoon.
@@ -48,7 +48,7 @@ pub(crate) struct Shared {
     random_latency: bool,
     route_metadata_headers: bool,
     max_request_body_size: u64,
-    proxy: Option<Proxy>,
+    pub(crate) proxy: Option<Proxy>,
     events: Events,
 }
 
@@ -94,22 +94,6 @@ impl Shared {
                 path: route.path().to_owned(),
             }),
         });
-    }
-
-    /// The proxy, if it takes this request: no Route does, and nothing else answers it here.
-    fn forwarding(&self, method: &Method, path: &str) -> Option<&Proxy> {
-        let proxy = self.proxy.as_ref()?;
-        let path = dedup_slashes(path);
-        // Node does not forward `CONNECT`.
-        let own = method == Method::CONNECT
-            || (self.environment.cors && method == Method::OPTIONS)
-            || undecodable_segment(&path).is_some()
-            || self
-                .routes
-                .matching(method.as_str(), &path)
-                .next()
-                .is_some();
-        (!own).then_some(proxy)
     }
 
     /// A header's value with its Template rendered. A failure is reported and said in its place.
@@ -187,66 +171,71 @@ pub(crate) async fn handle<B>(
     peer: IpAddr,
     socket: websocket::Slot,
     request: Request<B>,
-) -> Result<Response, Infallible>
+) -> Result<Outgoing, Infallible>
 where
     B: Body<Data = Bytes> + Send + Sync + Unpin + 'static,
     B::Error: Into<BoxError>,
 {
-    let started = Instant::now();
     let shared = live.current();
+    let recorder = Recorder::start(live, shared);
+    let (live, shared) = (&recorder.live, &recorder.shared);
     // Without a WebSocket Route an upgrade request is answered as any other.
     if shared.routes.has_web_sockets() && websocket::requested(request.headers()) {
-        return Ok(websocket::accept(&live, &shared, peer, request, &socket));
+        let response = websocket::accept(live, shared, peer, request, &socket);
+        return Ok(unrecorded(response));
     }
     let (head, body) = request.into_parts();
+    let head = Arc::new(head);
     let limit = shared.max_request_body_size;
-    let path = head.uri.path();
-    // What the Admin API answers or protects never leaves this server.
-    let own = live.options.admin_api.is_some() && admin::under(path);
-    // A forwarded body is streamed; a Route is given the whole of it.
-    let (response, head, sent, proxied) =
-        match shared.forwarding(&head.method, path).filter(|_| !own) {
-            Some(proxy) => match streamed_body(body, limit) {
-                Ok(body) => {
-                    let (body, sent) = Tee::new(body);
-                    let data = RequestData::new(head, Bytes::new(), peer);
-                    let response = forward(&shared, proxy, &data, body).await;
-                    (response, data.head, Some(sent), true)
-                }
-                Err(error) => (response::refuse(&error), head, None, false),
-            },
-            None => match read_body(body, limit).await {
-                Ok(body) => {
-                    let sent = Copied::whole(&body);
-                    let mut data = RequestData::new(head, body, peer);
-                    let (response, proxied) = serve(&live, &shared, &mut data, own).await;
-                    (response, data.head, Some(sent), proxied)
-                }
-                Err(error) => (response::refuse(&error), head, None, false),
-            },
-        };
+    // Copies, as the head moves on with the request.
+    let (method, uri) = (head.method.clone(), head.uri.clone());
+    let path = dedup_slashes(uri.path());
+    // A forwarded body is streamed; the others are given the whole of it.
+    let (response, head, sent, proxied) = match decide(live, shared, &method, &uri, &path) {
+        Answerer::Otherwise(Otherwise::Proxy(proxy)) => match streamed_body(body, limit) {
+            Ok(body) => {
+                let (body, sent) = Tee::new(body);
+                let data = RequestData::new(head, Bytes::new(), peer);
+                let response = forward(shared, proxy, &data, body).await;
+                (response, data.head, Some(sent), true)
+            }
+            Err(error) => (response::refuse(&error), head, None, false),
+        },
+        answerer => match read_body(body, limit).await {
+            Ok(body) => {
+                let sent = Copied::whole(&body);
+                let mut data = RequestData::new(head, body, peer);
+                let (response, proxied) = serve(live, shared, answerer, &mut data).await;
+                (response, data.head, Some(sent), proxied)
+            }
+            Err(error) => (response::refuse(&error), head, None, false),
+        },
+    };
     // Mockoon records nothing under the Admin API's path, even with the API disabled.
-    if head.uri.path().starts_with(admin::PREFIX) {
-        return Ok(response);
+    if uri.path().starts_with(admin::PREFIX) {
+        return Ok(unrecorded(response));
     }
-    let (mut transaction, response) = Transaction::new(&head, response, proxied);
-    transaction.duration = started.elapsed();
-    Ok(record(live, shared, transaction, sent, response))
+    Ok(recorder.received(&head, sent, response, proxied))
 }
 
 /// Answers a request that was read in full, and says whether it was forwarded after all.
-async fn serve(
+async fn serve<'a, H: Iterator<Item = Hit<'a>>>(
     live: &Arc<Live>,
     shared: &Arc<Shared>,
+    answerer: Answerer<'a, H>,
     request: &mut RequestData,
-    own: bool,
 ) -> (Response, bool) {
-    // Node does not forward `CONNECT`.
-    let forwards = !own && request.head.method != Method::CONNECT;
-    let proxy = shared.proxy.as_ref().filter(|_| forwards);
-    let answered = match admin::answer(live, request) {
-        Some(response) => Some(response),
-        None => answer(live, shared, proxy.is_some(), request).await,
+    let (own, routes, otherwise) = match answerer {
+        Answerer::AdminApi(admin_api, routes, otherwise) => {
+            let own = admin::answer(live, admin_api, request);
+            (own, Some(routes), otherwise)
+        }
+        Answerer::Routes(routes, otherwise) => (None, Some(routes), otherwise),
+        Answerer::Otherwise(otherwise) => (None, None, otherwise),
+    };
+    let outcome = match own {
+        Some(response) => Ok(response),
+        None => answer((live, shared), routes, otherwise, request).await,
     };
     if let Some(error) = request.body_error() {
         shared.report(Event::Error {
@@ -257,21 +246,20 @@ async fn serve(
             route: None,
         });
     }
-    match (answered, proxy) {
-        (Some(mut response), _) => {
-            if let Some(triggered) = response.extensions_mut().remove::<Triggered>() {
+    match outcome {
+        Ok(mut response) => {
+            if let Some(triggered) = response.body_mut().triggered.take() {
                 callback::send(live, shared, &triggered, request);
             }
             (response, false)
         }
         // The `FALLBACK` Routes it matched passed it on.
-        (None, Some(proxy)) => {
+        Err(proxy) => {
             let parse = |value| shared.parse_header(value, request);
             let (environment, head) = (&shared.environment, &request.head);
             let body = Full::new(request.bytes());
             (proxy.forward(environment, head, body, parse).await, true)
         }
-        (None, None) => (not_found(&request.head, HeaderMap::new()), false),
     }
 }
 
@@ -286,51 +274,51 @@ where
     proxy.forward(environment, &request.head, body, parse).await
 }
 
-/// The answer of this Mock Server. `None` if it has none and Proxy Mode takes the request.
-async fn answer(
-    live: &Arc<Live>,
-    shared: &Shared,
-    forwards: bool,
+/// The answer of the first Route that takes the request, or else of who comes after them. `Err`
+/// if that is Proxy Mode.
+async fn answer<'a>(
+    (live, shared): (&Arc<Live>, &Shared),
+    routes: Option<impl Iterator<Item = Hit<'a>>>,
+    otherwise: Otherwise<'a>,
     request: &mut RequestData,
-) -> Option<Response> {
+) -> Result<Response, &'a Proxy> {
     let environment = &shared.environment;
     shared.wait(environment.latency).await;
-    let (method, uri) = (request.head.method.clone(), request.head.uri.clone());
-    let path = dedup_slashes(uri.path());
     let mut headers = HeaderMap::new();
     response::add_headers(&mut headers, &environment.headers, |value| {
         shared.parse_header(value, request)
     });
 
-    if let Some(segment) = undecodable_segment(&path) {
-        let message = format!("Failed to decode param '{segment}'");
-        let status = StatusCode::INTERNAL_SERVER_ERROR;
-        return Some(response::text(status, headers, &message));
-    }
-    for hit in shared.routes.matching(method.as_str(), &path) {
-        request.set_params(hit.template_params(&path));
+    for hit in routes.into_iter().flatten() {
+        request.set_params(hit.template_params());
         match choose(shared, hit.route, request) {
             Ok(Some(chosen)) => {
-                return Some(serve_route((live, shared), hit, chosen, headers, request).await);
+                return Ok(serve_route((live, shared), hit, chosen, headers, request).await);
             }
             Ok(None) => {}
             Err(message) => {
                 shared.report_route(hit.route, message.clone());
                 let status = StatusCode::INTERNAL_SERVER_ERROR;
-                return Some(response::text(status, headers, &message));
+                return Ok(response::text(status, headers, &message));
             }
         }
     }
-    if environment.cors && method == Method::OPTIONS {
-        return Some(cors::preflight(headers, &environment.headers, |value| {
+    match otherwise {
+        Otherwise::Undecodable(segment) => {
+            let message = format!("Failed to decode param '{segment}'");
+            let status = StatusCode::INTERNAL_SERVER_ERROR;
+            Ok(response::text(status, headers, &message))
+        }
+        Otherwise::Preflight => Ok(cors::preflight(headers, &environment.headers, |value| {
             shared.parse_header(value, request)
-        }));
+        })),
+        Otherwise::Proxy(proxy) => Err(proxy),
+        Otherwise::Nobody => {
+            let head = &request.head;
+            let (method, path) = (head.method.as_str(), head.uri.path());
+            Ok(response::not_found(headers, method, path))
+        }
     }
-    (!forwards).then(|| not_found(&request.head, headers))
-}
-
-fn not_found(head: &Parts, headers: HeaderMap) -> Response {
-    response::not_found(headers, head.method.as_str(), head.uri.path())
 }
 
 /// The Response of a Route for this request and its number, if the Route takes it.
@@ -365,11 +353,11 @@ async fn serve_route(
         response::add_route_metadata(&mut headers, route.uuid(), number, &chosen.uuid);
     }
     let matched = |mut response: Response| {
-        response.extensions_mut().insert(Matched {
+        response.body_mut().route = Some(Matched {
             route_uuid: route.uuid().to_owned(),
             response_uuid: chosen.uuid.clone(),
             path: route.path().to_owned(),
-            params: hit.params(&dedup_slashes(request.head.uri.path())),
+            params: hit.params(),
         });
         response
     };
@@ -397,9 +385,9 @@ async fn serve_route(
     };
     let (status, message) = match answered {
         Ok(mut response) => {
-            let served = response.extensions().get::<Unserved>().is_none();
-            if served && !chosen.callbacks.is_empty() {
-                response.extensions_mut().insert(Triggered {
+            let answer = response.body_mut();
+            if !answer.unserved && !chosen.callbacks.is_empty() {
+                answer.triggered = Some(Triggered {
                     invocations: chosen.callbacks.clone(),
                     templating: !chosen.disable_templating,
                 });

@@ -1,14 +1,18 @@
 //! The application state: actions in, state and effects out. No window.
 
+use std::io::{Read as _, Write as _};
+use std::net::TcpStream;
 use std::path::PathBuf;
+use std::sync::Arc;
 
-use mockaw_core::{Environment, Opened};
+use mockaw_core::{Environment, Opened, RouteType};
 use mockaw_desktop::state::{
-    Action, BackgroundEffect, DiskAction, Dismiss, Edit, Effect, EnvironmentId, FileEffect,
-    ImportStep, Install, Job, LibraryAction, MAX_PROBLEMS, OnDisk, Release, Remembered, Report,
-    SaveAction, Server, ServerAction, ServerEffect, Setting, Settings, Step, UpdateAction,
-    UpdateEffect, WatchMode, WindowEffect, Workspace,
+    Action, BackgroundEffect, Content, DiskAction, Dismiss, Document, Edit, Effect, EnvironmentId,
+    FileEffect, ImportStep, Install, Job, LibraryAction, LogsAction, MAX_PROBLEMS, OnDisk, Release,
+    Remembered, Report, SaveAction, Server, ServerAction, ServerEffect, Setting, Settings, Step,
+    UpdateAction, UpdateEffect, View, WatchMode, WindowEffect, Workspace,
 };
+use mockaw_server::{MockServer, Options, Transactions};
 
 fn paths(names: &[&str]) -> Vec<PathBuf> {
     names.iter().map(PathBuf::from).collect()
@@ -21,13 +25,18 @@ fn remembered(paths: Vec<PathBuf>) -> Remembered {
     }
 }
 
-fn saved(effects: &[Effect]) -> Option<&Vec<PathBuf>> {
+/// What is saved to be remembered.
+fn list_of(effects: &[Effect]) -> Option<&Remembered> {
     effects.iter().find_map(|e| match e {
         Effect::Background(BackgroundEffect::File(FileEffect::SaveList(remembered))) => {
-            Some(&remembered.paths)
+            Some(&**remembered)
         }
         _ => None,
     })
+}
+
+fn saved(effects: &[Effect]) -> Option<&Vec<PathBuf>> {
+    list_of(effects).map(|remembered| &remembered.paths)
 }
 
 /// A workspace whose list has been read and held `listed`, with every file loaded.
@@ -109,13 +118,18 @@ fn nothing_is_saved_before_the_list_is_read_or_when_it_must_not_be() {
 }
 
 #[test]
-fn opening_an_open_file_selects_it() {
+fn opening_an_open_file_selects_it_and_remembers_that() {
     let mut workspace = workspace(&["/a", "/b"]);
     let effects = workspace.apply(Action::Open(paths(&["/b"])));
-    assert!(effects.is_empty(), "{effects:?}");
+    assert_eq!(effects.len(), 1, "{effects:?}");
+    let remembered = list_of(&effects).expect("the list is saved");
+    assert_eq!(remembered.selected, Some(PathBuf::from("/b")));
     assert_eq!(open_paths(&workspace).len(), 2);
     let selected = workspace.selected_environment().expect("a selection");
     assert_eq!(selected.path, PathBuf::from("/b"));
+
+    let effects = workspace.apply(Action::Open(paths(&["/b"])));
+    assert!(effects.is_empty(), "{effects:?}");
 }
 
 #[test]
@@ -505,23 +519,6 @@ fn a_change_on_disk_during_the_load_is_looked_at_again() {
     );
 }
 
-#[test]
-fn a_value_asked_for_is_not_put_on_what_was_selected_since() {
-    let mut workspace = workspace(&["/a", "/b"]);
-    let path = || Action::Edit(Edit::Setting(Setting::Name("Chosen".to_owned())));
-    let asked_for = workspace.selection();
-    let other = workspace.environments[1].id;
-    workspace.apply(Action::Select(other));
-    let effects = workspace.apply(Action::Chosen(Box::new(asked_for), Box::new(path())));
-    assert!(effects.is_empty(), "{effects:?}");
-    assert_eq!(workspace.environments[1].name(), "Shop");
-    assert_eq!(workspace.messages.len(), 1);
-
-    let asked_for = workspace.selection();
-    workspace.apply(Action::Chosen(Box::new(asked_for), Box::new(path())));
-    assert_eq!(workspace.environments[1].name(), "Chosen");
-}
-
 #[expect(clippy::panic, reason = "a test helper fails the test")]
 fn give_up(effects: Vec<Effect>) -> Action {
     let found = effects.into_iter().find_map(|effect| match effect {
@@ -614,4 +611,688 @@ fn a_restart_that_takes_long_is_said_to_be_one() {
     assert_eq!(slow(&workspace), Some(false));
     workspace.apply(Action::Server(ServerAction::RestartSlow(id, second)));
     assert_eq!(slow(&workspace), Some(true));
+}
+
+/// Does what the timers among `effects` are for, as if their time was over.
+fn run_out(workspace: &mut Workspace, effects: Vec<Effect>) -> Vec<Effect> {
+    let timers = effects.into_iter().filter_map(|effect| match effect {
+        Effect::Background(BackgroundEffect::Later(_, action)) => Some(*action),
+        _ => None,
+    });
+    timers.flat_map(|action| workspace.apply(action)).collect()
+}
+
+/// Whether the Mock Server of `id` is given the Environment as it is now.
+fn updates(effects: &[Effect], id: EnvironmentId) -> bool {
+    effects.iter().any(|e| {
+        matches!(
+            e,
+            Effect::Background(BackgroundEffect::Server(of, ServerEffect::Update { .. }))
+                if *of == id
+        )
+    })
+}
+
+#[test]
+fn a_running_server_gets_an_edit_made_before_keep_mine() {
+    let mut workspace = workspace(&["/a"]);
+    let id = workspace.environments[0].id;
+    workspace.apply(Action::Server(ServerAction::Start(id)));
+    workspace.apply(Action::Server(ServerAction::Started(id, Ok(3000))));
+    let edit = Edit::Setting(Setting::Name("Mine".to_owned()));
+    let mut effects = workspace.apply(Action::Edit(edit));
+    let changed = OnDisk::Changed((1, 1), Ok(shop_on(3000)));
+    effects.extend(workspace.apply(Action::Disk(id, DiskAction::Found(changed))));
+    effects.extend(workspace.apply(Action::Disk(id, DiskAction::KeepMine)));
+
+    let after = run_out(&mut workspace, effects);
+
+    assert!(updates(&after, id), "{after:?}");
+}
+
+/// Presses "Keep mine" after the file of `id` was deleted.
+fn keep_mine(workspace: &mut Workspace, id: EnvironmentId) -> Vec<Effect> {
+    workspace.apply(Action::Disk(id, DiskAction::Found(OnDisk::Gone)));
+    workspace.apply(Action::Disk(id, DiskAction::KeepMine))
+}
+
+#[test]
+fn a_running_server_gets_an_edit_that_was_written_early_before_keep_mine() {
+    let mut workspace = workspace(&["/a"]);
+    let id = workspace.environments[0].id;
+    workspace.apply(Action::Server(ServerAction::Start(id)));
+    workspace.apply(Action::Server(ServerAction::Started(id, Ok(3000))));
+    let edit = Edit::Setting(Setting::Name("Mine".to_owned()));
+    let mut effects = workspace.apply(Action::Edit(edit));
+    // The user asks to quit, which writes the edit at once, and then does not want to.
+    workspace.apply(Action::Save(SaveAction::Quit));
+    workspace.apply(Action::Save(SaveAction::CancelQuit));
+    workspace.apply(Action::Save(SaveAction::Saved(id, 1, Ok(()))));
+    assert!(!workspace.environments[0].save.dirty());
+
+    let kept = keep_mine(&mut workspace, id);
+    let at_once = updates(&kept, id);
+    effects.extend(kept);
+    let later = run_out(&mut workspace, effects);
+
+    assert!(at_once != updates(&later, id), "once: {later:?}");
+}
+
+#[test]
+fn keep_mine_does_not_update_a_server_that_has_every_edit() {
+    let mut workspace = workspace(&[]);
+    workspace.apply(Action::Create(PathBuf::from("/new")));
+    let id = workspace.environments[0].id;
+    workspace.apply(Action::Save(SaveAction::Saved(id, 1, Ok(()))));
+    workspace.apply(Action::Server(ServerAction::Start(id)));
+    workspace.apply(Action::Server(ServerAction::Started(id, Ok(3000))));
+
+    for written in [2, 3] {
+        let effects = keep_mine(&mut workspace, id);
+        assert!(!updates(&effects, id), "{effects:?}");
+        workspace.apply(Action::Save(SaveAction::Saved(id, written, Ok(()))));
+        assert!(!workspace.environments[0].save.dirty());
+    }
+}
+
+#[test]
+fn keep_mine_writes_also_what_was_saved_before() {
+    let mut workspace = workspace(&["/a"]);
+    let id = workspace.environments[0].id;
+    let settings = Settings {
+        watch: WatchMode::Ask,
+        ..Settings::default()
+    };
+    workspace.apply(Action::Prefer(Box::new(settings)));
+    let changed = OnDisk::Changed((1, 1), Ok(shop_on(3001)));
+    workspace.apply(Action::Disk(id, DiskAction::Found(changed)));
+
+    let effects = workspace.apply(Action::Disk(id, DiskAction::KeepMine));
+
+    let port = effects.iter().find_map(|e| match e {
+        Effect::Background(BackgroundEffect::File(FileEffect::Write { environment, .. })) => {
+            Some(environment.port)
+        }
+        _ => None,
+    });
+    assert_eq!(port, Some(3000), "{effects:?}");
+}
+
+const FOLDER: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const INSIDE: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const ROUTE: &str = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+
+/// An Environment with a Folder that holds a Route, and behind it another Route.
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+fn with_folder() -> Box<Opened> {
+    let json = format!(
+        r#"{{"lastMigration":33,"name":"Shop","port":3000,
+        "folders":[{{"uuid":"{FOLDER}","name":"F","children":[{{"type":"route","uuid":"{INSIDE}"}}]}}],
+        "routes":[
+            {{"uuid":"{INSIDE}","type":"http","method":"get","endpoint":"a","responses":[]}},
+            {{"uuid":"{ROUTE}","type":"http","method":"get","endpoint":"a","responses":[]}}],
+        "rootChildren":[{{"type":"folder","uuid":"{FOLDER}"}},{{"type":"route","uuid":"{ROUTE}"}}]}}"#
+    );
+    Box::new(Environment::parse_or_repair(&json).expect("an Environment"))
+}
+
+/// Two Environments whose Mock Servers run, and the Transactions of the first. It is selected and
+/// shows its second Route; its Folder is closed.
+fn two_running() -> (Workspace, Arc<Transactions>) {
+    let mut workspace = workspace(&["/a", "/b"]);
+    let ids: Vec<EnvironmentId> = workspace.environments.iter().map(|e| e.id).collect();
+    let mut kept = Vec::new();
+    for id in ids {
+        workspace.apply(Action::Loaded(id, Ok(with_folder())));
+        for effect in workspace.apply(Action::Server(ServerAction::Start(id))) {
+            if let Effect::Background(BackgroundEffect::Server(_, start)) = effect
+                && let ServerEffect::Start { transactions, .. } = start
+            {
+                kept.push(transactions);
+            }
+        }
+        workspace.apply(Action::Server(ServerAction::Started(id, Ok(3000))));
+    }
+    workspace.apply(Action::SelectRoute(ROUTE.to_owned()));
+    workspace.apply(Action::ToggleFolder(FOLDER.to_owned()));
+    (workspace, kept.swap_remove(0))
+}
+
+/// Has a Mock Server answer a request that no Route takes.
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+fn ask(transactions: &Arc<Transactions>) {
+    let mut environment = with_folder().environment;
+    environment.port = 0;
+    let options = Options::default();
+    let runtime = tokio::runtime::Runtime::new().expect("a runtime");
+    let start = MockServer::start_with(environment, options, |_| {}, Arc::clone(transactions));
+    let server = runtime.block_on(start).expect("a Mock Server");
+    let address = ("127.0.0.1", server.address().port());
+    let mut stream = TcpStream::connect(address).expect("a connection");
+    let request = b"GET /nobody HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+    stream.write_all(request).expect("a request");
+    stream.read_to_end(&mut Vec::new()).expect("an answer");
+}
+
+/// Shows what a specification with one Route more would add to the Environment at `index`.
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+fn preview_reimport(workspace: &mut Workspace, index: usize) -> Action {
+    let id = workspace.environments[index].id;
+    let ask = LibraryAction::Reimport(id, "spec".to_owned());
+    let effects = workspace.apply(Action::Library(ask));
+    let number = effects.iter().find_map(|e| match e {
+        Effect::Background(BackgroundEffect::File(FileEffect::Job(Job::Reimport {
+            number,
+            ..
+        }))) => Some(*number),
+        _ => None,
+    });
+    let number = number.expect("a job");
+    let mut found = with_folder().environment;
+    "new".clone_into(&mut found.routes[1].endpoint);
+    let found = Ok(Box::new(found));
+    let report = Report::Reimport { number, found };
+    workspace.apply(Action::Library(LibraryAction::Done(report)));
+    Action::Library(LibraryAction::ApplyReimport)
+}
+
+/// A change: its name, which Environment it changes, what makes it after what has to come before,
+/// and what has to follow: a save of the Environment File, one of what is remembered, and an update
+/// of the Mock Server at once.
+type Change = (
+    &'static str,
+    usize,
+    fn(&mut Workspace, &Arc<Transactions>) -> Action,
+    [bool; 3],
+);
+
+const CHANGES: [Change; 18] = [
+    (
+        "a setting",
+        0,
+        |_, _| Action::Edit(Edit::Setting(Setting::Name("New".to_owned()))),
+        [true, false, false],
+    ),
+    (
+        "a setting that stays as it is",
+        0,
+        |_, _| Action::Edit(Edit::Setting(Setting::Name("Shop".to_owned()))),
+        [false, false, false],
+    ),
+    (
+        "a new Route",
+        0,
+        |_, _| Action::Edit(Edit::AddRoute(RouteType::Http, None)),
+        [true, true, false],
+    ),
+    (
+        "a new Folder at the root",
+        0,
+        |_, _| Action::Edit(Edit::AddFolder(None)),
+        [true, false, false],
+    ),
+    (
+        "a new Folder in a closed one, which opens",
+        0,
+        |_, _| Action::Edit(Edit::AddFolder(Some(FOLDER.to_owned()))),
+        [true, true, false],
+    ),
+    (
+        "a Route moved into a closed Folder, which opens",
+        0,
+        |_, _| Action::Edit(Edit::MoveIn(ROUTE.to_owned())),
+        [true, true, false],
+    ),
+    (
+        "a Route deleted that has a tab",
+        0,
+        |_, _| Action::Edit(Edit::Delete(ROUTE.to_owned())),
+        [true, true, false],
+    ),
+    (
+        "a Route deleted that has none",
+        0,
+        |_, _| Action::Edit(Edit::Delete(INSIDE.to_owned())),
+        [true, false, false],
+    ),
+    (
+        "a Route switched off",
+        0,
+        |_, _| Action::Edit(Edit::ToggleRoute(ROUTE.to_owned())),
+        [false, true, true],
+    ),
+    (
+        "the Routes of a Folder switched off",
+        0,
+        |_, _| Action::Edit(Edit::ToggleRoutesIn(FOLDER.to_owned())),
+        [false, true, true],
+    ),
+    (
+        "a Route copied into another Environment",
+        1,
+        |workspace, _| Action::CopyRoute(workspace.environments[1].id),
+        [true, true, false],
+    ),
+    (
+        "a deleted Route put back",
+        0,
+        |workspace, _| {
+            workspace.apply(Action::Edit(Edit::Delete(ROUTE.to_owned())));
+            Action::Undo
+        },
+        [true, true, false],
+    ),
+    (
+        "a reimport",
+        0,
+        |workspace, _| preview_reimport(workspace, 0),
+        [true, false, true],
+    ),
+    (
+        "a reimport from another view",
+        0,
+        |workspace, _| {
+            workspace.apply(Action::Show(View::Logs));
+            preview_reimport(workspace, 0)
+        },
+        [true, true, true],
+    ),
+    (
+        "a reimport into another Environment",
+        1,
+        |workspace, _| preview_reimport(workspace, 1),
+        [true, true, true],
+    ),
+    (
+        "a reimport that a reload was faster than",
+        0,
+        |workspace, _| {
+            let apply = preview_reimport(workspace, 0);
+            let mut theirs = with_folder();
+            "new".clone_into(&mut theirs.environment.routes[1].endpoint);
+            let id = workspace.environments[0].id;
+            let found = DiskAction::Found(OnDisk::Changed((1, 1), Ok(theirs)));
+            workspace.apply(Action::Disk(id, found));
+            workspace.apply(Action::Server(ServerAction::Started(id, Ok(3000))));
+            apply
+        },
+        [false, false, false],
+    ),
+    (
+        "a recorded request",
+        0,
+        |workspace, transactions| {
+            workspace.apply(Action::Logs(LogsAction::Record(true)));
+            ask(transactions);
+            Action::Logs(LogsAction::Arrived(
+                workspace.environments[0].id,
+                Vec::new(),
+            ))
+        },
+        [true, false, false],
+    ),
+    (
+        "a Route made from a request",
+        0,
+        |workspace, transactions| {
+            ask(transactions);
+            workspace.apply(Action::Show(View::Logs));
+            let row = workspace.environments[0].logs.rows[0].id.clone();
+            workspace.apply(Action::Logs(LogsAction::Select(row)));
+            Action::Logs(LogsAction::CreateRoute)
+        },
+        [true, true, false],
+    ),
+];
+
+/// What quitting now would save to be remembered.
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+fn on_quitting(workspace: &mut Workspace) -> Remembered {
+    let effects = workspace.apply(Action::Save(SaveAction::Flush));
+    list_of(&effects).expect("a list").clone()
+}
+
+/// What a new start shows of `workspace`, from its files and what is remembered.
+fn started_again(workspace: &Workspace, remembered: Remembered) -> Workspace {
+    let mut again = Workspace::default();
+    again.apply(Action::ListRead {
+        remembered,
+        problem: None,
+        writable: true,
+    });
+    let ids: Vec<EnvironmentId> = again.environments.iter().map(|e| e.id).collect();
+    for (id, entry) in ids.into_iter().zip(&workspace.environments) {
+        if let Some(document) = entry.document() {
+            let opened = Opened {
+                environment: document.environment.clone(),
+                ..*with_folder()
+            };
+            again.apply(Action::Loaded(id, Ok(Box::new(opened))));
+        }
+    }
+    again
+}
+
+#[test]
+fn what_has_to_follow_a_change_follows_every_change() {
+    for (name, index, prepare, expected) in CHANGES {
+        let (mut workspace, transactions) = two_running();
+        let action = prepare(&mut workspace, &transactions);
+        let before = on_quitting(&mut workspace);
+        let drawn = workspace.environments[index].document().map(|d| d.version);
+        let effects = workspace.apply(action);
+
+        let changed = workspace.environments[index].id;
+        let due = effects.iter().any(|e| {
+            matches!(
+                e,
+                Effect::Background(BackgroundEffect::Later(_, action))
+                    if matches!(**action, Action::Save(SaveAction::Due(id, _)) if id == changed)
+            )
+        });
+        let list = list_of(&effects).cloned();
+        let at_once = updates(&effects, changed);
+        assert_eq!([due, list.is_some(), at_once], expected, "{name}");
+        // The Routes view draws its rows again only for another version.
+        let now = workspace.environments[index].document().map(|d| d.version);
+        assert_eq!(now != drawn, due || at_once, "{name}");
+
+        // Content that waits to be saved gets to the Mock Server together with the save.
+        let later = run_out(&mut workspace, effects);
+        assert_eq!(updates(&later, changed), due, "{name}");
+
+        let after = on_quitting(&mut workspace);
+        assert_eq!(list.as_ref().unwrap_or(&before), &after, "{name}");
+        assert_eq!(list.is_some(), before != after, "{name}");
+
+        let again = started_again(&workspace, after);
+        for (now, then) in workspace.environments.iter().zip(&again.environments) {
+            let listed = |d: &Document| (d.rows.clone(), d.duplicates.clone());
+            assert_eq!(
+                now.document().map(listed),
+                then.document().map(listed),
+                "{name}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_folder_is_remembered_only_if_it_opens_or_closes() {
+    let (mut workspace, _) = two_running();
+    workspace.apply(Action::SelectRoute(INSIDE.to_owned()));
+    let closed = |effects: &[Effect]| list_of(effects).map(|r| r.collapsed_folders.len());
+    let toggle = || Action::ToggleFolder(FOLDER.to_owned());
+    assert_eq!(closed(&workspace.apply(toggle())), Some(1));
+    // The Route is shown already: only its Folder opens.
+    let effects = workspace.apply(Action::SelectRoute(INSIDE.to_owned()));
+    assert_eq!(closed(&effects), Some(0), "{effects:?}");
+
+    // With a filter all Folders are open.
+    workspace.apply(Action::Filter("a".to_owned()));
+    let effects = workspace.apply(toggle());
+    assert!(effects.is_empty(), "{effects:?}");
+}
+
+#[test]
+fn a_folder_that_a_moved_route_opens_is_remembered() {
+    let (mut workspace, _) = two_running();
+    let effects = workspace.apply(Action::Edit(Edit::MoveIn(ROUTE.to_owned())));
+    let remembered = list_of(&effects).expect("the list is saved");
+    assert!(remembered.collapsed_folders.is_empty(), "{effects:?}");
+}
+
+fn record(workspace: &mut Workspace, on: bool) -> Vec<Effect> {
+    workspace.apply(Action::Logs(LogsAction::Record(on)))
+}
+
+/// A workspace with one Environment, whose Mock Server was asked to stop and still does.
+fn stopping() -> (Workspace, EnvironmentId) {
+    let mut workspace = workspace(&["/a"]);
+    let id = workspace.environments[0].id;
+    workspace.apply(Action::Server(ServerAction::Start(id)));
+    workspace.apply(Action::Server(ServerAction::Started(id, Ok(3000))));
+    workspace.apply(Action::Server(ServerAction::Stop(id)));
+    assert_eq!(workspace.environments[0].server, Server::Stopping);
+    (workspace, id)
+}
+
+fn starts(effects: &[Effect]) -> bool {
+    effects.iter().any(|effect| {
+        matches!(
+            effect,
+            Effect::Background(BackgroundEffect::Server(_, ServerEffect::Start { .. }))
+        )
+    })
+}
+
+#[test]
+fn recording_switched_on_while_the_server_stops_starts_it_again() {
+    let (mut workspace, id) = stopping();
+    assert!(!starts(&record(&mut workspace, true)));
+    assert_eq!(workspace.environments[0].server, Server::Stopping);
+
+    let effects = workspace.apply(Action::Server(ServerAction::Stopped(id)));
+    assert!(starts(&effects), "{effects:?}");
+    assert_eq!(workspace.environments[0].server, Server::Starting);
+    workspace.apply(Action::Server(ServerAction::Started(id, Ok(3000))));
+    assert!(workspace.environments[0].logs.recording);
+
+    // The next stop is one again.
+    workspace.apply(Action::Server(ServerAction::Stop(id)));
+    let effects = workspace.apply(Action::Server(ServerAction::Stopped(id)));
+    assert!(!starts(&effects), "{effects:?}");
+    assert_eq!(workspace.environments[0].server, Server::Stopped);
+}
+
+#[test]
+fn recording_switched_off_or_an_environment_closed_before_the_stop_is_over_starts_nothing() {
+    let (mut workspace, id) = stopping();
+    record(&mut workspace, true);
+    record(&mut workspace, false);
+    let effects = workspace.apply(Action::Server(ServerAction::Stopped(id)));
+    assert!(!starts(&effects), "{effects:?}");
+    assert_eq!(workspace.environments[0].server, Server::Stopped);
+
+    let (mut workspace, id) = stopping();
+    record(&mut workspace, true);
+    workspace.apply(Action::Save(SaveAction::Close(id)));
+    let effects = workspace.apply(Action::Server(ServerAction::Stopped(id)));
+    assert!(effects.is_empty(), "{effects:?}");
+}
+
+#[test]
+fn recording_goes_off_when_the_start_it_asked_for_fails() {
+    let failed = || Err("port 3000 is in use".to_owned());
+    let (mut stops, id) = stopping();
+    record(&mut stops, true);
+    stops.apply(Action::Server(ServerAction::Stopped(id)));
+    let mut stopped = workspace(&["/a"]);
+    record(&mut stopped, true);
+
+    for mut workspace in [stops, stopped] {
+        let id = workspace.environments[0].id;
+        assert_eq!(workspace.environments[0].server, Server::Starting);
+        workspace.apply(Action::Server(ServerAction::Started(id, failed())));
+        let entry = &workspace.environments[0];
+        assert!(!entry.logs.recording);
+        let reason = "port 3000 is in use".to_owned();
+        assert_eq!(entry.server, Server::Failed(reason));
+    }
+}
+
+/// A change of the settings, and whether the options of a start have it.
+type Preference = (fn(&mut Settings), fn(&Options) -> bool);
+
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+fn options_of_a_restart(workspace: &mut Workspace, id: EnvironmentId) -> Options {
+    let effects = workspace.apply(Action::Server(ServerAction::Restart(id)));
+    let options = effects.into_iter().find_map(|effect| match effect {
+        Effect::Background(BackgroundEffect::Server(_, ServerEffect::Start { options, .. })) => {
+            Some(*options)
+        }
+        _ => None,
+    });
+    workspace.apply(Action::Server(ServerAction::Started(id, Ok(3000))));
+    options.expect("a start")
+}
+
+#[test]
+fn what_a_server_reads_at_its_start_asks_for_a_restart_and_what_it_shares_does_not() {
+    let at_the_start: [Preference; 5] = [
+        (|s| s.faker_seed = Some(7), |o| o.faker_seed == Some(7)),
+        (
+            |s| s.env_vars_prefix = "SHOP_".to_owned(),
+            |o| o.env_vars_prefix == "SHOP_",
+        ),
+        (|s| s.admin_api = true, |o| o.admin_api.is_some()),
+        (|s| s.proxy_verify_tls = true, |o| o.proxy_verify_tls),
+        (|s| s.random_latency = true, |o| o.random_latency),
+    ];
+    let shared: Preference = (|s| s.max_transactions = 7, |o| o.max_transactions == 7);
+    let all = at_the_start.map(|preference| (preference, true));
+    for (at, ((change, arrives), restarts)) in all.into_iter().chain([(shared, false)]).enumerate()
+    {
+        let mut workspace = workspace(&["/a"]);
+        let id = workspace.environments[0].id;
+        workspace.apply(Action::Server(ServerAction::Start(id)));
+        workspace.apply(Action::Server(ServerAction::Started(id, Ok(3000))));
+        assert!(!arrives(&options_of_a_restart(&mut workspace, id)), "{at}");
+
+        let mut settings = workspace.settings.clone();
+        change(&mut settings);
+        workspace.apply(Action::Prefer(Box::new(settings)));
+        assert_eq!(workspace.environments[0].needs_restart, restarts, "{at}");
+        assert!(arrives(&options_of_a_restart(&mut workspace, id)), "{at}");
+        assert!(!workspace.environments[0].needs_restart, "{at}");
+    }
+}
+
+/// What is said of a Mock Server, its main control, what that does and why it is off.
+type Shown = (
+    &'static str,
+    &'static str,
+    Option<fn(&ServerAction) -> bool>,
+    Option<&'static str>,
+);
+
+const START: fn(&ServerAction) -> bool = |a| matches!(a, ServerAction::Start(_));
+const RESTART: fn(&ServerAction) -> bool = |a| matches!(a, ServerAction::Restart(_));
+const STOP: fn(&ServerAction) -> bool = |a| matches!(a, ServerAction::Stop(_));
+
+/// Each state of a Mock Server, and what is shown of it: as it was started, and in need of a
+/// restart.
+fn states() -> [(Server, Shown, Shown); 7] {
+    let same = |server, shown: Shown| (server, shown, shown);
+    let starting = Some("The Mock Server is starting.");
+    let restarting = Some("The Mock Server is restarting.");
+    let stopping = Some("The Mock Server is stopping.");
+    let quick = Server::Restarting {
+        port: 3000,
+        slow: false,
+    };
+    let slow = Server::Restarting {
+        port: 3000,
+        slow: true,
+    };
+    [
+        same(Server::Stopped, ("Stopped", "Start", Some(START), None)),
+        same(Server::Starting, ("Starting", "Starting", None, starting)),
+        (
+            Server::Running { port: 3000 },
+            ("Running", "Stop", Some(STOP), None),
+            ("Needs restart", "Restart", Some(RESTART), None),
+        ),
+        (
+            quick,
+            ("Running", "Restarting", None, restarting),
+            ("Needs restart", "Restarting", None, restarting),
+        ),
+        same(slow, ("Restarting", "Restarting", None, restarting)),
+        same(Server::Stopping, ("Stopping", "Stopping", None, stopping)),
+        same(
+            Server::Failed("no".to_owned()),
+            ("Did not start", "Start", Some(START), None),
+        ),
+    ]
+}
+
+#[test]
+fn every_state_says_what_goes_on_and_what_its_control_does() {
+    let mut workspace = workspace(&["/a"]);
+    for (server, started, stale) in states() {
+        for (needs_restart, (words, control, does, off)) in [(false, started), (true, stale)] {
+            let entry = &mut workspace.environments[0];
+            entry.server = server.clone();
+            entry.needs_restart = needs_restart;
+            let at = format!("{server:?}, needs a restart: {needs_restart}");
+            assert_eq!(entry.status().words(), words, "{at}");
+            let shown = entry.control().expect("a control");
+            assert_eq!(shown.words(), control, "{at}");
+            assert_eq!(shown.why_off().as_deref(), off, "{at}");
+            let action = shown.ready().map(|press| press.action(entry.id));
+            assert_eq!(action.is_some(), does.is_some(), "{at}");
+            assert!(action.zip(does).is_none_or(|(a, is)| is(&a)), "{at}");
+        }
+    }
+
+    workspace.environments[0].server = Server::Stopped;
+    for (content, words) in [
+        (Content::Loading, "Loading"),
+        (Content::Failed("no".to_owned()), "Cannot open"),
+    ] {
+        let entry = &mut workspace.environments[0];
+        entry.content = content;
+        assert_eq!(entry.status().words(), words);
+        assert!(entry.control().is_none());
+        assert!(workspace.control_all().1.is_empty());
+    }
+}
+
+#[test]
+fn the_control_for_all_starts_or_restarts_before_it_stops() {
+    let running = || (Server::Running { port: 3000 }, false);
+    let stale = || (Server::Running { port: 3000 }, true);
+    let cases = [
+        (
+            [(Server::Stopped, false), stale()],
+            "Start",
+            vec![START, RESTART],
+        ),
+        ([(Server::Stopped, false), running()], "Start", vec![START]),
+        ([stale(), running()], "Restart", vec![RESTART]),
+        ([running(), running()], "Stop", vec![STOP, STOP]),
+        ([running(), (Server::Stopping, false)], "Stop", vec![STOP]),
+        (
+            [(Server::Starting, false), (Server::Stopping, false)],
+            "Start",
+            vec![],
+        ),
+        (
+            [
+                (Server::Starting, false),
+                (
+                    Server::Restarting {
+                        port: 3000,
+                        slow: false,
+                    },
+                    false,
+                ),
+            ],
+            "Stop",
+            vec![],
+        ),
+    ];
+    for (servers, words, does) in cases {
+        let at = format!("{servers:?}");
+        let mut workspace = workspace(&["/a", "/b"]);
+        for (entry, (server, stale)) in workspace.environments.iter_mut().zip(servers) {
+            entry.server = server;
+            entry.needs_restart = stale;
+        }
+        let (press, actions) = workspace.control_all();
+        assert_eq!(press.words(), words, "{at}");
+        assert_eq!(actions.len(), does.len(), "{at}");
+        assert!(actions.iter().zip(does).all(|(a, is)| is(a)), "{at}");
+    }
 }

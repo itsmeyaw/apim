@@ -112,7 +112,7 @@ fn body(transaction: &Transaction) -> Result<(Vec<u8>, bool), String> {
                 .to_owned(),
         );
     }
-    if decoded.bytes.as_ref() == mockaw_server::BINARY_BODY.as_bytes() {
+    if decoded.file {
         return Err("The answer was sent from a file, whose content is not recorded.".to_owned());
     }
     Ok((decoded.bytes.into_owned(), decoded.decompressed))

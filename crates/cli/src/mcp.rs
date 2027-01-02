@@ -97,7 +97,7 @@ fn check_version(params: &Value) -> Result<(), Refused> {
     Ok(())
 }
 
-async fn dispatch(mocks: &mut Mocks, method: &str, params: &Value) -> Result<Value, Refused> {
+async fn dispatch(mocks: &mut Mocks, method: &str, params: &mut Value) -> Result<Value, Refused> {
     check_version(params)?;
     // How long a client may keep what never changes while the program runs.
     let cached = |mut result: Value| {
@@ -124,8 +124,9 @@ async fn dispatch(mocks: &mut Mocks, method: &str, params: &Value) -> Result<Val
         }))),
         "tools/list" => Ok(cached(json!({ "tools": tools::definitions() }))),
         "tools/call" => {
+            let arguments = params.get_mut("arguments").map_or_default(Value::take);
             let name = params["name"].as_str().unwrap_or_default();
-            let outcome = mocks.call(name, &params["arguments"]).await;
+            let outcome = mocks.call(name, arguments).await;
             let outcome = outcome
                 .ok_or_else(|| Refused::new(INVALID_PARAMS, format!("Unknown tool: {name}")))?;
             let (text, data) = match outcome {
@@ -152,8 +153,9 @@ async fn dispatch(mocks: &mut Mocks, method: &str, params: &Value) -> Result<Val
 }
 
 /// The answer to one message, or nothing for a notification or an answer of the client.
-async fn respond(mocks: &mut Mocks, message: &Value) -> Option<Value> {
+async fn respond(mocks: &mut Mocks, message: &mut Value) -> Option<Value> {
     let invalid = || Some(Refused::new(INVALID_REQUEST, "Invalid request").response(&Value::Null));
+    let mut params = message.get_mut("params").map_or_default(Value::take);
     let Some(object) = message.as_object() else {
         return invalid();
     };
@@ -165,7 +167,7 @@ async fn respond(mocks: &mut Mocks, message: &Value) -> Option<Value> {
     if !id.is_string() && !id.is_number() {
         return invalid();
     }
-    Some(match dispatch(mocks, method, &message["params"]).await {
+    Some(match dispatch(mocks, method, &mut params).await {
         Ok(mut result) => {
             // Older clients ignore these two.
             result["resultType"] = "complete".into();
@@ -181,14 +183,14 @@ async fn answer(mocks: &mut Mocks, line: &[u8]) -> Option<Value> {
     if line.trim_ascii().is_empty() {
         return None;
     }
-    let message: Value = match serde_json::from_slice(line) {
+    let mut message: Value = match serde_json::from_slice(line) {
         Ok(message) => message,
         Err(error) => {
             let refused = Refused::new(PARSE_ERROR, format!("Parse error: {error}"));
             return Some(refused.response(&Value::Null));
         }
     };
-    match message.as_array() {
+    match message.as_array_mut() {
         Some(batch) if !batch.is_empty() => {
             let mut answers = Vec::new();
             for message in batch {
@@ -196,7 +198,7 @@ async fn answer(mocks: &mut Mocks, line: &[u8]) -> Option<Value> {
             }
             (!answers.is_empty()).then(|| answers.into())
         }
-        _ => respond(mocks, &message).await,
+        _ => respond(mocks, &mut message).await,
     }
 }
 

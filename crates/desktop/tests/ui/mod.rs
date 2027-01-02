@@ -24,22 +24,27 @@ pub fn route(n: u32) -> String {
     format!("11111111-1111-4111-8111-{n:012}")
 }
 
+/// Lets `count` frames of a sixtieth of a second go by, for a test that needs a count of its own.
+pub fn frames(rt: &mut Runtime<Window>, count: usize) {
+    for _ in 0..count {
+        rt.frame(1.0 / 60.0);
+    }
+}
+
 /// Shows what an input did. This is shorter than any movement in `docs/motion.md`, so a test still
 /// sees what moves.
 pub fn step(rt: &mut Runtime<Window>) {
-    for _ in 0..3 {
-        rt.frame(1.0 / 60.0);
-    }
+    frames(rt, 3);
 }
 
 /// Lets everything that moves arrive and a tooltip open: a second. A test of how long something
 /// takes counts its own frames.
 pub fn settle(rt: &mut Runtime<Window>) {
-    for _ in 0..60 {
-        rt.frame(1.0 / 60.0);
-    }
+    frames(rt, 60);
 }
 
+/// Clicks and shows what that did. A test of what is there or gone at once does not use this: it
+/// clicks with the runtime and looks after one frame.
 pub fn click(rt: &mut Runtime<Window>, role: &str, name: &str) {
     rt.click_by_role(role, name);
     step(rt);

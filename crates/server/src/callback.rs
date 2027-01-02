@@ -6,7 +6,7 @@ use std::borrow::Cow;
 use std::fmt::Display;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::{Arc, OnceLock};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::Duration;
 
 use http_body_util::{BodyExt as _, Full};
 use hyper::body::{Bytes, Incoming};
@@ -22,12 +22,13 @@ use crate::events::Event;
 use crate::handler::Shared;
 use crate::proxy::set_headers;
 use crate::query::parse_int;
+use crate::record::{Copied, Heads, Recorder};
 use crate::request_data::RequestData;
 use crate::response::encode_url;
 use crate::server::Live;
 use crate::shown_url::{as_read, callback_url};
 use crate::template::Scope;
-use crate::transaction::{self, Headers, MAX_STORED_BODY, Transaction};
+use crate::transaction::{self, Headers};
 
 /// How many Callbacks have led to a request. Mockoon's name, so that a loop through both is
 /// seen by either.
@@ -44,7 +45,6 @@ const TIME_LIMIT: Duration = Duration::from_secs(60);
 const MAX_REDIRECTS: usize = 20;
 
 /// The Callbacks of a Response that was served, carried to where the request is at hand.
-#[derive(Clone)]
 pub(crate) struct Triggered {
     pub(crate) invocations: Vec<CallbackInvocation>,
     /// Whether the Response renders Templates, which decides it for the bodies too.
@@ -115,14 +115,11 @@ struct Call {
     shown: Option<Bytes>,
 }
 
-/// What the target answered.
+/// What the target answered, or with the status 0 why there is no answer.
 struct Answer {
-    status: StatusCode,
+    status: u16,
     headers: HeaderMap,
-    /// The start of the body, and one byte more than is kept.
-    body: Bytes,
-    /// How long all of it was.
-    length: usize,
+    body: transaction::Body,
 }
 
 /// Starts the Callbacks of a Response. Nothing here waits for them.
@@ -234,7 +231,7 @@ impl Job {
             return report(&self.shared, not_sent(self.callback()));
         };
         sleep(self.latency).await;
-        let sent = Instant::now();
+        let recorder = Recorder::start(Arc::clone(&self.live), Arc::clone(&self.shared));
         let answered = match self.live.callbacks.client() {
             Ok(client) => {
                 let exchanged = timeout(TIME_LIMIT, exchange(client, &call)).await;
@@ -245,7 +242,7 @@ impl Job {
             }
             Err(error) => Err(error),
         };
-        self.record(call, sent.elapsed(), answered);
+        self.record(recorder, call, answered);
     }
 
     fn failure(&self, problem: &dyn Display) -> String {
@@ -377,48 +374,32 @@ impl Job {
         Ok(Sent::As(body))
     }
 
-    /// Keeps the Transaction and tells the owner.
-    fn record(&self, call: Call, duration: Duration, answered: Result<Answer, String>) {
-        let callback = self.callback();
+    fn record(&self, recorder: Recorder, call: Call, answered: Result<Answer, String>) {
+        let answer = answered.unwrap_or_else(|error| {
+            report(&self.shared, self.failure(&error));
+            Answer {
+                status: 0,
+                headers: HeaderMap::new(),
+                body: transaction::Body::whole(error.into(), None),
+            }
+        });
         let url = call.shown_url;
-        let (status, headers, body, length) = match answered {
-            Ok(answer) => {
-                let status = answer.status.as_u16();
-                (status, answer.headers, answer.body, answer.length)
-            }
-            Err(error) => {
-                report(&self.shared, self.failure(&error));
-                let length = error.len();
-                (0, HeaderMap::new(), Bytes::from(error), length)
-            }
-        };
-        let encoding = headers.get(header::CONTENT_ENCODING).cloned();
         let query = url.split_once('?').map_or("", |(_, query)| query);
         let query = query.split('#').next().unwrap_or("").to_owned();
-        let shown = call.shown;
-        let transaction = Arc::new(Transaction {
-            uuid: transaction::new_uuid(),
-            time: SystemTime::now(),
-            duration,
+        let heads = Heads {
             method: call.method.as_str().to_owned(),
             path: url,
             query,
             request_headers: Headers::new(&call.headers),
-            request_body: shown.map(|shown| {
-                let length = shown.len();
-                transaction::Body::new(shown, Some(length), None)
-            }),
-            status,
-            response_headers: Headers::new(&headers),
-            response_body: Some(transaction::Body::new(body, Some(length), encoding)),
+            status: answer.status,
+            response_headers: Headers::new(&answer.headers),
             route: None,
             proxied: false,
-            callback: Some(callback.name.clone()),
-        });
-        if self.live.options.keep_callbacks {
-            self.live.transactions.push(Arc::clone(&transaction));
-        }
-        self.shared.report(Event::Transaction(transaction));
+            callback: Some(self.callback().name.clone()),
+        };
+        let shown = call.shown;
+        let shown = shown.map(|shown| transaction::Body::whole(shown, None));
+        recorder.finish(heads, shown, Some(answer.body));
     }
 }
 
@@ -529,20 +510,17 @@ async fn answer(
     status: StatusCode,
     (parts, mut incoming): (hyper::http::response::Parts, Incoming),
 ) -> Result<Answer, String> {
-    let mut body = Vec::new();
-    let mut length = 0;
+    let mut body = Copied::default();
     while let Some(frame) = incoming.frame().await {
         let frame = frame.map_err(|error| causes(&error))?;
         if let Some(data) = frame.data_ref() {
-            length += data.len();
-            let room = (MAX_STORED_BODY + 1).saturating_sub(body.len());
-            body.extend_from_slice(&data[..data.len().min(room)]);
+            body.add(data);
         }
     }
+    let encoding = parts.headers.get(header::CONTENT_ENCODING).cloned();
     Ok(Answer {
-        status,
+        status: status.as_u16(),
         headers: parts.headers,
-        body: body.into(),
-        length,
+        body: body.end(encoding),
     })
 }
