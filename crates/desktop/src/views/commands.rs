@@ -262,10 +262,11 @@ pub(crate) fn available(workspace: &Workspace, command: Command) -> bool {
         | C::Palette => true,
         C::CloseEnvironment => workspace.selected.is_some(),
         C::PreviousEnvironment | C::NextEnvironment => workspace.environments.len() > 1,
-        C::StartStopAll => workspace
-            .environments
-            .iter()
-            .any(|e| e.document().is_some()),
+        C::StartStop => workspace
+            .selected_environment()
+            .and_then(|e| e.control()?.ready())
+            .is_some(),
+        C::StartStopAll => !workspace.control_all().1.is_empty(),
         C::DuplicateRoute | C::ToggleRoute | C::DeleteRoute | C::AddResponse => route.is_some(),
         C::CloseTab => workspace.view == View::Routes && route.is_some(),
         C::DuplicateRouteTo => route.is_some() && targets(workspace).next().is_some(),
@@ -286,7 +287,6 @@ pub(crate) fn available(workspace: &Workspace, command: Command) -> bool {
         | C::AddFolder
         | C::AddDataBucket
         | C::AddCallback
-        | C::StartStop
         | C::PreviousTab
         | C::NextTab
         | C::Show(_) => loaded.is_some(),
