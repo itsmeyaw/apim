@@ -17,6 +17,7 @@ mod recorded;
 mod save;
 mod server;
 mod sockets;
+mod status;
 mod told;
 mod update;
 
@@ -44,6 +45,7 @@ pub use recorded::after_prefix;
 pub use save::{Problem, Save, SaveAction};
 pub use server::ServerAction;
 pub use sockets::{SocketEntry, SocketEvent};
+pub use status::{Control, Press, Status};
 pub use told::{Told, method_label};
 pub use update::{Install, Release, Step, Update, UpdateAction, UpdateEffect, UpdateFound};
 

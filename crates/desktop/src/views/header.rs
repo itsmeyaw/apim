@@ -4,7 +4,7 @@ use rune::{El, row, text};
 use rune_kit::{Button, ButtonVariant, Kit};
 
 use crate::Window;
-use crate::state::{Action, OpenEnvironment, Server, ServerAction};
+use crate::state::{Action, OpenEnvironment, Press};
 use crate::theme::{Theme, size, space};
 use crate::views::commands::Command;
 use crate::views::widgets::{beside, explain, lucide, with_keys, working};
@@ -17,84 +17,61 @@ const BUTTON_ICON: f32 = 16.0;
 /// focus.
 const START_STOP: &str = "start-stop";
 
-/// That button while the Mock Server is `doing` what it was pressed for. It stays as wide, so that
-/// a quick start does not flicker.
-fn busy(label: &str, variant: ButtonVariant, doing: &str, k: &Kit) -> El {
-    let button = Button::new(label)
-        .variant(variant)
-        .aria_disabled(true)
-        .build(k)
-        .key(START_STOP)
-        .label(format!("{doing} the Mock Server"))
-        .busy(true);
-    let why = format!("The Mock Server is {}.", doing.to_lowercase());
-    explain(button, START_STOP, &why)
-}
-
 fn server_buttons(environment: &OpenEnvironment, theme: &Theme) -> Vec<El> {
     let k = &theme.kit;
     let id = environment.id;
-    let button = |label: &str, variant, action: fn(_) -> ServerAction| {
-        Button::new(label)
-            .variant(variant)
-            .on_press(send(move || Action::Server(action(id))))
-    };
-    if environment.document().is_none() {
+    let Some(control) = environment.control() else {
         return Vec::new();
-    }
-    match environment.server {
-        Server::Stopped | Server::Failed(_) => {
-            let start = button("Start", ButtonVariant::Submit, ServerAction::Start);
-            let start = start.build(k).key(START_STOP);
-            vec![shortcut(start, "Start the Mock Server")]
-        }
-        // A restart only switches both off, so that nothing moves and the focus stays.
-        Server::Running { .. } | Server::Restarting { .. } => {
-            let restarting = matches!(environment.server, Server::Restarting { .. });
-            let stale = environment.needs_restart;
-            let variant = if stale {
-                ButtonVariant::Submit
-            } else {
-                ButtonVariant::Ghost
-            };
-            let kit = k.clone();
-            let restart = button("Restart", variant, ServerAction::Restart)
-                .leading_with(move |color| {
-                    working(&lucide::ROTATE_CW, BUTTON_ICON, restarting, color, &kit)
-                })
-                .aria_disabled(restarting)
-                .build(k)
-                .key("restart");
-            let stop = button("Stop", ButtonVariant::Neutral, ServerAction::Stop)
-                .aria_disabled(restarting)
-                .build(k)
-                .key(START_STOP);
-            // The one shortcut restarts a Mock Server that needs it and stops any other.
-            if restarting {
-                let why = "The Mock Server is restarting.";
-                vec![
-                    explain(restart, "restart", why),
-                    explain(stop, START_STOP, why),
-                ]
-            } else if stale {
-                vec![shortcut(restart, "Restart to apply the changes"), stop]
-            } else {
-                vec![restart, shortcut(stop, "Stop the Mock Server")]
+    };
+    let off = control.why_off();
+    let button = |press: Press, variant| {
+        Button::new(press.words())
+            .variant(variant)
+            .aria_disabled(off.is_some())
+            .on_press(send(move || Action::Server(press.action(id))))
+    };
+    let explained = |button: El, key: &'static str, press: Press| {
+        let button = button.key(key);
+        match &off {
+            Some(why) => explain(button, key, why),
+            None if press == control.press => {
+                with_keys(button.help(press.help()), Command::StartStop)
             }
+            None => button,
         }
-        Server::Starting => {
-            let variant = ButtonVariant::Submit;
-            vec![busy("Start", variant, "Starting", k)]
+    };
+    if !environment.server.is_up() {
+        let variant = if control.press == Press::Start {
+            ButtonVariant::Submit
+        } else {
+            ButtonVariant::Neutral
+        };
+        let mut only = button(control.press, variant).build(k);
+        // It stays as wide while it is busy, so that a quick start does not flicker.
+        if let Some(doing) = control.doing {
+            let doing = format!("{} the Mock Server", doing.words());
+            only = only.label(doing).busy(true);
         }
-        Server::Stopping => {
-            let variant = ButtonVariant::Neutral;
-            vec![busy("Stop", variant, "Stopping", k)]
-        }
+        return vec![explained(only, START_STOP, control.press)];
     }
-}
-
-fn shortcut(button: El, words: &str) -> El {
-    with_keys(button.help(words), Command::StartStop)
+    // A restart only switches both off, so that nothing moves and the focus stays.
+    let restarting = off.is_some();
+    let variant = if control.press == Press::Restart {
+        ButtonVariant::Submit
+    } else {
+        ButtonVariant::Ghost
+    };
+    let kit = k.clone();
+    let restart = button(Press::Restart, variant)
+        .leading_with(move |color| {
+            working(&lucide::ROTATE_CW, BUTTON_ICON, restarting, color, &kit)
+        })
+        .build(k);
+    let stop = button(Press::Stop, ButtonVariant::Neutral).build(k);
+    vec![
+        explained(restart, "restart", Press::Restart),
+        explained(stop, START_STOP, Press::Stop),
+    ]
 }
 
 /// The address of the Mock Server, which copies itself.

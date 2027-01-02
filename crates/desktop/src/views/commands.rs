@@ -9,7 +9,7 @@ use rune::{Chord, KeyPlatform, MenuItem, Shortcut, Tx};
 
 use crate::state::{
     Action, BucketChange, CallbackChange, Document, Edit, LibraryAction, OpenEnvironment,
-    SaveAction, Server, ServerAction, UpdateAction, View, Workspace,
+    SaveAction, UpdateAction, View, Workspace,
 };
 use crate::views::palette::Palette;
 use crate::views::{dialogs, environments, library, openapi, preferences};
@@ -331,31 +331,8 @@ pub(crate) fn menu_items(platform: KeyPlatform, workspace: &Workspace) -> Vec<Me
     items
 }
 
-/// Starts a stopped Mock Server, restarts one that needs it and stops any other.
-fn start_or_stop(environment: &OpenEnvironment) -> Option<ServerAction> {
-    let id = environment.id;
-    match environment.server {
-        Server::Running { .. } if environment.needs_restart => Some(ServerAction::Restart(id)),
-        Server::Running { .. } => Some(ServerAction::Stop(id)),
-        Server::Stopped | Server::Failed(_) => Some(ServerAction::Start(id)),
-        Server::Starting | Server::Restarting { .. } | Server::Stopping => None,
-    }
-}
-
-/// Starts or restarts every Mock Server that is not running as it should, or stops all if each is.
-/// Nothing is left to do while all of them are on their way.
-pub(crate) fn all(workspace: &Workspace) -> Vec<ServerAction> {
-    let environments = workspace.environments.iter();
-    let loaded = environments.filter(|e| e.document().is_some());
-    let mut actions: Vec<ServerAction> = loaded.filter_map(start_or_stop).collect();
-    let stops = |action: &ServerAction| matches!(action, ServerAction::Stop(_));
-    let stop = actions.iter().all(stops);
-    actions.retain(|action| stops(action) == stop);
-    actions
-}
-
 fn start_or_stop_all(window: &mut Window, tx: &mut Tx) {
-    for action in all(&window.workspace) {
+    for action in window.workspace.control_all().1 {
         window.dispatch(Action::Server(action), tx);
     }
 }
@@ -557,7 +534,8 @@ pub(crate) fn run(window: &mut Window, command: Command, tx: &mut Tx) {
         ),
         C::StartStop => {
             let environment = window.workspace.selected_environment();
-            if let Some(action) = environment.and_then(start_or_stop) {
+            let ready = environment.and_then(|e| Some(e.control()?.ready()?.action(e.id)));
+            if let Some(action) = ready {
                 window.dispatch(Action::Server(action), tx);
             }
         }

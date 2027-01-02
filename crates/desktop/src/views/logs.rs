@@ -15,7 +15,7 @@ use crate::form::BodyField;
 use crate::motion::{self, side};
 use crate::state::{
     Action, Document, Entry, HarExport, LogRow, Logs, LogsAction, Notice, OpenEnvironment, Server,
-    ServerAction, after_prefix, local_time,
+    after_prefix, local_time,
 };
 use crate::theme::{Theme, naming, size, space, syntax};
 use crate::views::commands::Command;
@@ -1136,36 +1136,32 @@ fn detail(window: &Window, environment: &OpenEnvironment, theme: &Theme) -> El {
 fn first_step(window: &Window, environment: &OpenEnvironment, theme: &Theme) -> Option<El> {
     let k = &theme.kit;
     let id = environment.id;
-    match environment.server {
-        Server::Stopped | Server::Failed(_) => {
-            let start = Button::new("Start")
-                .variant(ButtonVariant::Submit)
-                .on_press(send(move || Action::Server(ServerAction::Start(id))))
-                .build(k)
-                .label("Start the Mock Server")
-                .key("start-from-logs");
-            Some(start)
-        }
-        Server::Running { .. } | Server::Restarting { .. } => {
-            let command = environment.sample_command()?;
-            let shown = text(command.clone())
-                .key("sample-command")
-                .font(k.ty.mono)
-                .color(k.c.text_base)
-                .selectable(true)
-                .wrap();
-            let copy = copy_line(window, "Copy", command, k)
-                .label("Copy the command")
-                .key("copy-command");
-            let line = row()
-                .gap(space::NEAR)
-                .items_center()
-                .child(col().min_w(0.0).shrink().child(shown))
-                .child(copy);
-            Some(line)
-        }
-        Server::Starting | Server::Stopping => None,
+    if environment.server.is_up() {
+        let command = environment.sample_command()?;
+        let shown = text(command.clone())
+            .key("sample-command")
+            .font(k.ty.mono)
+            .color(k.c.text_base)
+            .selectable(true)
+            .wrap();
+        let copy = copy_line(window, "Copy", command, k)
+            .label("Copy the command")
+            .key("copy-command");
+        let line = row()
+            .gap(space::NEAR)
+            .items_center()
+            .child(col().min_w(0.0).shrink().child(shown))
+            .child(copy);
+        return Some(line);
     }
+    let press = environment.control()?.ready()?;
+    let start = Button::new(press.words())
+        .variant(ButtonVariant::Submit)
+        .on_press(send(move || Action::Server(press.action(id))))
+        .build(k)
+        .label(press.help())
+        .key("start-from-logs");
+    Some(start)
 }
 
 /// What is shown before the first request.
