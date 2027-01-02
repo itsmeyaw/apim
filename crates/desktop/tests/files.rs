@@ -902,11 +902,11 @@ fn a_late_file_for_an_environment_closed_since_is_not_used_and_this_is_said() {
 /// A question for a file: how it is asked, its title, and the way round it.
 type Question = (fn(&mut Runtime<Window>), &'static str, &'static str);
 
-const QUESTIONS: [Question; 9] = [
+const QUESTIONS: [Question; 10] = [
     (
         |rt| from_menu_of(rt, "Add", "Open a file…"),
         "Open Environment Files",
-        " You can name files on the command line.",
+        " You can drop files on this window.",
     ),
     (
         |rt| from_menu_of(rt, "Add", "New Environment…"),
@@ -921,12 +921,19 @@ const QUESTIONS: [Question; 9] = [
     (
         |rt| from_menu_of(rt, "Actions for Shop", "Export as OpenAPI (JSON)…"),
         "Export as OpenAPI",
-        " You can export it with the command `mockaw export`.",
+        " If the mockaw command is installed, you can run `mockaw export --input environment.json \
+         --output openapi.json` with your file names.",
+    ),
+    (
+        |rt| from_menu_of(rt, "Actions for Shop", "Export as OpenAPI (YAML)…"),
+        "Export as OpenAPI",
+        " If the mockaw command is installed, you can run `mockaw export --input environment.json \
+         --output openapi.yaml --format yaml` with your file names.",
     ),
     (
         |rt| from_menu_of(rt, "Import", "OpenAPI…"),
         "Import an OpenAPI Specification",
-        " You can import it from a URL, or name the file on the command line.",
+        " You can drop the file on this window, or import it from a URL.",
     ),
     (
         |rt| {
@@ -998,8 +1005,9 @@ fn an_import_whose_question_cannot_be_shown_leaves_the_next_one_its_turn() {
     pause(&mut rt);
     rt.refuse_file_dialog("no portal");
     step(&mut rt);
-    let problem = "Cannot show the file dialog: no portal. You can import it with the command \
-                   `mockaw import`.";
+    let problem = "Cannot show the file dialog: no portal. If the mockaw command is installed, \
+                   you can run `mockaw import --input openapi.yaml --output environment.json` \
+                   with your file names.";
     assert_eq!(rt.state.workspace.messages, [problem]);
     asked_to_save(&mut rt, "cars.json");
 }

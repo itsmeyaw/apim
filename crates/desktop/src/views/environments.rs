@@ -31,7 +31,7 @@ pub(super) fn choose_files(_: &mut Window, tx: &mut Tx) {
             "Environment Files and OpenAPI specifications",
             SPECIFICATION,
         )
-        .way_round("You can name files on the command line.")
+        .way_round("You can drop files on this window.")
         .ask_for_all(tx, |window, paths, tx| {
             window.dispatch(Action::Open(paths), tx);
         });

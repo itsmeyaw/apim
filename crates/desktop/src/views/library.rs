@@ -65,14 +65,22 @@ pub(super) fn choose_export(window: &mut Window, id: EnvironmentId, format: Form
     let Some((folder, stem)) = file_of(window, id) else {
         return;
     };
-    let extension = match format {
-        Format::Json | Format::PrettyJson => "openapi.json",
-        Format::Yaml => "openapi.yaml",
+    let (extension, way_round) = match format {
+        Format::Json | Format::PrettyJson => (
+            "openapi.json",
+            "If the mockaw command is installed, you can run `mockaw export --input \
+             environment.json --output openapi.json` with your file names.",
+        ),
+        Format::Yaml => (
+            "openapi.yaml",
+            "If the mockaw command is installed, you can run `mockaw export --input \
+             environment.json --output openapi.yaml --format yaml` with your file names.",
+        ),
     };
     let name = format!("{stem}.{extension}");
     FileQuestion::new_file("Export as OpenAPI", name)
         .directory(folder)
-        .way_round("You can export it with the command `mockaw export`.")
+        .way_round(way_round)
         .only_if(still_open(id))
         .ask(tx, move |window, path, tx| {
             let export = LibraryAction::Export(id, path, format);
@@ -83,7 +91,7 @@ pub(super) fn choose_export(window: &mut Window, id: EnvironmentId, format: Form
 pub(super) fn choose_specification(_: &mut Window, tx: &mut Tx) {
     FileQuestion::file("Import an OpenAPI Specification")
         .types("OpenAPI", SPECIFICATION)
-        .way_round("You can import it from a URL, or name the file on the command line.")
+        .way_round("You can drop the file on this window, or import it from a URL.")
         .ask(tx, |window, specification, tx| {
             import(window, specification.display().to_string(), tx);
         });
@@ -105,7 +113,10 @@ pub(crate) fn ask_destination(window: &mut Window, specification: &str, tx: &mut
     };
     FileQuestion::new_file("Save the New Environment", name)
         .directory(window.workspace.storage_folder())
-        .way_round("You can import it with the command `mockaw import`.")
+        .way_round(
+            "If the mockaw command is installed, you can run `mockaw import --input openapi.yaml \
+             --output environment.json` with your file names.",
+        )
         .ask_to_the_end(tx, |window, answer, tx| {
             let step = match answer {
                 Answer::Chosen(into) => ImportStep::Answered(into.into_iter().next()),
