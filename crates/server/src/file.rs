@@ -16,7 +16,7 @@ use tokio::io::{AsyncRead as _, ReadBuf};
 use tokio::task::spawn_blocking;
 
 use crate::request_data::RequestData;
-use crate::response::{self, BoxError, Response};
+use crate::response::{self, BoxError, Response, Shown};
 use crate::template::{Scope, Templates};
 
 /// The largest file that is read as a Template, as much as a Template may give.
@@ -26,10 +26,6 @@ pub(crate) const FILE_ERROR: &str = "Error while serving the file content";
 
 /// A content type and its extensions on each line: `mime-types` 2.1.35, as Mockoon has it.
 const MIME_TYPES: &str = include_str!("mime_types.txt");
-
-/// Marks an answer that does not serve the Response.
-#[derive(Clone)]
-pub(crate) struct Unserved;
 
 /// Which files a Mock Server reads.
 pub(crate) struct FileAccess {
@@ -381,7 +377,7 @@ fn range(value: &str, size: u64) -> Result<(u64, u64), (StatusCode, &'static str
 
 /// An answer in place of the file, after which Mockoon sends no Callbacks.
 fn unserved(mut refused: Response) -> Response {
-    refused.extensions_mut().insert(Unserved);
+    refused.body_mut().unserved = true;
     refused
 }
 
@@ -428,7 +424,7 @@ pub(crate) fn stream(
         file: tokio::fs::File::from_std(file),
         left: length,
     };
-    response::binary(status, std::mem::take(headers), body.boxed())
+    response::boxed(status, std::mem::take(headers), body.boxed(), Shown::File)
 }
 
 /// The next `left` bytes of a file, read a chunk at a time off the runtime's workers.

@@ -6,12 +6,13 @@ use mockaw_core::{
 };
 use mockaw_core::{Removed, RouteResponse};
 
+use super::change::Changed;
 use super::parts::{
     BucketChange, CallbackChange, RuleChange, SendChange, TlsChange, set_tls, used_note,
 };
 use super::{
     Action, BackgroundEffect, Dismiss, Document, Effect, EnvironmentId, Row, RowItem, UNDO_TIME,
-    Undo, View, Workspace, tabs,
+    Undo, View, Workspace,
 };
 
 /// A change to the selected Environment, or to its selected Route and Response.
@@ -242,9 +243,8 @@ impl Document {
     }
 
     /// Selects a new Route and shows it, whatever the filter was.
-    fn show_new_route(&mut self, uuid: &str) {
+    pub(super) fn show_new_route(&mut self, uuid: &str) {
         self.filter.clear();
-        self.refresh();
         self.select_route(uuid);
     }
 
@@ -439,104 +439,85 @@ impl Workspace {
         let Some(id) = self.selected else {
             return Vec::new();
         };
-        let Some(entry) = self.environment_mut(id) else {
-            return Vec::new();
-        };
-        let Some(document) = entry.document_mut() else {
-            return Vec::new();
-        };
-        let toggles = matches!(edit, Edit::ToggleRoute(_) | Edit::ToggleRoutesIn(_));
-        let before = tabs(document);
-        let deletes = match &edit {
-            Edit::Delete(uuid) if document.knows(uuid) => Some(uuid.clone()),
-            _ => None,
-        };
-        let removed = match &edit {
-            Edit::Delete(uuid) => document.delete(uuid),
-            Edit::DeleteResponse => document.delete_response(),
-            Edit::DeleteBucket => document.delete_bucket(),
-            Edit::DeleteCallback => document.delete_callback(),
-            _ => None,
-        };
-        // Nothing is left to apply of a deletion, whether or not there was something to delete.
-        let changed = removed.is_some() || document.apply(edit);
-        // Rows show much of a Route: its path, mode, Responses and whether it is ever reached.
-        if changed {
-            document.refresh();
-        } else if toggles {
-            document.list();
-        }
-        let moved = tabs(document) != before;
-        let mut effects = Vec::new();
-        if let Some((removed, words)) = removed {
-            self.deletions += 1;
-            self.undo = Some(Undo {
-                id,
-                words,
-                route: deletes,
-                note: used_note(removed.references()),
-                number: self.deletions,
-                removed,
-            });
-            let hide = Box::new(Action::Dismiss(Dismiss::UndoOver(self.deletions)));
-            effects.push(BackgroundEffect::Later(UNDO_TIME, hide).into());
-        }
-        if toggles || moved {
-            effects.extend(self.remember());
-        }
-        if toggles {
-            effects.extend(self.update_server(id));
-        }
-        if changed {
-            effects.extend(self.edited(id));
-        }
-        effects
+        let mut hide = None;
+        let follow = self.change(id, |workspace| {
+            let document = workspace.selected_mut()?;
+            let toggles = matches!(edit, Edit::ToggleRoute(_) | Edit::ToggleRoutesIn(_));
+            let route = match &edit {
+                Edit::Delete(uuid) if document.knows(uuid) => Some(uuid.clone()),
+                _ => None,
+            };
+            let removed = match &edit {
+                Edit::Delete(uuid) => document.delete(uuid),
+                Edit::DeleteResponse => document.delete_response(),
+                Edit::DeleteBucket => document.delete_bucket(),
+                Edit::DeleteCallback => document.delete_callback(),
+                _ => None,
+            };
+            // Nothing is left to apply of a deletion, whether or not there was something to delete.
+            let changed = removed.is_some() || document.apply(edit);
+            hide = removed.map(|(removed, words)| workspace.deleted(id, removed, words, route));
+            if toggles {
+                return Some(Changed::Switches);
+            }
+            changed.then_some(Changed::Content)
+        });
+        hide.into_iter().chain(follow).collect()
+    }
+
+    /// Offers to undo a deletion, for as long as the timer that is returned.
+    fn deleted(
+        &mut self,
+        id: EnvironmentId,
+        removed: Removed,
+        words: String,
+        route: Option<String>,
+    ) -> Effect {
+        self.deletions += 1;
+        self.undo = Some(Undo {
+            id,
+            words,
+            route,
+            note: used_note(removed.references()),
+            number: self.deletions,
+            removed,
+        });
+        let hide = Box::new(Action::Dismiss(Dismiss::UndoOver(self.deletions)));
+        BackgroundEffect::Later(UNDO_TIME, hide).into()
     }
 
     /// Copies the selected Route to the root of another Environment and shows it there.
     pub(super) fn copy_route(&mut self, to: EnvironmentId) -> Vec<Effect> {
-        let route = self.document().and_then(Document::selected_route).cloned();
-        let Some(route) = route.filter(|_| self.selected != Some(to)) else {
+        if self.selected == Some(to) {
             return Vec::new();
-        };
-        let Some(entry) = self.environment_mut(to) else {
-            return Vec::new();
-        };
-        let Some(document) = entry.document_mut() else {
-            return Vec::new();
-        };
-        let new = document.environment.add_route_copy(&route);
-        document.show_new_route(&new);
-        self.select(Some(to));
-        self.view = View::Routes;
-        let mut effects = self.edited(to);
-        effects.extend(self.remember());
-        effects
+        }
+        self.change(to, |workspace| {
+            let route = workspace.document()?.selected_route()?.clone();
+            let document = workspace.environment_mut(to)?.document_mut()?;
+            let new = document.environment.add_route_copy(&route);
+            document.show_new_route(&new);
+            workspace.select(Some(to));
+            workspace.view = View::Routes;
+            Some(Changed::Content)
+        })
     }
 
     pub(super) fn undo(&mut self) -> Vec<Effect> {
         let Some(undo) = self.undo.take() else {
             return Vec::new();
         };
-        let Some(entry) = self.environment_mut(undo.id) else {
-            return Vec::new();
-        };
-        let Some(document) = entry.document_mut() else {
-            return Vec::new();
-        };
-        if !document.environment.restore(undo.removed) {
-            return Vec::new();
-        }
-        document.refresh();
-        let mut effects = Vec::new();
-        if let Some(route) = undo.route {
-            document.select_route(&route);
-            if self.selected == Some(undo.id) {
-                self.view = View::Routes;
+        self.change(undo.id, |workspace| {
+            let document = workspace.environment_mut(undo.id)?.document_mut()?;
+            if !document.environment.restore(undo.removed) {
+                return None;
             }
-            effects = self.remember();
-        }
-        effects.extend(self.edited(undo.id));
-        effects
+            if let Some(route) = undo.route {
+                document.select_route(&route);
+                if workspace.selected == Some(undo.id) {
+                    workspace.view = View::Routes;
+                }
+            }
+            Some(Changed::Content)
+        })
     }
 }

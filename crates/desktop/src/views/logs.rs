@@ -14,18 +14,20 @@ use crate::Window;
 use crate::form::BodyField;
 use crate::motion::{self, side};
 use crate::state::{
-    Action, Document, Entry, HarExport, LogRow, Logs, LogsAction, Notice, OpenEnvironment, Server,
-    ServerAction, after_prefix, local_time,
+    Action, Document, Entry, HarExport, LogRow, Logs, LogsAction, Notice, OpenEnvironment, Status,
+    after_prefix, local_time,
 };
 use crate::theme::{Theme, naming, size, space, syntax};
 use crate::views::commands::Command;
+use crate::views::file_question::FileQuestion;
+use crate::views::over::Menu;
 use crate::views::widgets::{
     Copy, MenuAt, OpenMenu, at, blank, caret, copy, copy_icon_of, copy_line, input, lucide, menu,
-    more, parts, says, with_keys,
+    menu_item, more, parts, says, with_keys,
 };
 use crate::views::{
-    ROW_PADDING, Widths, beside, centered, library, marked, muted, pane_header, pane_title,
-    scrolling, scrolling_within, send, socket_log,
+    ROW_PADDING, Widths, beside, centered, marked, muted, pane_header, pane_title, scrolling,
+    scrolling_within, send, socket_log,
 };
 
 const LIST: &str = "log-list";
@@ -197,8 +199,9 @@ fn nobody(transaction: &Transaction) -> bool {
 /// Asks where to write a HAR file.
 pub(super) fn choose_har(export: HarExport, tx: &mut Tx) {
     let name = export.file_name();
-    library::save_to(tx, "Export Logs as HAR", None, name, move |path| {
-        logs_action(LogsAction::Export(Box::new(export), path))
+    FileQuestion::new_file("Export Logs as HAR", name).ask(tx, move |window, path, tx| {
+        let action = logs_action(LogsAction::Export(Box::new(export), path));
+        window.dispatch(action, tx);
     });
 }
 
@@ -216,20 +219,6 @@ fn export(window: &mut Window, only: Option<&str>, sensitive: bool, tx: &mut Tx)
     } else {
         choose_har(export, tx);
     }
-}
-
-/// An item of the menu of the Logs view, which closes it.
-fn menu_item(
-    label: &str,
-    icon: &'static Icon,
-    run: impl Fn(&mut Window, &mut Tx) + 'static,
-) -> MenuItem {
-    MenuItem::new(label)
-        .icon(icon)
-        .on_select_tx(move |window: &mut Window, tx: &mut Tx| {
-            window.logs_menu = None;
-            run(window, tx);
-        })
 }
 
 /// The two ways to export every kept request, or the one in the row `only`.
@@ -312,9 +301,9 @@ fn one_items(logs: &Logs, id: &str, at: &MenuAt) -> Vec<Vec<MenuItem>> {
         .collect()
 }
 
-/// The menu at `window.logs_menu`.
+/// The menu of a request or of all.
 fn show_menu(window: &Window, logs: &Logs, theme: &Theme, layer: &mut Vec<El>) {
-    let Some((only, at)) = &window.logs_menu else {
+    let Some((Menu::Logs(only), at)) = &window.menu else {
         return;
     };
     let (label, groups) = match only {
@@ -325,7 +314,6 @@ fn show_menu(window: &Window, logs: &Logs, theme: &Theme, layer: &mut Vec<El>) {
         key: "logs-menu",
         label,
         at,
-        close: |window| window.logs_menu = None,
     };
     menu(open, groups, &theme.kit, layer);
 }
@@ -334,7 +322,7 @@ fn show_menu(window: &Window, logs: &Logs, theme: &Theme, layer: &mut Vec<El>) {
 fn more_button((key, name): (&str, &str), only: Option<String>, k: &Kit) -> El {
     let at = MenuAt::Button(key.to_owned());
     let open = move |window: &mut Window, _: &mut Tx| {
-        window.logs_menu = Some((only.clone(), at.clone()));
+        window.menu = Some((Menu::Logs(only.clone()), at.clone()));
     };
     more(name.to_owned(), open, k).key(key)
 }
@@ -417,7 +405,7 @@ fn item(window: &Window, index: usize, theme: &Theme) -> El {
         Entry::Http(_) => {
             let id = listed.id.clone();
             content.on_secondary_press(move |window: &mut Window, at, _| {
-                window.logs_menu = Some((Some(id.clone()), MenuAt::Pointer(at)));
+                window.menu = Some((Menu::Logs(Some(id.clone())), MenuAt::Pointer(at)));
             })
         }
         Entry::Socket(_) => content,
@@ -1136,45 +1124,41 @@ fn detail(window: &Window, environment: &OpenEnvironment, theme: &Theme) -> El {
 fn first_step(window: &Window, environment: &OpenEnvironment, theme: &Theme) -> Option<El> {
     let k = &theme.kit;
     let id = environment.id;
-    match environment.server {
-        Server::Stopped | Server::Failed(_) => {
-            let start = Button::new("Start")
-                .variant(ButtonVariant::Submit)
-                .on_press(send(move || Action::Server(ServerAction::Start(id))))
-                .build(k)
-                .label("Start the Mock Server")
-                .key("start-from-logs");
-            Some(start)
-        }
-        Server::Running { .. } | Server::Restarting { .. } => {
-            let command = environment.sample_command()?;
-            let shown = text(command.clone())
-                .key("sample-command")
-                .font(k.ty.mono)
-                .color(k.c.text_base)
-                .selectable(true)
-                .wrap();
-            let copy = copy_line(window, "Copy", command, k)
-                .label("Copy the command")
-                .key("copy-command");
-            let line = row()
-                .gap(space::NEAR)
-                .items_center()
-                .child(col().min_w(0.0).shrink().child(shown))
-                .child(copy);
-            Some(line)
-        }
-        Server::Starting | Server::Stopping => None,
+    if environment.server.is_up() {
+        let command = environment.sample_command()?;
+        let shown = text(command.clone())
+            .key("sample-command")
+            .font(k.ty.mono)
+            .color(k.c.text_base)
+            .selectable(true)
+            .wrap();
+        let copy = copy_line(window, "Copy", command, k)
+            .label("Copy the command")
+            .key("copy-command");
+        let line = row()
+            .gap(space::NEAR)
+            .items_center()
+            .child(col().min_w(0.0).shrink().child(shown))
+            .child(copy);
+        return Some(line);
     }
+    let press = environment.control()?.ready()?;
+    let start = Button::new(press.words())
+        .variant(ButtonVariant::Submit)
+        .on_press(send(move || Action::Server(press.action(id))))
+        .build(k)
+        .label(press.help())
+        .key("start-from-logs");
+    Some(start)
 }
 
 /// What is shown before the first request.
 fn no_requests(window: &Window, environment: &OpenEnvironment, theme: &Theme) -> El {
     let k = &theme.kit;
-    let hint = if environment.server.is_up() || environment.server == Server::Starting {
-        "Send one to see it here."
-    } else {
-        "Start the Mock Server and send it one."
+    let hint = match environment.status() {
+        Status::Stopped | Status::Failed => "Start the Mock Server and send it one.".to_owned(),
+        Status::Stopping => Status::Stopping.sentence(),
+        _ => "Send one to see it here.".to_owned(),
     };
     let words = says("No requests yet", [muted(hint, theme)], theme);
     let step = first_step(window, environment, theme);

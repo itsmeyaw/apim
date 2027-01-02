@@ -6,9 +6,7 @@ use mockaw_server::{Body, Headers, MAX_STORED_BODY};
 use rune::TextEdit;
 use rune_kit::NumberFieldState;
 
-use crate::state::{
-    Document, Entry, EnvironmentId, HeaderList, Logs, SocketEvent, Workspace, readable,
-};
+use crate::state::{Document, Entry, EnvironmentId, HeaderList, Logs, SocketEvent, Workspace};
 use crate::views::pretty;
 
 /// The name and value fields of each row of a header list.
@@ -107,7 +105,7 @@ impl BodyField {
             .into_iter()
             .find(|language| content_type.contains(language))
             .unwrap_or("text");
-        let text = readable(&decoded.bytes, decoded.cut);
+        let text = decoded.text();
         Some(Self {
             edit: text.map(|text| shown(text, language, decoded.cut)),
             bytes: decoded.bytes.len(),

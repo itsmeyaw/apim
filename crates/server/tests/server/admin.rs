@@ -462,3 +462,14 @@ async fn events_stream_the_logs_and_then_new_transactions() {
     .await
     .expect("stops");
 }
+
+#[tokio::test]
+async fn an_admin_path_with_capital_letters_is_answered_and_recorded() {
+    let server = server().await;
+
+    let reply = admin(&server, "GET", "/Mockoon-Admin/logs").await;
+
+    assert_eq!(reply.text(), "[]");
+    let recorded = server.server.transactions().list();
+    assert_eq!(recorded.len(), 1, "as Mockoon records it");
+}

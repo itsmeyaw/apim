@@ -2,6 +2,7 @@
 //! the messages for the user. No UI here: an [`Action`] goes in and the [`Effect`]s that have to be
 //! carried out come back.
 
+mod change;
 mod curl;
 mod disk;
 mod document;
@@ -17,10 +18,11 @@ mod recorded;
 mod save;
 mod server;
 mod sockets;
+mod status;
 mod told;
 mod update;
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::mem;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -37,13 +39,13 @@ pub use library::{
     Addition, Candidate, Found, Job, LibraryAction, Note, Offer, Reimporting, Report,
 };
 pub use logs::{Entry, HarExport, LogRow, Logs, LogsAction, Notice, local_time};
-pub use mockaw_server::readable;
 pub use parts::{BucketChange, CallbackChange, RuleChange, SendChange, TlsChange};
 pub use preferences::{Settings, ThemeChoice, WatchMode};
 pub use recorded::after_prefix;
 pub use save::{Problem, Save, SaveAction};
 pub use server::ServerAction;
 pub use sockets::{SocketEntry, SocketEvent};
+pub use status::{Control, Press, Status};
 pub use told::{Told, method_label};
 pub use update::{Install, Release, Step, Update, UpdateAction, UpdateEffect, UpdateFound};
 
@@ -202,8 +204,6 @@ pub enum Action {
     Filter(String),
     /// Changes the selected Environment.
     Edit(Edit),
-    /// The answer to a question asked while this was selected, such as which file.
-    Chosen(Box<Selection>, Box<Action>),
     /// Copies the selected Route into this other Environment and goes there.
     CopyRoute(EnvironmentId),
     Logs(LogsAction),
@@ -307,11 +307,22 @@ fn name_of(path: &std::path::Path) -> String {
     )
 }
 
-/// The open Routes of an Environment and the one that is shown.
-type Tabs = (Vec<String>, Option<String>);
+/// What is remembered of an Environment: its open Routes and the one that is shown, its closed
+/// Folders and its switched off Routes.
+type Kept = (
+    Vec<String>,
+    Option<String>,
+    BTreeSet<String>,
+    BTreeSet<String>,
+);
 
-fn tabs(document: &Document) -> Tabs {
-    (document.open.clone(), document.route.clone())
+fn kept(document: &Document) -> Kept {
+    (
+        document.open.clone(),
+        document.route.clone(),
+        document.collapsed.clone(),
+        document.disabled.clone(),
+    )
 }
 
 impl Workspace {
@@ -416,9 +427,8 @@ impl Workspace {
                 entry.setup = view;
             }
         }
-        let settings = self.settings.served();
         for entry in &mut self.environments {
-            entry.check_restart(&settings);
+            entry.check_restart(&self.settings);
         }
         // Only the Logs in sight are listed.
         if (self.selected, self.view) != before {
@@ -449,16 +459,6 @@ impl Workspace {
         }
     }
 
-    /// Carries out `action` if what it was meant for is still selected.
-    fn chosen(&mut self, asked_for: &Selection, action: Action) -> Vec<Effect> {
-        if *asked_for == self.selection() {
-            return self.carry_out(action);
-        }
-        let message = "The file you chose was not used, because something else is selected now.";
-        self.messages.push(message.to_owned());
-        Vec::new()
-    }
-
     fn carry_out(&mut self, action: Action) -> Vec<Effect> {
         self.disarm_for(&action);
         match action {
@@ -486,9 +486,8 @@ impl Workspace {
             Action::CloseRoutes => self.go_to(self.view, Document::close_routes),
             Action::SelectResponse(uuid) => self.go_to(self.view, |d| d.response = Some(uuid)),
             Action::Filter(filter) => self.go_to(self.view, |d| d.set_filter(filter)),
-            Action::ToggleFolder(uuid) => self.toggle_folder(&uuid),
+            Action::ToggleFolder(uuid) => self.go_to(self.view, |d| d.toggle_folder(&uuid)),
             Action::Edit(edit) => self.edit(edit),
-            Action::Chosen(asked_for, action) => self.chosen(&asked_for, *action),
             Action::CopyRoute(to) => self.copy_route(to),
             Action::Logs(action) => self.logs(action),
             Action::Undo => self.undo(),
@@ -565,9 +564,10 @@ impl Workspace {
 
     /// Shows something else, which is remembered for the next start.
     fn navigate(&mut self, go: impl FnOnce(&mut Self)) -> Vec<Effect> {
-        let before = self.shown();
+        let id = self.selected;
+        let before = self.shown(id);
         go(self);
-        if self.shown() == before {
+        if self.shown(id) == before {
             return Vec::new();
         }
         self.remember()
@@ -599,9 +599,10 @@ impl Workspace {
         }
     }
 
-    /// What is selected, as far as it is remembered.
-    fn shown(&self) -> (Option<EnvironmentId>, View, Option<Tabs>) {
-        (self.selected, self.view, self.document().map(tabs))
+    /// What is selected and how `id` is shown, as far as it is remembered.
+    fn shown(&self, id: Option<EnvironmentId>) -> (Option<EnvironmentId>, View, Option<Kept>) {
+        let document = id.and_then(|id| self.environment(id)?.document());
+        (self.selected, self.view, document.map(kept))
     }
 
     fn dismiss(&mut self, what: Dismiss) -> Vec<Effect> {
@@ -645,14 +646,6 @@ impl Workspace {
     fn failed(&mut self, message: String) -> Vec<Effect> {
         self.messages.push(message);
         Vec::new()
-    }
-
-    fn toggle_folder(&mut self, uuid: &str) -> Vec<Effect> {
-        let Some(document) = self.selected_mut() else {
-            return Vec::new();
-        };
-        document.toggle_folder(uuid);
-        self.remember()
     }
 
     /// Adds `path` at `position` unless it is open already. Returns its id and whether it is new.
@@ -727,7 +720,7 @@ impl Workspace {
             }
         }
         self.select(first.or(self.selected));
-        if self.environments.len() > before {
+        if self.environments.len() > before || self.selected != selected {
             effects.extend(self.remember());
         }
         effects

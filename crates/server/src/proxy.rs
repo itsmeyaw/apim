@@ -20,7 +20,7 @@ use tokio::sync::oneshot;
 use crate::client::{HttpClient, causes, proxy_client};
 use crate::events::{Event, Events};
 use crate::request::{BodyError, dedup_slashes};
-use crate::response::{self, BoxError, Response};
+use crate::response::{self, BoxError, Response, Shown};
 use crate::shown_url::without_credentials;
 
 pub(crate) struct Proxy {
@@ -162,9 +162,7 @@ impl Proxy {
             });
             BoxError::from(error)
         });
-        let mut response = hyper::Response::new(body.boxed());
-        *response.status_mut() = parts.status;
-        *response.headers_mut() = headers;
+        let mut response = response::boxed(parts.status, headers, body.boxed(), Shown::AsSent);
         // Holds the target's reason phrase.
         *response.extensions_mut() = parts.extensions;
         response

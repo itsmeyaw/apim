@@ -218,7 +218,11 @@ Mockoon has none: it ignores `streamingMode` on an HTTP Route. Mockaw streams it
 - A forwarded request body is `"truncated": true` if the target's answer ended before it was all
   sent.
 - With the Admin API on, Proxy Mode forwards nothing under `/mockoon-admin`, so its token does not
-  leave the Mock Server. Mockoon forwards paths there that it does not know.
+  leave the Mock Server. This includes other spellings that the target could read as such a path:
+  `//mockoon-admin/logs`, `/%6dockoon-admin/logs` or `/x/../mockoon-admin/logs`. A Route may take
+  them, else the answer is 404. Mockoon forwards these, and paths there that it does not know. The
+  path is checked as it was sent: if the prefix `api` is removed, `/api/mockoon-admin/logs` asks for
+  the target's own Admin API and is forwarded, with any token that the client put in it.
 - A reader of the event stream gets the kept Transactions on its own connection only; Mockoon sends
   them again to every open stream. A reader that falls more than 1,024 Transactions behind misses
   some.
@@ -261,6 +265,9 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
   where Node may still guess one. Local time comes from the system's time zone data.
 - Years after 9999 and before -9999 are invalid dates.
 - In a request body, a multipart field name may have 32 parts and XML may nest 100 elements.
+- The fields `a[k]` and `a` in turn, in a query string or a form, nest one level deeper at each `a`,
+  but at most five times, and the value of each further `a` is then added to the outermost object under
+  a number; Mockoon nests them once at most.
 
 ## `start`
 
@@ -498,6 +505,8 @@ A Route made from a Transaction gives the same status, headers and body again.
   placeholder.
 - A body of which only the first 64 KiB were kept, or one sent from a file, is refused with the
   reason. Mockoon records the cut or missing text.
+- A body whose text is `#######BINARY-CONTENT#######` is shown, copied and exported as that text.
+  Mockoon takes it for a file, as it marks those with the same text.
 - A request that a Route answered gets the new Route in front of it, so that the new one answers.
 - Headers of the connection (such as `Connection` and `Transfer-Encoding`) are left out.
 - Recording makes no Route for a request that a Route answered. Mockoon makes one unless a Route with

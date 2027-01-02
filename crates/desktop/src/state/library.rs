@@ -8,6 +8,7 @@ use mockaw_core::openapi::Format;
 use mockaw_core::{Environment, Method, Opened, Route};
 use mockaw_server::OpenedFile;
 
+use super::change::Changed;
 use super::{
     BackgroundEffect, Content, Document, Effect, EnvironmentId, FileEffect, HarExport, ImportStep,
     View, WindowEffect, Workspace, method_label,
@@ -315,30 +316,32 @@ impl Workspace {
         else {
             return Vec::new();
         };
-        let entry = self.environment_mut(id);
-        let Some(document) = entry.and_then(|e| e.document_mut()) else {
-            return Vec::new();
-        };
-        // Planned again: a reload may have changed the Environment since the preview.
         let OpenedFile {
             environment,
             left_out,
             ..
         } = *found.imported;
-        let plan = document.environment.plan_reimport(environment);
-        let (routes, responses) = (plan.routes.len(), plan.responses.len());
-        document.environment.apply_reimport(plan);
-        document.refresh();
-        self.set_left_out(id, left_out);
-        self.select(Some(id));
-        self.view = View::Routes;
-        let mut effects = self.edited(id);
-        effects.extend(self.update_server(id));
-        effects.extend(self.tell(format!(
-            "Added {routes} Route{} and {responses} Response{}",
-            plural(routes),
-            plural(responses),
-        )));
+        let mut added = None;
+        let mut effects = self.change(id, |workspace| {
+            let document = workspace.environment_mut(id)?.document_mut()?;
+            // Planned again: a reload may have changed the Environment since the preview.
+            let plan = document.environment.plan_reimport(environment);
+            let new = !plan.is_empty();
+            added = Some((plan.routes.len(), plan.responses.len()));
+            document.environment.apply_reimport(plan);
+            // Said also if nothing is new any more, which saves nothing.
+            workspace.set_left_out(id, left_out);
+            workspace.select(Some(id));
+            workspace.view = View::Routes;
+            new.then_some(Changed::ContentAtOnce)
+        });
+        if let Some((routes, responses)) = added {
+            effects.extend(self.tell(format!(
+                "Added {routes} Route{} and {responses} Response{}",
+                plural(routes),
+                plural(responses),
+            )));
+        }
         effects
     }
 

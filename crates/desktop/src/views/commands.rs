@@ -9,10 +9,10 @@ use rune::{Chord, KeyPlatform, MenuItem, Shortcut, Tx};
 
 use crate::state::{
     Action, BucketChange, CallbackChange, Document, Edit, LibraryAction, OpenEnvironment,
-    SaveAction, Server, ServerAction, UpdateAction, View, Workspace,
+    SaveAction, UpdateAction, View, Workspace,
 };
 use crate::views::palette::Palette;
-use crate::views::{dialogs, environments, library, openapi, preferences};
+use crate::views::{close_menu, dialog_open, environments, library, openapi, preferences};
 use crate::{Place, Window};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -218,23 +218,6 @@ pub(crate) fn keycaps(platform: KeyPlatform, command: Command) -> Vec<String> {
     chord.map_or_else(Vec::new, |chord| chord.keycaps_on(platform))
 }
 
-/// Whether a dialog waits for an answer, so that nothing else is to be done.
-pub(crate) fn modal_open(window: &Window) -> bool {
-    let workspace = &window.workspace;
-    window.palette.is_some()
-        || window.preferences.is_some()
-        || window.duplicating
-        || window.specification.is_some()
-        || workspace.reimport.is_some()
-        || dialogs::listed(window).is_some()
-        || workspace.update.open
-        || workspace.offer.is_some()
-        || workspace
-            .environments
-            .iter()
-            .any(|e| e.save.problem.is_some() && (e.closing || workspace.quitting))
-}
-
 /// The other Environments that a Route can be copied into.
 pub(crate) fn targets(workspace: &Workspace) -> impl Iterator<Item = &OpenEnvironment> {
     let selected = workspace.selected;
@@ -262,10 +245,11 @@ pub(crate) fn available(workspace: &Workspace, command: Command) -> bool {
         | C::Palette => true,
         C::CloseEnvironment => workspace.selected.is_some(),
         C::PreviousEnvironment | C::NextEnvironment => workspace.environments.len() > 1,
-        C::StartStopAll => workspace
-            .environments
-            .iter()
-            .any(|e| e.document().is_some()),
+        C::StartStop => workspace
+            .selected_environment()
+            .and_then(|e| e.control()?.ready())
+            .is_some(),
+        C::StartStopAll => !workspace.control_all().1.is_empty(),
         C::DuplicateRoute | C::ToggleRoute | C::DeleteRoute | C::AddResponse => route.is_some(),
         C::CloseTab => workspace.view == View::Routes && route.is_some(),
         C::DuplicateRouteTo => route.is_some() && targets(workspace).next().is_some(),
@@ -286,7 +270,6 @@ pub(crate) fn available(workspace: &Workspace, command: Command) -> bool {
         | C::AddFolder
         | C::AddDataBucket
         | C::AddCallback
-        | C::StartStop
         | C::PreviousTab
         | C::NextTab
         | C::Show(_) => loaded.is_some(),
@@ -331,31 +314,8 @@ pub(crate) fn menu_items(platform: KeyPlatform, workspace: &Workspace) -> Vec<Me
     items
 }
 
-/// Starts a stopped Mock Server, restarts one that needs it and stops any other.
-fn start_or_stop(environment: &OpenEnvironment) -> Option<ServerAction> {
-    let id = environment.id;
-    match environment.server {
-        Server::Running { .. } if environment.needs_restart => Some(ServerAction::Restart(id)),
-        Server::Running { .. } => Some(ServerAction::Stop(id)),
-        Server::Stopped | Server::Failed(_) => Some(ServerAction::Start(id)),
-        Server::Starting | Server::Restarting { .. } | Server::Stopping => None,
-    }
-}
-
-/// Starts or restarts every Mock Server that is not running as it should, or stops all if each is.
-/// Nothing is left to do while all of them are on their way.
-pub(crate) fn all(workspace: &Workspace) -> Vec<ServerAction> {
-    let environments = workspace.environments.iter();
-    let loaded = environments.filter(|e| e.document().is_some());
-    let mut actions: Vec<ServerAction> = loaded.filter_map(start_or_stop).collect();
-    let stops = |action: &ServerAction| matches!(action, ServerAction::Stop(_));
-    let stop = actions.iter().all(stops);
-    actions.retain(|action| stops(action) == stop);
-    actions
-}
-
 fn start_or_stop_all(window: &mut Window, tx: &mut Tx) {
-    for action in all(&window.workspace) {
+    for action in window.workspace.control_all().1 {
         window.dispatch(Action::Server(action), tx);
     }
 }
@@ -514,17 +474,14 @@ fn on_files(window: &mut Window, command: Command, tx: &mut Tx) {
 /// Carries out `command`, unless a dialog is in the way or there is nothing for it to act on.
 pub(crate) fn run(window: &mut Window, command: Command, tx: &mut Tx) {
     use Command as C;
-    window.menu = None;
-    window.files_menu = None;
-    window.environment_menu = None;
-    window.tabs_menu = None;
+    close_menu(window);
     if command == C::Palette {
-        if window.palette.take().is_none() && !modal_open(window) {
+        if window.palette.take().is_none() && !dialog_open(window) {
             window.palette = Some(Palette::default());
         }
         return;
     }
-    if (command != C::Quit && modal_open(window)) || !available(&window.workspace, command) {
+    if (command != C::Quit && dialog_open(window)) || !available(&window.workspace, command) {
         return;
     }
     match command {
@@ -557,7 +514,8 @@ pub(crate) fn run(window: &mut Window, command: Command, tx: &mut Tx) {
         ),
         C::StartStop => {
             let environment = window.workspace.selected_environment();
-            if let Some(action) = environment.and_then(start_or_stop) {
+            let ready = environment.and_then(|e| Some(e.control()?.ready()?.action(e.id)));
+            if let Some(action) = ready {
                 window.dispatch(Action::Server(action), tx);
             }
         }

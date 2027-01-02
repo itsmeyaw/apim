@@ -3,7 +3,7 @@
 use std::net::TcpListener;
 use std::time::{Duration, Instant};
 
-use crate::support::{environment, restart, route, send, start, start_with};
+use crate::support::{Server, environment, exchange, restart, route, send, start, start_with};
 use mockaw_server::{AdminApi, Event, MockServer, Options, StartError, fetch_text};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -378,4 +378,48 @@ async fn a_request_from_before_a_reset_leaves_nothing_after_it() {
     assert_eq!(server.get("/who").await.text(), "");
     // What comes after the reset is kept.
     assert_eq!(server.server.transactions().list().len(), 1);
+}
+
+/// Sends the head of a request, and gives the connection once the server waits for the body.
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+async fn begun(server: &Server) -> TcpStream {
+    let mut client = TcpStream::connect(server.address())
+        .await
+        .expect("connects");
+    let head = "POST /x HTTP/1.1\r\nHost: test\r\nConnection: close\r\nContent-Length: 4\r\n\
+        Expect: 100-continue\r\n\r\n";
+    client.write_all(head.as_bytes()).await.expect("sends");
+    let mut asked = [0; 25];
+    client.read_exact(&mut asked).await.expect("goes on");
+    assert_eq!(&asked, b"HTTP/1.1 100 Continue\r\n\r\n");
+    client
+}
+
+#[tokio::test]
+async fn a_plain_request_from_before_a_reset_is_not_kept_but_one_from_before_a_purge_is() {
+    let options = Options {
+        admin_api: Some(AdminApi {
+            token: Some("test-token".to_owned()),
+            cors_origins: Vec::new(),
+        }),
+        ..Options::default()
+    };
+    let routes = [route("post", "x", "answer")];
+    let server = start_with(environment(&routes, json!({})), options).await;
+
+    let client = begun(&server).await;
+    server.server.reset().expect("resets");
+    assert_eq!(exchange(client, "body").await.text(), "answer");
+    assert!(server.server.transactions().list().is_empty());
+
+    for what in ["logs", "state"] {
+        let client = begun(&server).await;
+        let purge = format!(
+            "POST /mockoon-admin/{what}/purge HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\
+             Authorization: Bearer test-token\r\nContent-Length: 0\r\n\r\n"
+        );
+        assert_eq!(send(server.address(), &purge).await.status, 200);
+        assert_eq!(exchange(client, "body").await.text(), "answer");
+        assert_eq!(server.server.transactions().list().len(), 1, "{what}");
+    }
 }

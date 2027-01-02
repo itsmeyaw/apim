@@ -513,3 +513,21 @@ async fn one_request_is_named_after_its_method_and_path() {
         format!("get-api-orders-{}.har", "x".repeat(80 - 12))
     );
 }
+
+#[tokio::test]
+async fn a_body_that_reads_like_the_file_marker_is_exported_as_its_text() {
+    let marker = "#######BINARY-CONTENT#######";
+    let server = start(&[route("post", "marker", marker)], json!({})).await;
+    send(server.address(), &request("POST", "/marker", "", marker)).await;
+    kept(&server, 1).await;
+    // The Transaction itself shows the text.
+    let logged = server.server.transactions().list()[0].log_entry();
+    assert_eq!(logged["request"]["body"], marker);
+    assert_eq!(logged["response"]["body"], marker);
+
+    let file = export(&server, true);
+
+    let entry = &file.json["log"]["entries"][0];
+    assert_eq!(entry["response"]["content"]["text"], marker, "{entry}");
+    assert_eq!(entry["request"]["postData"]["text"], marker, "{entry}");
+}

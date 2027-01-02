@@ -3,9 +3,9 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use mockaw_core::{Route, RouteType, TlsOptions};
+use mockaw_core::{Route, RouteType};
 
-use super::preferences::Served;
+use super::server::Started;
 use super::told::callback_failure;
 use super::{Disk, Document, EnvironmentId, Logs, MAX_PROBLEMS, Save, Told, curl};
 
@@ -42,16 +42,6 @@ pub struct OpenEnvironment {
     /// What the Mock Server reported since it was last started.
     pub problems: Vec<String>,
     pub logs: Logs,
-}
-
-/// Where a Mock Server listens: host, port and TLS.
-pub(super) type Listening = (String, u16, TlsOptions);
-
-/// What a Mock Server only reads when it starts.
-#[derive(Debug)]
-pub(super) struct Started {
-    pub(super) listening: Listening,
-    pub(super) settings: Served,
 }
 
 #[derive(Debug)]
@@ -219,15 +209,6 @@ impl OpenEnvironment {
         }
     }
 
-    pub(super) fn listens_on(&self) -> Option<Listening> {
-        let environment = &self.document()?.environment;
-        Some((
-            environment.hostname.clone(),
-            environment.port,
-            environment.tls_options.clone(),
-        ))
-    }
-
     /// The folder of the Environment File, where its relative paths start.
     pub fn folder(&self) -> PathBuf {
         self.path
@@ -281,8 +262,7 @@ impl OpenEnvironment {
         // A running Mock Server listens where it was started, whatever the settings now say.
         let (hostname, tls, port) = match (&self.server, &self.started) {
             (&Server::Running { port } | &Server::Restarting { port, .. }, Some(started)) => {
-                let (hostname, _, tls) = &started.listening;
-                (hostname, tls.enabled, port)
+                (&started.hostname, started.tls.enabled, port)
             }
             _ => (
                 &environment.hostname,

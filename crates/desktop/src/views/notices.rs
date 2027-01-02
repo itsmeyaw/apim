@@ -211,7 +211,11 @@ fn reported(window: &Window, environment: &OpenEnvironment, theme: &Theme) -> Op
         // Older ones may have made room for these.
         let full = problems.len() >= MAX_PROBLEMS;
         let label = format!("Show {}{} more", others.len(), if full { "+" } else { "" });
-        show(Listing::Problems, ("show-problems", &label), theme)
+        show(
+            Listing::Problems(environment.id),
+            ("show-problems", &label),
+            theme,
+        )
     });
     let requests = window.place() != Place::Logs && !environment.logs.store.list().is_empty();
     let logs = requests.then(|| {
@@ -346,7 +350,8 @@ fn and_more(
 }
 
 /// The first values that were replaced, one under the other, and the way to the others.
-fn repaired(repairs: &[Told], theme: &Theme) -> Vec<El> {
+fn repaired(environment: &OpenEnvironment, theme: &Theme) -> Vec<El> {
+    let repairs = &environment.repairs;
     let shown = repairs.iter().take(SHOWN).map(|told| {
         let full = told.full.clone();
         about(told.words.clone(), theme)
@@ -354,7 +359,8 @@ fn repaired(repairs: &[Told], theme: &Theme) -> Vec<El> {
             .description(full)
     });
     let button = ("show-repairs", "Show all repairs");
-    let more = and_more(repairs.len(), Listing::Repairs, button, theme);
+    let listing = Listing::Repairs(environment.id);
+    let more = and_more(repairs.len(), listing, button, theme);
     shown.chain(more).collect()
 }
 
@@ -364,7 +370,7 @@ fn left_out(environment: &OpenEnvironment, theme: &Theme) -> Option<El> {
     let shown = all.iter().take(SHOWN);
     let shown = shown.map(|words| about(words.clone(), theme));
     let button = ("show-left-out", "Show all that was left out");
-    let more = and_more(all.len(), Listing::LeftOut, button, theme);
+    let more = and_more(all.len(), Listing::LeftOut(id), button, theme);
     let words = "The import left out parts of the specification.";
     let notice = Notice {
         more: shown.chain(more).collect(),
@@ -394,7 +400,7 @@ pub(super) fn environment(
     if !environment.repairs.is_empty() {
         let words = "Invalid values were replaced on open. The file has not been changed.";
         let notice = Notice {
-            more: repaired(&environment.repairs, theme),
+            more: repaired(environment, theme),
             ..Notice::warning("repairs", words, theme)
         };
         let dismiss = dismiss(move || Action::Dismiss(Dismiss::Repairs(id)), theme);

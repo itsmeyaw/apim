@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::{fs, thread};
 
 use common::{Folder, launch, shop, shown, wait};
-use mockaw_desktop::state::{Install, Release, Step};
+use mockaw_desktop::state::{Install, Release, Server as MockServer, Step};
 use mockaw_desktop::update::{DOWNLOADS, Machine, Source, install_of};
 use mockaw_desktop::{Launch, Places, Window};
 use rune::{Key, Mods, Runtime};
@@ -560,10 +560,7 @@ fn the_question_before_the_restart_names_what_stops() {
     step(&mut rt);
     click(&mut rt, "button", "Start");
     wait(&mut rt, "the start", |w| {
-        matches!(
-            common::named(w, "Shop").server,
-            mockaw_desktop::state::Server::Running { .. }
-        )
+        matches!(common::named(w, "Shop").server, MockServer::Running { .. })
     });
     rt.state.workspace.update.step = Step::Ready(Release {
         version: "999.0.0".to_owned(),
@@ -576,6 +573,13 @@ fn the_question_before_the_restart_names_what_stops() {
         "{dialog}"
     );
     assert!(dialog.contains("Install and restart"), "{dialog}");
+
+    // One that is about to run stops too. One that does not run has nothing to lose.
+    for (server, stops) in [(MockServer::Starting, true), (MockServer::Stopped, false)] {
+        rt.update(|window, _| window.workspace.environments[0].server = server);
+        step(&mut rt);
+        assert_eq!(shown(&rt).contains("will stop: Shop."), stops);
+    }
 }
 
 #[test]
