@@ -116,9 +116,10 @@ pub fn add_at_start(exe: PathBuf, data: PathBuf) {
 /// Takes the `bin` of the app installed in `root` out of `Path`, as uninstalling does.
 pub(crate) fn remove_at_uninstall(root: &Path, data: Option<&Path>) -> io::Result<()> {
     let bin = root.join("bin");
+    // First: Rune gives this a limited time, and telling running programs can hang. With the
+    // marker left, an install later would never add the command.
+    let forgotten = data.map_or(Ok(()), forget_added);
     let removed =
         entry_of(&bin).and_then(|bin| edit_path(ENVIRONMENT, |path| remove_entry(path, bin)));
-    // Also after a failure, or an install of it later would not add it.
-    let forgotten = data.map_or(Ok(()), forget_added);
-    removed.and(forgotten)
+    forgotten.and(removed)
 }
