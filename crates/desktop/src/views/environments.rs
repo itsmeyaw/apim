@@ -16,9 +16,10 @@ use crate::state::{
 use crate::theme::{Theme, size, space};
 use crate::views::commands::{self, Command};
 use crate::views::file_question::{FileQuestion, SPECIFICATION};
+use crate::views::over::Menu;
 use crate::views::widgets::{
-    CARET, MenuAt, OpenMenu, in_row, input, late, lucide, mark, menu, more_in_row, on_hover,
-    with_keys, working,
+    CARET, MenuAt, OpenMenu, in_row, input, late, lucide, mark, menu, menu_item, more_in_row,
+    on_hover, with_keys, working,
 };
 use crate::views::{
     RING, ROW_PADDING, found, found_line, library, muted, openapi, preferences, reveal, scrolling,
@@ -201,7 +202,7 @@ fn buttons(environment: &OpenEnvironment, name: &str, look: Look<'_>, k: &Kit) -
     let key = format!("actions-{id:?}");
     let at = MenuAt::Button(key.clone());
     let open = move |window: &mut Window, _: &mut Tx| {
-        window.environment_menu = Some((id, at.clone()));
+        window.menu = Some((Menu::Environment(id), at.clone()));
     };
     let actions = in_row(
         more_in_row(format!("Actions for {name}"), look.menu, open, k),
@@ -417,7 +418,7 @@ fn entry(environment: &OpenEnvironment, look: Look<'_>, k: &Kit) -> El {
         .child(look.lit(trigger))
         .child(buttons)
         .on_secondary_press(move |window: &mut Window, at, _| {
-            window.environment_menu = Some((id, MenuAt::Pointer(at)));
+            window.menu = Some((Menu::Environment(id), MenuAt::Pointer(at)));
         })
         .key(format!("{id:?}"));
     let entry = if low {
@@ -434,20 +435,6 @@ fn entry(environment: &OpenEnvironment, look: Look<'_>, k: &Kit) -> El {
     }
 }
 
-/// An item of an Environment's menu, which closes it.
-fn item(
-    label: &str,
-    icon: &'static Icon,
-    run: impl Fn(&mut Window, &mut Tx) + 'static,
-) -> MenuItem {
-    MenuItem::new(label)
-        .icon(icon)
-        .on_select_tx(move |window: &mut Window, tx: &mut Tx| {
-            window.environment_menu = None;
-            run(window, tx);
-        })
-}
-
 /// A menu item that does nothing, with the reason why, stays in reach of the keyboard.
 fn off(item: MenuItem, why: Option<&str>) -> MenuItem {
     match why {
@@ -459,12 +446,12 @@ fn off(item: MenuItem, why: Option<&str>) -> MenuItem {
 /// What can be done with an Environment and `OpenAPI`.
 fn openapi_actions(id: EnvironmentId) -> [MenuItem; 3] {
     let export = |label: &str, format| {
-        item(label, &lucide::FILE_OUTPUT, move |window, tx| {
+        menu_item(label, &lucide::FILE_OUTPUT, move |window, tx| {
             library::choose_export(window, id, format, tx);
         })
     };
     [
-        item(
+        menu_item(
             "Reimport OpenAPI…",
             &lucide::REFRESH_CW,
             move |window, tx| {
@@ -485,14 +472,14 @@ fn actions(window: &Window, id: EnvironmentId) -> Vec<Vec<MenuItem>> {
     };
     let loaded = environment.document().is_some();
     let listed = |label: &str, icon, change: Listed| {
-        item(label, icon, move |window, tx| {
+        menu_item(label, icon, move |window, tx| {
             window.dispatch(Action::Listed(id, change), tx);
         })
     };
-    let duplicate = item("Duplicate…", &lucide::COPY_PLUS, move |window, tx| {
+    let duplicate = menu_item("Duplicate…", &lucide::COPY_PLUS, move |window, tx| {
         library::choose_copy(window, id, false, tx);
     });
-    let show = item(
+    let show = menu_item(
         "Show in file manager",
         &lucide::FOLDER_OPEN,
         move |window, tx| {
@@ -508,7 +495,7 @@ fn actions(window: &Window, id: EnvironmentId) -> Vec<Vec<MenuItem>> {
         &lucide::CHEVRON_DOWN,
         Listed::Move { down: true },
     );
-    let close = item("Close", &lucide::X, move |window, tx| {
+    let close = menu_item("Close", &lucide::X, move |window, tx| {
         window.dispatch(Action::Save(SaveAction::Close(id)), tx);
     });
     // The shortcuts are for the selected one.
@@ -609,7 +596,7 @@ fn opens(words: &str, icon: &'static Icon, key: &'static str, k: &Kit) -> El {
         .trailing(chevron)
         .variant(ButtonVariant::Neutral)
         .on_press(move |window: &mut Window| {
-            window.files_menu = Some(MenuAt::Button(key.to_owned()));
+            window.menu = Some((Menu::Files, MenuAt::Button(key.to_owned())));
         })
         .build(k)
         .px(space::NEAR)
@@ -663,7 +650,10 @@ fn rows(window: &Window, theme: &Theme) -> Vec<El> {
         first.retain(|e| matches(e, &words));
         stopped.retain(|e| matches(e, &words));
     }
-    let menu = window.environment_menu.as_ref().map(|(id, _)| *id);
+    let menu = match window.menu {
+        Some((Menu::Environment(id), _)) => Some(id),
+        _ => None,
+    };
     let row = |e: &OpenEnvironment, low| {
         let look = Look {
             selected: workspace.selected == Some(e.id),
@@ -768,12 +758,11 @@ pub(super) fn view(window: &Window, cx: &Cx<Window>, theme: &Theme, layer: &mut 
         .child(scrolling(list(rows, cx), k))
         .child(foot(workspace, theme));
     library::menu(window, theme, layer);
-    if let Some((id, at)) = &window.environment_menu {
+    if let Some((Menu::Environment(id), at)) = &window.menu {
         let open = OpenMenu {
             key: "environment-menu",
             label: "Environment actions",
             at,
-            close: |window| window.environment_menu = None,
         };
         menu(open, actions(window, *id), k, layer);
     }

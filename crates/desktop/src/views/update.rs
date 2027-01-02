@@ -9,7 +9,7 @@ use crate::theme::{Theme, space};
 use crate::update::RELEASES;
 use crate::views::dialogs::names;
 use crate::views::preferences::set;
-use crate::views::widgets::{self, NARROW, copy_line, explained};
+use crate::views::widgets::{NARROW, copy_line, explained};
 use crate::views::{hint, read, scrolling_within, section, send};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -222,10 +222,7 @@ fn content(window: &Window, theme: &Theme) -> Content {
     }
 }
 
-pub(super) fn dialog(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
-    if !window.workspace.update.open {
-        return;
-    }
+pub(super) fn dialog(window: &Window, theme: &Theme) -> Dialog {
     let (said, body, buttons) = content(window, theme);
     let footer = row()
         .w_full()
@@ -235,7 +232,6 @@ pub(super) fn dialog(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
     let update = Dialog::new("update", "Software Update")
         .width(NARROW)
         .body_padded(!body.is_empty())
-        .open(true)
         .on_close_tx(press(|| UpdateAction::Close))
         .child(
             col()
@@ -245,12 +241,11 @@ pub(super) fn dialog(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
                 .children(body),
         )
         .footer(footer);
-    let update = if said.is_empty() {
+    if said.is_empty() {
         update
     } else {
         update.description(said)
-    };
-    widgets::dialog(update, theme, layer);
+    }
 }
 
 pub(super) fn setting(window: &Window, theme: &Theme) -> El {

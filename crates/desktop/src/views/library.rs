@@ -15,9 +15,8 @@ use crate::state::{
 use crate::theme::{Theme, space};
 use crate::views::commands::{self, Command};
 use crate::views::file_question::{Answer, FileQuestion, SPECIFICATION};
-use crate::views::widgets::{
-    self, MenuAt, OpenMenu, WIDER, Way, blank, dialog, logo, lucide, says, ways,
-};
+use crate::views::over::Menu;
+use crate::views::widgets::{self, MenuAt, OpenMenu, WIDER, Way, blank, logo, lucide, says, ways};
 use crate::views::{hint, muted, openapi, scrolling_rows, send};
 
 fn library(
@@ -156,9 +155,9 @@ const IMPORT_MENU: [Choice; 3] = {
     ]
 };
 
-/// The menu at `window.files_menu`.
+/// The menu of Add or Import.
 pub(super) fn menu(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
-    let Some(at) = &window.files_menu else {
+    let Some((Menu::Files, at)) = &window.menu else {
         return;
     };
     let (label, ways) = match at {
@@ -178,7 +177,6 @@ pub(super) fn menu(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
         key: "files-menu",
         label,
         at,
-        close: |window| window.files_menu = None,
     };
     widgets::menu(menu, vec![items.into()], &theme.kit, layer);
 }
@@ -232,14 +230,11 @@ fn candidate(index: usize, candidate: &Candidate, theme: &Theme) -> El {
 }
 
 /// The question whether to copy Mockoon's Environments.
-pub(super) fn offer(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
-    let Some(Offer {
+pub(super) fn offer(offer: &Offer, theme: &Theme) -> Dialog {
+    let Offer {
         searching,
         candidates,
-    }) = &window.workspace.offer
-    else {
-        return;
-    };
+    } = offer;
     let chosen = candidates.iter().filter(|c| c.chosen).count();
     let words = if *searching {
         "Looking for Mockoon…"
@@ -260,15 +255,13 @@ pub(super) fn offer(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
     );
     let any = candidates.iter().any(|c| c.problem.is_none());
     let footer = offer_footer(any.then_some(chosen), theme);
-    let offer = Dialog::new("mockoon", "Copy from Mockoon")
+    Dialog::new("mockoon", "Copy from Mockoon")
         .description(words)
         .width(WIDER)
         .body_padded(true)
-        .open(true)
         .on_close_tx(library(|| LibraryAction::DismissOffer))
         .child(list)
-        .footer(footer);
-    dialog(offer, theme, layer);
+        .footer(footer)
 }
 
 /// The buttons under the candidates, of which so many are `chosen`, if any can be.

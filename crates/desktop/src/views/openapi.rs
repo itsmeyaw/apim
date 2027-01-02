@@ -9,7 +9,7 @@ use crate::state::{Action, Addition, EnvironmentId, LibraryAction, OpenEnvironme
 use crate::theme::{Theme, space};
 use crate::views::file_question::{FileQuestion, SPECIFICATION};
 use crate::views::status::CODES;
-use crate::views::widgets::{WIDE, dialog, input, labelled, route_words};
+use crate::views::widgets::{WIDE, input, labelled, route_words};
 use crate::views::{library, read, scrolling_within};
 
 /// The question where to read a specification from.
@@ -121,7 +121,8 @@ fn source_footer(source: &Source, go: &str, theme: &Theme) -> El {
         .child(go)
 }
 
-fn source_dialog(window: &Window, source: &Source, theme: &Theme, layer: &mut Vec<El>) {
+/// Where to read a specification from.
+pub(super) fn source(window: &Window, source: &Source, theme: &Theme) -> Dialog {
     let k = &theme.kit;
     let name = source.reimport.and_then(|id| {
         let environment = window.workspace.environment(id)?;
@@ -156,15 +157,13 @@ fn source_dialog(window: &Window, source: &Source, theme: &Theme, layer: &mut Ve
     .build(k)
     .key("specification");
     let footer = source_footer(source, go, theme);
-    let source = Dialog::new("openapi-source", title)
+    Dialog::new("openapi-source", title)
         .description(words)
         .width(WIDE)
         .body_padded(true)
-        .open(true)
         .on_close(|window: &mut Window| window.specification = None)
         .child(labelled(label, field, k))
-        .footer(footer);
-    dialog(source, theme, layer);
+        .footer(footer)
 }
 
 fn dismiss(window: &mut Window, tx: &mut Tx) {
@@ -228,7 +227,8 @@ fn added(index: usize, new: &Addition, theme: &Theme) -> El {
         .key(format!("new-{index}"))
 }
 
-fn preview(window: &Window, reimporting: &Reimporting, theme: &Theme, layer: &mut Vec<El>) {
+/// What a reimport would add.
+pub(super) fn preview(window: &Window, reimporting: &Reimporting, theme: &Theme) -> Dialog {
     let k = &theme.kit;
     let name = window.workspace.environment(reimporting.id);
     let name = name.map_or_default(OpenEnvironment::name);
@@ -252,22 +252,11 @@ fn preview(window: &Window, reimporting: &Reimporting, theme: &Theme, layer: &mu
         .description(words)
         .width(WIDE)
         .body_padded(found.is_some())
-        .open(true)
         .on_close_tx(dismiss)
         .footer(footer);
-    let preview = match found {
+    match found {
         Some(_) => preview.child(list),
         None => preview,
-    };
-    dialog(preview, theme, layer);
-}
-
-pub(super) fn view(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
-    if let Some(source) = &window.specification {
-        source_dialog(window, source, theme, layer);
-    }
-    if let Some(reimporting) = &window.workspace.reimport {
-        preview(window, reimporting, theme, layer);
     }
 }
 

@@ -12,17 +12,18 @@ use mockaw_core::{Method, ResponseMode, Route, RouteType, StreamingMode};
 use rune::{El, TextStyle, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, SelectOption};
 
+use crate::Window;
 use crate::motion::side;
 use crate::state::{Action, Document, Edit, RouteField, clean_path};
 use crate::theme::{Theme, naming, size, space};
 use crate::views::adding::escape_to;
+use crate::views::over::MenuTarget;
 use crate::views::routes::{method_label, open_menu};
 use crate::views::widgets::{
     Choice, MenuAt, Number, Part, act, at, copy_icon, documentation, explain, icon_button, input,
     lucide, more, number, number_lens, options, parts, quiet, quiet_select,
 };
 use crate::views::{centered, column_title, muted, scrolling, send, strip};
-use crate::{MenuTarget, Window};
 
 pub(crate) use more::About;
 pub(crate) use response::{Tab, reveal};
