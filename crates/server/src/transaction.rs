@@ -17,7 +17,7 @@ use serde_json::{Map, Value, json};
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
-use crate::query;
+use crate::request_data::query_params;
 use crate::response::{BINARY_BODY, Logged, Response};
 
 /// How many Transactions a Mock Server keeps unless told otherwise.
@@ -289,7 +289,7 @@ impl Transaction {
 
     /// The query as Mockoon's `queryParams` object.
     pub fn query_params(&self) -> Value {
-        query::parse(&self.query)
+        query_params(&self.query)
     }
 
     /// The Transaction as Mockoon writes it in its Admin API and logs: secret headers redacted.

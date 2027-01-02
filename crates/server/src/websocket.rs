@@ -25,7 +25,7 @@ pub(crate) use self::handshake::requested;
 use self::session::Session;
 pub(crate) use self::stream::body as streaming_body;
 use crate::handler::Shared;
-use crate::query;
+use crate::request_data::query_params;
 use crate::response::Response;
 use crate::server::Live;
 use crate::transaction::{Headers, redacted};
@@ -75,7 +75,7 @@ impl WebSocketConnection {
 
     /// The connection as Mockoon writes it in its logs: secret headers redacted.
     pub fn log_entry(&self) -> Value {
-        let parameters = query::parse(&self.query);
+        let parameters = query_params(&self.query);
         let parameters: Vec<Value> = parameters
             .as_object()
             .into_iter()
