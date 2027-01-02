@@ -76,7 +76,8 @@ pub fn replace_file_with(
 }
 
 /// Like [`replace_file`], but asks `still` when only the rename is left to do, so that a file which
-/// another program changed in the meantime can be left alone. `false` if `still` said no.
+/// another program changed in the meantime can be left alone. `false` if `still` said no. What
+/// changes between its answer and the rename is lost.
 pub(crate) fn replace_file_if(
     path: &Path,
     content: &[u8],

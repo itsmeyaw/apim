@@ -75,8 +75,8 @@ pub enum ServerEffect {
 pub enum FileEffect {
     SaveList(Box<Remembered>),
     SaveSettings(Box<Settings>),
-    /// Writes the Environment File. A file changed by another program is not written over, unless
-    /// the user chose to `replace` whatever is there.
+    /// Writes the Environment File. A file found changed by another program is not written over,
+    /// unless the user chose to `replace` whatever is there.
     Write {
         id: EnvironmentId,
         path: PathBuf,

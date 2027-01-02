@@ -80,7 +80,9 @@ pub(super) fn tool() -> Tool {
              `add: true` it adds that Route instead; without it, a method and path \
              that no Route has is refused. Writes the file, keeping the rest of it, \
              and a mock running from it answers the new way at once. Refused if the \
-             file changed on disk since it was read."
+             file is found changed on disk since it was read. It is looked at last \
+             just before it is replaced: a change by another program at that very \
+             moment is lost."
             .to_owned(),
         input: only(
             json!({

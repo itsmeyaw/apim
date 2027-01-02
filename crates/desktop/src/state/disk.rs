@@ -1,5 +1,5 @@
 //! Changes other programs make to open Environment Files. What the user has not saved is never
-//! dropped, and their version is never written over, without a choice by the user.
+//! dropped, and their version, once it is found, never written over, without a choice by the user.
 
 use std::path::PathBuf;
 
