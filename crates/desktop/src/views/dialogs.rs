@@ -121,13 +121,13 @@ pub(super) fn listed(window: &Window) -> Option<(&'static str, Vec<Told>)> {
     let (title, all) = match window.listing? {
         Listing::Messages => {
             let told = unrepeated(&window.workspace.messages).into_iter();
-            let told = told.map(|words| Told {
-                words: words.clone(),
-                full: words.clone(),
-            });
-            ("Messages", told.collect())
+            ("Messages", told.map(|words| Told::plain(words)).collect())
         }
         Listing::Repairs => ("Values replaced on open", environment?.repairs.clone()),
+        Listing::LeftOut => {
+            let told = environment?.left_out.iter().map(|words| Told::plain(words));
+            ("Left out by the import", told.collect())
+        }
         Listing::Problems => {
             let problems = problems(window, environment?);
             let newest_first = problems.into_iter().rev();

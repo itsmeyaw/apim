@@ -868,6 +868,36 @@ fn an_import_from_the_menu_waits_for_a_running_one_that_may_fail() {
     assert_eq!(names(&rt.state), ["Pets"]);
 }
 
+/// A specification with a status code that the import cannot take over.
+const LOSSY: &str = "openapi: 3.0.0\n\
+    info: { title: Lossy, version: '1' }\n\
+    paths:\n  /pets:\n    get:\n      responses:\n        '200': { description: fine }\n        \
+    2XX: { description: also fine }\n";
+
+const LEFT_OUT: &str = "status code(s) that are not a number left out";
+
+#[test]
+fn an_import_says_what_it_left_out() {
+    let folder = Folder::new();
+    let lossy = folder.0.join("lossy.yaml");
+    fs::write(&lossy, LOSSY).expect("a specification");
+    let data = Folder::new();
+    let mut rt = window(&data, &[]);
+    pause(&mut rt);
+
+    drop_on(&mut rt, vec![lossy]);
+    asked(&mut rt);
+    answer(&mut rt, Some(folder.0.join("lossy.json")));
+    wait(&mut rt, "the import", loaded);
+    assert_eq!(names(&rt.state), ["Lossy"]);
+    let shown = shown(&rt);
+    assert!(
+        shown.contains(LEFT_OUT),
+        "{:#?}\n{shown}",
+        rt.state.workspace
+    );
+}
+
 #[test]
 fn a_specification_is_not_written_over_by_its_own_import() {
     let folder = Folder::new();

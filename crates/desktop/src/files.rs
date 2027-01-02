@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::{fs, io};
 
-use mockaw_core::openapi::is_specification;
 use mockaw_core::{Environment, Opened, replace_file_if};
+use mockaw_server::recognize;
 
 use crate::state::{EnvironmentId, MISSING, OnDisk, Problem, Stamp};
 
@@ -87,13 +87,14 @@ impl Files {
             return Err(neither.to_owned());
         };
         self.remember(path, &content);
-        match Environment::parse(text) {
-            Ok(opened) => Ok(Some(opened)),
-            Err(_) if is_specification(text) => Ok(None),
+        recognize(text).map_err(|error| {
             // It may be a damaged Environment File, whose error says enough.
-            Err(error) if text.trim_start().starts_with('{') => Err(error.to_string()),
-            Err(error) => Err(format!("{neither}. Details: {error}")),
-        }
+            if text.trim_start().starts_with('{') {
+                error.to_string()
+            } else {
+                format!("{neither}. Details: {error}")
+            }
+        })
     }
 
     /// Writes an Environment File. Without `force`, only over what was last read or written.

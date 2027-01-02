@@ -94,6 +94,7 @@ enum Place {
 pub(crate) enum Listing {
     Messages,
     Repairs,
+    LeftOut,
     Problems,
 }
 

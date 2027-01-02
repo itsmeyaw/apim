@@ -358,6 +358,22 @@ fn repaired(repairs: &[Told], theme: &Theme) -> Vec<El> {
     shown.chain(more).collect()
 }
 
+/// What an import did not take over from its specification.
+fn left_out(environment: &OpenEnvironment, theme: &Theme) -> Option<El> {
+    let (id, all) = (environment.id, &environment.left_out);
+    let shown = all.iter().take(SHOWN);
+    let shown = shown.map(|words| about(words.clone(), theme));
+    let button = ("show-left-out", "Show all that was left out");
+    let more = and_more(all.len(), Listing::LeftOut, button, theme);
+    let words = "The import left out parts of the specification.";
+    let notice = Notice {
+        more: shown.chain(more).collect(),
+        ..Notice::warning("left-out", words, theme)
+    };
+    let dismiss = dismiss(move || Action::Dismiss(Dismiss::LeftOut(id)), theme);
+    (!all.is_empty()).then(|| notice.build(Some(dismiss), theme))
+}
+
 pub(super) fn environment(
     window: &Window,
     environment: &OpenEnvironment,
@@ -384,5 +400,6 @@ pub(super) fn environment(
         let dismiss = dismiss(move || Action::Dismiss(Dismiss::Repairs(id)), theme);
         notices.push(notice.build(Some(dismiss), theme));
     }
+    notices.extend(left_out(environment, theme));
     notices
 }

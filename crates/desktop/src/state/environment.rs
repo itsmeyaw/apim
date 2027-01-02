@@ -37,6 +37,8 @@ pub struct OpenEnvironment {
     pub(super) before: Option<EnvironmentId>,
     /// What was replaced by a default when the file was opened.
     pub repairs: Vec<Told>,
+    /// What the last import of a specification into it left out.
+    pub left_out: Vec<String>,
     /// What the Mock Server reported since it was last started.
     pub problems: Vec<String>,
     pub logs: Logs,
@@ -149,6 +151,7 @@ impl OpenEnvironment {
             closing: false,
             before: None,
             repairs: Vec::new(),
+            left_out: Vec::new(),
             problems: Vec::new(),
             logs: Logs::default(),
         }

@@ -347,6 +347,52 @@ fn a_new_environment_is_made_from_a_url_only() {
     assert_eq!(on_disk(&into)["routes"].as_array().map(Vec::len), Some(2));
 }
 
+#[test]
+fn a_reimport_says_what_it_left_out_until_that_is_dismissed() {
+    const LEFT_OUT: &str = "status code(s) that are not a number left out: GET /pets 2XX";
+    const LOSSY: &str = "openapi: 3.0.0\npaths:\n  /pets:\n    get:\n      responses:\n        \
+        '200': { description: fine }\n        2XX: { description: fine }\n";
+    let folder = Folder::new();
+    let (mut rt, _) = open(&folder, &shop(&[route(1, "get", "hello", 1)]));
+    let id = rt.state.workspace.selected.expect("selected");
+    let reimport = |rt: &mut Runtime<Window>| {
+        let action = Action::Library(LibraryAction::Reimport(id, serve(LOSSY)));
+        rt.update(move |window, tx| window.dispatch(action, tx));
+        wait(rt, "the specification", |w| {
+            let reimport = w.workspace.reimport.as_ref();
+            reimport.is_none_or(|reimport| reimport.found.is_some())
+        });
+        step(rt);
+    };
+
+    reimport(&mut rt);
+    assert!(!shown(&rt).contains(LEFT_OUT), "nothing is added yet");
+    click(&mut rt, "button", "Add");
+    assert!(shown(&rt).contains(LEFT_OUT), "{}", shown(&rt));
+    rt.click_by_role_in("left-out", "button", "Dismiss");
+    step(&mut rt);
+    assert!(!shown(&rt).contains(LEFT_OUT));
+
+    // What cannot be added is said too when there is nothing that can.
+    reimport(&mut rt);
+    let text = shown(&rt);
+    assert!(
+        text.contains("nothing new") && text.contains(LEFT_OUT),
+        "{text}"
+    );
+
+    // All of a longer list is in a dialog.
+    rt.update(|window, _| {
+        let lines = (1..=5).map(|n| format!("{n} of a kind"));
+        window.workspace.environments[0].left_out = lines.collect();
+    });
+    step(&mut rt);
+    let text = shown(&rt);
+    assert!(text.contains("3 of a kind") && !text.contains("4 of a kind"));
+    click(&mut rt, "button", "Show all that was left out");
+    assert!(shown(&rt).contains("5 of a kind"));
+}
+
 const EXAMPLES: &str = r#"
 openapi: 3.0.0
 paths:

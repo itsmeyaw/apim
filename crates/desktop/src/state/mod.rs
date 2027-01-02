@@ -160,6 +160,7 @@ pub enum Listed {
 pub enum Dismiss {
     Undo,
     Repairs(EnvironmentId),
+    LeftOut(EnvironmentId),
     Problems(EnvironmentId),
     Messages,
     /// The second press did not come in time.
@@ -611,6 +612,7 @@ impl Workspace {
                     entry.repairs.clear();
                 }
             }
+            Dismiss::LeftOut(id) => self.set_left_out(id, Vec::new()),
             Dismiss::Problems(id) => {
                 if let Some(entry) = self.environment_mut(id) {
                     entry.problems.clear();

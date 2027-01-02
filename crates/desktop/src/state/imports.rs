@@ -197,10 +197,21 @@ impl Workspace {
     }
 
     /// The import that was to make `into` is over, well or badly.
-    pub(super) fn imported(&mut self, into: PathBuf, result: Result<(), String>) -> Vec<Effect> {
+    pub(super) fn imported(
+        &mut self,
+        into: PathBuf,
+        result: Result<Vec<String>, String>,
+    ) -> Vec<Effect> {
         self.imports.running.retain(|r| r.into != into);
         let mut effects = match result {
-            Ok(()) => self.open(vec![into]),
+            Ok(left_out) => {
+                let effects = self.open(vec![into]);
+                // Which is the one just opened.
+                if let Some(id) = self.selected {
+                    self.set_left_out(id, left_out);
+                }
+                effects
+            }
             Err(problem) => {
                 self.messages.push(problem);
                 Vec::new()
