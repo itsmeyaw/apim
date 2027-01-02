@@ -2530,3 +2530,81 @@ fn two_spellings_of_a_file_are_known_as_the_same_file() {
     assert_eq!(json_in(&file)["name"], "Theirs");
     client.close();
 }
+
+#[cfg(unix)]
+#[test]
+fn a_link_is_the_same_link_by_every_spelling() {
+    use std::os::unix::fs::symlink;
+
+    let home = Home::new("link-spellings");
+    let first = whole_environment(&home, "named/first.json", &environment(FIRST, "First"));
+    let second = whole_environment(&home, "named/second.json", &environment(SECOND, "Second"));
+    home.write("named/sub/x.json", "{}");
+    let link = home.path("named/link.json");
+    let around = home.path("named/sub/../link.json");
+    let mut client = Client::new(home.command(&["--data-dir", "named"]));
+    let set = |data: &Path| json!({ "data": data, "method": "get", "path": "/test", "body": "x" });
+
+    for (read, written) in [(&around, &link), (&link, &around)] {
+        drop(std::fs::remove_file(&link));
+        assert!(symlink(&first, &link).is_ok());
+        assert!(client.result("get_mock", &json!({ "data": read }))["isError"] != true);
+        assert!(std::fs::remove_file(&link).is_ok());
+        assert!(symlink(&second, &link).is_ok());
+        let before = std::fs::read(&second).ok();
+        let (text, failed) = client.call("set_response", &set(written));
+        assert!(failed && text.contains("changed on disk"), "{text}");
+        assert_eq!(std::fs::read(&second).ok(), before);
+        // Looked at by one name, it can be changed by the other.
+        assert!(client.result("get_mock", &json!({ "data": written }))["isError"] != true);
+        client.structured("set_response", &set(read));
+    }
+    client.close();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_that_leads_elsewhere_since_it_was_read_is_not_written_through() {
+    use std::os::unix::fs::symlink;
+
+    let home = Home::new("retargeted-folder");
+    whole_environment(&home, "named/a/mock.json", &environment(FIRST, "First"));
+    let second = whole_environment(&home, "named/b/mock.json", &environment(SECOND, "Second"));
+    let folder = home.path("named/folder");
+    assert!(symlink(home.path("named/a"), &folder).is_ok());
+    let mut client = Client::new(home.command(&["--data-dir", "named"]));
+    let data = folder.join("mock.json");
+
+    assert!(client.result("get_mock", &json!({ "data": data }))["isError"] != true);
+    assert!(std::fs::remove_file(&folder).is_ok());
+    assert!(symlink(home.path("named/b"), &folder).is_ok());
+    let before = std::fs::read(&second).ok();
+    let arguments = json!({ "data": data, "method": "get", "path": "/test", "body": "mine" });
+    let (text, failed) = client.call("set_response", &arguments);
+    assert!(failed && text.contains("changed on disk"), "{text}");
+    assert_eq!(std::fs::read(&second).ok(), before);
+    client.close();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_way_up_from_a_linked_folder_is_not_another_spelling() {
+    use std::os::unix::fs::symlink;
+
+    let home = Home::new("way-up");
+    let near = whole_environment(&home, "named/mock.json", &environment(FIRST, "Near"));
+    let far = whole_environment(&home, "named/far/mock.json", &environment(SECOND, "Far"));
+    home.write("named/far/deep/x.json", "{}");
+    assert!(symlink(home.path("named/far/deep"), home.path("named/sub")).is_ok());
+    let mut client = Client::new(home.command(&["--data-dir", "named"]));
+
+    // `..` goes up from where the link leads.
+    let data = home.path("named/sub/../mock.json");
+    let (text, _) = client.call("get_mock", &json!({ "data": data }));
+    assert!(text.contains("Far"), "{text}");
+    let before = std::fs::read(&far).ok();
+    let arguments = json!({ "data": near, "method": "get", "path": "/test", "body": "mine" });
+    client.structured("set_response", &arguments);
+    assert_eq!(std::fs::read(&far).ok(), before);
+    client.close();
+}

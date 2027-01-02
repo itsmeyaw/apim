@@ -16,7 +16,7 @@ mod start_mock;
 mod stop_mock;
 
 use std::collections::HashMap;
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -122,6 +122,25 @@ fn read(file: &Path) -> Result<Vec<u8>, String> {
     Ok(content)
 }
 
+/// What `data` leads to, step by step: to a name in a folder, with links and `..` of the folder
+/// followed, and from there to the `file`. So a link is the same by every spelling, and is told
+/// from the file it leads to.
+fn steps(data: &str, file: &Path) -> Vec<(PathBuf, PathBuf)> {
+    let data = Path::new(data);
+    let folder = data
+        .parent()
+        .filter(|folder| !folder.as_os_str().is_empty());
+    let folder = fs::canonicalize(folder.unwrap_or(Path::new(".")));
+    let place = folder.ok().zip(data.file_name());
+    let place = place.map_or_else(|| data.to_owned(), |(folder, name)| folder.join(name));
+    let mut steps = Vec::new();
+    if place != data {
+        steps.push((data.to_owned(), place.clone()));
+    }
+    steps.push((place, file.to_owned()));
+    steps
+}
+
 /// Reads the arguments of a tool. Null for an optional one means "not given", as many clients send
 /// it. That is tolerated on purpose, and the schemas do not advertise it.
 fn arguments<'a, T: Deserialize<'a>>(given: &'a Value) -> Result<T, String> {
@@ -152,7 +171,7 @@ pub(super) struct Mocks {
     /// What each file held when the client last saw or wrote it, by its path with links and `..`
     /// followed.
     known: KnownFiles,
-    /// Which file each path led to then.
+    /// What each path led to then, see [`steps`].
     led: HashMap<PathBuf, PathBuf>,
 }
 
@@ -220,14 +239,15 @@ impl Mocks {
 
     /// The client saw or wrote `content`, in the `file` that `data` leads to.
     fn saw(&mut self, data: &str, file: &Path, content: &[u8]) {
-        self.led.insert(PathBuf::from(data), file.to_owned());
+        self.led.extend(steps(data, file));
         self.known.remember(file, content);
     }
 
     /// Like [`Self::saw`], for what was not shown: what the client saw before stays.
     fn served(&mut self, data: &str, file: &Path, content: &[u8]) {
-        let led = self.led.entry(PathBuf::from(data));
-        led.or_insert_with(|| file.to_owned());
+        for (from, to) in steps(data, file) {
+            self.led.entry(from).or_insert(to);
+        }
         if self.known.get(file).is_none() {
             self.known.remember(file, content);
         }
@@ -236,9 +256,9 @@ impl Mocks {
     /// Whether `data` now leads to another file than the client saw, or `file` holds something
     /// else.
     fn changed(&self, data: &str, file: &Path, content: &[u8]) -> bool {
-        let led = self.led.get(Path::new(data));
+        let elsewhere = |(from, to)| self.led.get(&from).is_some_and(|led| *led != to);
         let known = self.known.get(file);
-        led.is_some_and(|led| led != file)
+        steps(data, file).into_iter().any(elsewhere)
             || known.is_some_and(|known| known != fingerprint(content))
     }
 
