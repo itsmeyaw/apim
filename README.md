@@ -58,12 +58,12 @@ commit.
   </tr>
 </table>
 
-| | |
-|---|---|
-| **Opens** | Its own files, environments from Mockoon, and Swagger 2 and OpenAPI 3 in JSON or YAML |
-| **Exports** | OpenAPI 3, HAR, and a Dockerfile for your mock |
-| **Serves** | HTTP, HTTPS, WebSockets and server-sent events, with CORS, latency and a proxy |
-| **Runs on** | macOS, Windows and Linux, in a terminal, and as a container |
+<table>
+  <tr><td><b>Opens</b></td><td>Its own files, environments from Mockoon, and Swagger 2 and OpenAPI 3 in JSON or YAML</td></tr>
+  <tr><td><b>Exports</b></td><td>OpenAPI 3, HAR, and a Dockerfile for your mock</td></tr>
+  <tr><td><b>Serves</b></td><td>HTTP, HTTPS, WebSockets and server-sent events, with CORS, latency and a proxy</td></tr>
+  <tr><td><b>Runs on</b></td><td>macOS, Windows and Linux, in a terminal, and as a container</td></tr>
+</table>
 
 ## Install
 
