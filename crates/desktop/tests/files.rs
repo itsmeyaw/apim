@@ -773,6 +773,44 @@ fn body_path(window: &Window, name: &str) -> String {
 }
 
 #[test]
+fn a_late_specification_does_not_go_into_the_dialog_of_another_environment() {
+    let folder = Folder::new();
+    let pets = specification(&folder, "pets.yaml", "Pets");
+    let data = Folder::new();
+    let mut rt = shop_and_bank(&data, &folder);
+    let reimport = |rt: &mut Runtime<Window>, name: &str| {
+        from_menu_of(rt, &format!("Actions for {name}"), "Reimport OpenAPI…");
+    };
+    let others: [fn(&mut Runtime<Window>); 3] = [
+        |rt| from_menu_of(rt, "Actions for Bank", "Reimport OpenAPI…"),
+        |rt| from_menu_of(rt, "Import", "OpenAPI from a URL…"),
+        |_| {},
+    ];
+    for (told, open_another) in (1..).zip(others) {
+        reimport(&mut rt, "Shop");
+        click(&mut rt, "button", "Choose file…");
+        assert_eq!(asked(&mut rt).0, "Reimport an OpenAPI Specification");
+        click(&mut rt, "button", "Cancel");
+        open_another(&mut rt);
+        answer(&mut rt, Some(pets.clone()));
+
+        let text = shown(&rt);
+        assert!(!text.contains("pets.yaml"), "Shop's file is used: {text}");
+        let messages = &rt.state.workspace.messages;
+        assert_eq!(messages.len(), told, "{messages:?}");
+        assert!(messages[told - 1].ends_with(NOT_USED), "{messages:?}");
+        if told < 3 {
+            click(&mut rt, "button", "Cancel");
+        }
+    }
+
+    reimport(&mut rt, "Shop");
+    click(&mut rt, "button", "Choose file…");
+    answer(&mut rt, Some(pets));
+    assert!(shown(&rt).contains("pets.yaml"));
+}
+
+#[test]
 fn a_late_path_is_not_put_on_what_was_selected_since() {
     let folder = Folder::new();
     let data = Folder::new();
@@ -789,6 +827,35 @@ fn a_late_path_is_not_put_on_what_was_selected_since() {
     answer(&mut rt, Some(folder.0.join("body.txt")));
     assert!(body_path(&rt.state, "Bank").ends_with("body.txt"));
     assert_eq!(rt.state.workspace.messages.len(), 1);
+}
+
+#[test]
+fn a_late_mockoon_folder_does_not_bring_back_a_dismissed_offer() {
+    let folder = Folder::new();
+    let theirs = mockoon(&folder);
+    let data = Folder::new();
+    let mut rt = window(&data, &[]);
+    pause(&mut rt);
+    let offered = |w: &Window| w.workspace.offer.as_ref().is_some_and(|o| !o.searching);
+
+    click(&mut rt, "button", "Copy from Mockoon…");
+    wait(&mut rt, "the offer", offered);
+    click(&mut rt, "button", "Choose folder…");
+    click(&mut rt, "button", "Not now");
+    answer(&mut rt, Some(theirs.clone()));
+    pause(&mut rt);
+    assert!(rt.state.workspace.offer.is_none());
+    let text = shown(&rt);
+    assert!(text.contains(&format!("The folder you chose {NOT_USED}")));
+
+    click(&mut rt, "button", "Copy from Mockoon…");
+    wait(&mut rt, "the offer", offered);
+    click(&mut rt, "button", "Choose folder…");
+    answer(&mut rt, Some(theirs));
+    wait(&mut rt, "Mockoon's Environments", |w| {
+        let offer = w.workspace.offer.as_ref();
+        offer.is_some_and(|o| !o.candidates.is_empty())
+    });
 }
 
 #[test]

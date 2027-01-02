@@ -65,10 +65,17 @@ fn submit(window: &mut Window, tx: &mut Tx) {
     library::import(window, from, tx);
 }
 
-fn choose_file(_: &mut Window, tx: &mut Tx) {
+fn choose_file(window: &mut Window, tx: &mut Tx) {
+    let Some(asked_for) = window.specification.as_ref().map(|s| s.reimport) else {
+        return;
+    };
     FileQuestion::file("Reimport an OpenAPI Specification")
         .types("OpenAPI", SPECIFICATION)
         .way_round("You can type the path or a URL.")
+        .only_if(move |window| {
+            let source = window.specification.as_ref();
+            source.is_some_and(|source| source.reimport == asked_for)
+        })
         .ask(tx, |window, path, _| {
             if let Some(source) = &mut window.specification {
                 source.edit = TextEdit::new(path.display().to_string());

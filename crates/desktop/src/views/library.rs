@@ -163,6 +163,7 @@ pub(super) fn menu(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
 
 fn choose_mockoon_folder(_: &mut Window, tx: &mut Tx) {
     FileQuestion::folder("Mockoon's Data Folder")
+        .only_if(|window| window.workspace.offer.is_some())
         .ask(tx, |window, folder, tx| {
             let find = LibraryAction::FindMockoon(Some(folder));
             window.dispatch(Action::Library(find), tx);
