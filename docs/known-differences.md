@@ -193,7 +193,10 @@ Mockoon has none: it ignores `streamingMode` on an HTTP Route. Mockaw streams it
   targets answer uncompressed unless they compress anyway.
 - A header that HTTP cannot carry is left out; in Mockoon the whole Callback fails.
 - A host name with characters that are not ASCII is not converted, so the Callback fails.
-- A user name or password in a URL is replaced by `[REDACTED]` in the record.
+- A user name or password in a URL is replaced by `[REDACTED]` in the record and in errors, also if
+  it is not escaped or the scheme is missing. An `@` after something that reads as a host is taken
+  for a part of the path or query, so `http://first.last:12/x@host` and `http://name/x@host` are
+  shown whole.
 - The recorded request headers are those sent. Mockoon leaves out the ones `fetch` adds.
 - Only the first 64 KiB of the answer are kept, as for other Transactions.
 
