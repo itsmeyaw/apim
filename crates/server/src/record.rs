@@ -13,7 +13,7 @@ use hyper::http::request::Parts;
 
 use crate::events::Event;
 use crate::handler::Shared;
-use crate::response::{Answer, BINARY_BODY, Outgoing, Response, Shown};
+use crate::response::{Answer, Outgoing, Response, Shown};
 use crate::server::Live;
 use crate::transaction::{self, Headers, MAX_STORED_BODY, Matched, Transaction, new_uuid};
 
@@ -201,10 +201,7 @@ impl Recorder {
         match shown {
             Shown::Nothing => finish(None),
             Shown::Whole(bytes) => finish(Some(transaction::Body::whole(bytes, encoding))),
-            Shown::File => {
-                let marker = Bytes::from_static(BINARY_BODY.as_bytes());
-                finish(Some(transaction::Body::whole(marker, encoding)));
-            }
+            Shown::File => finish(Some(transaction::Body::file())),
             Shown::AsSent => {
                 let (mut body, received) = Tee::new(body);
                 body.over = Some(Box::new(move || {

@@ -13,9 +13,6 @@ use mockaw_core::{AS_WRITTEN, Header, RouteResponse};
 use crate::request::BodyError;
 use crate::transaction::Matched;
 
-/// What a Transaction shows as the body of a file that was sent as it is.
-pub const BINARY_BODY: &str = "#######BINARY-CONTENT#######";
-
 pub(crate) type BoxError = Box<dyn Error + Send + Sync>;
 /// An answer that is ready to be sent. Boxed, so that a body can also be streamed.
 pub(crate) type Outgoing = hyper::Response<BoxBody<Bytes, BoxError>>;

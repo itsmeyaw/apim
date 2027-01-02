@@ -37,7 +37,6 @@ pub use library::{
     Addition, Candidate, Found, Job, LibraryAction, Note, Offer, Reimporting, Report,
 };
 pub use logs::{Entry, HarExport, LogRow, Logs, LogsAction, Notice, local_time};
-pub use mockaw_server::readable;
 pub use parts::{BucketChange, CallbackChange, RuleChange, SendChange, TlsChange};
 pub use preferences::{Settings, ThemeChoice, WatchMode};
 pub use recorded::after_prefix;

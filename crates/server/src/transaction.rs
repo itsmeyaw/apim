@@ -17,13 +17,15 @@ use tokio::sync::broadcast;
 use uuid::Uuid;
 
 use crate::request_data::{query_params, separator};
-use crate::response::BINARY_BODY;
 
 /// How many Transactions a Mock Server keeps unless told otherwise.
 pub const MAX_TRANSACTIONS: usize = 1000;
 
 /// How many bytes of each body a Transaction keeps.
 pub const MAX_STORED_BODY: usize = 64 * 1024;
+
+/// What stands for the body of a file that was sent as it is.
+const BINARY_BODY: &str = "#######BINARY-CONTENT#######";
 
 /// How far a slow reader of the event stream may fall behind before it misses Transactions.
 const BACKLOG: usize = 1024;
@@ -124,6 +126,8 @@ pub struct Body {
     length: Option<usize>,
     /// Its `Content-Encoding`.
     encoding: Option<HeaderValue>,
+    /// A file that was sent as it is. `bytes` are only [`BINARY_BODY`].
+    file: bool,
 }
 
 impl Body {
@@ -142,6 +146,7 @@ impl Body {
             bytes,
             length,
             encoding,
+            file: false,
         }
     }
 
@@ -149,6 +154,14 @@ impl Body {
     pub(crate) fn whole(bytes: Bytes, encoding: Option<HeaderValue>) -> Self {
         let length = bytes.len();
         Self::new(bytes, Some(length), encoding)
+    }
+
+    /// The body of a file that was sent as it is, which is only marked.
+    pub(crate) fn file() -> Self {
+        Self {
+            file: true,
+            ..Self::whole(Bytes::from_static(BINARY_BODY.as_bytes()), None)
+        }
     }
 
     /// How long the body was before any decompression, if that is known.
@@ -180,11 +193,13 @@ impl Body {
                 bytes: bytes.into(),
                 cut: cut || self.cut(),
                 decompressed: true,
+                file: self.file,
             },
             None => Decoded {
                 bytes: self.bytes.as_ref().into(),
                 cut: self.cut(),
                 decompressed: false,
+                file: self.file,
             },
         }
     }
@@ -198,6 +213,15 @@ pub struct Decoded<'a> {
     pub cut: bool,
     /// The bytes are not as they were sent.
     pub decompressed: bool,
+    /// The bytes only stand for a file that was sent, whose content is not kept.
+    pub file: bool,
+}
+
+impl Decoded<'_> {
+    /// The body as text. `None` for a binary one and for a file.
+    pub fn text(&self) -> Option<&str> {
+        readable(&self.bytes, self.cut).filter(|_| !self.file)
+    }
 }
 
 /// The start of the decompressed bytes and whether there is more. `None` if `bytes` are not in
@@ -337,7 +361,7 @@ pub(crate) fn redacted(headers: &Headers) -> Value {
 }
 
 /// The bytes of a body as text. `None` for a binary one. A body that was `cut` may end inside a
-/// character.
+/// character. [`Decoded::text`] also knows a file.
 pub fn readable(bytes: &[u8], cut: bool) -> Option<&str> {
     let text = match std::str::from_utf8(bytes) {
         Ok(text) => text,
@@ -346,7 +370,7 @@ pub fn readable(bytes: &[u8], cut: bool) -> Option<&str> {
         }
         Err(_) => return None,
     };
-    (text != BINARY_BODY && !text.contains('\0')).then_some(text)
+    (!text.contains('\0')).then_some(text)
 }
 
 /// The newest Transactions of one Mock Server, oldest first.

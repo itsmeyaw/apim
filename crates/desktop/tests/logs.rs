@@ -1790,3 +1790,54 @@ fn one_thing_scrolls_in_a_tab_with_a_long_body() {
     let again = place(&rt, "response-body");
     assert!(again[1] < moved[1] - 300.0, "{moved:?} {again:?}");
 }
+
+#[test]
+fn a_body_that_reads_like_the_mark_of_a_file_is_text_and_a_file_is_not() {
+    let folder = Folder::new();
+    let marker = "#######BINARY-CONTENT#######";
+    std::fs::write(folder.0.join("sent.bin"), "content").expect("writes");
+    let routes = [
+        route(1, "post", "marker", json!({ "body": marker })),
+        route(
+            2,
+            "get",
+            "file",
+            json!({ "bodyType": "FILE", "filePath": "sent.bin", "sendFileAsBody": true }),
+        ),
+    ];
+    let file = folder.environment("mock.json", &environment("Mock", 0, &routes));
+    let mut rt = started(&folder, &[&file], &["Mock"]);
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    let port = port(&rt.state, "Mock");
+    let request = format!(
+        "POST /marker HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Length: {}\r\n\
+         \r\n{marker}",
+        marker.len()
+    );
+    assert_eq!(send(port, &request).body, marker.as_bytes());
+    assert_eq!(get(port, "/file").body, b"content");
+    show_logs(&mut rt);
+    wait(&mut rt, "the requests", |w| listed(w) == 2);
+
+    click(&mut rt, "option", "POST /marker 200");
+    let logs = &rt.state.form.logs;
+    for body in [&logs.request_body, &logs.response_body] {
+        let edit = body.as_ref().and_then(|body| body.edit.as_ref());
+        assert_eq!(edit.map(|edit| edit.text.as_str()), Some(marker));
+    }
+    click(&mut rt, "button", "Copy as cURL");
+    let copied = clipboard.text().map_or_else(String::new, |t| t.to_string());
+    let data = format!("--data-raw '{marker}'");
+    assert!(copied.ends_with(&data), "{copied}");
+    let said = create_route(&mut rt, "POST /marker 200");
+    assert!(said.ends_with("created"), "{said}");
+    let document = rt.state.workspace.document().expect("is loaded");
+    let made = document.environment.routes.last();
+    assert_eq!(made.map(|r| r.responses[0].body.as_str()), Some(marker));
+
+    let said = create_route(&mut rt, "GET /file 200");
+    assert!(said.contains("sent from a file"), "{said}");
+    let body = rt.state.form.logs.response_body.as_ref();
+    assert!(body.is_some_and(|body| body.edit.is_none()));
+}
