@@ -81,17 +81,23 @@ Linux)
     export RUSTFLAGS='-C target-feature=+crt-static'
     rune bundle --out-dir "$out" --format win-dir,win-zip
     cp "$out"/*.zip "dist/Mockaw-$version-windows-x64.zip"
-    update_payload "$(echo "$out"/*-windows-*/)" windows-x64 x86_64-pc-windows-msvc
+    # The setup file and the update hold the `mockaw` command in `bin`. The portable .zip, packed
+    # above, does not.
+    cargo build --release --locked -p mockaw-cli
+    app=$(echo "$out"/*-windows-*/)
+    mkdir "$app/bin"
+    cp target/release/mockaw.exe "$app/bin/"
+    update_payload "$app" windows-x64 x86_64-pc-windows-msvc
     # `rune bundle` puts the binary it is given in front of the packed app, and packs that same
     # binary as the app. Give it the small installer, and the app as a resource under the same
     # name, which replaces the installer in the packed files.
     cargo build --release --locked -p mockaw-desktop --bin mockaw-setup
     rune bundle --out-dir "$out/setup" --format win-setup --file-type json:application/json \
         --bin-path target/release/mockaw-setup.exe \
-        --resource target/release/mockaw-desktop.exe:mockaw-desktop.exe
+        --resource target/release/mockaw-desktop.exe:mockaw-desktop.exe \
+        --resource target/release/mockaw.exe:bin/mockaw.exe
     cp "$out"/setup/*-setup.exe "dist/Mockaw-$version-windows-x64-setup.exe"
 
-    cargo build --release --locked -p mockaw-cli
     name="mockaw-cli-$version-windows-x64"
     cli_folder "$name" target/release/mockaw.exe
     (cd "$out" && 7z a -tzip -bso0 "../../dist/$name.zip" "$name")
