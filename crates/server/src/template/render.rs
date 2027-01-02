@@ -546,6 +546,7 @@ mod tests {
             "faker 'helpers.fromRegExp' '[a-z]{9000}'",
             "faker 'helpers.fake' (concat 'a {' '{string.alpha(9000)}' '}')",
             "faker 'helpers.uniqueArray' (split (padEnd '' 2000 'a ')) 1",
+            "faker 'helpers.uniqueArray' (padEnd '' 1000 'ab') 1",
         ] {
             let source = format!("{{{{#repeat 1}}}}{{{{len ({call})}}}}{{{{/repeat}}}}");
             let (length, moves) = rendered(&source);
