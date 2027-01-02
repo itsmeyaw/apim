@@ -284,10 +284,11 @@ fn a_theme_can_be_read_under_the_pointer() {
         let lightest = |rt: &Runtime<Window>| {
             let inside = rt.instances.iter().filter(|i| {
                 let [left, top, width, height] = i.rect;
-                left >= x - 1.0
-                    && top >= y - 1.0
-                    && left + width <= x + w + 1.0
-                    && top + height <= y + h + 1.0
+                let middle = top + height / 2.0;
+                // Windows draws letters that reach out of the line.
+                left >= x - 2.0
+                    && left + width <= x + w + 2.0
+                    && (y..y + h).contains(&middle)
                     && i.fill[3] > 0.5
             });
             inside.map(|i| i.fill[0]).fold(f32::MIN, f32::max)
