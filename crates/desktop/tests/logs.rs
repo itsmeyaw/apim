@@ -15,11 +15,11 @@ use std::time::{Duration, Instant};
 use common::{Folder, named, port, shown, wait, window};
 use mockaw_desktop::Window;
 use mockaw_desktop::state::{
-    Action, Content, Effect, LibraryAction, LogsAction, Report, Server, Settings, View,
+    Action, Effect, LibraryAction, LogsAction, Report, Server, Settings, View,
 };
 use rune::{ElementInfo, Key, KeyEvent, Mods, Runtime};
 use serde_json::{Value, json};
-use ui::server;
+use ui::{click, loaded, server};
 
 /// `{"zipped":"{{kept}}"}`, gzip.
 const ZIPPED: [u8; 41] = [
@@ -112,19 +112,6 @@ fn environment(name: &str, port: u16, routes: &[Value]) -> Value {
         "rootChildren": children,
         "headers": [],
     })
-}
-
-fn loaded(window: &Window) -> bool {
-    let entries = &window.workspace.environments;
-    !entries.is_empty()
-        && entries
-            .iter()
-            .all(|e| !matches!(e.content, Content::Loading))
-}
-
-fn click(rt: &mut Runtime<Window>, role: &str, name: &str) {
-    rt.click_by_role(role, name);
-    rt.frame(1.0 / 60.0);
 }
 
 /// The button of the menu for all requests, and that for the one in detail.
@@ -913,7 +900,8 @@ fn a_button_that_copies_says_so_itself_for_three_seconds_and_nothing_moves() {
         ("Copy the body", "copy-response-body"),
     ] {
         let pressed = Instant::now();
-        click(&mut rt, "button", name);
+        rt.click_by_role("button", name);
+        rt.frame(1.0 / 60.0);
         rt.frame(1.0 / 60.0);
         assert!(says_copied(&rt, key), "{name}");
         assert_eq!(places(&rt), before, "{name}");
@@ -1376,7 +1364,8 @@ fn a_tab_of_an_exchange_comes_from_its_side_and_another_request_is_there_at_once
         let way = (first - place(&rt, part)[0]) * way;
         assert!((4.0..=12.0).contains(&way), "{name} comes from {way}");
     }
-    click(&mut rt, "option", "GET /first 404");
+    rt.click_by_role("option", "GET /first 404");
+    rt.frame(1.0 / 60.0);
     let at_once = place(&rt, "request-headers");
     for _ in 0..60 {
         rt.frame(1.0 / 60.0);

@@ -28,23 +28,12 @@ use mockaw_desktop::state::{
 };
 use rune::Runtime;
 use serde_json::{Value, json};
-use ui::type_text;
+use ui::{click, loaded, step, type_text};
 
 const HELLO: &str = "11111111-1111-4111-8111-111111111111";
 
-fn step(rt: &mut Runtime<Window>) {
-    for _ in 0..3 {
-        rt.frame(1.0 / 60.0);
-    }
-}
-
 fn send(rt: &mut Runtime<Window>, action: Action) {
     rt.update(move |window, tx| window.dispatch(action, tx));
-    step(rt);
-}
-
-fn click(rt: &mut Runtime<Window>, name: &str) {
-    rt.click_by_role("button", name);
     step(rt);
 }
 
@@ -54,14 +43,6 @@ fn pause(rt: &mut Runtime<Window>) {
         rt.frame(1.0 / 60.0);
         thread::sleep(Duration::from_millis(10));
     }
-}
-
-fn loaded(window: &Window) -> bool {
-    let entries = &window.workspace.environments;
-    !entries.is_empty()
-        && entries
-            .iter()
-            .all(|e| !matches!(e.content, Content::Loading))
 }
 
 fn shop_window(folder: &Folder) -> (Runtime<Window>, PathBuf) {
@@ -214,8 +195,8 @@ fn unsaved_edits_are_kept_until_the_user_chooses() {
     assert_eq!(fs::read_to_string(&file).expect("the file"), theirs);
     assert_eq!(body(&rt.state, "Mine"), "Shop");
 
-    click(&mut rt, "Take theirs, drop my changes");
-    click(&mut rt, "Confirm: Take theirs, drop my changes");
+    click(&mut rt, "button", "Take theirs, drop my changes");
+    click(&mut rt, "button", "Confirm: Take theirs, drop my changes");
     assert_eq!(body(&rt.state, "Shop"), "theirs");
     assert!(named(&rt.state, "Shop").disk.is_none());
     assert!(!named(&rt.state, "Shop").save.dirty());
@@ -268,7 +249,7 @@ fn watching_can_ask_or_be_off() {
         matches!(named(w, "Shop").disk, Some(Disk::Changed(..)))
     });
     assert_eq!(body(&rt.state, "Shop"), "Shop");
-    click(&mut rt, "Reload");
+    click(&mut rt, "button", "Reload");
     assert_eq!(body(&rt.state, "Shop"), "asked");
 
     send(&mut rt, prefer(WatchMode::Off));
@@ -420,7 +401,7 @@ fn the_first_start_offers_copies_of_mockoons_environments_and_leaves_them_alone(
     assert!(text.contains("Copy from Mockoon"));
     assert!(text.contains("its file is missing"), "{text}");
 
-    click(&mut rt, "Copy 2 Environments");
+    click(&mut rt, "button", "Copy 2 Environments");
     wait(&mut rt, "the copies", |w| {
         w.workspace.environments.len() == 2 && loaded(w)
     });
@@ -479,7 +460,7 @@ fn without_mockoon_the_first_screen_offers_a_way_to_begin() {
         assert!(text.contains(way), "{way}");
     }
 
-    click(&mut rt, "Try the example");
+    click(&mut rt, "button", "Try the example");
     wait(&mut rt, "the example", loaded);
     let example = named(&rt.state, "Example");
     assert!(example.repairs.is_empty(), "{:?}", example.repairs);
@@ -658,7 +639,7 @@ fn of_several_files_environments_open_and_specifications_are_asked_about_in_turn
             "{reason}"
         );
     }
-    click(&mut rt, "notes.yaml");
+    click(&mut rt, "button", "notes.yaml");
     let text = shown(&rt);
     assert!(text.contains("It is neither an Environment File"), "{text}");
 
@@ -723,7 +704,7 @@ fn open_takes_a_specification_too() {
     let mut rt = window(&data, &[]);
     pause(&mut rt);
 
-    click(&mut rt, "Open a file…");
+    click(&mut rt, "button", "Open a file…");
     let (_, options) = rt.file_dialog().expect("the Open dialog");
     let extensions = &options.filters[0].1;
     for extension in ["json", "yaml", "yml"] {
@@ -744,7 +725,7 @@ fn a_specification_waits_for_an_open_file_dialog() {
     let mut rt = window(&data, &[]);
     pause(&mut rt);
 
-    click(&mut rt, "Open a file…");
+    click(&mut rt, "button", "Open a file…");
     drop_on(&mut rt, vec![pets]);
     wait(&mut rt, "the word", |w| w.workspace.note.is_some());
     let note = rt.state.workspace.note.as_ref().expect("a note");
@@ -771,7 +752,7 @@ fn a_drag_over_a_dialog_of_the_app_is_told_that_it_has_to_wait() {
     rt.drag_files_leave();
     step(&mut rt);
 
-    click(&mut rt, "Settings");
+    click(&mut rt, "button", "Settings");
     step(&mut rt);
     rt.drag_files(vec![pets], Some((600.0, 300.0)));
     step(&mut rt);
@@ -868,11 +849,11 @@ fn an_import_from_the_menu_waits_for_a_running_one_that_may_fail() {
 
     let (url, serve) = held("200 OK", PETS);
     serve.send(()).expect("a waiting server");
-    click(&mut rt, "Import");
+    click(&mut rt, "button", "Import");
     rt.click_by_role("menuitem", "OpenAPI from a URL…");
     step(&mut rt);
     type_text(&mut rt, &url);
-    click(&mut rt, "Import…");
+    click(&mut rt, "button", "Import…");
     pause(&mut rt);
     assert!(rt.file_dialog().is_none(), "asked while the import runs");
 
@@ -973,7 +954,7 @@ fn writing_a_deleted_file_again_does_not_replace_one_made_in_the_meantime() {
         matches!(named(w, "Mine").disk, Some(Disk::Gone))
     });
     fs::write(&file, &theirs).expect("made again");
-    click(&mut rt, "Write the file again");
+    click(&mut rt, "button", "Write the file again");
     wait(&mut rt, "the question", |w| {
         matches!(named(w, "Mine").disk, Some(Disk::Changed(..)))
     });

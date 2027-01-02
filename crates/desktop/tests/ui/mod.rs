@@ -24,6 +24,8 @@ pub fn route(n: u32) -> String {
     format!("11111111-1111-4111-8111-{n:012}")
 }
 
+/// Shows what an input did. This is shorter than any movement in `docs/motion.md`, so a test still
+/// sees what moves.
 pub fn step(rt: &mut Runtime<Window>) {
     for _ in 0..3 {
         rt.frame(1.0 / 60.0);
