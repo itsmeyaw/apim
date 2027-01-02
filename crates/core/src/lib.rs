@@ -5,6 +5,7 @@ mod edit;
 mod faker_v8;
 mod file;
 mod folders;
+mod known;
 mod migrations;
 mod model;
 pub mod openapi;
@@ -16,6 +17,7 @@ mod schema;
 pub use edit::{Place, Removed};
 pub use file::{OpenError, Opened, check};
 pub use folders::{APP_ID, app_data_folder, file_within};
+pub use known::{KnownFiles, MISSING, Stamp, fingerprint};
 pub use migrations::NEWEST as NEWEST_MIGRATION;
 pub use model::{
     BodyType, Callback, CallbackInvocation, ChildType, DataBucket, Environment, Extra, Folder,

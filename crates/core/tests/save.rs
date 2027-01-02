@@ -1,10 +1,11 @@
-//! Saving must never leave a half written or missing file.
+//! Saving must never leave a half written or missing file, nor write over what another program wrote.
 
+use std::cell::Cell;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use mockaw_core::{Environment, replace_file_with};
+use mockaw_core::{Environment, KnownFiles, MISSING, replace_file_with};
 
 /// An empty directory that is removed again.
 struct Directory(PathBuf);
@@ -93,6 +94,134 @@ fn opening_a_missing_file_says_so() {
     );
 }
 
+/// Saves `content` with nothing against it. Whether it was written.
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+fn save(known: &KnownFiles, path: &Path, content: &str) -> bool {
+    let saved = known.save(path, content.as_bytes(), || Ok(true));
+    saved.expect("no error")
+}
+
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+fn text(path: &Path) -> String {
+    fs::read_to_string(path).expect("read")
+}
+
+#[test]
+fn a_file_is_saved_while_it_holds_what_was_last_read_or_written() {
+    let directory = Directory::new("known-same");
+    let path = directory.0.join("env.json");
+    let known = KnownFiles::default();
+    fs::write(&path, "read").expect("write");
+    known.remember(&path, b"read");
+
+    assert!(save(&known, &path, "first"));
+    assert!(save(&known, &path, "second"));
+
+    assert_eq!(text(&path), "second");
+}
+
+#[test]
+fn a_file_that_changed_is_not_written_over_until_that_version_is_expected() {
+    let directory = Directory::new("known-changed");
+    let path = directory.0.join("env.json");
+    let known = KnownFiles::default();
+    known.remember(&path, b"read");
+    fs::write(&path, "them").expect("write");
+
+    assert!(!save(&known, &path, "mine"));
+    assert!(!save(&known, &path, "mine"), "a refusal changes nothing");
+    assert_eq!(text(&path), "them");
+
+    known.accept(&path).expect("looked at");
+    fs::write(&path, "newer").expect("write");
+    assert!(!save(&known, &path, "mine"));
+    assert_eq!(text(&path), "newer");
+
+    known.accept(&path).expect("looked at");
+    assert!(save(&known, &path, "mine"));
+    assert_eq!(text(&path), "mine");
+    assert_eq!(directory.names(), ["env.json"]);
+}
+
+#[test]
+fn a_deleted_file_is_written_only_where_none_is_expected() {
+    let directory = Directory::new("known-deleted");
+    let path = directory.0.join("env.json");
+    let known = KnownFiles::default();
+    known.remember(&path, b"read");
+
+    assert!(!save(&known, &path, "mine"));
+    assert!(!path.exists());
+
+    known.expect(&path, MISSING);
+    fs::write(&path, "made again").expect("write");
+    assert!(!save(&known, &path, "mine"));
+    assert_eq!(text(&path), "made again");
+
+    fs::remove_file(&path).expect("remove");
+    assert!(save(&known, &path, "mine"));
+    assert_eq!(text(&path), "mine");
+}
+
+#[test]
+fn a_file_of_which_nothing_is_known_is_not_written_over() {
+    let directory = Directory::new("known-nothing");
+    let path = directory.0.join("env.json");
+    let known = KnownFiles::default();
+
+    assert!(save(&known, &path, "new"));
+    known.forget(&path);
+    assert!(!save(&known, &path, "mine"));
+
+    assert_eq!(text(&path), "new");
+}
+
+#[test]
+fn a_file_is_looked_at_again_just_before_it_is_replaced() {
+    let directory = Directory::new("known-meanwhile");
+    let path = directory.0.join("env.json");
+    let known = KnownFiles::default();
+    fs::write(&path, "read").expect("write");
+    known.remember(&path, b"read");
+    let asked = Cell::new(0);
+
+    // Another program writes, or the write is given up, while the new content is being written.
+    let changed = known.save(&path, b"mine", || {
+        asked.set(asked.get() + 1);
+        if asked.get() == 2 {
+            fs::write(&path, "them")?;
+        }
+        Ok(true)
+    });
+    assert!(!changed.expect("no error"));
+    assert_eq!(text(&path), "them");
+
+    known.accept(&path).expect("looked at");
+    asked.set(0);
+    let unwanted = known.save(&path, b"mine", || {
+        asked.set(asked.get() + 1);
+        Ok(asked.get() < 2)
+    });
+    assert!(!unwanted.expect("no error"));
+    assert_eq!(text(&path), "them");
+    assert_eq!(directory.names(), ["env.json"]);
+}
+
+#[test]
+fn a_save_that_fails_leaves_what_is_known() {
+    let directory = Directory::new("known-failure");
+    let path = directory.0.join("later/env.json");
+    let known = KnownFiles::default();
+    let failed = known.save(&path, b"mine", || Ok(true));
+    failed.expect_err("there is no folder");
+
+    fs::create_dir(directory.0.join("later")).expect("create");
+    fs::write(&path, "them").expect("write");
+
+    assert!(!save(&known, &path, "mine"));
+    assert_eq!(text(&path), "them");
+}
+
 #[cfg(unix)]
 mod unix {
     use std::os::unix::fs::{PermissionsExt, symlink};
@@ -171,5 +300,33 @@ mod unix {
 
         assert_eq!(error.to_string(), "the file is read-only");
         assert_eq!(fs::read_to_string(&path).expect("read"), "old");
+    }
+
+    #[test]
+    fn a_link_is_saved_through_while_what_it_leads_to_is_what_was_read() {
+        let directory = Directory::new("known-link");
+        let (link, first) = (
+            directory.0.join("link.json"),
+            directory.0.join("first.json"),
+        );
+        fs::write(&first, "first").expect("write");
+        fs::write(directory.0.join("second.json"), "second").expect("write");
+        symlink("first.json", &link).expect("link");
+        let known = KnownFiles::default();
+        known.remember(&link, b"first");
+
+        assert!(save(&known, &link, "mine"));
+        assert!(fs::symlink_metadata(&link).expect("metadata").is_symlink());
+        assert_eq!(text(&first), "mine");
+
+        fs::remove_file(&link).expect("remove");
+        symlink("second.json", &link).expect("link");
+        assert!(!save(&known, &link, "mine again"));
+        assert_eq!(text(&link), "second");
+
+        // Who reads the file under its own name knows nothing of what the link's reader wrote.
+        known.remember(&first, b"first");
+        assert!(!save(&known, &first, "theirs"));
+        assert_eq!(text(&first), "mine");
     }
 }
