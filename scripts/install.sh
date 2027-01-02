@@ -170,6 +170,8 @@ mac_app() {
     mounted=$tmp/dmg
     new=$apps/.Mockaw.app.new
     old=$apps/.Mockaw.app.old
+    # A run that was killed may have left the app only under the old name.
+    [ -e "$apps/Mockaw.app" ] || [ ! -e "$old" ] || mv "$old" "$apps/Mockaw.app"
     rm -rf "$new" "$old"
     ditto "$mounted/Mockaw.app" "$new" || die "cannot copy the app to $apps; what was there is unchanged"
     [ ! -e "$apps/Mockaw.app" ] || mv "$apps/Mockaw.app" "$old"

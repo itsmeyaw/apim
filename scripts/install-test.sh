@@ -290,6 +290,16 @@ detached
 same "$("$bin/mockaw" --version)" "mockaw 9.9.9 in the app"
 same "$(ls -A "$apps")" Mockaw.app
 
+case="macOS, the copy fails after a killed run left only the old app"
+release 9.9.9
+machine Darwin arm64
+install
+mv "$apps/Mockaw.app" "$apps/.Mockaw.app.old"
+install DITTO_FAILS=1
+refuses
+same "$("$bin/mockaw" --version)" "mockaw 9.9.9 in the app"
+same "$(ls -A "$apps")" Mockaw.app
+
 for prefix in opt/homebrew usr/local; do
     case="macOS, installed by Homebrew in $prefix"
     release 9.9.9
