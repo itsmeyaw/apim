@@ -67,6 +67,9 @@ fn a_link_to_a_twin_of_the_allowed_folder_is_not_followed() {
     let root = folders("twin");
     let (allowed, twin) = (root.join("allowed"), root.join("Allowed"));
     fs::rename(root.join("in"), &allowed).expect("renames");
+    if twin.exists() {
+        return; // Case is ignored here, so there can be no twin.
+    }
     fs::rename(root.join("out"), &twin).expect("renames");
     let file = allowed.join("sub/file");
     let file = file_within(std::slice::from_ref(&allowed), &file).expect("allowed");

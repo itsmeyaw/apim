@@ -213,13 +213,16 @@ mod tests {
         fs::create_dir_all(&folder).expect("creates");
         let folder = fs::canonicalize(folder).expect("is there");
         let at = |name: &str| folder.join(name);
+        fs::write(at("a.json"), "").expect("writes");
+        if at("A.json").exists() {
+            return; // Case is ignored here, so these would all be one file.
+        }
         // A second name of a file stands in for a file system that ignores case.
         for (name, other) in [("Ä.json", "ä.JSON"), ("İ", "i\u{307}")] {
             fs::write(at(name), "").expect("writes");
             fs::hard_link(at(name), at(other)).expect("links");
             assert!(is_spelling(&at(name), &at(other)), "{name}");
         }
-        fs::write(at("a.json"), "").expect("writes");
         fs::write(at("A.json"), "").expect("writes");
         symlink("a.json", at("a.JSON")).expect("links");
 
