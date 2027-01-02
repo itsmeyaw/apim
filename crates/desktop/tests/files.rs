@@ -740,7 +740,7 @@ fn a_specification_waits_for_an_open_file_dialog() {
     asked_to_save(&mut rt, "pets.json");
 }
 
-const NOT_USED: &str = "was not used, because something else is selected now.";
+const NOT_USED: &str = "was not used, because what it was for is no longer open.";
 
 /// Two Environments, whose Responses send a file.
 fn shop_and_bank(data: &Folder, folder: &Folder) -> Runtime<Window> {
@@ -878,6 +878,25 @@ fn a_late_answer_is_taken_where_it_says_itself_what_it_is_for() {
     let chosen = &rt.state.workspace.settings.storage_folder;
     assert_eq!(chosen.as_ref(), Some(&folder.0));
     assert_eq!(rt.state.workspace.messages, [""; 0]);
+}
+
+#[test]
+fn a_late_file_for_an_environment_closed_since_is_not_used_and_this_is_said() {
+    for choice in ["Duplicate…", "Export as OpenAPI (YAML)…"] {
+        let folder = Folder::new();
+        let data = Folder::new();
+        let mut rt = shop_and_bank(&data, &folder);
+        from_menu_of(&mut rt, "Actions for Shop", choice);
+        from_menu_of(&mut rt, "Actions for Shop", "Close");
+        assert_eq!(names(&rt.state), ["Bank"]);
+        let chosen = folder.0.join("chosen");
+        answer(&mut rt, Some(chosen.clone()));
+        pause(&mut rt);
+        let problem = format!("The file you chose {NOT_USED}");
+        assert_eq!(rt.state.workspace.messages, [problem], "{choice}");
+        assert!(!chosen.exists(), "{choice}");
+        assert_eq!(names(&rt.state), ["Bank"]);
+    }
 }
 
 /// A question for a file: how it is asked, its title, and the way round it.

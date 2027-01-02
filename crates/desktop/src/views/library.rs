@@ -34,13 +34,23 @@ fn file_of(window: &Window, id: EnvironmentId) -> Option<(Option<PathBuf>, Strin
     Some((folder, stem.into_owned()))
 }
 
+/// Whether an Environment is still there to write to the file that is asked for.
+fn still_open(id: EnvironmentId) -> impl Fn(&Window) -> bool {
+    move |window| {
+        let environment = window.workspace.environment(id);
+        environment.is_some_and(|environment| environment.document().is_some())
+    }
+}
+
 /// Asks for a new file for a copy of an Environment, in the folder of the original.
 pub(super) fn choose_copy(window: &mut Window, id: EnvironmentId, keep_mine: bool, tx: &mut Tx) {
     let Some((folder, stem)) = file_of(window, id) else {
         return;
     };
     let name = format!("{stem}-{}.json", if keep_mine { "mine" } else { "copy" });
-    let question = FileQuestion::new_file("Save a Copy", name).directory(folder);
+    let question = FileQuestion::new_file("Save a Copy", name)
+        .directory(folder)
+        .only_if(still_open(id));
     question.ask(tx, move |window, path, tx| {
         let action = if keep_mine {
             Action::Disk(id, DiskAction::SaveCopy(path))
@@ -63,6 +73,7 @@ pub(super) fn choose_export(window: &mut Window, id: EnvironmentId, format: Form
     FileQuestion::new_file("Export as OpenAPI", name)
         .directory(folder)
         .way_round("You can export it with the command `mockaw export`.")
+        .only_if(still_open(id))
         .ask(tx, move |window, path, tx| {
             let export = LibraryAction::Export(id, path, format);
             window.dispatch(Action::Library(export), tx);

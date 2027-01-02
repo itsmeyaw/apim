@@ -135,7 +135,7 @@ impl FileQuestion {
                     return end(window, Answer::Chosen(choice.paths), tx);
                 }
                 Ok(Some(_)) => format!(
-                    "The {what} you chose was not used, because something else is selected now."
+                    "The {what} you chose was not used, because what it was for is no longer open."
                 ),
                 Ok(None) => return end(window, Answer::Nothing, tx),
                 Err(error) if error.0 == IS_OPEN => return end(window, Answer::Busy, tx),
