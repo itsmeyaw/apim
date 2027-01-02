@@ -860,7 +860,7 @@ impl Workspace {
                 }
                 if let Some(collapsed) = self.remembered.collapsed_folders.get(&entry.path) {
                     document.collapsed = collapsed.iter().cloned().collect();
-                    document.refresh();
+                    document.list();
                 }
                 // Versions without tabs remembered only the one shown, which gets its tab here.
                 let open = self.remembered.open_routes.get(&entry.path);

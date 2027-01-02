@@ -62,11 +62,13 @@ fn route_rows_say_how_responses_are_picked_and_which_routes_are_never_reached() 
     rt.click_by_role_in("route-list", "treeitem", "GET /many");
     step(&mut rt);
     retype(&mut rt, "path", "one");
+    ui::paused(&mut rt);
     assert_eq!(
         shown(&rt).matches("Duplicate of an earlier Route").count(),
         2
     );
     retype(&mut rt, "path", "other");
+    ui::paused(&mut rt);
     assert_eq!(
         shown(&rt).matches("Duplicate of an earlier Route").count(),
         1
@@ -455,6 +457,7 @@ fn a_route_whose_requests_another_path_takes_is_marked() {
     let why = "An earlier Route, GET /users/:id, matches this path, so requests go to that one.";
     assert!(shown(&rt).contains(why), "{}", shown(&rt));
     retype(&mut rt, "path", "me");
+    ui::paused(&mut rt);
     assert!(!shown(&rt).contains("An earlier Route"));
     assert_eq!(marks(&rt), 0);
 }

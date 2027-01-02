@@ -9,6 +9,9 @@ use super::{Action, BackgroundEffect, Effect, EnvironmentId, SAVE_DELAY, SaveAct
 pub(super) enum Changed {
     /// What the Environment File holds. A running Mock Server gets it when it is time to save.
     Content,
+    /// The same, by typing that says which requests Routes are for. Which are duplicates is found
+    /// out with the save, as that can take longer than a letter may.
+    Requests,
     /// The same, but nothing that says which requests a Route is for.
     Inside,
     /// What the file holds, which a running Mock Server gets at once.
@@ -28,15 +31,13 @@ impl Workspace {
     ) -> Vec<Effect> {
         let before = self.shown(Some(id));
         let changed = change(self);
-        let content = matches!(
-            changed,
-            Some(Changed::Content | Changed::Inside | Changed::ContentAtOnce)
-        );
+        let content = changed.is_some_and(|changed| changed != Changed::Switches);
         let switches = changed == Some(Changed::Switches);
         if let Some(document) = self.environment_mut(id).and_then(|e| e.document_mut()) {
             // Rows show much of a Route: its path, mode, Responses and whether it is ever reached.
             match changed {
                 Some(Changed::Content | Changed::ContentAtOnce) => document.refresh(),
+                Some(Changed::Requests) => document.refresh_later(),
                 Some(Changed::Inside | Changed::Switches) => document.list(),
                 None => {}
             }

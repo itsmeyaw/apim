@@ -435,17 +435,23 @@ impl Document {
 }
 
 impl Edit {
-    /// Whether it says nothing of which requests a Route is for. These are typed into the most.
-    fn keeps_requests(&self) -> bool {
-        matches!(
-            self,
-            Self::Response(_)
-                | Self::Headers(..)
-                | Self::Rules(_)
-                | Self::Sends(_)
-                | Self::Bucket(_)
-                | Self::Callback(_)
-        )
+    /// What it changes of the file, if anything.
+    fn changes(&self) -> Changed {
+        match self {
+            Self::Route(RouteField::Path(_)) | Self::Setting(Setting::Prefix(_)) => {
+                Changed::Requests
+            }
+            Self::Route(RouteField::Documentation(_))
+            | Self::RenameFolder(..)
+            | Self::Setting(_)
+            | Self::Response(_)
+            | Self::Headers(..)
+            | Self::Rules(_)
+            | Self::Sends(_)
+            | Self::Bucket(_)
+            | Self::Callback(_) => Changed::Inside,
+            _ => Changed::Content,
+        }
     }
 }
 
@@ -458,7 +464,7 @@ impl Workspace {
         let follow = self.change(id, |workspace| {
             let document = workspace.selected_mut()?;
             let toggles = matches!(edit, Edit::ToggleRoute(_) | Edit::ToggleRoutesIn(_));
-            let keeps_requests = edit.keeps_requests();
+            let kind = edit.changes();
             let route = match &edit {
                 Edit::Delete(uuid) if document.knows(uuid) => Some(uuid.clone()),
                 _ => None,
@@ -476,11 +482,7 @@ impl Workspace {
             if toggles {
                 return Some(Changed::Switches);
             }
-            changed.then_some(if keeps_requests {
-                Changed::Inside
-            } else {
-                Changed::Content
-            })
+            changed.then_some(kind)
         });
         hide.into_iter().chain(follow).collect()
     }

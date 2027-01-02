@@ -900,6 +900,8 @@ fn duplicates_are_known_after_each_change() {
 
     let path = |path: &str| Action::Edit(Edit::Route(RouteField::Path(path.to_owned())));
     send(&mut rt, path("hello"));
+    wait(&mut rt, "the pause", |w| !named(w, "Shop").save.dirty());
+    step(&mut rt);
     assert_eq!(twins(&rt), [TWIN], "renamed");
     send(&mut rt, Action::Edit(Edit::ToggleRoute(HELLO.to_owned())));
     assert_eq!(twins(&rt), [TWIN], "switched off");

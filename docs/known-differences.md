@@ -446,7 +446,8 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
   used it. The notice says how many did. As in Mockoon, a Callback that used a deleted Data Bucket
   and Rules that name it are left as they are.
 - A Route is flagged as a duplicate only when earlier Routes take all its requests, such as
-  `/users/:id` those of `/users/me`.
+  `/users/:id` those of `/users/me`. While a path is typed the marks stay as they were, until typing
+  pauses.
 - The menus are File, Routes, Run and View; there is no Tools or Help menu. Where the system shows
   no menu bar, as on most Linux desktops, it is in the window.
 - The shortcuts are Mockoon's, for what Mockaw has. There is no zoom, and no new Environment or

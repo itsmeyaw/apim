@@ -181,7 +181,7 @@ impl Workspace {
         }
         effects.extend(self.write_when_free(id));
         if waited {
-            effects.extend(self.update_server(id));
+            effects.extend(self.edits_paused(id));
         }
         effects
     }

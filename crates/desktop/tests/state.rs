@@ -5,12 +5,12 @@ use std::net::TcpStream;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use mockaw_core::{Environment, Opened, RouteType};
+use mockaw_core::{Environment, Method, Opened, RouteType};
 use mockaw_desktop::state::{
     Action, BackgroundEffect, Content, DiskAction, Dismiss, Document, Edit, Effect, EnvironmentId,
     FileEffect, ImportStep, Install, Job, LibraryAction, LogsAction, MAX_PROBLEMS, OnDisk, Release,
-    Remembered, Report, SaveAction, Server, ServerAction, ServerEffect, Setting, Settings, Step,
-    UpdateAction, UpdateEffect, View, WatchMode, WindowEffect, Workspace,
+    Remembered, Report, ResponseField, RouteField, SaveAction, Server, ServerAction, ServerEffect,
+    Setting, Settings, Step, UpdateAction, UpdateEffect, View, WatchMode, WindowEffect, Workspace,
 };
 use mockaw_server::{MockServer, Options, Transactions};
 
@@ -721,16 +721,23 @@ fn keep_mine_writes_also_what_was_saved_before() {
 const FOLDER: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const INSIDE: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const ROUTE: &str = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+/// What a specification has more.
+const FOUND: &str = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
 
 /// An Environment with a Folder that holds a Route, and behind it another Route.
+/// The UUIDs of Responses, without the last digit.
+const RESPONSE: &str = "44444444-4444-4444-8444-44444444444";
+
 #[expect(clippy::expect_used, reason = "a test helper fails the test")]
 fn with_folder() -> Box<Opened> {
     let json = format!(
         r#"{{"lastMigration":33,"name":"Shop","port":3000,
         "folders":[{{"uuid":"{FOLDER}","name":"F","children":[{{"type":"route","uuid":"{INSIDE}"}}]}}],
         "routes":[
-            {{"uuid":"{INSIDE}","type":"http","method":"get","endpoint":"a","responses":[]}},
-            {{"uuid":"{ROUTE}","type":"http","method":"get","endpoint":"a","responses":[]}}],
+            {{"uuid":"{INSIDE}","type":"http","method":"get","endpoint":"a",
+                "responses":[{{"uuid":"{RESPONSE}1","default":true}}]}},
+            {{"uuid":"{ROUTE}","type":"http","method":"get","endpoint":"a",
+                "responses":[{{"uuid":"{RESPONSE}2","default":true}}]}}],
         "rootChildren":[{{"type":"folder","uuid":"{FOLDER}"}},{{"type":"route","uuid":"{ROUTE}"}}]}}"#
     );
     Box::new(Environment::parse_or_repair(&json).expect("an Environment"))
@@ -790,6 +797,7 @@ fn preview_reimport(workspace: &mut Workspace, index: usize) -> Action {
     let number = number.expect("a job");
     let mut found = with_folder().environment;
     "new".clone_into(&mut found.routes[1].endpoint);
+    FOUND.clone_into(&mut found.routes[1].uuid);
     let found = Ok(Box::new(found));
     let report = Report::Reimport { number, found };
     workspace.apply(Action::Library(LibraryAction::Done(report)));
@@ -806,7 +814,7 @@ type Change = (
     [bool; 3],
 );
 
-const CHANGES: [Change; 18] = [
+const CHANGES: [Change; 20] = [
     (
         "a setting",
         0,
@@ -829,6 +837,13 @@ const CHANGES: [Change; 18] = [
         "a new Folder at the root",
         0,
         |_, _| Action::Edit(Edit::AddFolder(None)),
+        [true, false, false],
+    ),
+    ("a path typed", 0, |_, _| typed("b"), [true, false, false]),
+    (
+        "a prefix typed",
+        0,
+        |_, _| Action::Edit(Edit::Setting(Setting::Prefix("b".to_owned()))),
         [true, false, false],
     ),
     (
@@ -944,6 +959,139 @@ const CHANGES: [Change; 18] = [
         [true, true, false],
     ),
 ];
+
+/// The Routes that are marked as duplicates.
+fn marked(workspace: &Workspace, index: usize) -> Vec<&str> {
+    let document = workspace.environments[index].document();
+    let marks = document.into_iter().flat_map(|d| d.duplicates.keys());
+    marks.map(String::as_str).collect()
+}
+
+fn typed(path: &str) -> Action {
+    Action::Edit(Edit::Route(RouteField::Path(path.to_owned())))
+}
+
+#[test]
+fn duplicates_are_found_once_typing_a_path_pauses() {
+    let (mut workspace, _) = two_running();
+    assert_eq!(marked(&workspace, 0), [ROUTE]);
+
+    let first = workspace.apply(typed("ab"));
+    let mut second = workspace.apply(typed("abc"));
+    // What is typed next does not make them wait for ever, and does not find them either.
+    let body = ResponseField::Body("b".to_owned());
+    second.extend(workspace.apply(Action::Edit(Edit::Response(body))));
+    let drawn = |w: &Workspace| w.environments[0].document().map(|d| d.version);
+    let before = drawn(&workspace);
+    run_out(&mut workspace, first);
+    assert_eq!(
+        marked(&workspace, 0),
+        [ROUTE],
+        "the timer of the first letter"
+    );
+    run_out(&mut workspace, second);
+    assert_eq!(marked(&workspace, 0), [] as [&str; 0]);
+    assert_ne!(drawn(&workspace), before, "the list is drawn again");
+
+    let effects = workspace.apply(typed("a"));
+    assert_eq!(marked(&workspace, 0), [] as [&str; 0]);
+    run_out(&mut workspace, effects);
+    assert_eq!(marked(&workspace, 0), [ROUTE]);
+}
+
+/// What changes the first Environment or its file.
+type Act = fn(&mut Workspace, EnvironmentId);
+
+/// What is done while the marks of a typed path still wait, and what is marked right after it.
+const AT_ONCE: [(&str, Act, &[&str]); 7] = [
+    (
+        "a method",
+        |workspace, _| {
+            let method = RouteField::Method(Method::Post);
+            workspace.apply(Action::Edit(Edit::Route(method)));
+        },
+        &[],
+    ),
+    (
+        "a move",
+        |workspace, _| {
+            workspace.apply(typed("a"));
+            let uuid = ROUTE.to_owned();
+            workspace.apply(Action::Edit(Edit::Step { uuid, down: false }));
+        },
+        &[INSIDE],
+    ),
+    (
+        "the earlier Route deleted",
+        |workspace, _| {
+            workspace.apply(typed("a"));
+            workspace.apply(Action::Edit(Edit::Delete(INSIDE.to_owned())));
+        },
+        &[],
+    ),
+    (
+        "a deletion undone",
+        |workspace, _| {
+            workspace.apply(typed("a"));
+            workspace.apply(Action::Edit(Edit::Delete(INSIDE.to_owned())));
+            workspace.apply(Action::Undo);
+        },
+        &[ROUTE],
+    ),
+    (
+        "a reimport",
+        |workspace, _| {
+            let apply = preview_reimport(workspace, 0);
+            workspace.apply(apply);
+        },
+        &[],
+    ),
+    (
+        "their version taken",
+        |workspace, id| {
+            let mut theirs = with_folder();
+            "theirs".clone_into(&mut theirs.environment.name);
+            let found = DiskAction::Found(OnDisk::Changed((1, 1), Ok(theirs)));
+            workspace.apply(Action::Disk(id, found));
+            workspace.apply(Action::Disk(id, DiskAction::TakeTheirs));
+        },
+        &[ROUTE],
+    ),
+    (
+        // The timer does nothing any more then.
+        "the edit written early, and then kept",
+        |workspace, id| {
+            workspace.apply(Action::Save(SaveAction::Flush));
+            let save = &workspace.environments[0].save;
+            assert!(save.dirty());
+            workspace.apply(Action::Save(SaveAction::Saved(id, 1, Ok(()))));
+            keep_mine(workspace, id);
+        },
+        &[],
+    ),
+];
+
+#[test]
+fn what_is_not_typed_finds_the_duplicates_at_once() {
+    for (name, act, expected) in AT_ONCE {
+        let (mut workspace, _) = two_running();
+        let id = workspace.environments[0].id;
+        let waiting = workspace.apply(typed("other"));
+        assert_eq!(marked(&workspace, 0), [ROUTE], "{name}");
+        act(&mut workspace, id);
+        assert_eq!(marked(&workspace, 0), expected, "{name}");
+        // The timer that still runs changes nothing.
+        run_out(&mut workspace, waiting);
+        assert_eq!(marked(&workspace, 0), expected, "{name}");
+    }
+
+    let (mut workspace, _) = two_running();
+    let waiting = workspace.apply(typed("other"));
+    let id = workspace.environments[0].id;
+    workspace.apply(Action::Save(SaveAction::Discard(id)));
+    run_out(&mut workspace, waiting);
+    assert_eq!(marked(&workspace, 0), [ROUTE], "the other Environment");
+}
 
 /// What quitting now would save to be remembered.
 #[expect(clippy::expect_used, reason = "a test helper fails the test")]

@@ -44,6 +44,8 @@ pub struct Document {
     /// UUIDs of Routes whose requests an earlier Route of the list takes, each with that of the
     /// earlier one.
     pub duplicates: HashMap<String, String>,
+    /// Whether `duplicates` is of before the last edits.
+    unsettled: bool,
     /// The Route list in the order it is shown.
     pub rows: Vec<Row>,
     /// Counts the changes to `rows`.
@@ -159,6 +161,7 @@ impl Document {
             disabled: opened.disabled_routes.into_iter().collect(),
             filter: String::new(),
             duplicates: HashMap::new(),
+            unsettled: false,
             rows: Vec::new(),
             version: 0,
         };
@@ -211,7 +214,21 @@ impl Document {
     /// Works out again what is listed and which Routes are duplicates, after `environment` changed.
     pub(super) fn refresh(&mut self) {
         self.duplicates = duplicates(&self.environment);
+        self.unsettled = false;
         self.list();
+    }
+
+    /// Like [`Self::refresh`], but leaves the duplicates as they were until [`Self::settle`].
+    pub(super) fn refresh_later(&mut self) {
+        self.unsettled = true;
+        self.list();
+    }
+
+    /// Finds the duplicates if [`Self::refresh_later`] left that to do.
+    pub(super) fn settle(&mut self) {
+        if self.unsettled {
+            self.refresh();
+        }
     }
 
     /// Builds the rows again after a change of what is listed of the same `environment`.
