@@ -477,12 +477,22 @@ async fn the_endpoint_prefix_is_removed_only_when_asked() {
         (true, "/api?q=//", "/base/?q=//"),
         (true, "/apiary", "/base/apiary"),
         (true, "/other/api", "/base/other/api"),
+        // Forwarded with its token, as it is the target's Admin API that was asked for.
+        (
+            true,
+            "/api/mockoon-admin/logs?token=token",
+            "/base/mockoon-admin/logs?token=token",
+        ),
     ];
     for (remove, path, expected) in cases {
         let mut changes = proxying(&format!("http://{address}/base/"));
         changes["endpointPrefix"] = json!("api");
         changes["proxyRemovePrefix"] = json!(remove);
-        let server = start(&[], changes).await;
+        let options = Options {
+            admin_api: Some(AdminApi::default()),
+            ..Options::default()
+        };
+        let server = start_with(environment(&[], changes), options).await;
 
         let reply = server.get(path).await;
 

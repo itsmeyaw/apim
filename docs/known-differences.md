@@ -215,7 +215,9 @@ Mockoon has none: it ignores `streamingMode` on an HTTP Route. Mockaw streams it
 - With the Admin API on, Proxy Mode forwards nothing under `/mockoon-admin`, so its token does not
   leave the Mock Server. This includes other spellings that the target could read as such a path:
   `//mockoon-admin/logs`, `/%6dockoon-admin/logs` or `/x/../mockoon-admin/logs`. A Route may take
-  them, else the answer is 404. Mockoon forwards these, and paths there that it does not know.
+  them, else the answer is 404. Mockoon forwards these, and paths there that it does not know. The
+  path is checked as it was sent: if the prefix `api` is removed, `/api/mockoon-admin/logs` asks for
+  the target's own Admin API and is forwarded, with any token that the client put in it.
 - A reader of the event stream gets the kept Transactions on its own connection only; Mockoon sends
   them again to every open stream. A reader that falls more than 1,024 Transactions behind misses
   some.
