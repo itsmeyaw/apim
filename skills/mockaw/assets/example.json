@@ -1,0 +1,260 @@
+{
+  "uuid": "b7dffe30-2939-4414-9f77-6ca015687501",
+  "lastMigration": 33,
+  "name": "Example",
+  "endpointPrefix": "",
+  "latency": 0,
+  "port": 3000,
+  "hostname": "127.0.0.1",
+  "folders": [],
+  "routes": [
+    {
+      "uuid": "d9673255-9321-47dd-872c-b1bbdb4f5d40",
+      "type": "http",
+      "documentation": "A list, from a Data Bucket",
+      "method": "get",
+      "endpoint": "users",
+      "responses": [
+        {
+          "uuid": "76dfc484-c941-4bc3-a5f2-ebd284d87c78",
+          "body": "",
+          "latency": 0,
+          "statusCode": 200,
+          "label": "",
+          "headers": [],
+          "bodyType": "DATABUCKET",
+          "filePath": "",
+          "databucketID": "users",
+          "sendFileAsBody": false,
+          "rules": [],
+          "rulesOperator": "OR",
+          "disableTemplating": false,
+          "fallbackTo404": false,
+          "default": true,
+          "crudKey": "id",
+          "callbacks": []
+        }
+      ],
+      "responseMode": null,
+      "streamingMode": null,
+      "streamingInterval": 0
+    },
+    {
+      "uuid": "b5cc4a3d-8b6a-4e3b-bf7b-91c268133887",
+      "type": "http",
+      "documentation": "One item, or 404",
+      "method": "get",
+      "endpoint": "users/:id",
+      "responses": [
+        {
+          "uuid": "687be5e7-c11c-4204-b175-b2f1238b4210",
+          "body": "{{#with (find (dataRaw 'users') (object id=(parseInt (urlParam 'id'))))}}\n{{{stringify this}}}\n{{else}}\n{{status 404}}\n{ \"error\": \"no such user\" }\n{{/with}}",
+          "latency": 0,
+          "statusCode": 200,
+          "label": "",
+          "headers": [],
+          "bodyType": "INLINE",
+          "filePath": "",
+          "databucketID": "",
+          "sendFileAsBody": false,
+          "rules": [],
+          "rulesOperator": "OR",
+          "disableTemplating": false,
+          "fallbackTo404": false,
+          "default": true,
+          "crudKey": "id",
+          "callbacks": []
+        }
+      ],
+      "responseMode": null,
+      "streamingMode": null,
+      "streamingInterval": 0
+    },
+    {
+      "uuid": "d7dbeea2-d9ff-4a97-9bae-2799ad012a41",
+      "type": "http",
+      "documentation": "201, or 422 without a name",
+      "method": "post",
+      "endpoint": "users",
+      "responses": [
+        {
+          "uuid": "ca4418ff-444a-445e-a43a-ecd486948ea5",
+          "body": "{ \"id\": 3, \"name\": {{body 'name' '' true}} }",
+          "latency": 0,
+          "statusCode": 201,
+          "label": "",
+          "headers": [],
+          "bodyType": "INLINE",
+          "filePath": "",
+          "databucketID": "",
+          "sendFileAsBody": false,
+          "rules": [],
+          "rulesOperator": "OR",
+          "disableTemplating": false,
+          "fallbackTo404": false,
+          "default": true,
+          "crudKey": "id",
+          "callbacks": []
+        },
+        {
+          "uuid": "a04f98e0-3fea-45db-bbcf-7bee78bf1a4a",
+          "body": "{ \"error\": \"name is required\" }",
+          "latency": 0,
+          "statusCode": 422,
+          "label": "no name",
+          "headers": [],
+          "bodyType": "INLINE",
+          "filePath": "",
+          "databucketID": "",
+          "sendFileAsBody": false,
+          "rules": [
+            {
+              "target": "body",
+              "modifier": "name",
+              "value": "",
+              "invert": false,
+              "operator": "null"
+            }
+          ],
+          "rulesOperator": "OR",
+          "disableTemplating": false,
+          "fallbackTo404": false,
+          "default": false,
+          "crudKey": "id",
+          "callbacks": []
+        }
+      ],
+      "responseMode": null,
+      "streamingMode": null,
+      "streamingInterval": 0
+    },
+    {
+      "uuid": "e530e122-7871-4b98-a8ef-c71e6c3858f4",
+      "type": "crud",
+      "documentation": "CRUD: list, get, create, change and delete. 422 for a POST without a title",
+      "method": "",
+      "endpoint": "todos",
+      "responses": [
+        {
+          "uuid": "eee6e980-7b3e-4439-b093-f727fd1fe0e1",
+          "body": "",
+          "latency": 0,
+          "statusCode": 200,
+          "label": "",
+          "headers": [],
+          "bodyType": "DATABUCKET",
+          "filePath": "",
+          "databucketID": "todos",
+          "sendFileAsBody": false,
+          "rules": [],
+          "rulesOperator": "OR",
+          "disableTemplating": false,
+          "fallbackTo404": false,
+          "default": true,
+          "crudKey": "id",
+          "callbacks": []
+        },
+        {
+          "uuid": "0f6c2a9e-5d1b-4c87-8b3e-61f4a0d2c9b5",
+          "body": "{ \"error\": \"title is required\" }",
+          "latency": 0,
+          "statusCode": 422,
+          "label": "no title",
+          "headers": [],
+          "bodyType": "INLINE",
+          "filePath": "",
+          "databucketID": "",
+          "sendFileAsBody": false,
+          "rules": [
+            {
+              "target": "method",
+              "modifier": "",
+              "value": "post",
+              "invert": false,
+              "operator": "equals"
+            },
+            {
+              "target": "body",
+              "modifier": "",
+              "value": "todoSchema",
+              "invert": true,
+              "operator": "valid_json_schema"
+            }
+          ],
+          "rulesOperator": "AND",
+          "disableTemplating": false,
+          "fallbackTo404": false,
+          "default": false,
+          "crudKey": "id",
+          "callbacks": []
+        }
+      ],
+      "responseMode": null,
+      "streamingMode": null,
+      "streamingInterval": 0
+    }
+  ],
+  "rootChildren": [
+    {
+      "type": "route",
+      "uuid": "d9673255-9321-47dd-872c-b1bbdb4f5d40"
+    },
+    {
+      "type": "route",
+      "uuid": "b5cc4a3d-8b6a-4e3b-bf7b-91c268133887"
+    },
+    {
+      "type": "route",
+      "uuid": "d7dbeea2-d9ff-4a97-9bae-2799ad012a41"
+    },
+    {
+      "type": "route",
+      "uuid": "e530e122-7871-4b98-a8ef-c71e6c3858f4"
+    }
+  ],
+  "proxyMode": false,
+  "proxyHost": "",
+  "proxyRemovePrefix": false,
+  "tlsOptions": {
+    "enabled": false,
+    "type": "CERT",
+    "pfxPath": "",
+    "certPath": "",
+    "keyPath": "",
+    "caPath": "",
+    "passphrase": ""
+  },
+  "cors": true,
+  "headers": [
+    {
+      "key": "Content-Type",
+      "value": "application/json"
+    }
+  ],
+  "proxyReqHeaders": [],
+  "proxyResHeaders": [],
+  "data": [
+    {
+      "uuid": "1ff2c88f-25ad-48fa-a036-cb06d26ad2b2",
+      "id": "users",
+      "name": "users",
+      "documentation": "",
+      "value": "[{\"id\": 1, \"name\": \"Ada\"}, {\"id\": 2, \"name\": \"Grace\"}]"
+    },
+    {
+      "uuid": "08d476a7-cd23-45bd-a888-e7d95810045d",
+      "id": "todos",
+      "name": "todos",
+      "documentation": "",
+      "value": "[{\"id\": 1, \"title\": \"Write the mock\", \"done\": false}]"
+    },
+    {
+      "uuid": "c3b1e7d4-92a6-4f0b-a5d8-7e19c04b6f23",
+      "id": "todoSchema",
+      "name": "todoSchema",
+      "documentation": "JSON Schema a new todo has to fit",
+      "value": "{\"type\": \"object\", \"required\": [\"title\"], \"properties\": {\"title\": {\"type\": \"string\", \"minLength\": 1}}}"
+    }
+  ],
+  "callbacks": []
+}

@@ -1,0 +1,57 @@
+[package]
+name = "mockaw-desktop"
+description = "Desktop app."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+default-run = "mockaw-desktop"
+
+[dependencies]
+# The time of a Transaction in the system's time zone. The server already brings the crate in.
+jiff = { version = "1", default-features = false, features = ["std", "tz-system"] }
+mockaw-core = { workspace = true }
+mockaw-server = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time"] }
+# Features are chosen one by one to keep the app small. Notably absent: bundled fonts (the system's
+# are used), media, image codecs, spell checking, the runtime shader compiler and developer tools.
+rune = { workspace = true, features = [
+    "aat",
+    "accessibility",
+    "autohint",
+    "cpu-boot",
+    "dbus",
+    "desktop-shell",
+    "dx12-backend",
+    "icons",
+    "macos-standard-menus",
+    "metal-backend",
+    "native-file-dialog",
+    "partial-damage",
+    "retained-paint",
+    "text-edit",
+    "tt-hinting",
+    "virtual-list",
+    "x11",
+] }
+rune-fs-watch = { workspace = true }
+rune-kit = { workspace = true, features = ["code-editor", "menu", "shell-layout", "sortable", "syntax"] }
+# Updates of the app itself (docs/adr/0005).
+rune-update = { workspace = true, features = ["ed25519", "in-app", "net", "tar-zst"] }
+
+# The per-user installer behind `Mockaw-*-setup.exe`, and uninstalling.
+[target.'cfg(windows)'.dependencies]
+rune-update = { workspace = true, features = ["win-install"] }
+
+# The icon, version and manifest of the Windows executables.
+[build-dependencies]
+rune-update = { workspace = true, features = ["win-resources"] }
+
+[dev-dependencies]
+rune = { workspace = true, features = ["headless", "json"] }
+# Signs the update feeds the tests serve, with keys made while they run.
+rune-update = { workspace = true, features = ["manifest-sign"] }
+
+[lints]
+workspace = true

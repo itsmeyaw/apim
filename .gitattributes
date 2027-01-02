@@ -1,0 +1,8 @@
+# Tests compare these byte for byte, so no line ending conversion on Windows.
+crates/*/tests/data/** -text
+# Read line by line, so no carriage returns.
+crates/server/src/template/fake/words.txt -text
+# Run by a POSIX shell, also in Git Bash on Windows.
+*.sh text eol=lf
+# Compiled into the program and printed as they are.
+skills/** text eol=lf

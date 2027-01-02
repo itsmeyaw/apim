@@ -1,0 +1,85 @@
+[package]
+name = "mockaw-server"
+description = "The mock server engine."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+mockaw-core = { workspace = true }
+# Dates in Templates, in the system's time zone.
+jiff = { version = "1", default-features = false, features = [
+    "std",
+    "tz-system",
+    "tzdb-zoneinfo",
+    # Windows has no time zone database of its own.
+    "tzdb-bundle-platform",
+] }
+# Decompressing bodies to show them: gzip and deflate, br, zstd.
+brotli-decompressor = "6"
+# Below 1.2, which is days old and names new crates in the lock file.
+flate2 = "~1.1"
+ruzstd = "0.9"
+# The generated Admin API token, and comparing it in constant time.
+getrandom = "0.4"
+subtle = "2"
+# Transactions and the Admin API.
+serde_json = { workspace = true }
+uuid = { version = "1", features = ["v4"] }
+# Random latency, Transaction UUIDs and random values in Templates.
+fastrand = "2"
+# Template values keep their properties in order.
+indexmap = "2"
+# XML request bodies.
+quick-xml = "0.43"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["client", "http1", "server"] }
+# WebSocket Routes, over hyper's upgrade. `handshake` for the accept key.
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+# The one HTTPS client stack: hyper with rustls, ring and the system's certificates.
+hyper-rustls = { version = "0.27", default-features = false, features = [
+    "http1",
+    "native-tokio",
+    "ring",
+    "tls12",
+] }
+hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
+# TLS: certificate files (PEM and PFX) and the self-signed certificate. `aes`, `des`, `cbc` and
+# `md-5` read the encrypted PEM keys that OpenSSL writes with `Proc-Type` headers.
+aes = "0.9"
+cbc = { version = "0.2", features = ["alloc", "block-padding"] }
+des = "0.9"
+md-5 = "0.11"
+p12-keystore = { version = "0.4", features = ["pbes1"] }
+pem = "4"
+pkcs8 = { version = "0.11", features = ["3des", "encryption", "sha1-insecure"] }
+rcgen = { version = "0.14", default-features = false, features = ["pem", "ring"] }
+time = "0.3"
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+x509-parser = "0.18"
+# Route paths, Rules and `jsonPath`.
+regress = { workspace = true }
+# One socket that accepts IPv4 and IPv6 on every platform.
+socket2 = "0.6"
+thiserror = "2"
+tokio = { workspace = true, features = ["fs", "macros", "net", "rt", "rt-multi-thread", "sync", "time"] }
+
+[target.'cfg(unix)'.dependencies]
+# The limit of open files. It knows the lower one that macOS does not tell.
+rlimit = "0.12"
+
+[dev-dependencies]
+# A WebSocket client.
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+# Certificates for a TLS target in tests.
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
+# `test-util` pauses the clock for time limits.
+tokio = { workspace = true, features = ["io-util", "rt-multi-thread", "test-util"] }
+
+[lints]
+workspace = true

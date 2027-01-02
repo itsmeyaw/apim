@@ -1,2 +1,6 @@
 /target
 AGENTS.local.md
+/dist
+THIRD_PARTY_LICENSES.txt
+# The private key of the updates must never be committed (docs/update-key.md).
+*.key

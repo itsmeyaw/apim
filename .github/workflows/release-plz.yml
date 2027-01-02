@@ -1,0 +1,54 @@
+# Keeps a pull request with the next version and its changelog. Once that is merged, makes the tag and
+# starts release.yml for it. Publishes nothing; that waits for an approval there (docs/releasing.md).
+name: Release-plz
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # makes the tag
+      pull-requests: read # sees whether the commit is from the release pull request
+      actions: write # starts release.yml
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: rustup toolchain install
+      - id: plz
+        uses: release-plz/action@657f8e1af14ddd2a742c9aa156dcf4074329f273 # v0.5.150
+        with:
+          command: release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      # A tag made with this token starts no workflow.
+      - if: steps.plz.outputs.releases_created == 'true'
+        run: gh workflow run release.yml -R "$GITHUB_REPOSITORY" --ref "$TAG"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ fromJSON(steps.plz.outputs.releases)[0].tag }}
+
+  pull-request:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # pushes the branch
+      pull-requests: write
+    concurrency: release-plz-pull-request
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: release-plz/action@657f8e1af14ddd2a742c9aa156dcf4074329f273 # v0.5.150
+        with:
+          command: release-pr
+        env:
+          GITHUB_TOKEN: ${{ github.token }}

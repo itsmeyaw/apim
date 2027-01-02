@@ -15,3 +15,13 @@ allow = [
     "Unlicense",
 ]
 unused-allowed-license = "allow"
+# Rune's text engine always depends on this crate, which carries the Inter and IBM Plex Mono fonts.
+exceptions = [{ crate = "rune-text-fonts", allow = ["OFL-1.1"] }]
+
+[sources]
+unknown-git = "deny"
+# regress: see the workspace Cargo.toml. Go back to crates.io with its next release.
+allow-git = [
+    "https://github.com/anomalyco/rune",
+    "https://github.com/ridiculousfish/regress",
+]

@@ -1,0 +1,20 @@
+Third party software in Mockaw
+==============================
+
+Mockaw is under the Apache License 2.0 (see LICENSE). Parts derived from other projects, such as
+Mockoon and faker.js, are listed in THIRD_PARTY_NOTICES.md. Below are the licences of the Rust
+crates built into the programs. The Rust standard library, by The Rust Project Contributors, is
+used under the Apache License 2.0.
+
+{{#each licenses}}
+--------------------------------------------------------------------------------
+{{{name}}} ({{id}})
+
+Used by:
+{{#each used_by}}
+  {{crate.name}} {{crate.version}}{{#if crate.repository}} {{crate.repository}}{{/if}}
+{{/each}}
+
+{{{text}}}
+
+{{/each}}

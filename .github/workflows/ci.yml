@@ -1,6 +1,7 @@
 name: CI
 
 on:
+  workflow_call: # by release.yml
   pull_request:
   push:
     branches: [main]
@@ -25,6 +26,13 @@ jobs:
       # Installs the channel and components pinned in rust-toolchain.toml.
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # Headers and libraries Rune needs to build `mockaw-desktop` on Linux.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libxkbcommon-dev libwayland-dev
+      - name: Only mockaw-desktop uses Rune
+        shell: bash
+        run: |
+          tree=$(cargo tree --locked --all-features --target all -p mockaw-core -p mockaw-server -p mockaw-cli)
+          ! grep anomalyco/rune <<<"$tree"
       - run: scripts/quality.sh
       - run: node --test .opencode/tests/*.test.js
 
@@ -40,12 +48,32 @@ jobs:
           tool: cargo-deny@0.22.3
       - run: cargo deny --locked --all-features check
 
+  # Builds the image and serves a mock from it, on each architecture it is made for.
+  docker:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/docker-test.sh
+
   test:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # Headers and libraries Rune needs to build `mockaw-desktop` on Linux.
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libxkbcommon-dev libwayland-dev
       - run: cargo test --locked --workspace
