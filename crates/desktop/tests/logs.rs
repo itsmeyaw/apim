@@ -179,13 +179,12 @@ fn create_route(rt: &mut Runtime<Window>, row: &str) -> String {
     // The button is there only when no Route answered.
     if rt.find_by_role("button", "Create a Route").is_ok() {
         rt.click_by_role("button", "Create a Route");
-        rt.frame(1.0 / 60.0);
     } else {
         rt.click_by_role("button", ONE);
         rt.frame(1.0 / 60.0);
         rt.click_by_role("menuitem", "Create a Route");
-        rt.frame(1.0 / 60.0);
     }
+    rt.frame(1.0 / 60.0);
     let entry = rt.state.workspace.selected_environment();
     let notice = entry.and_then(|e| e.logs.notice.as_ref());
     notice.map_or_else(String::new, |n| n.words.clone())
@@ -845,6 +844,20 @@ fn export(rt: &mut Runtime<Window>, opener: &str, item: &str) {
     rt.frame(1.0 / 60.0);
 }
 
+/// Agrees to an export with sensitive data. The save dialog, which comes at once, is answered with
+/// `file` or cancelled.
+fn confirm(rt: &mut Runtime<Window>, file: Option<&Path>) {
+    rt.click_by_role("button", "Export with sensitive data");
+    rt.frame(1.0 / 60.0);
+    save_as(rt, file);
+}
+
+/// Refuses an export with sensitive data. The question is gone at once.
+fn cancel(rt: &mut Runtime<Window>) {
+    rt.click_by_role("button", "Cancel");
+    rt.frame(1.0 / 60.0);
+}
+
 /// Waits for the note that says what was written.
 fn said(rt: &mut Runtime<Window>) -> String {
     wait(rt, "the export", |w| w.workspace.note.is_some());
@@ -1112,8 +1125,7 @@ fn sensitive_data_is_exported_only_after_a_confirmation() {
         assert!(asked.contains(expected), "{expected}: {asked}");
     }
     assert!(rt.file_dialog().is_none(), "asks first");
-    rt.click_by_role("button", "Cancel");
-    rt.frame(1.0 / 60.0);
+    cancel(&mut rt);
     assert!(rt.file_dialog().is_none());
     assert!(!shown(&rt).contains("Export with sensitive data?"));
 
@@ -1125,30 +1137,24 @@ fn sensitive_data_is_exported_only_after_a_confirmation() {
     let asked = shown(&rt);
     let all = format!("This exports all 4 requests, including any the filter hides. {rest}");
     assert!(asked.contains(&all), "{asked}");
-    rt.click_by_role("button", "Cancel");
-    rt.frame(1.0 / 60.0);
+    cancel(&mut rt);
     rt.click_by_role("option", "GET /go 200");
     rt.frame(1.0 / 60.0);
     export(&mut rt, ONE, sensitive);
     let asked = shown(&rt);
     let one = format!("This exports 1 request. {rest}");
     assert!(asked.contains(&one), "{asked}");
-    rt.click_by_role("button", "Cancel");
-    rt.frame(1.0 / 60.0);
+    cancel(&mut rt);
 
     // Cancelling the save dialog writes nothing.
     export(&mut rt, ALL, all_sensitive);
-    rt.click_by_role("button", "Export with sensitive data");
-    rt.frame(1.0 / 60.0);
     let out = folder.0.join("all.har");
-    save_as(&mut rt, None);
+    agree(&mut rt, None);
     assert!(rt.state.workspace.note.is_none());
     assert!(!out.exists());
 
     export(&mut rt, ALL, all_sensitive);
-    rt.click_by_role("button", "Export with sensitive data");
-    rt.frame(1.0 / 60.0);
-    save_as(&mut rt, Some(&out));
+    agree(&mut rt, Some(&out));
     let words = said(&mut rt);
     assert!(words.contains("with sensitive data"), "{words}");
     assert!(!words.contains("Known secrets"), "{words}");
@@ -1195,10 +1201,8 @@ fn what_cannot_be_exported_or_written_is_said() {
     get(port, "/heard");
     wait(&mut rt, "the requests", |w| listed(w) == 5);
     export(&mut rt, ALL, "Export all with sensitive data…");
-    rt.click_by_role("button", "Export with sensitive data");
-    rt.frame(1.0 / 60.0);
     let out = folder.0.join("all.har");
-    save_as(&mut rt, Some(&out));
+    agree(&mut rt, Some(&out));
     let words = said(&mut rt);
     assert!(
         words.contains("1 body is cut to 64 KiB and marked so."),
