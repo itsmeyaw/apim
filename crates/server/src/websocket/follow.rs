@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use hyper::body::Bytes;
 use mockaw_core::{Route, StreamingMode};
+use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{broadcast, watch};
 use tokio::time::{Instant, Interval, MissedTickBehavior, interval_at};
 
@@ -110,7 +111,7 @@ impl Follow {
                 Ok(()) = self.environment.changed() => {
                     self.route = Arc::clone(self.now()?.route.route());
                 }
-                unasked = source.next() => return Ok(unasked),
+                unasked = source.next() => return unasked,
             }
         }
     }
@@ -202,23 +203,23 @@ impl Reply {
 
 impl Source {
     /// Waits for ever when there is nothing.
-    async fn next(&mut self) -> Unasked {
+    async fn next(&mut self) -> Result<Unasked, Ended> {
         match self {
+            Source::Replies => std::future::pending().await,
             Source::Own(ticks) => {
                 ticks.tick().await;
-                return Unasked::Tick;
+                Ok(Unasked::Tick)
             }
             Source::Shared(broadcast) => loop {
                 match broadcast.recv().await {
-                    Ok(push) => return Unasked::Broadcast(push),
+                    Ok(push) => return Ok(Unasked::Broadcast(push)),
                     // A client this slow misses some.
-                    Err(broadcast::error::RecvError::Lagged(_)) => {}
-                    Err(broadcast::error::RecvError::Closed) => break,
+                    Err(RecvError::Lagged(_)) => {}
+                    // A change ended it, even if the Route is by now what it was.
+                    Err(RecvError::Closed) => return Err(Ended::Changed),
                 }
             },
-            Source::Replies => {}
         }
-        std::future::pending().await
     }
 }
 

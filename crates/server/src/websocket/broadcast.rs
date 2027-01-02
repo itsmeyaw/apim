@@ -5,7 +5,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use mockaw_core::Route;
-use tokio::sync::broadcast::{Receiver, Sender};
+use tokio::sync::broadcast::{self, Receiver, Sender};
+use tokio::task::AbortHandle;
 
 use super::follow::{Ended, Follow, ticks};
 use super::push::Push;
@@ -27,9 +28,20 @@ struct Channel {
     route: Arc<Route>,
     /// Where the last ticker left off. A running one has its own.
     position: Position,
+    running: Option<Running>,
+}
+
+/// A ticker, and what it feeds. Dropping it ends both, so the clients of a channel that is
+/// replaced do not wait for ever, and its ticker does not go on if the Route is changed back.
+struct Running {
     sender: Sender<Push>,
-    /// Whether a ticker feeds `sender`.
-    running: bool,
+    ticker: AbortHandle,
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.ticker.abort();
+    }
 }
 
 /// The channels of one Mock Server, by the UUID of their Route.
@@ -56,29 +68,27 @@ impl Broadcasts {
                 globals: Weak::new(),
                 number: 1,
             },
-            sender: Sender::new(BACKLOG),
-            running: false,
+            running: None,
         };
         let channel = channels.entry(route.uuid.clone()).or_insert_with(new);
         // A changed Route starts again.
         if channel.route != *route {
             *channel = new();
         }
-        if channel.running {
-            return Ok(channel.sender.subscribe());
+        if let Some(running) = &channel.running {
+            return Ok(running.sender.subscribe());
         }
-        channel.sender = Sender::new(BACKLOG);
-        channel.running = true;
-        let receiver = channel.sender.subscribe();
+        let (sender, receiver) = broadcast::channel(BACKLOG);
         let mut follow = client.again();
         follow.read_path(&now);
         follow.number = channel.position.number;
         let ticker = Ticker {
             follow,
             globals: channel.position.globals.clone(),
-            sender: channel.sender.clone(),
+            sender: sender.clone(),
         };
-        tokio::spawn(ticker.run());
+        let ticker = tokio::spawn(ticker.run()).abort_handle();
+        channel.running = Some(Running { sender, ticker });
         Ok(receiver)
     }
 }
@@ -118,9 +128,10 @@ impl Ticker {
         if !anyway && self.sender.receiver_count() > 0 {
             return false;
         }
+        let own = |running: &Running| running.sender.same_channel(&self.sender);
         let channel = channels.get_mut(&self.follow.route.uuid);
-        if let Some(channel) = channel.filter(|c| c.sender.same_channel(&self.sender)) {
-            channel.running = false;
+        if let Some(channel) = channel.filter(|c| c.running.as_ref().is_some_and(own)) {
+            channel.running = None;
             channel.position = Position {
                 globals: self.globals.clone(),
                 number: self.follow.number,

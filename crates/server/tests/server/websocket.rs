@@ -974,6 +974,13 @@ async fn a_reset_leaves_the_count_of_a_connection_as_it_is() {
     assert_eq!(message, "later 1");
 }
 
+/// Waits until the Mock Server has begun to send the client something.
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+async fn until_sent(client: &Client) {
+    let sent = timeout(PATIENCE, client.get_ref().peek(&mut [0])).await;
+    assert_eq!(sent.expect("in time").expect("open"), 1);
+}
+
 /// Holds the first event that `held` picks: tells of it, and returns from it when released.
 #[expect(clippy::expect_used, reason = "a test helper fails the test")]
 fn holding(
@@ -1030,4 +1037,86 @@ async fn a_broadcast_reads_the_path_as_the_route_is_served_when_it_starts() {
     server.update(under(":p"), Vec::new()).expect("updates");
     release.send(()).expect("is held");
     assert_eq!(hear(&mut second).await, "B 8 pre");
+}
+
+/// The messages of a `BROADCAST` Route: the first is more than a connection takes before its
+/// client reads, so until then the connection sees no change of the Route.
+fn blocking(place: &str) -> Value {
+    let named = |text: &str| response(&format!("{place} {{{{queryParam 'x'}}}}{text}"));
+    let mut large = named(&"x".repeat(6 << 20));
+    large["rules"] = json!([rule("request_number", "", "1")]);
+    large["default"] = json!(false);
+    // Given up on, so that each choice of a Response is told of from inside it.
+    let mut unchecked = response("never");
+    unchecked["default"] = json!(false);
+    unchecked["rules"] = json!([{
+        "target": "templating", "modifier": "a".repeat(70_000), "value": "(a)\\1",
+        "operator": "regex",
+    }]);
+    let mut changes = streaming("BROADCAST");
+    changes["responseMode"] = Value::Null;
+    socket("br", &[named(""), unchecked, large], changes)
+}
+
+/// Reads what was under way when the broadcast ended, and then the close.
+#[expect(clippy::panic, reason = "a test helper fails the test")]
+async fn closed_after_the_rest(client: &mut Client) -> Option<u16> {
+    // The large message, and what the channel holds at most.
+    for _ in 0..=17 {
+        match next(client).await {
+            Message::Close(frame) => return frame.map(|frame| frame.code.into()),
+            message => assert!(message.is_text(), "{message:?}"),
+        }
+    }
+    panic!("the old broadcast goes on");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_route_changed_and_changed_back_does_not_keep_its_old_broadcast() {
+    let plain = socket("br", &[response("other")], streaming("BROADCAST"));
+    let [route, other] = [blocking("route"), plain].map(|route| environment(&[route], json!({})));
+    let choices = AtomicUsize::new(0);
+    // The ticker waits in its second choice, so it sees no change either.
+    let (events, mut waiting, release) = holding(move |event| {
+        matches!(event, Event::Error { .. }) && choices.fetch_add(1, Ordering::Relaxed) == 1
+    });
+    let server = MockServer::start(route.clone(), Options::default(), events)
+        .await
+        .expect("starts");
+    let mut early = connect(server.address(), "/br?x=A").await;
+    until_sent(&early).await;
+    let held = timeout(PATIENCE, waiting.recv()).await;
+    held.expect("in time").expect("is held");
+
+    server.update(other, Vec::new()).expect("updates");
+    let mut second = connect(server.address(), "/br?x=B").await;
+    assert_eq!(hear(&mut second).await, "other");
+    server.update(route, Vec::new()).expect("updates");
+    let mut third = connect(server.address(), "/br?x=C").await;
+    assert!(hear(&mut third).await.starts_with("route Cxxx"));
+    release.send(()).expect("is held");
+
+    assert_eq!(closed_after_the_rest(&mut early).await, Some(1012));
+    assert_eq!(hear(&mut third).await, "route C");
+    let mut fourth = connect(server.address(), "/br?x=D").await;
+    assert_eq!(hear(&mut fourth).await, "route C");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_client_does_not_wait_for_a_broadcast_that_a_change_has_ended() {
+    let plain = socket("br", &[response("other")], streaming("BROADCAST"));
+    let [route, other] = [blocking("route"), plain].map(|route| environment(&[route], json!({})));
+    let server = start_with(route.clone(), Options::default()).await;
+    let mut early = connect(server.address(), "/br?x=A").await;
+    until_sent(&early).await;
+    let busy = tasks();
+
+    server.server.update(other, Vec::new()).expect("updates");
+    // The ticker ends; the connection is still sending.
+    until_tasks(busy - 1).await;
+    server.server.update(route, Vec::new()).expect("updates");
+
+    assert_eq!(closed_after_the_rest(&mut early).await, Some(1012));
+    let mut second = connect(server.address(), "/br?x=B").await;
+    assert!(hear(&mut second).await.starts_with("route B"));
 }
