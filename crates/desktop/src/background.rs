@@ -133,7 +133,7 @@ async fn run(
             // Awaited, so that the list is read before anything is written.
             Effect::ReadList => deliver(read_list(places.data.clone()).await),
             // Not in the writer task: a URL can take a minute, and saves must not wait for it.
-            Effect::Job(job @ (Job::Import { .. } | Job::Reimport { .. })) => import(job, &deliver),
+            Effect::Job(job) if job.waits() => run_apart(job, &deliver),
             effect @ (Effect::SaveList(_)
             | Effect::SaveSettings(_)
             | Effect::Check(..)
@@ -229,8 +229,8 @@ fn send_to_writer(writes: &UnboundedSender<Effect>, effect: Effect, deliver: &De
     }
 }
 
-/// Runs a job that reads a specification.
-fn import(job: Job, deliver: &Deliver) {
+/// Runs a job that can take long, such as one that reads a specification.
+fn run_apart(job: Job, deliver: &Deliver) {
     let deliver = Arc::clone(deliver);
     let into = match &job {
         Job::Import { into, .. } => Some(into.clone()),

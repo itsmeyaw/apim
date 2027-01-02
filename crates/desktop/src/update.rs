@@ -155,6 +155,11 @@ fn installed_by_setup(_: &Path) -> bool {
     false
 }
 
+/// Where Homebrew may be.
+pub(crate) fn homebrew() -> [&'static Path; 2] {
+    [Path::new("/opt/homebrew"), Path::new("/usr/local")]
+}
+
 /// The [`Source`] of the program at `exe`, or `None` if it was built without a public key. The key
 /// comes from `MOCKAW_UPDATE_PUBLIC_KEY` at build time, which `build.rs` checks.
 pub fn source_of(exe: PathBuf) -> Option<Source> {
@@ -164,7 +169,7 @@ pub fn source_of(exe: PathBuf) -> Option<Source> {
         os: std::env::consts::OS,
         exe: &exe,
         appimage: appimage.as_deref(),
-        homebrew: &[Path::new("/opt/homebrew"), Path::new("/usr/local")],
+        homebrew: &homebrew(),
         installed_by_setup: installed_by_setup(&exe),
     });
     Some(Source {

@@ -11,8 +11,8 @@ use mockaw_core::{Environment, replace_file, replace_file_with};
 use mockaw_server::{fetch_text, is_url, reference_loader};
 use tokio::runtime::Handle;
 
-use crate::mockoon;
 use crate::state::{Candidate, HarExport, Job, Report};
+use crate::{mockoon, terminal};
 
 /// A small Environment that shows what a mock can do.
 const EXAMPLE: &str = include_str!("example.json");
@@ -196,6 +196,7 @@ pub(crate) fn run(job: Job, mockoon: &[PathBuf]) -> Report {
         }
         Job::CopyMockoon { candidates, into } => copy(candidates, &into),
         Job::Example { into } => example(&into),
+        Job::InstallCli(command) => Report::CliInstalled(terminal::install_here(&command)),
         Job::Import {
             specification,
             into,

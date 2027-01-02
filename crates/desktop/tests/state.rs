@@ -545,3 +545,32 @@ fn a_restart_that_takes_long_is_said_to_be_one() {
     workspace.apply(Action::RestartSlow(id, second));
     assert_eq!(slow(&workspace), Some(true));
 }
+
+#[test]
+fn installing_the_command_says_how_it_went_and_nothing_after_a_cancel() {
+    let mut workspace = workspace(&[]);
+    let ask = || Action::Library(LibraryAction::InstallCli);
+    let answer = |done| Action::Library(LibraryAction::Done(Report::CliInstalled(done)));
+    assert!(workspace.apply(ask()).is_empty());
+    let command = PathBuf::from("/Applications/Mockaw.app/Contents/Helpers/mockaw");
+    workspace.app_command = Some(command.clone());
+    let effects = workspace.apply(ask());
+    assert!(matches!(&effects[..], [Effect::Job(Job::InstallCli(asked))] if *asked == command));
+
+    let cancelled = workspace.apply(answer(Ok(None)));
+    assert!(cancelled.is_empty() && workspace.note.is_none() && workspace.messages.is_empty());
+
+    let effects = workspace.apply(answer(Ok(Some("done".to_owned()))));
+    assert!(
+        effects
+            .iter()
+            .any(|e| matches!(e, Effect::Announce(words) if words == "done"))
+    );
+    assert_eq!(
+        workspace.note.as_ref().map(|n| n.words.as_str()),
+        Some("done")
+    );
+
+    workspace.apply(answer(Err("refused".to_owned())));
+    assert_eq!(workspace.messages, ["refused"]);
+}

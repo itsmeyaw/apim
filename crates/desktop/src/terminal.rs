@@ -1,10 +1,14 @@
 //! How terminals find the `mockaw` command that comes with the app.
 
+mod mac;
 #[cfg(windows)]
 pub mod windows;
 
 use std::path::Path;
 use std::{fs, io};
+
+pub use mac::{SCRIPT, bundled, install, must_move};
+pub(crate) use mac::{bundled_here, install_here};
 
 /// Whether the `Path` entry `entry` is `folder`, however it is written.
 fn is_folder(entry: &str, folder: &str) -> bool {
