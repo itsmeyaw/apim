@@ -434,6 +434,27 @@ impl Document {
     }
 }
 
+impl Edit {
+    /// What it changes of the file, if anything.
+    fn changes(&self) -> Changed {
+        match self {
+            Self::Route(RouteField::Path(_)) | Self::Setting(Setting::Prefix(_)) => {
+                Changed::Requests
+            }
+            Self::Route(RouteField::Documentation(_))
+            | Self::RenameFolder(..)
+            | Self::Setting(_)
+            | Self::Response(_)
+            | Self::Headers(..)
+            | Self::Rules(_)
+            | Self::Sends(_)
+            | Self::Bucket(_)
+            | Self::Callback(_) => Changed::Inside,
+            _ => Changed::Content,
+        }
+    }
+}
+
 impl Workspace {
     pub(super) fn edit(&mut self, edit: Edit) -> Vec<Effect> {
         let Some(id) = self.selected else {
@@ -443,6 +464,7 @@ impl Workspace {
         let follow = self.change(id, |workspace| {
             let document = workspace.selected_mut()?;
             let toggles = matches!(edit, Edit::ToggleRoute(_) | Edit::ToggleRoutesIn(_));
+            let kind = edit.changes();
             let route = match &edit {
                 Edit::Delete(uuid) if document.knows(uuid) => Some(uuid.clone()),
                 _ => None,
@@ -460,7 +482,7 @@ impl Workspace {
             if toggles {
                 return Some(Changed::Switches);
             }
-            changed.then_some(Changed::Content)
+            changed.then_some(kind)
         });
         hide.into_iter().chain(follow).collect()
     }

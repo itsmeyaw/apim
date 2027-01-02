@@ -1,12 +1,73 @@
-//! What `validate --strict` adds: what the format allows but a Mock Server would stumble over.
+//! What is wrong with an Environment: what the format does not allow, and what it allows but a Mock
+//! Server would stumble over. Whoever shows it only decides how.
+
+mod taken;
 
 use std::collections::{HashMap, HashSet};
 
-use mockaw_core::{Problem, did_you_mean};
+use mockaw_core::{AS_WRITTEN, Problem, as_number, did_you_mean};
 use serde_json::Value;
 
-/// A problem and its kind, as `--json` names it.
-pub(crate) type Found = (&'static str, Problem);
+use crate::pattern::{Pattern, never_requested};
+use crate::response::{header_name, header_value, status};
+use crate::routing::route_path;
+use crate::template::{HELPER_NAMES, unknown_in_template};
+
+pub use taken::{Taken, taken_routes};
+
+/// What kind of problem it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProblemKind {
+    /// The file is from a newer version, or is no Environment at all.
+    Version,
+    /// A property does not hold what the format asks for.
+    Schema,
+    UnknownProperty,
+    /// The path of a Route cannot be served, or does not mean what it looks like.
+    RoutePath,
+    /// A text with `{{` that is not a Template.
+    Template,
+    /// A Template calls a Helper that does not exist.
+    Helper,
+    /// A Data Bucket that starts like JSON is not.
+    Json,
+    /// Something is named that is not in the Environment.
+    Reference,
+    DuplicateUuid,
+    /// A status that cannot be sent.
+    Status,
+    /// A header that cannot be sent.
+    Header,
+}
+
+impl ProblemKind {
+    /// As `validate --json` names it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Version => "version",
+            Self::Schema => "schema",
+            Self::UnknownProperty => "unknown-property",
+            Self::RoutePath => "route-path",
+            Self::Template | Self::Helper => "template",
+            Self::Json => "json",
+            Self::Reference => "reference",
+            Self::DuplicateUuid => "duplicate-uuid",
+            Self::Status => "status",
+            Self::Header => "header",
+        }
+    }
+}
+
+/// Something wrong with an Environment.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Found {
+    pub kind: ProblemKind,
+    /// What is wrong, such as the name that does not exist. With the kind and the place it tells
+    /// one problem from another. Empty where those are enough.
+    pub subject: String,
+    /// The place, and words for people.
+    pub problem: Problem,
+}
 
 /// Walks the file as it is, so that paths name what is written there.
 struct Check<'a> {
@@ -53,23 +114,30 @@ fn braced(endpoint: &str) -> Option<&str> {
 }
 
 impl Check<'_> {
-    fn report(&mut self, kind: &'static str, path: String, message: String) {
-        self.found.push((kind, Problem { path, message }));
+    fn report(&mut self, kind: ProblemKind, subject: &str, path: String, message: String) {
+        self.found.push(Found {
+            kind,
+            subject: subject.to_owned(),
+            problem: Problem { path, message },
+        });
     }
 
     fn template(&mut self, path: String, source: &Value) {
-        match mockaw_server::unknown_in_template(text(source), &self.buckets) {
+        match unknown_in_template(text(source), &self.buckets) {
             Ok(unknown) => {
                 for name in unknown.data_buckets {
                     self.no_data_bucket(path.clone(), &name);
                 }
                 for name in unknown.helpers {
-                    let meant = did_you_mean(&name, mockaw_server::HELPER_NAMES);
+                    let meant = did_you_mean(&name, HELPER_NAMES);
                     let message = format!("calls \"{name}\", which is not a helper{meant}");
-                    self.report("template", path.clone(), message);
+                    self.report(ProblemKind::Helper, &name, path.clone(), message);
                 }
             }
-            Err(error) => self.report("template", path, format!("is not a Template: {error}")),
+            Err(error) => {
+                let message = format!("is not a Template: {error}");
+                self.report(ProblemKind::Template, text(source), path, message);
+            }
         }
     }
 
@@ -82,7 +150,7 @@ impl Check<'_> {
         if let Err(error) = serde_json::from_str::<Value>(value) {
             let message =
                 format!("starts like JSON but does not parse, so it is served as text: {error}");
-            self.report("json", path.to_owned(), message);
+            self.report(ProblemKind::Json, value, path.to_owned(), message);
         }
     }
 
@@ -90,12 +158,61 @@ impl Check<'_> {
         let known = self.buckets.iter().flat_map(|&(id, name)| [id, name]);
         let meant = did_you_mean(name, known);
         let message = format!("reads the Data Bucket \"{name}\", which does not exist{meant}");
-        self.report("reference", path, message);
+        self.report(ProblemKind::Reference, name, path, message);
     }
 
     fn header_values(&mut self, path: &str, headers: &Value) {
         for (index, header) in items(headers) {
             self.template(format!("{path}[{index}].value"), &header["value"]);
+        }
+    }
+
+    /// Headers that a Mock Server leaves out although they say something: an empty one is normal
+    /// in a file. Of a Template only the name is checked, as its text is not what is sent.
+    fn headers_sent(&mut self, path: &str, headers: &Value, as_written: bool) {
+        for (index, header) in items(headers) {
+            let (key, value) = (text(&header["key"]), text(&header["value"]));
+            if key.is_empty() || value.is_empty() {
+                continue;
+            }
+            if header_name(key).is_none() {
+                let message = format!(
+                    "is \"{}\", which HTTP does not allow as a header name, so the header is not \
+                     sent",
+                    key.escape_debug()
+                );
+                let path = format!("{path}[{index}].key");
+                self.report(ProblemKind::Header, key, path, message);
+            }
+            if value.contains("{{") && !as_written {
+                continue;
+            }
+            let fits = |c: &char| header_value(c.encode_utf8(&mut [0; 4])).is_some();
+            if let Some(wrong) = value.chars().find(|c| !fits(c)) {
+                let message = format!(
+                    "holds \"{}\", which a header cannot carry, so the header is not sent",
+                    wrong.escape_debug()
+                );
+                let path = format!("{path}[{index}].value");
+                self.report(ProblemKind::Header, value, path, message);
+            }
+        }
+    }
+
+    fn status(&mut self, path: &str, value: &Value) {
+        // The format has no others, which the schema tells.
+        let code = as_number(value).filter(|code| (100.0..1000.0).contains(code));
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "it is in range, and opening the file cuts off a fraction too"
+        )]
+        let code = code.map(|code| code as u16);
+        if let Some(code) = code.filter(|&code| status(code).is_none()) {
+            let message =
+                format!("asks for status {code}, which cannot be sent, so the request gets a 500");
+            let path = format!("{path}.statusCode");
+            self.report(ProblemKind::Status, &code.to_string(), path, message);
         }
     }
 
@@ -110,7 +227,8 @@ impl Check<'_> {
                 let meant = did_you_mean(bucket, self.buckets.iter().map(|&(id, _)| id));
                 let message =
                     format!("names no Data Bucket \"{bucket}\" of this Environment{meant}");
-                self.report("reference", format!("{path}.databucketID"), message);
+                let path = format!("{path}.databucketID");
+                self.report(ProblemKind::Reference, bucket, path, message);
                 return;
             }
             "FILE" if !text(file).is_empty() => {
@@ -147,9 +265,16 @@ impl Check<'_> {
         }
     }
 
-    fn response(&mut self, path: &str, response: &Value) {
-        self.header_values(&format!("{path}.headers"), &response["headers"]);
+    /// A WebSocket Route sends neither the status nor the headers.
+    fn response(&mut self, path: &str, response: &Value, web_socket: bool) {
         let templated = response["disableTemplating"] != true;
+        let headers = format!("{path}.headers");
+        self.header_values(&headers, &response["headers"]);
+        if !web_socket {
+            let as_written = !templated && response[AS_WRITTEN] == true;
+            self.headers_sent(&headers, &response["headers"], as_written);
+            self.status(path, &response["statusCode"]);
+        }
         self.body(path, response, templated);
         for (index, sent) in items(&response["callbacks"]) {
             let uuid = text(&sent["uuid"]);
@@ -157,7 +282,7 @@ impl Check<'_> {
                 let path = format!("{path}.callbacks[{index}].uuid");
                 let meant = did_you_mean(uuid, self.callbacks.iter().copied());
                 let message = format!("names no Callback \"{uuid}\" of this Environment{meant}");
-                self.report("reference", path, message);
+                self.report(ProblemKind::Reference, uuid, path, message);
             }
         }
         for (index, rule) in items(&response["rules"]) {
@@ -165,35 +290,37 @@ impl Check<'_> {
         }
     }
 
+    fn route_path(&mut self, path: String, endpoint: &str) {
+        let prefix = text(&self.file["endpointPrefix"]);
+        let whole = format!("{prefix}/{endpoint}");
+        let message = if let Some(reason) = path_problem(prefix, endpoint) {
+            format!("cannot be served: {reason}")
+        } else if let Some(name) = braced(&whole) {
+            // A parameter name cannot hold `-`.
+            let meant = name.replace('-', "_");
+            format!(
+                "holds \"{{{name}}}\", an optional part that matches the text \"{name}\"; \
+                 did you mean \":{meant}\"?"
+            )
+        } else if let Some(c) = query_mark(&whole) {
+            format!(
+                "holds \"?\", which starts no query string: \"{c}?\" makes \"{c}\" optional. \
+                 Match a query with a Rule, or write the optional part as \"{{{c}}}\""
+            )
+        } else {
+            return;
+        };
+        self.report(ProblemKind::RoutePath, endpoint, path, message);
+    }
+
     fn routes(&mut self) {
         let file = self.file;
-        let prefix = match text(&file["endpointPrefix"]) {
-            "" => String::new(),
-            prefix => format!("{prefix}/"),
-        };
         for (index, route) in items(&file["routes"]) {
             let path = format!("routes[{index}]");
-            let endpoint = format!("{prefix}{}", text(&route["endpoint"]));
-            if let Some(problem) = mockaw_server::path_problem(&endpoint) {
-                let problem = problem.replacen("Invalid route path", "cannot be served", 1);
-                self.report("route-path", format!("{path}.endpoint"), problem);
-            } else if let Some(name) = braced(&endpoint) {
-                // A parameter name cannot hold `-`.
-                let meant = name.replace('-', "_");
-                let message = format!(
-                    "holds \"{{{name}}}\", an optional part that matches the text \"{name}\"; \
-                     did you mean \":{meant}\"?"
-                );
-                self.report("route-path", format!("{path}.endpoint"), message);
-            } else if let Some(c) = query_mark(&endpoint) {
-                let message = format!(
-                    "holds \"?\", which starts no query string: \"{c}?\" makes \"{c}\" optional. \
-                     Match a query with a Rule, or write the optional part as \"{{{c}}}\""
-                );
-                self.report("route-path", format!("{path}.endpoint"), message);
-            }
+            self.route_path(format!("{path}.endpoint"), text(&route["endpoint"]));
             for (index, response) in items(&route["responses"]) {
-                self.response(&format!("{path}.responses[{index}]"), response);
+                let path = format!("{path}.responses[{index}]");
+                self.response(&path, response, text(&route["type"]) == "ws");
             }
         }
     }
@@ -203,7 +330,9 @@ impl Check<'_> {
         for (index, callback) in items(&file["callbacks"]) {
             let path = format!("callbacks[{index}]");
             self.template(format!("{path}.uri"), &callback["uri"]);
-            self.header_values(&format!("{path}.headers"), &callback["headers"]);
+            let headers = format!("{path}.headers");
+            self.header_values(&headers, &callback["headers"]);
+            self.headers_sent(&headers, &callback["headers"], false);
             self.body(&path, callback, true);
         }
     }
@@ -220,7 +349,7 @@ impl Check<'_> {
                 let path = format!("{path}[{index}].uuid");
                 let meant = did_you_mean(uuid, known.iter().copied());
                 let message = format!("names no {kind} \"{uuid}\" of this Environment{meant}");
-                self.report("reference", path, message);
+                self.report(ProblemKind::Reference, uuid, path, message);
             }
         }
     }
@@ -241,7 +370,8 @@ impl Check<'_> {
                     let message = format!(
                         "is \"{uuid}\", which is used already, by \"{list}[{first}].uuid\""
                     );
-                    self.report("duplicate-uuid", format!("{list}[{index}].uuid"), message);
+                    let path = format!("{list}[{index}].uuid");
+                    self.report(ProblemKind::DuplicateUuid, uuid, path, message);
                 } else {
                     holders.insert(uuid, index);
                 }
@@ -271,18 +401,45 @@ fn starts_like_json(value: &str) -> bool {
     }
 }
 
-/// What `validate` reports of the text of a file and, if `strict`, what that adds.
-pub(crate) fn report(json: &str, strict: bool) -> Result<Vec<Found>, serde_json::Error> {
+/// Why a Route with this endpoint is never served under the Environment's prefix, if so.
+pub fn path_problem(prefix: &str, endpoint: &str) -> Option<String> {
+    let path = route_path(prefix, endpoint);
+    match Pattern::new(&path).and_then(|_| never_requested(&path)) {
+        Ok(never) => Some(format!(
+            "a request path never holds \"{}\"",
+            never?.escape_debug()
+        )),
+        Err(error) => Some(error.to_string()),
+    }
+}
+
+/// What is wrong with the text of an Environment File: what the format does not allow and, if
+/// `strict`, what a Mock Server would stumble over.
+pub fn problems(json: &str, strict: bool) -> Result<Vec<Found>, serde_json::Error> {
     let problems = mockaw_core::check(json)?;
     let version = problems.iter().any(|problem| problem.path.is_empty());
-    let kind = if version { "version" } else { "schema" };
-    let problems = problems.into_iter();
-    let mut found: Vec<Found> = problems.map(|problem| (kind, problem)).collect();
+    let kind = if version {
+        ProblemKind::Version
+    } else {
+        ProblemKind::Schema
+    };
+    let mut found = placed(kind, problems);
     // What a newer version means, or what is not an object, cannot be told.
     if strict && !version {
         found.extend(check(&serde_json::from_str(json)?));
     }
     Ok(found)
+}
+
+/// Problems that their kind and place tell apart.
+fn placed(kind: ProblemKind, problems: Vec<Problem>) -> Vec<Found> {
+    let problems = problems.into_iter();
+    let found = problems.map(|problem| Found {
+        kind,
+        subject: String::new(),
+        problem,
+    });
+    found.collect()
 }
 
 fn check(file: &Value) -> Vec<Found> {
@@ -296,10 +453,7 @@ fn check(file: &Value) -> Vec<Found> {
         callbacks: uuids(&file["callbacks"]),
         routes: uuids(&file["routes"]),
         folders: uuids(&file["folders"]),
-        found: unknown
-            .into_iter()
-            .map(|problem| ("unknown-property", problem))
-            .collect(),
+        found: placed(ProblemKind::UnknownProperty, unknown),
     };
     check.used_twice();
     check.listed("rootChildren", &file["rootChildren"]);
@@ -308,6 +462,9 @@ fn check(file: &Value) -> Vec<Found> {
     }
     for list in ["headers", "proxyReqHeaders", "proxyResHeaders"] {
         check.header_values(list, &file[list]);
+        if list == "headers" || file["proxyMode"] == true {
+            check.headers_sent(list, &file[list], false);
+        }
     }
     for (index, bucket) in items(&file["data"]) {
         let path = format!("data[{index}].value");

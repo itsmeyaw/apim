@@ -200,6 +200,14 @@ pub fn saved(rt: &mut Runtime<Window>, file: &Path, done: impl Fn(&Value) -> boo
     on_disk(file)
 }
 
+/// Waits for what comes once typing has paused: the save and the marks of duplicates.
+pub fn paused(rt: &mut Runtime<Window>) {
+    wait(rt, "the pause", |window| {
+        window.workspace.unsaved().next().is_none()
+    });
+    step(rt);
+}
+
 pub fn loaded(window: &Window) -> bool {
     let entries = &window.workspace.environments;
     !entries.is_empty()

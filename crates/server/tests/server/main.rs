@@ -3,6 +3,7 @@
 mod admin;
 mod answerers;
 mod callbacks;
+mod check;
 mod content;
 mod crud;
 mod faker;

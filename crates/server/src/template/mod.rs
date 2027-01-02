@@ -121,15 +121,15 @@ pub(crate) struct Rendered<'a> {
     pub(crate) status: Option<u16>,
 }
 
-pub use helpers::NAMES as HELPER_NAMES;
+pub(crate) use helpers::NAMES as HELPER_NAMES;
 
 /// What a Template names that is not there.
 #[derive(Debug, Default)]
-pub struct Unknown {
+pub(crate) struct Unknown {
     /// Data Buckets that are read or written but not in the Environment.
-    pub data_buckets: Vec<String>,
+    pub(crate) data_buckets: Vec<String>,
     /// Helpers that are called but do not exist, so that the call gives nothing.
-    pub helpers: Vec<String>,
+    pub(crate) helpers: Vec<String>,
 }
 
 /// Whether the Template calls a Helper that reads the request being answered.
@@ -139,7 +139,10 @@ pub fn reads_request(source: &str) -> bool {
 
 /// What `source` names that is not there, with each Data Bucket given by its id and name. An error
 /// if it is not a Template.
-pub fn unknown_in_template(source: &str, buckets: &[(&str, &str)]) -> Result<Unknown, String> {
+pub(crate) fn unknown_in_template(
+    source: &str,
+    buckets: &[(&str, &str)],
+) -> Result<Unknown, String> {
     if !source.contains("{{") {
         return Ok(Unknown::default());
     }

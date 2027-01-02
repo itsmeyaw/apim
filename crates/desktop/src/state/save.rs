@@ -126,6 +126,12 @@ impl Workspace {
             .collect()
     }
 
+    /// What waits for a pause in the edits, other than the save.
+    pub(super) fn edits_paused(&mut self, id: EnvironmentId) -> Option<Effect> {
+        self.environment_mut(id)?.document_mut()?.settle();
+        self.update_server(id)
+    }
+
     fn save_due(&mut self, id: EnvironmentId, revision: u64) -> Vec<Effect> {
         let Some(entry) = self.environment_mut(id) else {
             return Vec::new();
@@ -134,7 +140,7 @@ impl Workspace {
             return Vec::new();
         }
         entry.save.due = revision;
-        let mut effects: Vec<Effect> = self.update_server(id).into_iter().collect();
+        let mut effects: Vec<Effect> = self.edits_paused(id).into_iter().collect();
         effects.extend(self.write_when_free(id));
         effects
     }

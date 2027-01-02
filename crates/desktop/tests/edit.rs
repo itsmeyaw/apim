@@ -855,7 +855,7 @@ fn twins(rt: &Runtime<Window>) -> Vec<&'static str> {
             .find(|e| e.key.as_ref() == Some(&key));
         let row = row.expect("a row");
         let said = row.description.unwrap_or_default().contains("Duplicate");
-        assert_eq!(said, document.duplicates.contains(*uuid), "{uuid}");
+        assert_eq!(said, document.duplicates.contains_key(*uuid), "{uuid}");
         said
     };
     [HELLO, TWIN].into_iter().filter(said).collect()
@@ -900,6 +900,8 @@ fn duplicates_are_known_after_each_change() {
 
     let path = |path: &str| Action::Edit(Edit::Route(RouteField::Path(path.to_owned())));
     send(&mut rt, path("hello"));
+    wait(&mut rt, "the pause", |w| !named(w, "Shop").save.dirty());
+    step(&mut rt);
     assert_eq!(twins(&rt), [TWIN], "renamed");
     send(&mut rt, Action::Edit(Edit::ToggleRoute(HELLO.to_owned())));
     assert_eq!(twins(&rt), [TWIN], "switched off");

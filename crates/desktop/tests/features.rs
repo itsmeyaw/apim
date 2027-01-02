@@ -62,11 +62,13 @@ fn route_rows_say_how_responses_are_picked_and_which_routes_are_never_reached() 
     rt.click_by_role_in("route-list", "treeitem", "GET /many");
     step(&mut rt);
     retype(&mut rt, "path", "one");
+    ui::paused(&mut rt);
     assert_eq!(
         shown(&rt).matches("Duplicate of an earlier Route").count(),
         2
     );
     retype(&mut rt, "path", "other");
+    ui::paused(&mut rt);
     assert_eq!(
         shown(&rt).matches("Duplicate of an earlier Route").count(),
         1
@@ -436,4 +438,73 @@ fn an_invalid_json_body_is_pointed_out_and_a_body_file_can_be_shown() {
     // What a Template makes is only known while a request is answered.
     retype(&mut rt, "file-path", "bodies/{{urlParam 'id'}}.json");
     assert!(!button(&rt));
+}
+
+#[test]
+fn a_route_whose_requests_another_path_takes_is_marked() {
+    let folder = Folder::new();
+    let environment = shop(&[
+        route(1, "get", "users/:id", 1),
+        route(2, "get", "users/me", 1),
+        // Only some of its requests go to the first one.
+        route(3, "get", "users/:id?", 1),
+    ]);
+    let (mut rt, _) = open(&folder, &environment);
+    let marks = |rt: &Runtime<Window>| shown(rt).matches("Duplicate of an earlier Route").count();
+    assert_eq!(marks(&rt), 1);
+
+    click(&mut rt, "treeitem", "GET /users/me");
+    let why = "An earlier Route, GET /users/:id, matches this path, so requests go to that one.";
+    assert!(shown(&rt).contains(why), "{}", shown(&rt));
+    retype(&mut rt, "path", "me");
+    ui::paused(&mut rt);
+    assert!(!shown(&rt).contains("An earlier Route"));
+    assert_eq!(marks(&rt), 0);
+}
+
+/// A `FALLBACK` Route may answer first, so that not all requests go to the one after it.
+#[test]
+fn a_route_that_earlier_ones_take_together_names_none_of_them() {
+    let folder = Folder::new();
+    let mut maybe = route(1, "get", "users/:id", 1);
+    maybe["responseMode"] = json!("FALLBACK");
+    maybe["responses"][0]["rules"] = json!([{ "target": "query", "modifier": "a", "value": "1" }]);
+    let environment = shop(&[
+        maybe,
+        route(2, "get", "users/:name", 1),
+        route(3, "get", "users/me", 1),
+    ]);
+    let (mut rt, _) = open(&folder, &environment);
+    let text = shown(&rt);
+    assert_eq!(text.matches("Duplicate of an earlier Route").count(), 1);
+
+    click(&mut rt, "treeitem", "GET /users/me");
+    let text = shown(&rt);
+    let all = "Earlier Routes take all requests to this path, so none gets to this one.";
+    assert!(text.contains(all), "{text}");
+    assert!(!text.contains("go to that one"), "{text}");
+}
+
+#[test]
+fn a_path_that_cannot_be_served_is_said_for_every_type_and_with_the_prefix() {
+    let of = |kind: &str, method: &str, path: &str| {
+        let mut route = route(1, method, path, 1);
+        route["type"] = json!(kind);
+        route
+    };
+    for (route, prefix) in [
+        (of("http", "get", "users/("), ""),
+        (of("crud", "", "users/("), ""),
+        (of("ws", "", "users/("), ""),
+        (of("http", "get", "users"), "api("),
+    ] {
+        let folder = Folder::new();
+        let mut environment = shop(std::slice::from_ref(&route));
+        environment["endpointPrefix"] = json!(prefix);
+        let (rt, _) = open(&folder, &environment);
+
+        let text = shown(&rt);
+        let said = "Invalid route path: Unexpected ( at index ";
+        assert!(text.contains(said), "{prefix} {route}: {text}");
+    }
 }

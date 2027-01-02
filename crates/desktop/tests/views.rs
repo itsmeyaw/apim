@@ -524,6 +524,7 @@ fn a_path_that_cannot_be_served_is_pointed_out() {
     ui::from_menu(&mut rt, "route-more", "Duplicate");
     assert!(shown(&rt).contains("cannot contain query parameters"));
     retype(&mut rt, "path", "twice");
+    ui::paused(&mut rt);
     assert!(!shown(&rt).contains("An earlier Route"));
     ui::from_menu(&mut rt, "route-more", "Duplicate");
     assert!(shown(&rt).contains("An earlier Route has the same method and path"));

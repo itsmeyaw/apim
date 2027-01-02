@@ -253,7 +253,7 @@ fn said(document: &Document, route: &Route) -> String {
     let off = document.disabled.contains(&route.uuid).then_some(OFF);
     let twin = document
         .duplicates
-        .contains(&route.uuid)
+        .contains_key(&route.uuid)
         .then_some(DUPLICATE);
     let words = twin.into_iter().chain(off).map(str::to_owned);
     words.chain(picks(route)).collect::<Vec<_>>().join(", ")
@@ -277,7 +277,7 @@ fn found(path: &str, filter: &str, k: &Kit) -> El {
 fn path(document: &Document, route: &Route, ink: Color, theme: &Theme) -> El {
     let k = &theme.kit;
     let path = format!("/{}", route.endpoint);
-    let twin = document.duplicates.contains(&route.uuid).then(|| {
+    let twin = document.duplicates.contains_key(&route.uuid).then(|| {
         beside(&lucide::TRIANGLE_ALERT, k.c.warning.fg)
             .help(DUPLICATE)
             .key("duplicate")
@@ -354,7 +354,7 @@ fn route_item(
     let k = &theme.kit;
     let overview = document.route.is_none();
     let off = document.disabled.contains(&route.uuid);
-    let twin = document.duplicates.contains(&route.uuid);
+    let twin = document.duplicates.contains_key(&route.uuid);
     let ink = |color| if off { k.c.text_faint } else { color };
     let nested = f32::from(row_.depth.min(1)) * INDENT;
     let method = text(method_label(route))
