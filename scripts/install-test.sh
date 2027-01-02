@@ -257,8 +257,19 @@ chmod u-w "$tmp/machine/usr/local"
 install SUDO_FAILS=1
 succeeds
 [ -d "$apps/Mockaw.app" ] || fail "the app was not kept"
-says "sudo mkdir -p $bin && sudo ln -sfn '$apps/Mockaw.app/Contents/Helpers/mockaw' $bin/mockaw"
+says "sudo mkdir -p $bin && sudo ln -sfn \"$apps/Mockaw.app/Contents/Helpers/mockaw\" $bin/mockaw"
 absent "$bin"
+
+case="macOS, the printed command for a folder with an apostrophe"
+release 9.9.9
+machine Darwin arm64
+home="$tmp/machine/O'Brien"
+mkdir "$home"
+chmod u-w "$apps" "$tmp/machine/usr/local"
+install SUDO_FAILS=1
+succeeds
+LOGS="$tmp" PATH="$tmp/stubs:$PATH" sh -c "${output##*To do it: }" || fail "the printed command does not run"
+same "$(readlink "$bin/mockaw")" "$home/Applications/Mockaw.app/Contents/Helpers/mockaw"
 
 case="macOS, Applications is not writable"
 release 9.9.9

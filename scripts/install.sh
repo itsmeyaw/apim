@@ -154,7 +154,7 @@ mac_link() {
         say "Linking $link needs an administrator."
         # shellcheck disable=SC2016 # The paths are arguments of the script, not parts of it.
         if ! sudo sh -c 'mkdir -p "$(dirname "$2")" && ln -sfn "$1" "$2"' sh "$1" "$link"; then
-            warn "the command was not linked. To do it: sudo mkdir -p $mac_bin && sudo ln -sfn '$1' $link"
+            warn "the command was not linked. To do it: sudo mkdir -p $mac_bin && sudo ln -sfn \"$1\" $link"
             return 1
         fi
     fi
