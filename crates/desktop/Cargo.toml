@@ -43,6 +43,10 @@ rune-update = { workspace = true, features = ["ed25519", "in-app", "net", "tar-z
 # The per-user installer behind `Mockaw-*-setup.exe`, and uninstalling.
 [target.'cfg(windows)'.dependencies]
 rune-update = { workspace = true, features = ["win-install"] }
+# The user's `Path`, so that terminals find the command (src/terminal.rs). `winreg` reads and writes
+# it as it is; `windows-env` tells running programs, which takes `unsafe` code.
+windows-env = "0.3.1"
+winreg = "0.56"
 
 # The icon, version and manifest of the Windows executables.
 [build-dependencies]

@@ -891,7 +891,8 @@ fn empty_logs_show_a_request_to_copy_or_the_start_button() {
     assert!(shown(&rt).contains(&command), "{}", shown(&rt));
     click(&mut rt, "button", "Copy the command");
     let copied = clipboard.text().expect("copied");
-    assert_eq!(copied.as_ref(), command);
+    // `as_ref` is ambiguous on Windows, where `windows-env` brings in strings of its own.
+    assert_eq!(*copied, command);
 }
 
 #[test]

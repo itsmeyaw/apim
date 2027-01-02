@@ -6,6 +6,7 @@ pub mod install;
 #[cfg(windows)]
 mod product;
 pub mod state;
+pub mod terminal;
 pub mod update;
 
 mod background;

@@ -144,7 +144,7 @@ pub fn install_of(machine: Machine<'_>) -> Install {
 }
 
 #[cfg(windows)]
-fn installed_by_setup(exe: &Path) -> bool {
+pub(crate) fn installed_by_setup(exe: &Path) -> bool {
     let product = crate::product::product();
     exe.parent()
         .is_some_and(|root| rune_update::win_install::receipt::installed_by_setup(&product, root))
