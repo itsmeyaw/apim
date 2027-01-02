@@ -23,17 +23,16 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, LazyLock};
 
-use mockaw_core::{Environment, file_within};
-use mockaw_server::{MockServer, STOP_LIMIT};
+use mockaw_core::file_within;
+use mockaw_server::{MockServer, OpenedFile, References, STOP_LIMIT, open_text};
 use serde::Deserialize;
-use serde::de::IgnoredAny;
 use serde_json::{Value, json};
 
 use crate::log::Log;
-use crate::openapi;
+use crate::{data, openapi};
 
 /// The largest mock file that a tool reads.
-const MAX_FILE: u64 = 64 << 20;
+const MAX_FILE: usize = 64 << 20;
 const TOO_LARGE: &str = "larger than 64 MiB, the most a tool reads";
 
 /// One tool: what an assistant is told of it, and what it does.
@@ -93,15 +92,32 @@ impl Done {
             data,
         }
     }
+
+    /// Adds what [`warnings`] found, for which the tool has [`schema::warnings`].
+    fn warn(&mut self, warnings: &[String]) {
+        if !warnings.is_empty() {
+            self.data["warnings"] = json!(warnings);
+            let warnings = warnings.join("\n- ");
+            self.text.push(format!("Warnings:\n- {warnings}"));
+        }
+    }
+}
+
+/// What an assistant has to know of how a file was read: what an import left out of a
+/// specification, or what was replaced in an Environment File.
+fn warnings(opened: &OpenedFile) -> Vec<String> {
+    let mut warnings = opened.left_out.clone();
+    warnings.extend(openapi::repairs(opened));
+    warnings
 }
 
 /// What a mock file holds.
 fn read(file: &Path) -> Result<Vec<u8>, String> {
     let mut content = Vec::new();
     File::open(file)
-        .and_then(|file| file.take(MAX_FILE + 1).read_to_end(&mut content))
+        .and_then(|file| file.take(MAX_FILE as u64 + 1).read_to_end(&mut content))
         .map_err(|error| error.to_string())?;
-    if content.len() as u64 > MAX_FILE {
+    if content.len() > MAX_FILE {
         return Err(format!("it is {TOO_LARGE}"));
     }
     Ok(content)
@@ -131,22 +147,10 @@ struct Running {
     log: Arc<Log>,
 }
 
-/// The properties that a list reads from a JSON file; the rest is skipped over.
-#[derive(Deserialize)]
-struct Head {
-    uuid: Option<Value>,
-    name: Option<Value>,
-    port: Option<Value>,
-    openapi: Option<IgnoredAny>,
-    swagger: Option<IgnoredAny>,
-    info: Option<Value>,
-}
-
 struct Loaded {
     /// With links and `..` followed.
     file: PathBuf,
-    environment: Environment,
-    content: Vec<u8>,
+    opened: OpenedFile,
 }
 
 /// The folders that may be read and written, and the mock servers of this session.
@@ -202,21 +206,20 @@ impl Mocks {
         })
     }
 
-    /// The file `data`, the Environment in it and a fingerprint of its content.
-    async fn load(&self, data: &str) -> Result<Loaded, String> {
+    /// The file `data` and what is in it. It is read once, so that what is opened is what was
+    /// checked.
+    fn load(&self, data: &str) -> Result<Loaded, String> {
         let file = self.allowed(data)?;
-        // Before it is read for good, so that a change in between counts as one.
-        let content =
-            read(&file).map_err(|error| format!("could not load file {data}: {error}"))?;
+        let failed = |error: String| data::unreadable(data, &error);
+        let content = read(&file).map_err(failed)?;
+        let text = String::from_utf8(content).map_err(|error| failed(error.to_string()))?;
         let name = file
             .to_str()
-            .ok_or_else(|| format!("could not load file {data}: its path is not UTF-8"))?;
-        let environment = openapi::load(name, None, true, |_| Ok(false)).await?;
-        Ok(Loaded {
-            file,
-            environment,
-            content,
-        })
+            .ok_or_else(|| failed("its path is not UTF-8".to_owned()))?;
+        let opened = open_text(name, text, References::FollowedUpTo(MAX_FILE));
+        let opened = opened.or_else(|failure| openapi::rescue(name, failure, |_| Ok(false)))?;
+        openapi::warn(&opened.left_out);
+        Ok(Loaded { file, opened })
     }
 
     /// Where the mock server with this UUID is in the list of the running ones.

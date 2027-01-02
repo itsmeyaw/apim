@@ -3,10 +3,10 @@
 use std::fs;
 use std::io::{self, Write as _};
 use std::path::Path;
-use std::time::Instant;
 
 use mockaw_core::openapi::{self, Format};
-use mockaw_core::{Environment, OpenError, replace_file};
+use mockaw_core::{OpenError, replace_file, was_missing};
+use mockaw_server::{OpenFailure, OpenedFile, References};
 
 use crate::{data, unless_closed};
 
@@ -56,53 +56,78 @@ pub(crate) struct Export {
 const INVALID: &str = "This file is not a valid OpenAPI specification (JSON or YAML v2.0.0 and \
                        v3.0.0) or Mockoon environment";
 
-/// Reads a specification or an Environment File, as Mockoon's commands accept either. `token` is
-/// sent to a URL. `repair` is asked about a file without a version. What an import leaves out is
-/// said on stderr.
+/// How many of the replaced values of a file are named.
+const REPAIRS: usize = 10;
+
+/// Opens a specification or an Environment File, as Mockoon's commands accept either. `token` is
+/// sent to a URL. `repair` is asked about a file without a version. What was left out and what was
+/// replaced is said on stderr.
 pub(crate) async fn load(
     file: &str,
     token: Option<&str>,
     external_refs: bool,
     repair: impl FnOnce(&str) -> Result<bool, String>,
-) -> Result<Environment, String> {
-    let loaded = load_written(file, token, external_refs, repair).await?;
-    Ok(loaded.0)
+) -> Result<OpenedFile, String> {
+    let references = if external_refs {
+        References::Followed
+    } else {
+        References::Ignored
+    };
+    let opened = mockaw_server::open(file, token, references).await;
+    let opened = opened.or_else(|failure| rescue(file, failure, repair))?;
+    warn(&opened.left_out);
+    warn(&repairs(&opened));
+    Ok(opened)
 }
 
-/// Like [`load`], with the text of the file too if it is an Environment File and no specification.
-pub(crate) async fn load_written(
+/// Opens a file after all if it only lacks a version and `repair` allows it, or says what is wrong
+/// with it, in Mockoon's words.
+pub(crate) fn rescue(
     file: &str,
-    token: Option<&str>,
-    external_refs: bool,
+    failure: OpenFailure,
     repair: impl FnOnce(&str) -> Result<bool, String>,
-) -> Result<(Environment, Option<String>), String> {
-    let started = Instant::now();
-    let text = data::load(file, token).await?;
-
-    // The import runs on a thread of its own, which may wait for the runtime.
-    let mut references = mockaw_server::reference_loader(file, text.len(), started);
-    let load: Option<&mut openapi::LoadReference<'_>> =
-        external_refs.then_some(&mut references as _);
-    let error = match openapi::import(&text, load) {
-        Ok(imported) => {
-            for warning in imported.warnings {
-                // Nothing is left to tell the user if stderr cannot be written.
-                drop(writeln!(io::stderr(), "Warning: {warning}"));
-            }
-            return Ok((imported.environment, None));
-        }
-        Err(error) => format!("{INVALID}:\nOpenAPI parser: {error}"),
+) -> Result<OpenedFile, String> {
+    let (text, specification, environment) = match failure {
+        OpenFailure::Unreadable(reason) => return Err(data::unreadable(file, &reason)),
+        OpenFailure::Neither {
+            text,
+            specification,
+            environment,
+        } => (text, specification, environment),
     };
-    // Only a JSON file can be an Environment File.
+    let error = format!("{INVALID}:\nOpenAPI parser: {specification}");
+    // It was meant to be a specification.
     if file.contains(".yml") || file.contains(".yaml") {
         return Err(error);
     }
-    let opened = match Environment::parse(&text) {
-        Err(OpenError::NoVersion) if repair(&text)? => Environment::parse_or_repair(&text),
-        opened => opened,
+    let repaired = match environment {
+        OpenError::NoVersion if repair(&text)? => OpenedFile::repair(text),
+        reason => Err(reason),
     };
-    let opened = opened.map_err(|reason| format!("{error}\nMockoon parser: {reason}"))?;
-    Ok((opened.environment, Some(text)))
+    repaired.map_err(|reason| format!("{error}\nMockoon parser: {reason}"))
+}
+
+/// What was replaced in a file, in no more lines than someone reads. What was missing is only
+/// counted, as a file written by hand can lack much.
+pub(crate) fn repairs(opened: &OpenedFile) -> Vec<String> {
+    let all = opened.repairs.iter();
+    let (missing, invalid): (Vec<&String>, Vec<&String>) = all.partition(|line| was_missing(line));
+    let mut lines: Vec<String> = invalid.iter().take(REPAIRS).copied().cloned().collect();
+    if let Some(more @ 1..) = invalid.len().checked_sub(REPAIRS) {
+        lines.push(format!("{more} more invalid value(s) replaced"));
+    }
+    if !missing.is_empty() {
+        let count = missing.len();
+        lines.push(format!("{count} missing value(s) replaced by the defaults"));
+    }
+    lines
+}
+
+pub(crate) fn warn(lines: &[String]) {
+    for line in lines {
+        // Nothing is left to tell the user if stderr cannot be written.
+        drop(writeln!(io::stderr(), "Warning: {line}"));
+    }
 }
 
 fn write(file: &str, content: &str) -> Result<(), String> {
@@ -121,7 +146,8 @@ pub(crate) async fn run(command: &Command) -> Result<(), String> {
     match command {
         Command::Import(args) => {
             let external_refs = !args.disable_external_refs;
-            let environment = load(&args.input, None, external_refs, |_| Ok(false)).await?;
+            let opened = load(&args.input, None, external_refs, |_| Ok(false)).await?;
+            let environment = opened.environment;
             let json = if args.prettify {
                 environment.to_json()
             } else {
@@ -139,14 +165,14 @@ pub(crate) async fn run(command: &Command) -> Result<(), String> {
             Ok(())
         }
         Command::Export(args) => {
-            let environment = load(&args.input, None, true, |_| Ok(false)).await?;
+            let opened = load(&args.input, None, true, |_| Ok(false)).await?;
             let format = match args.format.as_str() {
                 "yaml" => Format::Yaml,
                 _ if args.prettify => Format::PrettyJson,
                 _ => Format::Json,
             };
             let specification =
-                openapi::export(&environment, format).map_err(|error| error.to_string())?;
+                openapi::export(&opened.environment, format).map_err(|error| error.to_string())?;
             write(&args.output, &specification)
         }
     }

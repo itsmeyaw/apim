@@ -1185,6 +1185,126 @@ fn a_mock_and_an_openapi_file_can_be_inspected() {
     client.close();
 }
 
+#[test]
+fn a_tool_that_reads_a_specification_says_what_was_left_out() {
+    let home = Home::new("left-out");
+    let specification = home.write(
+        "named/api.yaml",
+        "openapi: 3.0.0\ninfo: { title: Spec, version: '1' }\n\
+         paths:\n  /pets:\n    get:\n      responses:\n        '200': { description: ok }\n        \
+         2XX: { description: ok }\n",
+    );
+    let mut client = Client::new(home.command(&["--data-dir", "named"]));
+    let got = client.result("get_mock", &json!({ "data": specification }));
+    let started = client.result("start_mock", &json!({ "data": specification, "port": 0 }));
+    let errors = client.close();
+
+    let left_out = "status code(s) that are not a number left out";
+    assert_eq!(errors.matches(left_out).count(), 2, "stderr: {errors}");
+    for result in [got, started] {
+        assert_ne!(result["isError"], true, "{result}");
+        let said = result["structuredContent"]["warnings"][0].as_str();
+        assert!(said.is_some_and(|said| said.contains(left_out)), "{result}");
+        // For a client without structured results, and after what it reads from the first block.
+        let text = result["content"].as_array().and_then(|all| all.last());
+        let text = text.and_then(|last| last["text"].as_str());
+        assert!(
+            text.is_some_and(|text| text.starts_with("Warnings:\n- 1 status code(s)")),
+            "{result}"
+        );
+    }
+}
+
+#[test]
+fn a_tool_that_opens_a_file_says_what_was_replaced_in_it() {
+    let home = Home::new("replaced");
+    let whole = whole_environment(&home, "named/whole.json", &environment(FIRST, "First"));
+    let mut mock = json_in(&whole);
+    mock["port"] = "abc".into();
+    mock["latency"].take();
+    mock.as_object_mut()
+        .expect("an object")
+        .remove("proxyHost")
+        .expect("there");
+    let file = home.write("named/first.json", &mock.to_string());
+    let mut client = Client::new(home.command(&["--data-dir", "named"]));
+
+    let expected = json!([
+        "\"latency\" must be a number, so it is now 0",
+        "\"port\" must be a number, so it is now 3000",
+        "1 missing value(s) replaced by the defaults",
+    ]);
+    for arguments in [
+        json!({ "data": file }),
+        json!({ "data": file, "summary": true }),
+        json!({ "data": file, "method": "get", "path": "/test" }),
+    ] {
+        let found = client.structured("get_mock", &arguments);
+        assert_eq!(found["warnings"], expected, "{arguments}");
+    }
+    let started = client.structured("start_mock", &json!({ "data": file, "port": 0 }));
+    assert_eq!(started["warnings"], expected);
+    client.call("stop_mock", &json!({ "uuid": FIRST }));
+
+    let found = client.structured("get_mock", &json!({ "data": whole }));
+    assert_eq!(found["warnings"], Value::Null);
+    client.close();
+}
+
+#[test]
+fn warnings_count_against_the_size_of_a_result() {
+    let home = Home::new("warnings-size");
+    let mut mock = environment(FIRST, "First");
+    mock["routes"][0]["responses"][0]["body"] = "x".repeat(4000).into();
+    let whole = whole_environment(&home, "named/whole.json", &mock);
+    let mut mock = json_in(&whole);
+    let response = mock["routes"][0]["responses"][0].clone();
+    let responses = mock["routes"][0]["responses"].as_array_mut();
+    responses.expect("a list").resize(12, response);
+    // So that it is just small enough to be given whole.
+    let pretty = |mock: &Value| serde_json::to_string_pretty(mock).map_or(0, |text| text.len());
+    let room = (64 << 10) - pretty(&mock) - 10;
+    mock["hostname"] = "h".repeat(room).into();
+    let fits = home.write("named/fits.json", &mock.to_string());
+    for response in 0..12 {
+        mock["routes"][0]["responses"][response]["statusCode"] = "x".into();
+    }
+    let warned = home.write("named/warned.json", &mock.to_string());
+    let mut client = Client::new(home.command(&["--data-dir", "named"]));
+
+    let found = client.structured("get_mock", &json!({ "data": fits }));
+    assert_eq!(found["cut"], Value::Null, "{found}");
+    let found = client.structured("get_mock", &json!({ "data": warned }));
+    assert_eq!(found["warnings"].as_array().map(Vec::len), Some(11));
+    assert!(found["cut"].is_string());
+    let size = pretty(&found["environment"]) + pretty(&found["warnings"]);
+    assert!(size <= 64 << 10, "{size}");
+    client.close();
+}
+
+#[test]
+fn a_file_over_64_mib_is_not_read_for_a_specification_either() {
+    let home = Home::new("reference-large");
+    let specification = home.write(
+        "named/api.json",
+        r#"{"openapi": "3.0.0", "paths": {"/a": {"get": {"responses": {"200": {"content":
+            {"application/json": {"schema": {"$ref": "large.json"}}}}}}}}}"#,
+    );
+    let large = std::fs::File::create(home.path("named/large.json"));
+    large
+        .and_then(|file| file.set_len((64 << 20) + 1))
+        .expect("a file");
+    let mut client = Client::new(home.command(&["--data-dir", "named"]));
+
+    let (text, failed) = client.call("get_mock", &json!({ "data": specification }));
+
+    assert!(
+        failed && text.contains("cannot load $ref large.json: it is larger than 64 MiB"),
+        "{text}"
+    );
+    client.close();
+}
+
 /// A Route of `environment` for `method` and `endpoint`, listed after its first.
 fn add_route(environment: &mut Value, uuid: &str, method: &str, endpoint: &str) {
     let route = json!({

@@ -20,17 +20,17 @@ pub(super) fn size(value: &Value) -> usize {
     serde_json::to_string_pretty(value).map_or(usize::MAX, |text| text.len())
 }
 
-/// The value with its long texts cut as far as it takes to fit in one result, and whether any
+/// The value with its long texts cut as far as it takes to fit in `room` bytes, and whether any
 /// were. `None` if that is not enough.
-pub(super) fn fit(mut value: Value) -> Option<(Value, bool)> {
+pub(super) fn fit(mut value: Value, room: usize) -> Option<(Value, bool)> {
     let mut cut = false;
     for most in [4096, 256] {
-        if size(&value) <= RESULT {
+        if size(&value) <= room {
             break;
         }
         cut |= cut_strings(&mut value, most);
     }
-    (size(&value) <= RESULT).then_some((value, cut))
+    (size(&value) <= room).then_some((value, cut))
 }
 
 /// Cuts every string longer than `most` bytes, and says whether there was one.

@@ -7,7 +7,9 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use mockaw_core::Environment;
-use mockaw_server::{AdminApi, MAX_TRANSACTIONS, MockServer, Options, STOP_LIMIT, Transactions};
+use mockaw_server::{
+    AdminApi, MAX_TRANSACTIONS, MockServer, OpenedFile, Options, STOP_LIMIT, Transactions,
+};
 use tokio::time::{MissedTickBehavior, interval};
 
 use crate::log::{Console, Log};
@@ -294,7 +296,12 @@ impl Args {
             }
             Ok(confirm(json))
         };
-        let (mut environment, written) = openapi::load_written(
+        let OpenedFile {
+            mut environment,
+            specification,
+            text,
+            ..
+        } = openapi::load(
             &self.data[index],
             self.token().as_deref(),
             !self.disable_external_refs,
@@ -310,7 +317,7 @@ impl Args {
         if let Some(proxy) = self.proxy {
             environment.proxy_mode = matches!(proxy, Switch::Enabled);
         }
-        Ok((environment, written))
+        Ok((environment, (!specification).then_some(text)))
     }
 
     /// `stamp` is that of the file before `environment` was read from it.

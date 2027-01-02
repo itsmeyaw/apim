@@ -427,6 +427,14 @@ fn joined(path: &str, key: &str) -> String {
     }
 }
 
+const MISSING: &str = "was missing and is now ";
+
+/// Whether one of [`crate::Opened::explained`] tells of a value that was not there, so that nothing
+/// was lost.
+pub fn was_missing(explained: &str) -> bool {
+    explained.contains(MISSING)
+}
+
 /// Repairs an Environment in place and returns what was wrong with it, first in Mockoon's wording
 /// and then worded for a person: what was there and what is there now. Unknown properties stay.
 pub(crate) fn repair(environment: &mut Map<String, Value>) -> (Vec<Problem>, Vec<String>) {
@@ -458,7 +466,7 @@ impl Walk {
             } else {
                 let value = default(kind);
                 if !matches!(kind, Kind::Optional(_)) {
-                    let now = format!("was missing and is now {}", said(&value, kind));
+                    let now = format!("{MISSING}{}", said(&value, kind));
                     self.report(&path, "is required", &now);
                 }
                 object.insert(key.to_owned(), value);

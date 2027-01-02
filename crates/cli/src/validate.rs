@@ -69,7 +69,7 @@ impl<'a> Checked<'a> {
 
 /// The problems of one file, or why there is nothing to check.
 async fn check(file: &str, stricter: bool) -> Result<Vec<Entry>, Entry> {
-    let json = data::load(file, None)
+    let json = data::load(file)
         .await
         .map_err(|message| Entry::unchecked("unreadable", message))?;
     examine(file, &json, stricter)

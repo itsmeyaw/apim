@@ -5,10 +5,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use mockaw_core::file_within;
+use serde::Deserialize;
+use serde::de::IgnoredAny;
 use serde_json::{Value, json};
 
 use super::schema::{array, kind, object, only, reads, told};
-use super::{Done, Head, MAX_FILE, Mocks, TOO_LARGE, Tool, limit, read};
+use super::{Done, MAX_FILE, Mocks, TOO_LARGE, Tool, limit, read};
 
 pub(super) fn tool() -> Tool {
     let listed = object(
@@ -37,6 +39,17 @@ pub(super) fn tool() -> Tool {
         annotations: reads(false),
         action: |mocks, _| Box::pin(async move { Ok(mocks.list()) }),
     }
+}
+
+/// The properties that a list reads from a JSON file; the rest is skipped over.
+#[derive(Deserialize)]
+struct Head {
+    uuid: Option<Value>,
+    name: Option<Value>,
+    port: Option<Value>,
+    openapi: Option<IgnoredAny>,
+    swagger: Option<IgnoredAny>,
+    info: Option<Value>,
 }
 
 /// What a list says of a file.
@@ -73,7 +86,7 @@ impl Mocks {
             if !seen.insert(real.clone()) {
                 continue;
             }
-            if fs::metadata(&real).is_ok_and(|real| real.len() > MAX_FILE) {
+            if fs::metadata(&real).is_ok_and(|real| real.len() > MAX_FILE as u64) {
                 large.push(file.display().to_string());
             } else if let Some(listed) = describe(&real) {
                 found.push((file, listed));
