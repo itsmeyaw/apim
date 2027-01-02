@@ -520,3 +520,30 @@ fn depth(value: &Value) -> usize {
     };
     1 + deepest.unwrap_or(0)
 }
+
+#[tokio::test]
+async fn repeated_headers_are_the_same_for_the_helper_and_the_transaction() {
+    let routes = [route("get", "t", "{{{stringify (headers)}}}")];
+    let server = start(&routes, json!({})).await;
+    let names = ["Age", "User-Agent", "Referer", "Cookie", "X-Twice"];
+    let twice = names.map(|name| format!("{name}: a=1\r\n{name}: b=2\r\n"));
+    let twice = twice.concat();
+    let request = format!("GET /t HTTP/1.1\r\nHost: test\r\nConnection: close\r\n{twice}\r\n");
+    let reply = send(server.address(), &request).await;
+    let seen: Value = serde_json::from_str(reply.text()).expect("JSON");
+    let kept = server.server.transactions().list();
+    let held = kept.last().expect("recorded").request_headers.list();
+    for (name, expected) in [
+        ("age", "a=1"),
+        ("user-agent", "a=1"),
+        ("referer", "a=1"),
+        ("cookie", "a=1; b=2"),
+        ("x-twice", "a=1, b=2"),
+    ] {
+        assert_eq!(seen[name], expected, "{name}");
+        assert!(
+            held.contains(&(name.to_owned(), expected.to_owned())),
+            "{name} in {held:?}"
+        );
+    }
+}

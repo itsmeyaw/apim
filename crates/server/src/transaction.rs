@@ -17,7 +17,7 @@ use serde_json::{Map, Value, json};
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
-use crate::request_data::query_params;
+use crate::request_data::{query_params, separator};
 use crate::response::{BINARY_BODY, Logged, Response};
 
 /// How many Transactions a Mock Server keeps unless told otherwise.
@@ -114,33 +114,6 @@ impl Headers {
             }
         }
         listed.into_iter().collect()
-    }
-}
-
-/// What Node puts between the values of a repeated header; `None` if it keeps only the first.
-fn separator(name: &str) -> Option<&'static str> {
-    match name {
-        "cookie" => Some("; "),
-        "set-cookie" => Some(","),
-        "age"
-        | "authorization"
-        | "content-length"
-        | "content-type"
-        | "etag"
-        | "expires"
-        | "from"
-        | "host"
-        | "if-modified-since"
-        | "if-unmodified-since"
-        | "last-modified"
-        | "location"
-        | "max-forwards"
-        | "proxy-authorization"
-        | "referer"
-        | "retry-after"
-        | "server"
-        | "user-agent" => None,
-        _ => Some(", "),
     }
 }
 
