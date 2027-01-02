@@ -40,6 +40,8 @@ pub fn settle(rt: &mut Runtime<Window>) {
     }
 }
 
+/// Clicks and shows what that did. A test of what is there or gone at once does not use this: it
+/// clicks with the runtime and looks after one frame.
 pub fn click(rt: &mut Runtime<Window>, role: &str, name: &str) {
     rt.click_by_role(role, name);
     step(rt);
