@@ -9,6 +9,7 @@ use mockaw_desktop::state::{
     Report, SaveAction, Server, ServerAction, ServerEffect, Setting, Settings, Step, UpdateAction,
     UpdateEffect, WatchMode, WindowEffect, Workspace,
 };
+use mockaw_server::Options;
 
 fn paths(names: &[&str]) -> Vec<PathBuf> {
     names.iter().map(PathBuf::from).collect()
@@ -692,5 +693,52 @@ fn recording_goes_off_when_the_start_it_asked_for_fails() {
         assert!(!entry.logs.recording);
         let reason = "port 3000 is in use".to_owned();
         assert_eq!(entry.server, Server::Failed(reason));
+    }
+}
+
+/// A change of the settings, and whether the options of a start have it.
+type Preference = (fn(&mut Settings), fn(&Options) -> bool);
+
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+fn options_of_a_restart(workspace: &mut Workspace, id: EnvironmentId) -> Options {
+    let effects = workspace.apply(Action::Server(ServerAction::Restart(id)));
+    let options = effects.into_iter().find_map(|effect| match effect {
+        Effect::Background(BackgroundEffect::Server(_, ServerEffect::Start { options, .. })) => {
+            Some(*options)
+        }
+        _ => None,
+    });
+    workspace.apply(Action::Server(ServerAction::Started(id, Ok(3000))));
+    options.expect("a start")
+}
+
+#[test]
+fn what_a_server_reads_at_its_start_asks_for_a_restart_and_what_it_shares_does_not() {
+    let at_the_start: [Preference; 5] = [
+        (|s| s.faker_seed = Some(7), |o| o.faker_seed == Some(7)),
+        (
+            |s| s.env_vars_prefix = "SHOP_".to_owned(),
+            |o| o.env_vars_prefix == "SHOP_",
+        ),
+        (|s| s.admin_api = true, |o| o.admin_api.is_some()),
+        (|s| s.proxy_verify_tls = true, |o| o.proxy_verify_tls),
+        (|s| s.random_latency = true, |o| o.random_latency),
+    ];
+    let shared: Preference = (|s| s.max_transactions = 7, |o| o.max_transactions == 7);
+    let all = at_the_start.map(|preference| (preference, true));
+    for (at, ((change, arrives), restarts)) in all.into_iter().chain([(shared, false)]).enumerate()
+    {
+        let mut workspace = workspace(&["/a"]);
+        let id = workspace.environments[0].id;
+        workspace.apply(Action::Server(ServerAction::Start(id)));
+        workspace.apply(Action::Server(ServerAction::Started(id, Ok(3000))));
+        assert!(!arrives(&options_of_a_restart(&mut workspace, id)), "{at}");
+
+        let mut settings = workspace.settings.clone();
+        change(&mut settings);
+        workspace.apply(Action::Prefer(Box::new(settings)));
+        assert_eq!(workspace.environments[0].needs_restart, restarts, "{at}");
+        assert!(arrives(&options_of_a_restart(&mut workspace, id)), "{at}");
+        assert!(!workspace.environments[0].needs_restart, "{at}");
     }
 }
