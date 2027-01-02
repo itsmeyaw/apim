@@ -15,11 +15,31 @@ pub(super) fn only(properties: Value, required: &[&str]) -> Value {
     schema
 }
 
+/// Writes a whole number such as `1.0` as an integer, which JSON Schema says it is and serde does
+/// not. One that is negative or does not fit in 64 bits is refused.
+fn make_whole(given: &mut Value) -> Result<(), String> {
+    let number = given.as_f64().filter(|number| number.fract() == 0.0);
+    if let Some(number) = number.filter(|_| given.is_f64()) {
+        // By its digits, as a cast would change a number that does not fit.
+        let whole = format!("{number:.0}").parse().ok();
+        let whole = whole.and_then(|whole: i128| u64::try_from(whole).ok());
+        *given = whole
+            .ok_or_else(|| format!("{given} is out of range"))?
+            .into();
+    }
+    Ok(())
+}
+
 /// Refuses what reading the arguments would pass over: a name that the schema does not have, and
-/// a list in the place of an object.
-pub(super) fn check(schema: &Value, given: &Value) -> Result<(), String> {
-    if let (Some(items), Some(given)) = (schema.get("items"), given.as_array()) {
-        return given.iter().try_for_each(|item| check(items, item));
+/// a list in the place of an object. Makes integers of whole numbers.
+pub(super) fn check(schema: &Value, given: &mut Value) -> Result<(), String> {
+    let kind = &schema["type"];
+    let mut kinds = kind.as_array().into_iter().flatten();
+    if kind == "integer" || kinds.any(|kind| kind == "integer") {
+        return make_whole(given);
+    }
+    if let (Some(items), Some(given)) = (schema.get("items"), given.as_array_mut()) {
+        return given.iter_mut().try_for_each(|item| check(items, item));
     }
     let Some(known) = schema["properties"].as_object() else {
         return Ok(());
@@ -32,13 +52,13 @@ pub(super) fn check(schema: &Value, given: &Value) -> Result<(), String> {
             format!("expected {}", names.join(", "))
         }
     };
-    let Some(given) = given.as_object() else {
+    let Some(given) = given.as_object_mut() else {
         return Err(format!("not an object; {}", expected()));
     };
-    given.iter().try_for_each(|(name, value)| {
+    given.iter_mut().try_for_each(|(name, value)| {
         let property = known.get(name);
         let property = property.ok_or_else(|| format!("unknown name `{name}`; {}", expected()))?;
-        check(property, value)
+        check(property, value).map_err(|error| format!("`{name}`: {error}"))
     })
 }
 

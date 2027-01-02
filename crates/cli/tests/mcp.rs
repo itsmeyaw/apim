@@ -242,7 +242,8 @@ fn conforms(schema: &Value, value: &Value, at: &str) -> Result<(), String> {
         Some("object") => value.is_object(),
         Some("array") => value.is_array(),
         Some("string") => value.is_string(),
-        Some("integer") => value.is_u64() || value.is_i64(),
+        // JSON Schema counts 1.0 as an integer.
+        Some("integer") => value.as_f64().is_some_and(|number| number.fract() == 0.0),
         Some("boolean") => value.is_boolean(),
         Some("number") => value.is_number(),
         _ => false,
@@ -2148,13 +2149,18 @@ fn samples() -> Vec<Value> {
         json!(-1),
         json!(0),
         json!(1),
+        json!(-1.0),
+        json!(0.0),
+        json!(1.0),
         json!(1.5),
         json!(199),
         json!(200),
+        json!(200.0),
         json!(999),
         json!(1000),
         json!(65_535),
         json!(65_536),
+        json!(65_536.0),
         json!("x"),
         json!([]),
         json!({}),
@@ -2183,8 +2189,9 @@ fn least(input: &Value, file: &Path) -> Value {
     arguments
 }
 
-/// The arguments without each optional one that is null. Many clients send null for what they have
-/// no value for, so it means "not given", whatever the schema says.
+/// The arguments without each optional one that is null. The tools take null as "not given" on
+/// purpose, as many clients send it, and the schemas do not advertise it: the one known gap between
+/// what a schema allows and what its tool accepts.
 fn without_nulls(input: &Value, arguments: &Value) -> Value {
     let mut arguments = arguments.clone();
     if let Some(given) = arguments.as_object_mut() {
@@ -2245,4 +2252,98 @@ fn every_tool_accepts_what_its_schema_allows_and_nothing_else() {
     }
     assert!(faults.is_empty(), "{}", faults.join("\n"));
     client.close();
+}
+
+#[test]
+fn a_whole_number_may_be_written_as_a_decimal() {
+    let home = Home::new("decimals");
+    let file = whole_environment(&home, "named/first.json", &environment(FIRST, "First"));
+    let mut client = Client::new(home.command(&["--data-dir", "named"]));
+    let set = |more: Value| {
+        let mut arguments = json!({ "data": file, "method": "get", "path": "/test" });
+        for (name, value) in more.as_object().into_iter().flatten() {
+            arguments[name] = value.clone();
+        }
+        arguments
+    };
+
+    let more = json!({ "status": 201.0, "latency": 2.0, "response": 1.0 });
+    let done = client.structured("set_response", &set(more));
+    assert_eq!(done["response"]["number"], 1);
+    let saved = json_in(&file)["routes"][0]["responses"][0].take();
+    assert_eq!(
+        (&saved["statusCode"], &saved["latency"]),
+        (&json!(201), &json!(2))
+    );
+    let started = client.structured("start_mock", &json!({ "data": file, "port": 0.0 }));
+    assert_ne!(started["port"], 3000);
+    client.structured("get_requests", &json!({ "uuid": FIRST, "limit": 1.0 }));
+    let new = json!({ "data": home.path("named/new.json"), "name": "New", "port": 4000.0 });
+    assert_eq!(client.structured("create_mock", &new)["port"], 4000);
+
+    let before = std::fs::read(&file).ok();
+    for name in ["status", "latency", "response"] {
+        let (text, failed) = client.call("set_response", &set(json!({ "body": "", name: 1.5 })));
+        assert!(
+            failed && text.starts_with("Invalid arguments"),
+            "{name}: {text}"
+        );
+    }
+    assert_eq!(std::fs::read(&file).ok(), before);
+    client.close();
+}
+
+#[test]
+fn a_number_too_large_to_hold_is_refused_by_name() {
+    let home = Home::new("huge");
+    let file = whole_environment(&home, "named/first.json", &environment(FIRST, "First"));
+    let mut client = Client::new(home.command(&["--data-dir", "named"]));
+    let port = client.start(&file);
+    let before = std::fs::read(&file).ok();
+    let set = json!({ "data": file, "method": "get", "path": "/test", "body": "" });
+    let of_tool = [
+        ("get_requests", "limit", json!({ "uuid": FIRST })),
+        ("set_response", "response", set.clone()),
+        ("set_response", "latency", set.clone()),
+    ];
+
+    // The first is 2^64, one more than fits.
+    for number in [
+        "18446744073709551616",
+        "18446744073709551616.0",
+        "1e20",
+        "100000000000000000000.0",
+    ] {
+        let number: Value = serde_json::from_str(number).unwrap();
+        for (tool, name, arguments) in &of_tool {
+            let mut arguments = arguments.clone();
+            arguments[name] = number.clone();
+            let (text, failed) = client.call(tool, &arguments);
+            let named =
+                text.starts_with("Invalid arguments") && text.contains(&format!("`{name}`"));
+            assert!(failed && named, "{tool} {number}: {text}");
+        }
+    }
+    assert_eq!(std::fs::read(&file).ok(), before);
+
+    // The largest that fits.
+    client.structured("get_requests", &json!({ "uuid": FIRST, "limit": u64::MAX }));
+    let mut arguments = set.clone();
+    arguments["response"] = u64::MAX.into();
+    let (text, failed) = client.call("set_response", &arguments);
+    assert!(
+        failed && text.starts_with("The Route has 1 Response."),
+        "{text}"
+    );
+    let mut arguments = set;
+    arguments["latency"] = u64::MAX.into();
+    client.structured("set_response", &arguments);
+    assert_eq!(
+        json_in(&file)["routes"][0]["responses"][0]["latency"],
+        u64::MAX
+    );
+    // A request that has to wait that long does no harm.
+    let mut waiting = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    write!(waiting, "GET /test HTTP/1.1\r\nHost: localhost\r\n\r\n").unwrap();
+    assert_eq!(client.close(), "");
 }

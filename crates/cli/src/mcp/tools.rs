@@ -115,6 +115,8 @@ fn fingerprint(content: &[u8]) -> u64 {
     hasher.finish()
 }
 
+/// Reads the arguments of a tool. Null for an optional one means "not given", as many clients send
+/// it. That is tolerated on purpose, and the schemas do not advertise it.
 fn arguments<'a, T: Deserialize<'a>>(given: &'a Value) -> Result<T, String> {
     T::deserialize(given).map_err(|error| format!("Invalid arguments: {error}"))
 }
@@ -170,12 +172,15 @@ impl Mocks {
     pub(super) async fn call(&mut self, name: &str, given: &Value) -> Option<Result<Done, String>> {
         let tool = TOOLS.iter().find(|tool| tool.name == name)?;
         // A call without arguments is one with none.
-        let none = json!({});
-        let given = if given.is_null() { &none } else { given };
-        if let Err(error) = schema::check(&tool.input, given) {
+        let mut given = if given.is_null() {
+            json!({})
+        } else {
+            given.clone()
+        };
+        if let Err(error) = schema::check(&tool.input, &mut given) {
             return Some(Err(format!("Invalid arguments: {error}")));
         }
-        Some((tool.action)(self, given).await)
+        Some((tool.action)(self, &given).await)
     }
 
     fn list_folders(&self) -> String {
