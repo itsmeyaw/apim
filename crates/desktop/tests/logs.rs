@@ -846,7 +846,7 @@ fn export(rt: &mut Runtime<Window>, opener: &str, item: &str) {
 
 /// Agrees to an export with sensitive data. The save dialog, which comes at once, is answered with
 /// `file` or cancelled.
-fn confirm(rt: &mut Runtime<Window>, file: Option<&Path>) {
+fn agree(rt: &mut Runtime<Window>, file: Option<&Path>) {
     rt.click_by_role("button", "Export with sensitive data");
     rt.frame(1.0 / 60.0);
     save_as(rt, file);
