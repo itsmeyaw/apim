@@ -206,6 +206,8 @@ async fn a_reset_restarts_a_broadcast_for_the_clients_that_stay() {
 #[tokio::test]
 async fn a_reset_restarts_a_broadcast_that_nobody_hears() {
     for (mode, responses) in positions() {
+        // Tasks of the last round would be counted as idle ones.
+        until_tasks(0).await;
         let server = start(&[positioned(mode, &responses)], json!({})).await;
         let idle = tasks();
         let mut first = Client::get(server.address(), "/br").await;

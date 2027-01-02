@@ -470,6 +470,8 @@ async fn a_reset_restarts_a_broadcast_for_the_clients_that_stay() {
 #[tokio::test]
 async fn a_reset_restarts_a_broadcast_that_nobody_hears() {
     for (mode, responses) in positions() {
+        // Tasks of the last round would be counted as idle ones.
+        until_tasks(0).await;
         let server = start(&[positioned(mode, &responses)], json!({})).await;
         let idle = tasks();
         let mut first = connect(server.address(), "/br").await;
@@ -545,6 +547,8 @@ async fn a_state_purge_keeps_the_position_of_a_broadcast() {
     let purge = "POST /mockoon-admin/state/purge HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\
         Authorization: Bearer test-token\r\nContent-Length: 0\r\n\r\n";
     for (mode, responses) in positions() {
+        // Tasks of the last round would be counted as idle ones.
+        until_tasks(0).await;
         let routes = [positioned(mode, &responses)];
         let server = start_with(environment(&routes, json!({})), options.clone()).await;
         let idle = tasks();
