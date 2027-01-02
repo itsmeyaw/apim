@@ -17,7 +17,7 @@ use mockaw_desktop::state::{
 use mockaw_desktop::{Launch, Places, Window};
 use rune::{Color, ElementInfo, Env, Key, Mods, Runtime};
 use serde_json::{Value, json};
-use ui::{click, loaded, overview, press, retype, step, tab, tap, type_text, view};
+use ui::{click, loaded, overview, press, retype, settle, step, tab, tap, type_text, view};
 
 const HELLO: &str = "11111111-1111-4111-8111-111111111111";
 const THINGS: &str = "55555555-5555-4555-8555-555555555555";
@@ -95,12 +95,6 @@ fn open_settings(rt: &mut Runtime<Window>) {
     // Not by its shortcut, which is in the system's menu on macOS.
     click(rt, "button", "Settings");
     settle(rt);
-}
-
-fn settle(rt: &mut Runtime<Window>) {
-    for _ in 0..60 {
-        rt.frame(1.0 / 60.0);
-    }
 }
 
 #[expect(clippy::panic, reason = "a test helper fails the test")]
