@@ -253,6 +253,9 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
   where Node may still guess one. Local time comes from the system's time zone data.
 - Years after 9999 and before -9999 are invalid dates.
 - In a request body, a multipart field name may have 32 parts and XML may nest 100 elements.
+- The fields `a[k]` and `a` in turn, in a query string or a form, nest one level deeper at each `a`,
+  but at most five times, and the value of each further `a` is then added to the outermost object under
+  a number; Mockoon nests them once at most.
 
 ## `start`
 
