@@ -2,7 +2,6 @@
 //! asked to, and leaves the rest of the file as it was.
 
 use std::fs;
-use std::hash::{DefaultHasher, Hasher as _};
 use std::path::Path;
 
 use mockaw_core::{
@@ -12,7 +11,8 @@ use mockaw_server::{route_path, sendable_header, sendable_status};
 use serde::{Deserialize, de::IntoDeserializer as _};
 use serde_json::{Value, json};
 
-use super::{Done, Mocks, read, routes};
+use super::schema::{changes, kind, method, object, path, route, told};
+use super::{Done, Mocks, Tool, arguments, fingerprint, read, routes};
 use crate::strict;
 
 /// The Routes named when the one asked for is not there.
@@ -33,8 +33,8 @@ struct NewHeader {
 }
 
 #[derive(Deserialize)]
-pub(super) struct Set {
-    pub(super) data: String,
+struct Set {
+    data: String,
     method: String,
     path: String,
     #[serde(default)]
@@ -47,18 +47,92 @@ pub(super) struct Set {
     latency: Option<u64>,
 }
 
+/// What the tool gives.
+fn done() -> Value {
+    object(
+        json!({
+            "action": told("string", "added or changed"),
+            "route": object(
+                json!({
+                    "uuid": kind("string"),
+                    "method": kind("string"),
+                    "path": kind("string"),
+                }),
+                &["uuid", "method", "path"],
+            ),
+            "response": object(
+                json!({
+                    "number": kind("integer"),
+                    "uuid": kind("string"),
+                    "status": kind("integer"),
+                }),
+                &["number", "uuid", "status"],
+            ),
+            "running": told("boolean", "Whether a running mock answers this way now"),
+            "note": told("string", "What may not be as expected"),
+        }),
+        &["action", "route", "response", "running"],
+    )
+}
+
+pub(super) fn tool() -> Tool {
+    Tool {
+        name: "set_response",
+        description: "Changes the status, headers, body or latency of one Response of a \
+             Route of a local Environment File, named by method and path. With \
+             `add: true` it adds that Route instead; without it, a method and path \
+             that no Route has is refused. Writes the file, keeping the rest of it, \
+             and a mock running from it answers the new way at once. Refused if the \
+             file changed on disk since it was read."
+            .to_owned(),
+        input: object(
+            json!({
+                "data": told(
+                    "string",
+                    "Absolute path of the Environment File, as list_mocks gives it",
+                ),
+                "method": method(),
+                "path": path(),
+                "add": told(
+                    "boolean",
+                    "Add a new Route with this method and path. Without it none is added. \
+                     With it, a Route that is there already is left as it is",
+                ),
+                "route": route(),
+                "response": told(
+                    "string",
+                    "Which Response, if the Route has several: its number from 1, label or UUID",
+                ),
+                "status": told("integer", "HTTP status code"),
+                "headers": {
+                    "type": "array",
+                    "items": object(
+                        json!({ "key": kind("string"), "value": kind("string") }),
+                        &["key", "value"],
+                    ),
+                    "description": "All headers of the Response; those not named are removed",
+                },
+                "body": told(
+                    "string",
+                    "The body, as text, in the place of a file or Data Bucket if the \
+                     Response had one. It may use Handlebars Templates such as \
+                     {{urlParam 'id'}}",
+                ),
+                "latency": told("integer", "Milliseconds to wait before answering"),
+            }),
+            &["data", "method", "path"],
+        ),
+        output: done(),
+        annotations: changes(true, false),
+        action: |mocks, given| Box::pin(async move { mocks.set(&arguments::<Set>(given)?) }),
+    }
+}
+
 /// What [`Set::apply`] did.
 struct Applied {
     added: bool,
     route: String,
     response: String,
-}
-
-/// Content that a file had, to tell whether it has changed since.
-pub(super) fn fingerprint(content: &[u8]) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    hasher.write(content);
-    hasher.finish()
 }
 
 /// The first property of `old` that `new` does not hold as it was. `new` may hold more.
@@ -354,7 +428,7 @@ fn checked(before: &str, environment: &Environment) -> Result<String, String> {
 }
 
 impl Mocks {
-    pub(super) fn set(&mut self, asked: &Set) -> Result<Done, String> {
+    fn set(&mut self, asked: &Set) -> Result<Done, String> {
         let data = &asked.data;
         let file = self.allowed(data)?;
         let failed = |error: String| format!("cannot change {data}: {error}");
