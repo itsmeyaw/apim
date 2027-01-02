@@ -533,20 +533,26 @@ mod tests {
     #[test]
     fn a_helper_moves_when_it_is_asked_for_much() {
         for call in [
-            "len (padStart 'x' 9000)",
-            "len (padEnd 'x' '9000')",
-            "len (faker 'string.alpha' 9000)",
-            "len (faker 'string.alpha' '9000')",
-            "len (faker 'string.alpha' length=9000)",
-            "len (faker 'string.alpha' length=(object min=9000 max=9001))",
-            "len (faker 'lorem.words' (object min=9000 max=9001))",
-            "len (faker 'internet.password' length=2000)",
-            "len (faker 'lorem.paragraphs' 1000)",
-            "len (faker 'helpers.fromRegExp' '[a-z]{9000}')",
-            "len (faker 'helpers.fake' (concat 'a {' '{string.alpha(9000)}' '}'))",
-            "len (faker 'helpers.uniqueArray' (split (padEnd '' 2000 'a ')) 1)",
+            "padStart 'x' 9000",
+            "padEnd 'x' '9000'",
+            "faker 'string.alpha' 9000",
+            "faker 'string.alpha' '9000'",
+            "faker 'string.alpha' length=9000",
+            "faker 'string.alpha' length=(object min=9000 max=9001)",
+            "faker 'lorem.words' (object min=9000 max=9001)",
+            "faker 'internet.password' length=2000",
+            "faker 'system.fileName' extensionCount=1000",
+            "faker 'lorem.paragraphs' 1000",
+            "faker 'helpers.fromRegExp' '[a-z]{9000}'",
+            "faker 'helpers.fake' (concat 'a {' '{string.alpha(9000)}' '}')",
+            "faker 'helpers.uniqueArray' (split (padEnd '' 2000 'a ')) 1",
         ] {
-            assert!(moves(call) > 0, "{call}");
+            let source = format!("{{{{#repeat 1}}}}{{{{len ({call})}}}}{{{{/repeat}}}}");
+            let (length, moves) = rendered(&source);
+            let length: usize = length.trim().parse().expect("a length");
+
+            // `len` moves too if what it gets is large.
+            assert!(moves > usize::from(length > WORKER_SIZE), "{call}");
         }
     }
 
