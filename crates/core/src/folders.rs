@@ -2,7 +2,7 @@
 
 use std::ffi::OsString;
 use std::fs::{self, File, Metadata, OpenOptions};
-use std::io::{self, Read as _};
+use std::io::{self, ErrorKind, Read as _};
 use std::path::{Path, PathBuf};
 
 /// Names the app's folder for its own files.
@@ -54,16 +54,33 @@ const TRIES: usize = 3;
 /// is more than `largest` bytes.
 ///
 /// The path may lead elsewhere since it was checked, so the file that was opened is the one that is
-/// looked at, and only that one is read.
+/// looked at, and only that one is read. Linux tells where that is in `/proc`, without which nothing
+/// is read.
 pub fn read_real_file(file: &Path, largest: usize) -> io::Result<Option<Vec<u8>>> {
+    read_opened(file, largest, open_real)
+}
+
+/// [`read_real_file`] for where nobody set the folders that may be read: without `/proc` it checks
+/// the file less strictly.
+pub fn read_real_file_anyway(file: &Path, largest: usize) -> io::Result<Option<Vec<u8>>> {
+    match read_real_file(file, largest) {
+        Err(error) if error.kind() == ErrorKind::Unsupported => {
+            read_opened(file, largest, open_and_compare)
+        }
+        read => read,
+    }
+}
+
+/// `open` gives `None` if another file is at the path by now.
+fn read_opened(
+    file: &Path,
+    largest: usize,
+    open: fn(&Path) -> io::Result<Option<File>>,
+) -> io::Result<Option<Vec<u8>>> {
     for _ in 0..TRIES {
-        let opened = open_at_once(file)?;
-        if !opened.metadata()?.is_file() {
-            return Err(io::Error::other("it is not a file"));
-        }
-        if !is_at(&opened, file)? {
+        let Some(opened) = open(file)? else {
             continue;
-        }
+        };
         let mut content = Vec::new();
         // One byte more tells that there is more.
         let most = (largest as u64).saturating_add(1);
@@ -73,36 +90,76 @@ pub fn read_real_file(file: &Path, largest: usize) -> io::Result<Option<Vec<u8>>
     Err(io::Error::other("another file took its place"))
 }
 
-/// Opens a file to read it, without waiting for the other end of a pipe or for a device.
-fn open_at_once(file: &Path) -> io::Result<File> {
+fn must_be_file(opened: &File) -> io::Result<()> {
+    if opened.metadata()?.is_file() {
+        Ok(())
+    } else {
+        Err(io::Error::other("it is not a file"))
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+use open_and_compare as open_real;
+
+#[cfg(target_os = "linux")]
+fn open_real(path: &Path) -> io::Result<Option<File>> {
+    open_by_handle(path, Path::new("/proc/self/fd"))
+}
+
+/// Takes hold of what is at `path`, which opens no device and waits for nothing, and opens that for
+/// reading only once it is known to be the file meant. `handles` has a link for each open file.
+#[cfg(target_os = "linux")]
+fn open_by_handle(path: &Path, handles: &Path) -> io::Result<Option<File>> {
+    use std::os::fd::AsRawFd as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+
+    let held = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_PATH)
+        .open(path)?;
+    must_be_file(&held)?;
+    let handle = handles.join(held.as_raw_fd().to_string());
+    // One look, so that nothing can change in between.
+    let place = fs::read_link(&handle).map_err(|error| {
+        let reason = format!("cannot tell which file was opened, as /proc cannot be read: {error}");
+        io::Error::new(ErrorKind::Unsupported, reason)
+    })?;
+    // Leads to what is held, whatever is at the path now.
+    is_spelling(&place, path)
+        .then(|| File::open(handle))
+        .transpose()
+}
+
+/// Whether both are the same but for upper and lower case, which some file systems ignore.
+///
+/// Safe enough where it is not ignored: only a twin of an allowed folder, such as `Mocks` beside
+/// `mocks`, could be taken for it.
+#[cfg(target_os = "linux")]
+fn is_spelling(place: &Path, path: &Path) -> bool {
+    let lower = |path: &Path| path.to_str().map(str::to_lowercase);
+    place == path || lower(place).is_some_and(|place| Some(place) == lower(path))
+}
+
+/// Opens the file at `path` and then looks whether it is the one there.
+fn open_and_compare(path: &Path) -> io::Result<Option<File>> {
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt as _;
+        // So that it waits neither for the other end of a pipe nor for a device.
         let flags = libc::O_NONBLOCK | libc::O_NOCTTY;
-        // No part of the path may be a link, which leaves `is_at` nothing to find.
+        // No part of the path may be a link, which leaves nothing to find below.
         #[cfg(target_os = "macos")]
         let flags = flags | libc::O_NOFOLLOW_ANY;
         options.custom_flags(flags);
     }
-    options.open(file)
-}
-
-/// Whether `opened` is what is at `path` now, with no link on the way.
-fn is_at(opened: &File, path: &Path) -> io::Result<bool> {
-    // The system knows where an open file is. One look, so that nothing can change in between.
-    #[cfg(target_os = "linux")]
-    {
-        use std::os::fd::AsRawFd as _;
-        if let Ok(place) = fs::read_link(format!("/proc/self/fd/{}", opened.as_raw_fd())) {
-            return Ok(place == path);
-        }
-    }
+    let opened = options.open(path)?;
+    must_be_file(&opened)?;
     // shortcut: a program that swaps a folder for a link between these looks, and back, is not
     // noticed. Use `std::fs::Dir` once it is stable.
     let same = is_same(&opened.metadata()?, &fs::symlink_metadata(path)?);
-    Ok(same && fs::canonicalize(path)? == path)
+    Ok((same && fs::canonicalize(path)? == path).then_some(opened))
 }
 
 #[cfg(unix)]
@@ -118,4 +175,37 @@ fn is_same(one: &Metadata, other: &Metadata) -> bool {
     use std::os::windows::fs::MetadataExt as _;
     let marks = |of: &Metadata| (of.creation_time(), of.last_write_time(), of.file_size());
     marks(one) == marks(other)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use std::io::ErrorKind;
+    use std::path::Path;
+
+    use super::{is_spelling, open_and_compare, open_by_handle, read_opened};
+
+    #[test]
+    fn without_proc_a_file_is_only_read_where_no_folders_are_set() {
+        let file = std::env::current_exe().and_then(std::fs::canonicalize);
+        let file = file.expect("a file");
+
+        let refused = open_by_handle(&file, Path::new("/missing")).expect_err("refused");
+
+        assert_eq!(refused.kind(), ErrorKind::Unsupported);
+        assert!(refused.to_string().contains("/proc cannot be read"));
+        let read = read_opened(&file, usize::MAX, open_and_compare).expect("reads");
+        assert!(read.is_some_and(|content| !content.is_empty()));
+    }
+
+    #[test]
+    fn a_place_may_differ_from_the_path_in_upper_and_lower_case_only() {
+        let same = |place: &str, path: &str| is_spelling(Path::new(place), Path::new(path));
+
+        assert!(same("/mnt/c/Mocks/Ä.json", "/mnt/c/mocks/ä.JSON"));
+        assert!(!same("/mnt/c/mocks/a.json", "/mnt/c/mocks/b.json"));
+        assert!(!same(
+            "/mnt/c/mocks/a.json (deleted)",
+            "/mnt/c/mocks/a.json"
+        ));
+    }
 }

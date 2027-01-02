@@ -6,7 +6,9 @@ use std::path::Path;
 use std::time::Instant;
 
 use mockaw_core::openapi::{self, ImportError, LoadReference, is_specification};
-use mockaw_core::{Environment, Explained, OpenError, Opened};
+use mockaw_core::{
+    Environment, Explained, OpenError, Opened, read_real_file, read_real_file_anyway,
+};
 
 use crate::client::fetch_text;
 use crate::specification::{MAX_BYTES, is_url, reference_loader};
@@ -62,7 +64,8 @@ pub enum OpenFailure {
 pub enum References {
     Ignored,
     Followed,
-    /// Followed, but to nothing of more than so many bytes.
+    /// Followed for someone who set the folders that may be read: to nothing of more than so many
+    /// bytes, and to no file that cannot be told to be in them.
     FollowedUpTo(usize),
 }
 
@@ -140,12 +143,15 @@ fn parse(
         Ok(opened) => return Ok(OpenedFile::environment_file(opened, text)),
         Err(error) => error,
     };
-    let largest = match references {
-        References::Ignored => None,
-        References::Followed => Some(MAX_BYTES),
-        References::FollowedUpTo(largest) => Some(largest),
+    let load = |largest, read_file| {
+        let text = text.clone();
+        Some(reference_loader(from, text, started, largest, read_file))
     };
-    let mut load = largest.map(|largest| reference_loader(from, text.clone(), started, largest));
+    let mut load = match references {
+        References::Ignored => None,
+        References::Followed => load(MAX_BYTES, read_real_file_anyway),
+        References::FollowedUpTo(largest) => load(largest, read_real_file),
+    };
     let load = load.as_mut().map(|load| load as &mut LoadReference<'_>);
     match openapi::import(&text, load) {
         Ok(imported) => Ok(OpenedFile {

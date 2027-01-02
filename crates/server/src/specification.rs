@@ -1,20 +1,20 @@
 //! Where `OpenAPI` specifications are read from: paths and URLs, and what their `$ref`s name.
 
 use std::collections::HashMap;
-use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
+use std::{fs, io};
 
 use http_body_util::LengthLimitError;
 pub use mockaw_core::openapi::is_url;
 use mockaw_core::openapi::{Document, referenced_file};
-use mockaw_core::read_real_file;
 use tokio::runtime::Handle;
 
 use crate::client::{FetchError, fetch_within, resolve_url};
 
-/// What one import may load, the specification included. Large published specifications are some
-/// tens of MiB, and split ones have some hundreds of files.
+/// What one import may load. The specification takes its part of it, but is not refused for its own
+/// size, as it is in memory already. Large published specifications are some tens of MiB, and split
+/// ones have some hundreds of files.
 pub(crate) const MAX_BYTES: usize = 100 * 1024 * 1024;
 const MAX_DOCUMENTS: usize = 1000;
 const MAX_TIME: Duration = Duration::from_secs(120);
@@ -47,12 +47,16 @@ fn too_late() -> String {
 /// the limits of the whole import. No document of more than `largest` bytes is loaded, and none
 /// twice, the specification included.
 ///
+/// `read_file` reads a file of at most so many bytes: [`mockaw_core::read_real_file`], or
+/// [`mockaw_core::read_real_file_anyway`] where nobody set the folders that may be read.
+///
 /// Call it on a tokio runtime, and use what it returns on a thread that may wait for that runtime.
 pub fn reference_loader(
     specification: &str,
     text: String,
     started: Instant,
     largest: usize,
+    read_file: fn(&Path, usize) -> io::Result<Option<Vec<u8>>>,
 ) -> impl FnMut(Option<&str>, &str) -> Result<Document, String> + Send + use<> {
     let specification = specification.to_owned();
     let runtime = Handle::current();
@@ -102,7 +106,7 @@ pub fn reference_loader(
             }
         };
         let content = if let Some(file) = file {
-            let content = read_real_file(&file, most).map_err(|error| error.to_string())?;
+            let content = read_file(&file, most).map_err(|error| error.to_string())?;
             String::from_utf8(content.ok_or_else(over)?).map_err(|error| error.to_string())?
         } else {
             let fetched = fetch_within(&location, None, most, time_left);
