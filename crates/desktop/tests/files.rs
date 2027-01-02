@@ -1070,3 +1070,51 @@ fn quitting_without_saving_leaves_the_queued_writes_undone() {
     let kind = fs::metadata(&bank_file).expect("still there").file_type();
     assert!(kind.is_fifo(), "the file was written after all");
 }
+
+#[test]
+fn a_change_that_cannot_be_served_stops_the_mock_server_and_says_why() {
+    let folder = Folder::new();
+    let (mut rt, file) = shop_window(&folder);
+    let shop_id = id(&rt.state, "Shop");
+    send(&mut rt, Action::Server(ServerAction::Start(shop_id)));
+    wait(&mut rt, "the start", |w| {
+        matches!(named(w, "Shop").server, Server::Running { .. })
+    });
+    let before = port(&rt.state, "Shop");
+    let mut client = std::net::TcpStream::connect(("127.0.0.1", before)).expect("connects");
+    let patience = Some(Duration::from_secs(5));
+    client.set_read_timeout(patience).expect("a time limit");
+
+    // Held to the end, so that the port stays in use.
+    let taken = TcpListener::bind("127.0.0.1:0").expect("a port");
+    let busy = taken.local_addr().expect("an address").port();
+    let mut theirs: Value = serde_json::from_str(&with_body(&file, "theirs")).expect("JSON");
+    theirs["port"] = busy.into();
+    fs::write(&file, theirs.to_string()).expect("their change");
+    wait(&mut rt, "the failure", |w| {
+        matches!(named(w, "Shop").server, Server::Failed(_))
+    });
+
+    // What was served before is not served again, as in Mockoon's app. Its port may be another
+    // program's by now, so its connection tells that it is gone.
+    let gone = match client.read(&mut [0]) {
+        Ok(read) => read == 0,
+        Err(error) => error.kind() == std::io::ErrorKind::ConnectionReset,
+    };
+    assert!(gone, "the old one still holds its connection");
+    let reason = format!("Port {busy} is already in use");
+    assert_eq!(
+        named(&rt.state, "Shop").server,
+        Server::Failed(reason.clone())
+    );
+    assert!(shown(&rt).contains(&reason));
+
+    on_a_free_port(&mut rt);
+    send(&mut rt, Action::Server(ServerAction::Start(shop_id)));
+    wait(&mut rt, "the start", |w| {
+        matches!(named(w, "Shop").server, Server::Running { .. })
+    });
+    let answer = get(port(&rt.state, "Shop"), "/hello").expect("an answer");
+    assert!(answer.ends_with("theirs"), "{answer}");
+    assert!(!shown(&rt).contains(&reason));
+}

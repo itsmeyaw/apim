@@ -47,7 +47,7 @@ pub use mockaw_core::AS_WRITTEN;
 pub use proxy::without_credentials;
 pub use response::{BINARY_BODY, not_found_page, sendable_header, sendable_status};
 pub use routing::{first_route, path_problem, route_path};
-pub use server::{MockServer, Options, StartError};
+pub use server::{MockServer, Options, STOP_LIMIT, StartError};
 pub use specification::{is_url, reference_loader};
 pub use template::{
     HELPER_NAMES, TagRole, Unknown, reads_request, template_tags, unknown_in_template,

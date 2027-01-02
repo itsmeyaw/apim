@@ -10,7 +10,7 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
 
-use crate::support::{Reply, Server, environment, route, send, start_with};
+use crate::support::{Reply, Server, environment, restart, route, send, start_with};
 
 const TOKEN: &str = "test-token";
 
@@ -169,14 +169,10 @@ async fn a_restart_keeps_the_token_and_the_logs() {
     server.get("/test").await;
     let token = server.server.admin_token().expect("token").to_owned();
 
-    let restarted = server
-        .server
-        .restart(environment(&routes, json!({})), Duration::from_secs(5))
-        .await
-        .expect("restarts");
+    let restarted = restart(server, environment(&routes, json!({})), Options::default()).await;
 
-    assert_eq!(restarted.admin_token(), Some(token.as_str()));
-    assert_eq!(restarted.transactions().list().len(), 1);
+    assert_eq!(restarted.server.admin_token(), Some(token.as_str()));
+    assert_eq!(restarted.server.transactions().list().len(), 1);
 }
 
 #[tokio::test]

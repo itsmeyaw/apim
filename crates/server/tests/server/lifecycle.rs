@@ -3,7 +3,7 @@
 use std::net::TcpListener;
 use std::time::{Duration, Instant};
 
-use crate::support::{environment, route, send, start, start_with};
+use crate::support::{environment, restart, route, send, start, start_with};
 use mockaw_server::{AdminApi, Event, MockServer, Options, StartError, fetch_text};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -143,16 +143,11 @@ async fn restarting_serves_the_new_environment_with_the_same_events() {
     let server = start(&[route("get", "x", "old")], json!({ "port": port })).await;
     let changed = environment(&[route("get", "x", "new")], json!({ "port": port }));
 
-    let restarted = server
-        .server
-        .restart(changed, SOON)
-        .await
-        .expect("restarts");
+    let restarted = restart(server, changed, Options::default()).await;
 
     assert_eq!(restarted.address().port(), port);
-    let request = "GET /x HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n";
-    assert_eq!(send(restarted.address(), request).await.text(), "new");
-    assert_eq!(server.events.lock().expect("lock").len(), 1);
+    assert_eq!(restarted.get("/x").await.text(), "new");
+    assert_eq!(restarted.events.lock().expect("lock").len(), 1);
 }
 
 #[tokio::test]

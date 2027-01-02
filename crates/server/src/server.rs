@@ -1,4 +1,4 @@
-//! Starting, stopping and restarting a Mock Server.
+//! Starting and stopping a Mock Server.
 
 use std::io;
 use std::net::SocketAddr;
@@ -22,6 +22,10 @@ use crate::template::{Globals, Scope, Seeds, Settings, Templates};
 use crate::tls;
 use crate::transaction::{MAX_TRANSACTIONS, Transactions};
 use crate::websocket::Sockets;
+
+/// What the apps give [`MockServer::stop`]. Mockoon gives a server no time; requests in progress get
+/// a moment here.
+pub const STOP_LIMIT: Duration = Duration::from_secs(1);
 
 /// Settings of a Mock Server that are not part of the Environment File.
 #[derive(Clone, Debug)]
@@ -482,7 +486,7 @@ impl MockServer {
         self.live.options.admin_api.as_ref().and_then(admin::token)
     }
 
-    /// The requests received and their answers. Kept across [`MockServer::restart`].
+    /// The requests received and their answers. [`MockServer::start_with`] can go on with them.
     pub fn transactions(&self) -> &Arc<Transactions> {
         &self.live.transactions
     }
@@ -495,20 +499,6 @@ impl MockServer {
             // Waits until the listener and the connections are dropped.
             drop((&mut self.accepting).await);
         }
-    }
-
-    /// Stops, then starts `environment` with the same options, events, token and Transactions.
-    /// What [`MockServer::start`] says of `events` still holds.
-    pub async fn restart(
-        self,
-        environment: Environment,
-        limit: Duration,
-    ) -> Result<Self, StartError> {
-        let options = self.live.options.clone();
-        let events = Arc::clone(&self.live.events);
-        let transactions = Arc::clone(&self.live.transactions);
-        self.stop(limit).await;
-        Self::spawn(environment, options, events, transactions).await
     }
 }
 
