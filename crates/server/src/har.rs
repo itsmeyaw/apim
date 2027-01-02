@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use crate::request::percent_decode;
 use crate::response::{BINARY_BODY, encode_url};
+use crate::shown_url::{bare_reference, sent_url};
 use crate::transaction::{
     Body, Decoded, Headers, MAX_STORED_BODY, Transaction, readable, redact_header,
 };
@@ -277,86 +278,6 @@ fn url(transaction: &Transaction, origin: &str, sensitive: bool) -> Option<Strin
         url.push_str(&encode_url(&transaction.query));
     }
     Some(url)
-}
-
-/// The scheme of a URL, if it has one.
-fn scheme(url: &str) -> Option<&str> {
-    let (scheme, _) = url.split_once(':')?;
-    let first = scheme.starts_with(|c: char| c.is_ascii_alphabetic());
-    let rest = |c: char| c.is_ascii_alphanumeric() || "+.-".contains(c);
-    (first && scheme.chars().all(rest)).then_some(scheme)
-}
-
-fn http(scheme: &str) -> bool {
-    scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")
-}
-
-/// The host and port of an authority, without user name and password. `None` if that is not what is
-/// left, as when an unescaped `/` in a password ended the authority early.
-fn host_of(authority: &str) -> Option<&str> {
-    let host = authority.rsplit('@').next()?;
-    let (name, port) = match host.strip_prefix('[') {
-        Some(rest) => rest.split_once(']')?,
-        None => host.split_at(host.find(':').unwrap_or(host.len())),
-    };
-    let port = match port.strip_prefix(':') {
-        Some(number) => number.chars().all(|c| c.is_ascii_digit()),
-        None => port.is_empty(),
-    };
-    (port && !name.is_empty()).then_some(host)
-}
-
-/// Splits what follows `//` into the host and port, and the rest, without its fragment.
-fn authority_and_rest(url: &str) -> Option<(&str, &str)> {
-    let url = url.split('#').next().unwrap_or_default();
-    let end = url.find(['/', '\\', '?']).unwrap_or(url.len());
-    let (authority, rest) = url.split_at(end);
-    Some((host_of(authority)?, rest))
-}
-
-/// The URL a Callback was sent to, without user name, password and fragment.
-fn sent_url(url: &str, sensitive: bool) -> Option<String> {
-    let (scheme, rest) = url.trim().split_once("://")?;
-    if !http(scheme) {
-        return None;
-    }
-    let (host, mut rest) = authority_and_rest(rest)?;
-    if !sensitive {
-        rest = rest.split('?').next().unwrap_or_default();
-    }
-    let slash = if rest.starts_with('/') { "" } else { "/" };
-    let scheme = scheme.to_ascii_lowercase();
-    Some(format!("{scheme}://{host}{slash}{}", encode_url(rest)))
-}
-
-/// A `Referer` or `Location` without its credentials, query and fragment.
-fn bare_reference(value: &str) -> String {
-    let reference: String = value
-        .chars()
-        .filter(|c| !matches!(c, '\t' | '\r' | '\n'))
-        .collect();
-    let reference = reference.trim();
-    let slash = |c: char| c == '/' || c == '\\';
-    let mut start = reference.chars();
-    let authority_only = start.next().is_some_and(slash) && start.next().is_some_and(slash);
-    let scheme = scheme(reference);
-    if !authority_only && scheme.is_none() {
-        let end = reference.find(['?', '#']).unwrap_or(reference.len());
-        return reference[..end].to_owned();
-    }
-    let hidden = || "[REDACTED]".to_owned();
-    if scheme.is_some_and(|scheme| !http(scheme)) {
-        return hidden();
-    }
-    let after = scheme.map_or(reference, |scheme| &reference[scheme.len() + 1..]);
-    let after = after.trim_start_matches(slash);
-    let Some((host, rest)) = authority_and_rest(after) else {
-        return hidden();
-    };
-    let path = rest.split('?').next().unwrap_or_default();
-    let path = if path.is_empty() { "/" } else { path };
-    let prefix = scheme.map_or_else(String::new, |s| format!("{}:", s.to_ascii_lowercase()));
-    format!("{prefix}//{host}{path}")
 }
 
 /// A name for the file of one request: its method and path.
