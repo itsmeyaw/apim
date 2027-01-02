@@ -5,7 +5,7 @@
 //! in single quotes, where a shell reads nothing.
 
 use mockaw_core::{Method, Route, RouteType};
-use mockaw_server::{MAX_STORED_BODY, Transaction, readable};
+use mockaw_server::{MAX_STORED_BODY, Transaction};
 
 fn quoted(argument: &str) -> String {
     format!("'{}'", argument.replace('\'', r"'\''"))
@@ -55,9 +55,8 @@ pub(super) fn command(transaction: &Transaction, origin: &str) -> Result<String,
                         .to_owned(),
                 );
             }
-            readable(&decoded.bytes, false)
-                .ok_or("The request's body is binary, which a command cannot hold.")?
-                .to_owned()
+            let binary = "The request's body is binary, which a command cannot hold.";
+            decoded.text().ok_or(binary)?.to_owned()
         }
         None => String::new(),
     };

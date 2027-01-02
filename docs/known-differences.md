@@ -487,6 +487,8 @@ A Route made from a Transaction gives the same status, headers and body again.
   placeholder.
 - A body of which only the first 64 KiB were kept, or one sent from a file, is refused with the
   reason. Mockoon records the cut or missing text.
+- A body whose text is `#######BINARY-CONTENT#######` is shown, copied and exported as that text.
+  Mockoon takes it for a file, as it marks those with the same text.
 - A request that a Route answered gets the new Route in front of it, so that the new one answers.
 - Headers of the connection (such as `Connection` and `Transfer-Encoding`) are left out.
 - Recording makes no Route for a request that a Route answered. Mockoon makes one unless a Route with

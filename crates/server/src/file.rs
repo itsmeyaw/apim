@@ -16,7 +16,7 @@ use tokio::io::{AsyncRead as _, ReadBuf};
 use tokio::task::spawn_blocking;
 
 use crate::request_data::RequestData;
-use crate::response::{self, BoxError, Response};
+use crate::response::{self, BoxError, Response, Shown};
 use crate::template::{Scope, Templates};
 
 /// The largest file that is read as a Template, as much as a Template may give.
@@ -428,7 +428,7 @@ pub(crate) fn stream(
         file: tokio::fs::File::from_std(file),
         left: length,
     };
-    response::binary(status, std::mem::take(headers), body.boxed())
+    response::boxed(status, std::mem::take(headers), body.boxed(), Shown::File)
 }
 
 /// The next `left` bytes of a file, read a chunk at a time off the runtime's workers.

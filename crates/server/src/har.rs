@@ -11,11 +11,9 @@ use jiff::Timestamp;
 use serde_json::{Value, json};
 
 use crate::request::percent_decode;
-use crate::response::{BINARY_BODY, encode_url};
+use crate::response::encode_url;
 use crate::shown_url::{bare_reference, sent_url};
-use crate::transaction::{
-    Body, Decoded, Headers, MAX_STORED_BODY, Transaction, readable, redact_header,
-};
+use crate::transaction::{Body, Decoded, Headers, MAX_STORED_BODY, Transaction, redact_header};
 
 /// How much of the path a file name takes, as in Mockoon.
 const NAMED: usize = 80;
@@ -179,7 +177,7 @@ fn put_content(content: &mut Value, transaction: &Transaction, cut: &mut usize) 
         return;
     };
     let decoded = put_body(content, body, cut);
-    let size = if *decoded.bytes == *BINARY_BODY.as_bytes() {
+    let size = if decoded.file {
         // Only marked: the file itself was never held.
         if bodiless { Some(0) } else { declared }
     } else if !decoded.cut {
@@ -196,7 +194,7 @@ fn put_content(content: &mut Value, transaction: &Transaction, cut: &mut usize) 
 /// about what is missing. Returns what was kept of it.
 fn put_body<'a>(object: &mut Value, body: &'a Body, cut: &mut usize) -> Decoded<'a> {
     let decoded = body.decode(MAX_STORED_BODY);
-    let text = readable(&decoded.bytes, decoded.cut);
+    let text = decoded.text();
     if let Some(text) = text {
         object["text"] = text.into();
     }

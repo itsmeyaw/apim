@@ -1,4 +1,5 @@
-//! Keeping a Transaction once both its bodies are known, without holding up a streamed one.
+//! Recording a request and its answer, from the start to the end: those a Mock Server receives and
+//! the Callbacks it sends. A streamed answer is not held up.
 
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -7,13 +8,14 @@ use std::time::{Instant, SystemTime};
 
 use http_body_util::BodyExt as _;
 use hyper::body::{Body, Bytes, Frame, SizeHint};
-use hyper::header;
+use hyper::header::{self, HeaderValue};
+use hyper::http::request::Parts;
 
 use crate::events::Event;
 use crate::handler::Shared;
-use crate::response::{Response, Streamed};
+use crate::response::{Answer, Outgoing, Response, Shown};
 use crate::server::Live;
-use crate::transaction::{self, MAX_STORED_BODY, Transaction};
+use crate::transaction::{self, Headers, MAX_STORED_BODY, Matched, Transaction, new_uuid};
 
 /// The start of a body, as much as a Transaction keeps and one byte more.
 #[derive(Default)]
@@ -28,7 +30,7 @@ pub(crate) struct Copied {
 pub(crate) type Copy = Arc<Mutex<Copied>>;
 
 impl Copied {
-    fn add(&mut self, data: &[u8]) {
+    pub(crate) fn add(&mut self, data: &[u8]) {
         self.length += data.len();
         let room = (MAX_STORED_BODY + 1).saturating_sub(self.bytes.len());
         self.bytes.extend_from_slice(&data[..data.len().min(room)]);
@@ -45,10 +47,15 @@ impl Copied {
         Arc::new(Mutex::new(copied))
     }
 
-    fn body(copy: &Copy, encoding: Option<header::HeaderValue>) -> transaction::Body {
-        let mut copied = lock(copy);
-        let bytes = Bytes::from(std::mem::take(&mut copied.bytes));
-        let length = copied.complete.then_some(copied.length);
+    /// The body, after all of it was added.
+    pub(crate) fn end(mut self, encoding: Option<HeaderValue>) -> transaction::Body {
+        self.complete = true;
+        self.body(encoding)
+    }
+
+    fn body(&mut self, encoding: Option<HeaderValue>) -> transaction::Body {
+        let bytes = Bytes::from(std::mem::take(&mut self.bytes));
+        let length = self.complete.then_some(self.length);
         transaction::Body::new(bytes, length, encoding)
     }
 }
@@ -134,39 +141,121 @@ impl<B> Drop for Tee<B> {
     }
 }
 
-/// Keeps the Transaction and tells the owner: now, or for a streamed answer when it is over.
-pub(crate) fn record(
-    live: Arc<Live>,
-    shared: Arc<Shared>,
-    mut transaction: Transaction,
-    sent: Option<Copy>,
-    response: Response,
-) -> Response {
-    let made_while_sent = response.extensions().get::<Streamed>().is_some();
-    let streamed = (transaction.proxied || made_while_sent) && transaction.response_body.is_none();
-    let encoding = response.headers().get(header::CONTENT_ENCODING).cloned();
-    let answered = Instant::now();
-    let keep = move |received: Option<Copy>| {
-        transaction.request_body = sent.map(|sent| Copied::body(&sent, None));
-        if let Some(received) = received {
-            transaction.response_body = Some(Copied::body(&received, encoding));
+/// What is known of a request and its answer once the answer begins.
+pub(crate) struct Heads {
+    pub(crate) method: String,
+    pub(crate) path: String,
+    pub(crate) query: String,
+    pub(crate) request_headers: Headers,
+    pub(crate) status: u16,
+    pub(crate) response_headers: Headers,
+    pub(crate) route: Option<Matched>,
+    pub(crate) proxied: bool,
+    pub(crate) callback: Option<String>,
+}
+
+/// Records one request. It is made when the request begins.
+pub(crate) struct Recorder {
+    pub(crate) live: Arc<Live>,
+    /// What the request is answered with. For a Callback, that of the request that led to it.
+    pub(crate) shared: Arc<Shared>,
+    started: Instant,
+}
+
+impl Recorder {
+    pub(crate) fn start(live: Arc<Live>, shared: Arc<Shared>) -> Self {
+        Self {
+            live,
+            shared,
+            started: Instant::now(),
         }
-        transaction.time = SystemTime::now();
-        transaction.duration += answered.elapsed();
-        let transaction = Arc::new(transaction);
-        // A reset gives new global variables: what a request from before it did is not kept.
-        live.transactions.push_if(Arc::clone(&transaction), || {
-            Arc::ptr_eq(&shared.templates.globals, &live.current().templates.globals)
-        });
-        shared.report(Event::Transaction(transaction));
-    };
-    if !streamed {
-        keep(None);
-        return response;
     }
-    let (parts, body) = response.into_parts();
-    let (mut body, received) = Tee::new(body);
-    body.over = Some(Box::new(move || keep(Some(received))));
-    body.check_end();
-    Response::from_parts(parts, body.boxed())
+
+    /// Records a request that was received: now, or for a streamed answer when it is over. `sent`
+    /// is the copy of its body, `None` if it was refused before it was read.
+    pub(crate) fn received(
+        self,
+        head: &Parts,
+        sent: Option<Copy>,
+        response: Response,
+        proxied: bool,
+    ) -> Outgoing {
+        let (parts, answer) = response.into_parts();
+        let Answer { body, shown, route } = *answer;
+        let encoding = parts.headers.get(header::CONTENT_ENCODING).cloned();
+        let heads = Heads {
+            method: head.method.as_str().to_owned(),
+            path: head.uri.path().to_owned(),
+            query: head.uri.query().unwrap_or("").to_owned(),
+            request_headers: Headers::new(&head.headers),
+            status: parts.status.as_u16(),
+            response_headers: Headers::new(&parts.headers),
+            route,
+            proxied,
+            callback: None,
+        };
+        let finish = move |response_body| {
+            let request_body = sent.map(|sent| lock(&sent).body(None));
+            self.finish(heads, request_body, response_body);
+        };
+        match shown {
+            Shown::Nothing => finish(None),
+            Shown::Whole(bytes) => finish(Some(transaction::Body::whole(bytes, encoding))),
+            Shown::File => finish(Some(transaction::Body::file())),
+            Shown::AsSent => {
+                let (mut body, received) = Tee::new(body);
+                body.over = Some(Box::new(move || {
+                    let received = lock(&received).body(encoding);
+                    finish(Some(received));
+                }));
+                body.check_end();
+                return Outgoing::from_parts(parts, body.boxed());
+            }
+        }
+        Outgoing::from_parts(parts, body)
+    }
+
+    /// Makes the Transaction, keeps it if it is to be kept, and tells the owner.
+    pub(crate) fn finish(
+        self,
+        heads: Heads,
+        request_body: Option<transaction::Body>,
+        response_body: Option<transaction::Body>,
+    ) {
+        let Self {
+            live,
+            shared,
+            started,
+        } = self;
+        let kept = heads.callback.is_none() || live.options.keep_callbacks;
+        let transaction = Arc::new(Transaction {
+            uuid: new_uuid(),
+            time: SystemTime::now(),
+            duration: started.elapsed(),
+            method: heads.method,
+            path: heads.path,
+            query: heads.query,
+            request_headers: heads.request_headers,
+            request_body,
+            status: heads.status,
+            response_headers: heads.response_headers,
+            response_body,
+            route: heads.route,
+            proxied: heads.proxied,
+            callback: heads.callback,
+        });
+        if kept {
+            // A reset gives new global variables: what began before it is not kept. A purge
+            // through the Admin API leaves them, and so keeps what was in flight, as Mockoon does.
+            live.transactions.push_if(Arc::clone(&transaction), || {
+                Arc::ptr_eq(&shared.templates.globals, &live.current().templates.globals)
+            });
+        }
+        shared.report(Event::Transaction(transaction));
+    }
+}
+
+/// An answer that no Transaction is made of.
+pub(crate) fn unrecorded(response: Response) -> Outgoing {
+    response.map(|answer| answer.body)
 }
