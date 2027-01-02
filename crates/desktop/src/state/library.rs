@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use mockaw_core::openapi::Format;
 use mockaw_core::{Environment, Method, Opened, Route};
+use mockaw_server::OpenedFile;
 
 use super::change::Changed;
 use super::{
@@ -84,10 +85,11 @@ pub enum Report {
         asked: bool,
         search: u64,
     },
-    /// An import is over. `into` is now to be opened, or there is a problem.
+    /// An import is over. `into` is now to be opened, with what was left out, or there is a
+    /// problem.
     Imported {
         into: PathBuf,
-        result: Result<(), String>,
+        result: Result<Vec<String>, String>,
     },
     /// Files that are now to be opened.
     Added {
@@ -100,10 +102,10 @@ pub enum Report {
     Exported(Result<String, String>),
     /// What a HAR file that was written holds.
     ExportedHar(String),
-    /// The Environment a specification describes, to be added to an open one.
+    /// A specification that was imported, to be added to an open Environment.
     Reimport {
         number: u64,
-        found: Result<Box<Environment>, String>,
+        found: Result<Box<OpenedFile>, String>,
     },
 }
 
@@ -161,7 +163,7 @@ pub struct Addition {
 pub struct Found {
     pub new: Vec<Addition>,
     /// All the specification describes.
-    imported: Box<Environment>,
+    imported: Box<OpenedFile>,
 }
 
 impl Addition {
@@ -266,7 +268,7 @@ impl Workspace {
     }
 
     /// Shows what the specification would add.
-    fn preview(&mut self, number: u64, found: Result<Box<Environment>, String>) -> Vec<Effect> {
+    fn preview(&mut self, number: u64, found: Result<Box<OpenedFile>, String>) -> Vec<Effect> {
         let waiting = self.reimport.as_ref().filter(|r| r.number == number);
         // Cancelled, or another one was asked for since.
         let Some(id) = waiting.map(|r| r.id) else {
@@ -286,9 +288,10 @@ impl Workspace {
             return Vec::new();
         };
         let environment = &document.environment;
-        let plan = environment.plan_reimport((*imported).clone());
+        let plan = environment.plan_reimport(imported.environment.clone());
         if plan.is_empty() {
             self.reimport = None;
+            self.set_left_out(id, imported.left_out);
             return self.tell("The specification has nothing new".to_owned());
         }
         let routes = plan.routes.iter();
@@ -313,14 +316,21 @@ impl Workspace {
         else {
             return Vec::new();
         };
+        let OpenedFile {
+            environment,
+            left_out,
+            ..
+        } = *found.imported;
         let mut added = None;
         let mut effects = self.change(id, |workspace| {
             let document = workspace.environment_mut(id)?.document_mut()?;
             // Planned again: a reload may have changed the Environment since the preview.
-            let plan = document.environment.plan_reimport(*found.imported);
+            let plan = document.environment.plan_reimport(environment);
             let new = !plan.is_empty();
             added = Some((plan.routes.len(), plan.responses.len()));
             document.environment.apply_reimport(plan);
+            // Said also if nothing is new any more, which saves nothing.
+            workspace.set_left_out(id, left_out);
             workspace.select(Some(id));
             workspace.view = View::Routes;
             new.then_some(Changed::ContentAtOnce)
@@ -333,6 +343,13 @@ impl Workspace {
             )));
         }
         effects
+    }
+
+    /// Tells what an import for this Environment left out, in the place of an import before.
+    pub(super) fn set_left_out(&mut self, id: EnvironmentId, left_out: Vec<String>) {
+        if let Some(entry) = self.environment_mut(id) {
+            entry.left_out = left_out;
+        }
     }
 
     /// Starts a search for Mockoon's Environments, which replaces any that still runs.

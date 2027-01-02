@@ -21,6 +21,7 @@ mod jmes_path;
 mod json_path;
 mod json_schema;
 mod listener;
+mod open;
 mod pattern;
 mod proxy;
 mod query;
@@ -49,6 +50,7 @@ pub use events::{Event, RouteRef};
 pub use har::{Har, har, har_file_name};
 /// Set on a Route made from a Transaction, so that it gives the answer that was recorded.
 pub use mockaw_core::AS_WRITTEN;
+pub use open::{OpenFailure, OpenedFile, References, open, open_text, read_text, recognize};
 pub use response::not_found_page;
 pub use routing::route_path;
 pub use server::{MockServer, Options, STOP_LIMIT, StartError};

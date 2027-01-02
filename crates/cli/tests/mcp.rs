@@ -1185,6 +1185,126 @@ fn a_mock_and_an_openapi_file_can_be_inspected() {
     client.close();
 }
 
+#[test]
+fn a_tool_that_reads_a_specification_says_what_was_left_out() {
+    let home = Home::new("left-out");
+    let specification = home.write(
+        "named/api.yaml",
+        "openapi: 3.0.0\ninfo: { title: Spec, version: '1' }\n\
+         paths:\n  /pets:\n    get:\n      responses:\n        '200': { description: ok }\n        \
+         2XX: { description: ok }\n",
+    );
+    let mut client = Client::new(home.command(&["--data-dir", "named"]));
+    let got = client.result("get_mock", &json!({ "data": specification }));
+    let started = client.result("start_mock", &json!({ "data": specification, "port": 0 }));
+    let errors = client.close();
+
+    let left_out = "status code(s) that are not a number left out";
+    assert_eq!(errors.matches(left_out).count(), 2, "stderr: {errors}");
+    for result in [got, started] {
+        assert_ne!(result["isError"], true, "{result}");
+        let said = result["structuredContent"]["warnings"][0].as_str();
+        assert!(said.is_some_and(|said| said.contains(left_out)), "{result}");
+        // For a client without structured results, and after what it reads from the first block.
+        let text = result["content"].as_array().and_then(|all| all.last());
+        let text = text.and_then(|last| last["text"].as_str());
+        assert!(
+            text.is_some_and(|text| text.starts_with("Warnings:\n- 1 status code(s)")),
+            "{result}"
+        );
+    }
+}
+
+#[test]
+fn a_tool_that_opens_a_file_says_what_was_replaced_in_it() {
+    let home = Home::new("replaced");
+    let whole = whole_environment(&home, "named/whole.json", &environment(FIRST, "First"));
+    let mut mock = json_in(&whole);
+    mock["port"] = "abc".into();
+    mock["latency"].take();
+    mock.as_object_mut()
+        .expect("an object")
+        .remove("proxyHost")
+        .expect("there");
+    let file = home.write("named/first.json", &mock.to_string());
+    let mut client = Client::new(home.command(&["--data-dir", "named"]));
+
+    let expected = json!([
+        "\"latency\" must be a number, so it is now 0",
+        "\"port\" must be a number, so it is now 3000",
+        "1 missing value(s) replaced by the defaults",
+    ]);
+    for arguments in [
+        json!({ "data": file }),
+        json!({ "data": file, "summary": true }),
+        json!({ "data": file, "method": "get", "path": "/test" }),
+    ] {
+        let found = client.structured("get_mock", &arguments);
+        assert_eq!(found["warnings"], expected, "{arguments}");
+    }
+    let started = client.structured("start_mock", &json!({ "data": file, "port": 0 }));
+    assert_eq!(started["warnings"], expected);
+    client.call("stop_mock", &json!({ "uuid": FIRST }));
+
+    let found = client.structured("get_mock", &json!({ "data": whole }));
+    assert_eq!(found["warnings"], Value::Null);
+    client.close();
+}
+
+#[test]
+fn warnings_count_against_the_size_of_a_result() {
+    let home = Home::new("warnings-size");
+    let mut mock = environment(FIRST, "First");
+    mock["routes"][0]["responses"][0]["body"] = "x".repeat(4000).into();
+    let whole = whole_environment(&home, "named/whole.json", &mock);
+    let mut mock = json_in(&whole);
+    let response = mock["routes"][0]["responses"][0].clone();
+    let responses = mock["routes"][0]["responses"].as_array_mut();
+    responses.expect("a list").resize(12, response);
+    // So that it is just small enough to be given whole.
+    let pretty = |mock: &Value| serde_json::to_string_pretty(mock).map_or(0, |text| text.len());
+    let room = (64 << 10) - pretty(&mock) - 10;
+    mock["hostname"] = "h".repeat(room).into();
+    let fits = home.write("named/fits.json", &mock.to_string());
+    for response in 0..12 {
+        mock["routes"][0]["responses"][response]["statusCode"] = "x".into();
+    }
+    let warned = home.write("named/warned.json", &mock.to_string());
+    let mut client = Client::new(home.command(&["--data-dir", "named"]));
+
+    let found = client.structured("get_mock", &json!({ "data": fits }));
+    assert_eq!(found["cut"], Value::Null, "{found}");
+    let found = client.structured("get_mock", &json!({ "data": warned }));
+    assert_eq!(found["warnings"].as_array().map(Vec::len), Some(11));
+    assert!(found["cut"].is_string());
+    let size = pretty(&found["environment"]) + pretty(&found["warnings"]);
+    assert!(size <= 64 << 10, "{size}");
+    client.close();
+}
+
+#[test]
+fn a_file_over_64_mib_is_not_read_for_a_specification_either() {
+    let home = Home::new("reference-large");
+    let specification = home.write(
+        "named/api.json",
+        r#"{"openapi": "3.0.0", "paths": {"/a": {"get": {"responses": {"200": {"content":
+            {"application/json": {"schema": {"$ref": "large.json"}}}}}}}}}"#,
+    );
+    let large = std::fs::File::create(home.path("named/large.json"));
+    large
+        .and_then(|file| file.set_len((64 << 20) + 1))
+        .expect("a file");
+    let mut client = Client::new(home.command(&["--data-dir", "named"]));
+
+    let (text, failed) = client.call("get_mock", &json!({ "data": specification }));
+
+    assert!(
+        failed && text.contains("cannot load $ref large.json: it is larger than 64 MiB"),
+        "{text}"
+    );
+    client.close();
+}
+
 /// A Route of `environment` for `method` and `endpoint`, listed after its first.
 fn add_route(environment: &mut Value, uuid: &str, method: &str, endpoint: &str) {
     let route = json!({
@@ -2457,4 +2577,145 @@ fn a_number_too_large_to_hold_is_refused_by_name() {
     let mut waiting = TcpStream::connect(("127.0.0.1", port)).unwrap();
     write!(waiting, "GET /test HTTP/1.1\r\nHost: localhost\r\n\r\n").unwrap();
     assert_eq!(client.close(), "");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_that_leads_elsewhere_since_it_was_read_is_not_written_through() {
+    use std::os::unix::fs::symlink;
+
+    let home = Home::new("retargeted");
+    let first = whole_environment(&home, "named/first.json", &environment(FIRST, "First"));
+    let second = whole_environment(&home, "named/second.json", &environment(SECOND, "Second"));
+    let link = home.path("named/link.json");
+    assert!(symlink(&first, &link).is_ok());
+    let mut client = Client::new(home.command(&["--data-dir", "named"]));
+
+    assert!(client.result("get_mock", &json!({ "data": link }))["isError"] != true);
+    assert!(std::fs::remove_file(&link).is_ok());
+    assert!(symlink(&second, &link).is_ok());
+    let before = std::fs::read(&second).ok();
+    let arguments = json!({ "data": link, "method": "get", "path": "/test", "body": "mine" });
+    let (text, failed) = client.call("set_response", &arguments);
+    assert!(failed && text.contains("changed on disk"), "{text}");
+    // Serving it does not show it.
+    client.start(&link);
+    let (text, failed) = client.call("set_response", &arguments);
+    assert!(failed && text.contains("changed on disk"), "{text}");
+    assert_eq!(std::fs::read(&second).ok(), before);
+
+    assert!(client.result("get_mock", &json!({ "data": link }))["isError"] != true);
+    client.structured("set_response", &arguments);
+    assert_ne!(std::fs::read(&second).ok(), before);
+    client.close();
+}
+
+#[cfg(unix)]
+#[test]
+fn two_spellings_of_a_file_are_known_as_the_same_file() {
+    use std::os::unix::fs::symlink;
+
+    let home = Home::new("spellings");
+    let file = whole_environment(&home, "named/first.json", &environment(FIRST, "First"));
+    home.write("named/sub/x.json", "{}");
+    let (link, around) = (
+        home.path("named/link.json"),
+        home.path("named/sub/../first.json"),
+    );
+    assert!(symlink(&file, &link).is_ok());
+    let mut client = Client::new(home.command(&["--data-dir", "named"]));
+    let set = |data: &Path| json!({ "data": data, "method": "get", "path": "/test", "body": "x" });
+
+    assert!(client.result("get_mock", &json!({ "data": link }))["isError"] != true);
+    // What is written by one name is no change for the others.
+    for data in [&file, &link, &around, &link] {
+        client.structured("set_response", &set(data));
+    }
+    let mut theirs = json_in(&file);
+    theirs["name"] = "Theirs".into();
+    assert!(std::fs::write(&file, theirs.to_string()).is_ok());
+    for data in [&file, &link, &around] {
+        let (text, failed) = client.call("set_response", &set(data));
+        assert!(failed && text.contains("changed on disk"), "{text}");
+    }
+    assert_eq!(json_in(&file)["name"], "Theirs");
+    client.close();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_is_the_same_link_by_every_spelling() {
+    use std::os::unix::fs::symlink;
+
+    let home = Home::new("link-spellings");
+    let first = whole_environment(&home, "named/first.json", &environment(FIRST, "First"));
+    let second = whole_environment(&home, "named/second.json", &environment(SECOND, "Second"));
+    home.write("named/sub/x.json", "{}");
+    let link = home.path("named/link.json");
+    let around = home.path("named/sub/../link.json");
+    let mut client = Client::new(home.command(&["--data-dir", "named"]));
+    let set = |data: &Path| json!({ "data": data, "method": "get", "path": "/test", "body": "x" });
+
+    for (read, written) in [(&around, &link), (&link, &around)] {
+        drop(std::fs::remove_file(&link));
+        assert!(symlink(&first, &link).is_ok());
+        assert!(client.result("get_mock", &json!({ "data": read }))["isError"] != true);
+        assert!(std::fs::remove_file(&link).is_ok());
+        assert!(symlink(&second, &link).is_ok());
+        let before = std::fs::read(&second).ok();
+        let (text, failed) = client.call("set_response", &set(written));
+        assert!(failed && text.contains("changed on disk"), "{text}");
+        assert_eq!(std::fs::read(&second).ok(), before);
+        // Looked at by one name, it can be changed by the other.
+        assert!(client.result("get_mock", &json!({ "data": written }))["isError"] != true);
+        client.structured("set_response", &set(read));
+    }
+    client.close();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_that_leads_elsewhere_since_it_was_read_is_not_written_through() {
+    use std::os::unix::fs::symlink;
+
+    let home = Home::new("retargeted-folder");
+    whole_environment(&home, "named/a/mock.json", &environment(FIRST, "First"));
+    let second = whole_environment(&home, "named/b/mock.json", &environment(SECOND, "Second"));
+    let folder = home.path("named/folder");
+    assert!(symlink(home.path("named/a"), &folder).is_ok());
+    let mut client = Client::new(home.command(&["--data-dir", "named"]));
+    let data = folder.join("mock.json");
+
+    assert!(client.result("get_mock", &json!({ "data": data }))["isError"] != true);
+    assert!(std::fs::remove_file(&folder).is_ok());
+    assert!(symlink(home.path("named/b"), &folder).is_ok());
+    let before = std::fs::read(&second).ok();
+    let arguments = json!({ "data": data, "method": "get", "path": "/test", "body": "mine" });
+    let (text, failed) = client.call("set_response", &arguments);
+    assert!(failed && text.contains("changed on disk"), "{text}");
+    assert_eq!(std::fs::read(&second).ok(), before);
+    client.close();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_way_up_from_a_linked_folder_is_not_another_spelling() {
+    use std::os::unix::fs::symlink;
+
+    let home = Home::new("way-up");
+    let near = whole_environment(&home, "named/mock.json", &environment(FIRST, "Near"));
+    let far = whole_environment(&home, "named/far/mock.json", &environment(SECOND, "Far"));
+    home.write("named/far/deep/x.json", "{}");
+    assert!(symlink(home.path("named/far/deep"), home.path("named/sub")).is_ok());
+    let mut client = Client::new(home.command(&["--data-dir", "named"]));
+
+    // `..` goes up from where the link leads.
+    let data = home.path("named/sub/../mock.json");
+    let (text, _) = client.call("get_mock", &json!({ "data": data }));
+    assert!(text.contains("Far"), "{text}");
+    let before = std::fs::read(&far).ok();
+    let arguments = json!({ "data": near, "method": "get", "path": "/test", "body": "mine" });
+    client.structured("set_response", &arguments);
+    assert_eq!(std::fs::read(&far).ok(), before);
+    client.close();
 }

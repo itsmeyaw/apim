@@ -48,6 +48,9 @@ fn environment(name: &str, body: &str) -> Value {
     })
 }
 
+/// What is said on stderr of a file with only what [`environment`] has.
+const LACKS: &str = "Warning: 28 missing value(s) replaced by the defaults\n";
+
 #[expect(clippy::expect_used, reason = "a test helper fails the test")]
 fn write(folder: &Path, file: &str, content: &Value) {
     std::fs::write(folder.join(file), content.to_string()).expect("write");
@@ -287,7 +290,7 @@ fn a_port_in_use_is_a_clear_error() {
 
     let message = format!("Port {port} is already in use");
     assert_eq!(code, Some(2));
-    assert_eq!(stderr, format!("Error: {message}\n"));
+    assert_eq!(stderr, format!("{LACKS}Error: {message}\n"));
     let logged: Value = serde_json::from_str(stdout.trim_end()).expect("JSON");
     assert_eq!(logged["level"], "error");
     assert_eq!(logged["message"], message.as_str());
@@ -925,7 +928,7 @@ fn tls_is_served_unless_disabled() {
     // Looked for beside the Environment File.
     let file = Path::new("sub").join("gone.pem");
     let message = format!("Error: Cannot serve over TLS with {}: ", file.display());
-    assert_eq!(stderr, format!("{message}file not found\n"));
+    assert_eq!(stderr, format!("{LACKS}{message}file not found\n"));
 }
 
 #[cfg(unix)]
@@ -1177,6 +1180,13 @@ fn says_once_on_stderr_that_the_strict_check_finds_problems() {
     } else {
         r"'it'\''s a mock.json'"
     };
+    // One for each of the two files that lack it, as they are opened.
+    for _ in 0..2 {
+        assert_eq!(
+            lines.recv_timeout(PATIENCE).expect("a line"),
+            "Warning: 1 missing value(s) replaced by the defaults"
+        );
+    }
     assert_eq!(
         lines.recv_timeout(PATIENCE).expect("a line"),
         format!(

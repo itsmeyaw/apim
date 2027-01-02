@@ -24,8 +24,8 @@ use mockaw_core::openapi::Format;
 use mockaw_desktop::Window;
 use mockaw_desktop::state::{
     Action, Columns, Content, Disk, DiskAction, Edit, EnvironmentId, LibraryAction,
-    OpenEnvironment, SaveAction, Server, ServerAction, Setting, Settings, ThemeChoice, View,
-    WatchMode,
+    OpenEnvironment, Problem, SaveAction, Server, ServerAction, Setting, Settings, ThemeChoice,
+    View, WatchMode,
 };
 use rune::Runtime;
 use serde_json::{Value, json};
@@ -1167,6 +1167,36 @@ fn an_import_from_the_menu_waits_for_a_running_one_that_may_fail() {
     assert_eq!(names(&rt.state), ["Pets"]);
 }
 
+/// A specification with a status code that the import cannot take over.
+const LOSSY: &str = "openapi: 3.0.0\n\
+    info: { title: Lossy, version: '1' }\n\
+    paths:\n  /pets:\n    get:\n      responses:\n        '200': { description: fine }\n        \
+    2XX: { description: also fine }\n";
+
+const LEFT_OUT: &str = "status code(s) that are not a number left out";
+
+#[test]
+fn an_import_says_what_it_left_out() {
+    let folder = Folder::new();
+    let lossy = folder.0.join("lossy.yaml");
+    fs::write(&lossy, LOSSY).expect("a specification");
+    let data = Folder::new();
+    let mut rt = window(&data, &[]);
+    pause(&mut rt);
+
+    drop_on(&mut rt, vec![lossy]);
+    asked(&mut rt);
+    answer(&mut rt, Some(folder.0.join("lossy.json")));
+    wait(&mut rt, "the import", loaded);
+    assert_eq!(names(&rt.state), ["Lossy"]);
+    let shown = shown(&rt);
+    assert!(
+        shown.contains(LEFT_OUT),
+        "{:#?}\n{shown}",
+        rt.state.workspace
+    );
+}
+
 #[test]
 fn a_specification_is_not_written_over_by_its_own_import() {
     let folder = Folder::new();
@@ -1298,57 +1328,77 @@ fn a_reload_keeps_the_shown_data_bucket() {
     assert_eq!(document.bucket.as_deref(), Some(second));
 }
 
-/// The first file cannot be written and the write of the second is held up: a pipe in its place
-/// gives nothing until the test writes to it.
+/// The write is held up in the queue: before it, the same task reads a pipe that gives nothing until
+/// the test writes to it.
 #[cfg(unix)]
 #[test]
 fn quitting_without_saving_leaves_the_queued_writes_undone() {
-    use std::os::unix::fs::FileTypeExt as _;
     use std::process::Command;
 
     let folder = Folder::new();
-    let settings = folder.0.join("settings.json");
-    fs::write(&settings, r#"{"fileWatching":"off","mockoonOffered":true}"#).expect("the settings");
-    let shop_file = folder.environment("shop.json", &shop("Shop", 0));
-    let bank_file = folder.environment("bank.json", &shop("Bank", 0));
-    let mut rt = window(&folder, &[&shop_file, &bank_file]);
-    wait(&mut rt, "the files", loaded);
-    step(&mut rt);
-    let bank = fs::read(&bank_file).expect("the file");
-    fs::remove_file(&shop_file).expect("removed");
-    fs::create_dir(&shop_file).expect("a folder in its place");
-    fs::remove_file(&bank_file).expect("removed");
-    let made = Command::new("mkfifo").arg(&bank_file).status();
+    let (mut rt, file) = shop_window(&folder);
+    stop_watching(&mut rt);
+    let before = fs::read(&file).expect("the file");
+    let mockoon = folder.0.join("mockoon");
+    fs::create_dir(&mockoon).expect("a folder");
+    let pipe = mockoon.join("settings.json");
+    let made = Command::new("mkfifo").arg(&pipe).status();
     assert!(made.expect("mkfifo").success());
+    let find = LibraryAction::FindMockoon(Some(mockoon));
+    send(&mut rt, Action::Library(find));
 
-    for name in ["Shop", "Bank"] {
-        let open = id(&rt.state, name);
-        send(&mut rt, Action::Select(open));
-        edit_name(&mut rt, &format!("{name} 2"));
-    }
+    edit_name(&mut rt, "Mine");
     send(&mut rt, Action::Save(SaveAction::Quit));
-    wait(&mut rt, "the failure", |w| {
-        named(w, "Shop 2").save.problem.is_some()
-    });
     send(&mut rt, Action::Save(SaveAction::QuitWithoutSaving));
-
-    // Lets the held write go on. A second writer is there for a second look at the file.
-    let feed = bank_file.clone();
-    thread::spawn(move || {
-        for _ in 0..2 {
-            fs::write(&feed, &bank).expect("fed");
-            thread::sleep(Duration::from_millis(300));
-        }
-    });
-    // Written after the held file, by the same task.
+    // Written after the file, by the same task.
     let mut light = rt.state.workspace.settings.clone();
     light.theme = ThemeChoice::Light;
     send(&mut rt, Action::Prefer(Box::new(light)));
-    wait(&mut rt, "the writer", |_| {
-        fs::read_to_string(&settings).is_ok_and(|text| text.contains("light"))
-    });
-    let kind = fs::metadata(&bank_file).expect("still there").file_type();
-    assert!(kind.is_fifo(), "the file was written after all");
+    pause(&mut rt);
+    let settings = folder.0.join("settings.json");
+    let written = || fs::read_to_string(&settings).is_ok_and(|text| text.contains("light"));
+    assert!(!written(), "the writer is not held up");
+
+    fs::write(&pipe, "{}").expect("fed");
+    wait(&mut rt, "the writer", |_| written());
+    assert_eq!(fs::read(&file).expect("the file"), before);
+}
+
+/// Nobody writes to the pipe, so who waits for it waits for ever.
+#[cfg(unix)]
+#[test]
+fn a_pipe_in_the_place_of_a_file_holds_up_no_other_write() {
+    use std::process::Command;
+
+    let folder = Folder::new();
+    let (mut rt, file) = shop_window(&folder);
+    pause(&mut rt);
+    let pipe = folder.0.join("pipe");
+    let made = Command::new("mkfifo").arg(&pipe).status();
+    assert!(made.expect("mkfifo").success());
+    fs::rename(&pipe, &file).expect("in its place");
+    // The watcher has it looked at.
+    pause(&mut rt);
+
+    edit_name(&mut rt, "Mine");
+    let mut light = rt.state.workspace.settings.clone();
+    light.theme = ThemeChoice::Light;
+    send(&mut rt, Action::Prefer(Box::new(light)));
+    let settings = folder.0.join("settings.json");
+    // Not `wait`: the window would wait for the writer when it is dropped.
+    for _ in 0..5 {
+        pause(&mut rt);
+    }
+    let written = fs::read_to_string(&settings).is_ok_and(|text| text.contains("light"));
+    if !written {
+        std::mem::forget(rt);
+        panic!("the writer is held up");
+    }
+    let problem = named(&rt.state, "Mine").save.problem.as_ref();
+    assert_eq!(
+        problem,
+        Some(&Problem::Failed("it is not a file".to_owned()))
+    );
 }
 
 #[test]
@@ -1397,6 +1447,126 @@ fn a_change_that_cannot_be_served_stops_the_mock_server_and_says_why() {
     let answer = get(port(&rt.state, "Shop"), "/hello").expect("an answer");
     assert!(answer.ends_with("theirs"), "{answer}");
     assert!(!shown(&rt).contains(&reason));
+}
+
+#[test]
+fn a_file_that_opens_after_a_fix_is_saved_without_a_question() {
+    let folder = Folder::new();
+    let file = folder.environment("shop.json", &shop("Shop", 0));
+    let good = fs::read_to_string(&file).expect("the file");
+    fs::write(&file, "{ half").expect("broken");
+    let mut rt = window(&folder, &[&file]);
+    wait(&mut rt, "the failure", loaded);
+    pause(&mut rt);
+    fs::write(&file, good).expect("fixed");
+    wait(&mut rt, "the file", |w| {
+        w.workspace.environments[0].document().is_some()
+    });
+    pause(&mut rt);
+
+    edit_name(&mut rt, "Mine");
+    wait(&mut rt, "the save or a question", |w| {
+        !named(w, "Mine").save.dirty() || named(w, "Mine").disk.is_some()
+    });
+    assert!(
+        named(&rt.state, "Mine").disk.is_none(),
+        "nothing changed it"
+    );
+}
+
+#[test]
+fn a_file_made_after_it_was_listed_is_not_written_over_once_changed() {
+    let folder = Folder::new();
+    let file = folder.environment("shop.json", &shop("Shop", 0));
+    let good = fs::read_to_string(&file).expect("the file");
+    fs::remove_file(&file).expect("not there yet");
+    let mut rt = window(&folder, &[&file]);
+    wait(&mut rt, "the failure", loaded);
+    pause(&mut rt);
+    fs::write(&file, good).expect("made");
+    wait(&mut rt, "the file", |w| {
+        w.workspace.environments[0].document().is_some()
+    });
+    pause(&mut rt);
+    stop_watching(&mut rt);
+    change(&file, "theirs");
+    let theirs = fs::read_to_string(&file).expect("the file");
+
+    edit_name(&mut rt, "Mine");
+    wait(&mut rt, "the save or a question", |w| {
+        !named(w, "Mine").save.dirty() || named(w, "Mine").disk.is_some()
+    });
+    assert_eq!(fs::read_to_string(&file).expect("the file"), theirs);
+}
+
+/// Nobody tells the app of changes, so that only the next write can notice them.
+fn stop_watching(rt: &mut Runtime<Window>) {
+    let settings = Settings {
+        watch: WatchMode::Off,
+        ..rt.state.workspace.settings.clone()
+    };
+    send(rt, Action::Prefer(Box::new(settings)));
+}
+
+/// Waits until the first write of the new Environment `name` has failed.
+fn first_write_fails(rt: &mut Runtime<Window>, name: &'static str) -> EnvironmentId {
+    wait(rt, "the failure", |w| {
+        matches!(named(w, name).save.problem, Some(Problem::Failed(_)))
+    });
+    id(&rt.state, name)
+}
+
+#[test]
+fn a_file_made_after_the_first_write_failed_is_not_written_over() {
+    let folder = Folder::new();
+    let theirs = folder.environment("theirs.json", &shop("Theirs", 0));
+    let theirs = fs::read_to_string(theirs).expect("the file");
+    let mut rt = window(&folder, &[]);
+    step(&mut rt);
+    stop_watching(&mut rt);
+    let file = folder.0.join("later/new.json");
+    send(&mut rt, Action::Create(file.clone()));
+    let new = first_write_fails(&mut rt, "New");
+
+    fs::create_dir(folder.0.join("later")).expect("the folder");
+    fs::write(&file, &theirs).expect("their file");
+    send(&mut rt, Action::Save(SaveAction::Retry(new)));
+    wait(&mut rt, "the save or a question", |w| {
+        !named(w, "New").save.dirty() || named(w, "New").disk.is_some()
+    });
+    assert_eq!(fs::read_to_string(&file).expect("the file"), theirs);
+
+    // Only the version the user was told of is written over.
+    let newer = with_body(&file, "newer");
+    fs::write(&file, &newer).expect("their change");
+    send(&mut rt, Action::Disk(new, DiskAction::KeepMine));
+    pause(&mut rt);
+    assert_eq!(fs::read_to_string(&file).expect("the file"), newer);
+    assert!(named(&rt.state, "New").disk.is_some());
+    send(&mut rt, Action::Disk(new, DiskAction::KeepMine));
+    wait(&mut rt, "the save", |w| !named(w, "New").save.dirty());
+    let saved = Environment::open(&file).expect("the file").environment;
+    assert_eq!(saved.name, "New");
+}
+
+#[test]
+fn a_file_to_replace_that_goes_after_the_first_write_failed_is_written_again() {
+    let folder = Folder::new();
+    let file = folder.environment("new.json", &shop("Theirs", 0));
+    let mut permissions = fs::metadata(&file).expect("the file").permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&file, permissions).expect("read-only");
+    let mut rt = window(&folder, &[]);
+    step(&mut rt);
+    stop_watching(&mut rt);
+    send(&mut rt, Action::Create(file.clone()));
+    let new = first_write_fails(&mut rt, "New");
+
+    fs::rename(&file, folder.0.join("elsewhere.json")).expect("moved");
+    send(&mut rt, Action::Save(SaveAction::Retry(new)));
+    wait(&mut rt, "the save", |w| !named(w, "New").save.dirty());
+    let saved = Environment::open(&file).expect("the file").environment;
+    assert_eq!(saved.name, "New");
 }
 
 #[test]

@@ -4,11 +4,10 @@
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
-use std::time::Instant;
 
-use mockaw_core::openapi;
+use mockaw_core::openapi::{self, ImportError};
 use mockaw_core::{Environment, replace_file, replace_file_with};
-use mockaw_server::{fetch_text, is_url, reference_loader};
+use mockaw_server::{OpenedFile, References, open};
 use tokio::runtime::Handle;
 
 use crate::mockoon;
@@ -89,22 +88,20 @@ fn complete(example: &str) -> Result<Vec<u8>, String> {
         .map_err(|error| error.to_string())
 }
 
-/// The Environment that the specification at a path or a URL describes. Waits, so it is called on
-/// a thread of the runtime that may.
-fn read_specification(from: &str) -> Result<Environment, String> {
-    let started = Instant::now();
-    let text = if is_url(from) {
-        let fetched = Handle::current().block_on(fetch_text(from, None));
-        fetched.map_err(|error| error.to_string())?
+/// Imports the specification at a path or a URL. Waits, so it is called on a thread of the runtime
+/// that may.
+fn read_specification(from: &str) -> Result<OpenedFile, String> {
+    let opened = Handle::current().block_on(open(from, None, References::Followed));
+    let opened = opened.map_err(|failure| failure.to_string())?;
+    if opened.specification {
+        Ok(opened)
     } else {
-        fs::read_to_string(from).map_err(|error| error.to_string())?
-    };
-    let mut load = reference_loader(from, text.len(), started);
-    let imported = openapi::import(&text, Some(&mut load)).map_err(|error| error.to_string())?;
-    Ok(imported.environment)
+        Err(ImportError::NotASpecification.to_string())
+    }
 }
 
-fn import(specification: &str, into: &Path) -> Result<(), String> {
+/// Gives what was left out.
+fn import(specification: &str, into: &Path) -> Result<Vec<String>, String> {
     let itself = fs::canonicalize(specification)
         .is_ok_and(|from| fs::canonicalize(into).is_ok_and(|into| into == from));
     if itself {
@@ -113,9 +110,11 @@ fn import(specification: &str, into: &Path) -> Result<(), String> {
                 .to_owned(),
         );
     }
-    let environment = read_specification(specification)?;
-    let json = environment.to_json().map_err(|error| error.to_string())?;
-    replace_file(into, json.as_bytes()).map_err(|error| error.to_string())
+    let opened = read_specification(specification)?;
+    let json = opened.environment.to_json();
+    let json = json.map_err(|error| error.to_string())?;
+    replace_file(into, json.as_bytes()).map_err(|error| error.to_string())?;
+    Ok(opened.left_out)
 }
 
 /// `count` of a thing, in words.

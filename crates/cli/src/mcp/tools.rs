@@ -16,24 +16,21 @@ mod start_mock;
 mod stop_mock;
 
 use std::collections::HashMap;
-use std::fs::File;
-use std::hash::{DefaultHasher, Hasher as _};
-use std::io::Read as _;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, LazyLock};
 
-use mockaw_core::{Environment, file_within};
-use mockaw_server::{MockServer, STOP_LIMIT};
+use mockaw_core::{KnownFiles, file_within, fingerprint, read_real_file};
+use mockaw_server::{MockServer, OpenedFile, References, STOP_LIMIT, open_text};
 use serde::Deserialize;
-use serde::de::IgnoredAny;
 use serde_json::{Value, json};
 
 use crate::log::Log;
-use crate::openapi;
+use crate::{data, openapi};
 
 /// The largest mock file that a tool reads.
-const MAX_FILE: u64 = 64 << 20;
+const MAX_FILE: usize = 64 << 20;
 const TOO_LARGE: &str = "larger than 64 MiB, the most a tool reads";
 
 /// One tool: what an assistant is told of it, and what it does.
@@ -93,25 +90,48 @@ impl Done {
             data,
         }
     }
-}
 
-/// What a mock file holds.
-fn read(file: &Path) -> Result<Vec<u8>, String> {
-    let mut content = Vec::new();
-    File::open(file)
-        .and_then(|file| file.take(MAX_FILE + 1).read_to_end(&mut content))
-        .map_err(|error| error.to_string())?;
-    if content.len() as u64 > MAX_FILE {
-        return Err(format!("it is {TOO_LARGE}"));
+    /// Adds what [`warnings`] found, for which the tool has [`schema::warnings`].
+    fn warn(&mut self, warnings: &[String]) {
+        if !warnings.is_empty() {
+            self.data["warnings"] = json!(warnings);
+            let warnings = warnings.join("\n- ");
+            self.text.push(format!("Warnings:\n- {warnings}"));
+        }
     }
-    Ok(content)
 }
 
-/// Content that a file had, to tell whether it has changed since.
-fn fingerprint(content: &[u8]) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    hasher.write(content);
-    hasher.finish()
+/// What an assistant has to know of how a file was read: what an import left out of a
+/// specification, or what was replaced in an Environment File.
+fn warnings(opened: &OpenedFile) -> Vec<String> {
+    let mut warnings = opened.left_out.clone();
+    warnings.extend(openapi::repairs(opened));
+    warnings
+}
+
+/// What a mock file holds. Its path is one that [`file_within`] gave.
+fn read(file: &Path) -> Result<Vec<u8>, String> {
+    let content = read_real_file(file, MAX_FILE).map_err(|error| error.to_string())?;
+    content.ok_or_else(|| format!("it is {TOO_LARGE}"))
+}
+
+/// What `data` leads to, step by step: to a name in a folder, with links and `..` of the folder
+/// followed, and from there to the `file`. So a link is the same by every spelling, and is told
+/// from the file it leads to.
+fn steps(data: &str, file: &Path) -> Vec<(PathBuf, PathBuf)> {
+    let data = Path::new(data);
+    let folder = data
+        .parent()
+        .filter(|folder| !folder.as_os_str().is_empty());
+    let folder = fs::canonicalize(folder.unwrap_or(Path::new(".")));
+    let place = folder.ok().zip(data.file_name());
+    let place = place.map_or_else(|| data.to_owned(), |(folder, name)| folder.join(name));
+    let mut steps = Vec::new();
+    if place != data {
+        steps.push((data.to_owned(), place.clone()));
+    }
+    steps.push((place, file.to_owned()));
+    steps
 }
 
 /// Reads the arguments of a tool. Null for an optional one means "not given", as many clients send
@@ -131,30 +151,21 @@ struct Running {
     log: Arc<Log>,
 }
 
-/// The properties that a list reads from a JSON file; the rest is skipped over.
-#[derive(Deserialize)]
-struct Head {
-    uuid: Option<Value>,
-    name: Option<Value>,
-    port: Option<Value>,
-    openapi: Option<IgnoredAny>,
-    swagger: Option<IgnoredAny>,
-    info: Option<Value>,
-}
-
 struct Loaded {
     /// With links and `..` followed.
     file: PathBuf,
-    environment: Environment,
-    content: Vec<u8>,
+    opened: OpenedFile,
 }
 
 /// The folders that may be read and written, and the mock servers of this session.
 pub(super) struct Mocks {
     folders: Vec<PathBuf>,
     running: Vec<Running>,
-    /// What each file held when the client last saw or wrote it.
-    seen: HashMap<PathBuf, u64>,
+    /// What each file held when the client last saw or wrote it, by its path with links and `..`
+    /// followed.
+    known: KnownFiles,
+    /// What each path led to then, see [`steps`].
+    led: HashMap<PathBuf, PathBuf>,
 }
 
 impl Mocks {
@@ -162,7 +173,8 @@ impl Mocks {
         Self {
             folders,
             running: Vec::new(),
-            seen: HashMap::new(),
+            known: KnownFiles::default(),
+            led: HashMap::new(),
         }
     }
 
@@ -198,21 +210,45 @@ impl Mocks {
         })
     }
 
-    /// The file `data`, the Environment in it and a fingerprint of its content.
-    async fn load(&self, data: &str) -> Result<Loaded, String> {
+    /// The file `data` and what is in it. It is read once, so that what is opened is what was
+    /// checked.
+    fn load(&self, data: &str) -> Result<Loaded, String> {
         let file = self.allowed(data)?;
-        // Before it is read for good, so that a change in between counts as one.
-        let content =
-            read(&file).map_err(|error| format!("could not load file {data}: {error}"))?;
+        let failed = |error: String| data::unreadable(data, &error);
+        let content = read(&file).map_err(failed)?;
+        let text = String::from_utf8(content).map_err(|error| failed(error.to_string()))?;
         let name = file
             .to_str()
-            .ok_or_else(|| format!("could not load file {data}: its path is not UTF-8"))?;
-        let environment = openapi::load(name, None, true, |_| Ok(false)).await?;
-        Ok(Loaded {
-            file,
-            environment,
-            content,
-        })
+            .ok_or_else(|| failed("its path is not UTF-8".to_owned()))?;
+        let opened = open_text(name, text, References::FollowedUpTo(MAX_FILE));
+        let opened = opened.or_else(|failure| openapi::rescue(name, failure, |_| Ok(false)))?;
+        openapi::warn(&opened.left_out);
+        Ok(Loaded { file, opened })
+    }
+
+    /// The client saw or wrote `content`, in the `file` that `data` leads to.
+    fn saw(&mut self, data: &str, file: &Path, content: &[u8]) {
+        self.led.extend(steps(data, file));
+        self.known.remember(file, content);
+    }
+
+    /// Like [`Self::saw`], for what was not shown: what the client saw before stays.
+    fn served(&mut self, data: &str, file: &Path, content: &[u8]) {
+        for (from, to) in steps(data, file) {
+            self.led.entry(from).or_insert(to);
+        }
+        if self.known.get(file).is_none() {
+            self.known.remember(file, content);
+        }
+    }
+
+    /// Whether `data` now leads to another file than the client saw, or `file` holds something
+    /// else.
+    fn changed(&self, data: &str, file: &Path, content: &[u8]) -> bool {
+        let elsewhere = |(from, to)| self.led.get(&from).is_some_and(|led| *led != to);
+        let known = self.known.get(file);
+        steps(data, file).into_iter().any(elsewhere)
+            || known.is_some_and(|known| known != fingerprint(content))
     }
 
     /// Where the mock server with this UUID is in the list of the running ones.

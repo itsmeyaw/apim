@@ -248,8 +248,13 @@ mod tests {
 
     type Open = fn(&mut Window, &mut Tx);
 
-    /// Each dialog by its title, and what opens it.
-    const DIALOGS: [(&str, Open); super::DIALOGS] = [
+    fn leave_out(window: &mut Window) {
+        let first = &mut window.workspace.environments[0];
+        first.left_out = vec!["a status code".to_owned()];
+    }
+
+    /// Each dialog by its title, and what opens it. That of a list is there for two of them.
+    const DIALOGS: [(&str, Open); super::DIALOGS + 1] = [
         ("Copy from Mockoon", |window, tx| {
             let find = LibraryAction::FindMockoon(None);
             window.dispatch(Action::Library(find), tx);
@@ -264,6 +269,10 @@ mod tests {
         ("Settings", |window, _| preferences::open(window)),
         ("Values replaced on open", |window, _| {
             window.listing = Some(Listing::Repairs(id(window, 0)));
+        }),
+        ("Left out by the import", |window, _| {
+            leave_out(window);
+            window.listing = Some(Listing::LeftOut(id(window, 0)));
         }),
         ("Duplicate Route to Environment", |window, tx| {
             commands::run(window, Command::DuplicateRouteTo, tx);
@@ -440,16 +449,24 @@ mod tests {
 
     #[test]
     fn a_list_does_not_come_back_with_its_environment() {
-        let mut rt = window();
-        act(&mut rt, |window, _| {
-            window.listing = Some(Listing::Repairs(id(window, 0)));
-        });
-        assert_eq!(drawn(&rt), ["Values replaced on open"]);
-        for index in [1, 0] {
-            act(&mut rt, |window, tx| {
-                window.dispatch(Action::Select(id(window, index)), tx);
+        type List = fn(EnvironmentId) -> Listing;
+        let lists: [(&str, List); 2] = [
+            ("Values replaced on open", Listing::Repairs),
+            ("Left out by the import", Listing::LeftOut),
+        ];
+        for (title, list) in lists {
+            let mut rt = window();
+            act(&mut rt, |window, _| {
+                leave_out(window);
+                window.listing = Some(list(id(window, 0)));
             });
-            assert_eq!(drawn(&rt), [""; 0], "nobody asked for it");
+            assert_eq!(drawn(&rt), [title]);
+            for index in [1, 0] {
+                act(&mut rt, |window, tx| {
+                    window.dispatch(Action::Select(id(window, index)), tx);
+                });
+                assert_eq!(drawn(&rt), [""; 0], "nobody asked for it");
+            }
         }
     }
 }

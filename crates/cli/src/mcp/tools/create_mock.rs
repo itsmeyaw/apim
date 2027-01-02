@@ -7,7 +7,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use super::schema::{changes, integer, kind, object, only, told};
-use super::{Done, Mocks, Tool, arguments, fingerprint, shown};
+use super::{Done, Mocks, Tool, arguments, shown};
 use crate::init;
 
 #[derive(Deserialize)]
@@ -90,7 +90,7 @@ impl Mocks {
             io::ErrorKind::AlreadyExists => failed("it exists already, and is left as it is"),
             _ => failed(&error.to_string()),
         })?;
-        self.seen.insert(file.clone(), fingerprint(json.as_bytes()));
+        self.saw(data, &file, json.as_bytes());
         let text = format!(
             "Created the mock '{}' in {}. It holds the example of `mockaw init`; see it with \
              get_mock, change it with set_response and serve it with start_mock.",

@@ -12,7 +12,7 @@ use mockaw_desktop::state::{
     Remembered, Report, ResponseField, RouteField, SaveAction, Server, ServerAction, ServerEffect,
     Setting, Settings, Step, UpdateAction, UpdateEffect, View, WatchMode, WindowEffect, Workspace,
 };
-use mockaw_server::{MockServer, Options, Transactions};
+use mockaw_server::{MockServer, OpenedFile, Options, Transactions};
 
 fn paths(names: &[&str]) -> Vec<PathBuf> {
     names.iter().map(PathBuf::from).collect()
@@ -795,10 +795,16 @@ fn preview_reimport(workspace: &mut Workspace, index: usize) -> Action {
         _ => None,
     });
     let number = number.expect("a job");
-    let mut found = with_folder().environment;
-    "new".clone_into(&mut found.routes[1].endpoint);
-    FOUND.clone_into(&mut found.routes[1].uuid);
-    let found = Ok(Box::new(found));
+    let mut environment = with_folder().environment;
+    "new".clone_into(&mut environment.routes[1].endpoint);
+    FOUND.clone_into(&mut environment.routes[1].uuid);
+    let found = Ok(Box::new(OpenedFile {
+        environment,
+        specification: true,
+        text: String::new(),
+        left_out: vec!["a status code".to_owned()],
+        repairs: Vec::new(),
+    }));
     let report = Report::Reimport { number, found };
     workspace.apply(Action::Library(LibraryAction::Done(report)));
     Action::Library(LibraryAction::ApplyReimport)
@@ -1141,6 +1147,11 @@ fn what_has_to_follow_a_change_follows_every_change() {
         let list = list_of(&effects).cloned();
         let at_once = updates(&effects, changed);
         assert_eq!([due, list.is_some(), at_once], expected, "{name}");
+        if name.starts_with("a reimport") {
+            // Also by one that has nothing new any more.
+            let left_out = &workspace.environments[index].left_out;
+            assert_eq!(left_out, &["a status code"], "{name}");
+        }
         // The Routes view draws its rows again only for another version.
         let now = workspace.environments[index].document().map(|d| d.version);
         assert_eq!(now != drawn, due || at_once, "{name}");

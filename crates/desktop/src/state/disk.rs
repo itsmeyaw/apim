@@ -1,21 +1,15 @@
 //! Changes other programs make to open Environment Files. What the user has not saved is never
-//! dropped, and their version is never written over, without a choice by the user.
+//! dropped, and their version, once it is found, never written over, without a choice by the user.
 
 use std::path::PathBuf;
 
-use mockaw_core::Opened;
+use mockaw_core::{MISSING, Opened, Stamp};
 
 use super::told::repairs;
 use super::{
     Content, Document, Effect, EnvironmentId, FileEffect, Problem, Server, WatchMode, WindowEffect,
     Workspace,
 };
-
-/// Tells one content of a file from another: its length and a hash.
-pub type Stamp = (usize, u64);
-
-/// What is expected where no file is, so that one made in the meantime is not written over.
-pub const MISSING: Stamp = (usize::MAX, 0);
 
 /// What a look at an Environment File found.
 #[derive(Debug)]
@@ -73,10 +67,12 @@ impl Workspace {
             }
             // A file that could not be opened is read again when it changes.
             Content::Failed(_) => {
-                return match found {
-                    OnDisk::Changed(_, read) => self.loaded(id, read),
-                    _ => Vec::new(),
+                let OnDisk::Changed(stamp, read) = found else {
+                    return Vec::new();
                 };
+                let mut effects = vec![FileEffect::Known(entry.path.clone(), stamp).into()];
+                effects.extend(self.loaded(id, read));
+                return effects;
             }
         };
         match found {
@@ -84,7 +80,15 @@ impl Workspace {
             // Looked at before watching was turned off: the next save notices it.
             _ if off && !entry.save.dirty() && entry.disk.is_none() => Vec::new(),
             // A new file that could not be written was never there.
-            OnDisk::Gone if entry.save.new => Vec::new(),
+            OnDisk::Gone if entry.save.new && entry.save.problem != Some(Problem::Changed) => {
+                Vec::new()
+            }
+            // What was in its place is gone, so nothing is lost by writing it.
+            OnDisk::Gone if entry.save.new => {
+                let mut effects = vec![FileEffect::Known(entry.path.clone(), MISSING).into()];
+                effects.extend(self.settled(id));
+                effects
+            }
             OnDisk::Gone => self.hold(id, Disk::Gone),
             OnDisk::Changed(stamp, Err(reason)) => self.hold(id, Disk::Invalid(stamp, reason)),
             OnDisk::Changed(stamp, Ok(theirs)) => {

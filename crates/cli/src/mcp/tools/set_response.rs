@@ -5,15 +5,13 @@ use std::fs;
 use std::ops::RangeInclusive;
 use std::path::Path;
 
-use mockaw_core::{
-    BodyType, Environment, Header, Method, Problem, RouteResponse, RouteType, replace_file_if,
-};
+use mockaw_core::{BodyType, Environment, Header, Method, Problem, RouteResponse, RouteType};
 use mockaw_server::{ProblemKind, problems, route_path};
 use serde::{Deserialize, de::IntoDeserializer as _};
 use serde_json::{Value, json};
 
 use super::schema::{changes, integer, kind, method, object, only, path, route, told};
-use super::{Done, Mocks, Tool, arguments, fingerprint, read, routes};
+use super::{Done, Mocks, Tool, arguments, read, routes};
 
 /// The Routes named when the one asked for is not there.
 const CLOSEST: usize = 5;
@@ -85,7 +83,9 @@ pub(super) fn tool() -> Tool {
              `add: true` it adds that Route instead; without it, a method and path \
              that no Route has is refused. Writes the file, keeping the rest of it, \
              and a mock running from it answers the new way at once. Refused if the \
-             file changed on disk since it was read."
+             file is found changed on disk since it was read. It is looked at last \
+             just before it is replaced: a change by another program at that very \
+             moment is lost."
             .to_owned(),
         input: only(
             json!({
@@ -441,8 +441,7 @@ impl Mocks {
                     .to_owned(),
             )
         };
-        let seen = self.seen.get(&file);
-        if seen.is_some_and(|&seen| seen != fingerprint(&old)) {
+        if self.changed(data, &file, &old) {
             return Err(changed());
         }
         let mut environment = editable(&old).map_err(failed)?;
@@ -451,15 +450,15 @@ impl Mocks {
             .map_err(|error| failed(error.to_string()))?;
         let applied = asked.apply(&mut environment)?;
         let new = checked(&before, &environment)?;
+        // What was changed is what may be written over, also if the client never looked at it.
+        self.saw(data, &file, &old);
         // Nor if a link has taken its place, which could lead out of the allowed folders.
-        let unchanged =
-            || Ok(fs::canonicalize(&file)? == file && read(&file).is_ok_and(|now| now == old));
-        let saved = replace_file_if(&file, new.as_bytes(), unchanged)
-            .map_err(|error| failed(error.to_string()))?;
+        let in_place = || Ok(fs::canonicalize(&file)? == file);
+        let saved = self.known.save(&file, new.as_bytes(), in_place);
+        let saved = saved.map_err(|error| failed(error.to_string()))?;
         if !saved {
             return Err(changed());
         }
-        self.seen.insert(file.clone(), fingerprint(new.as_bytes()));
         self.say(&file, &environment, &applied)
     }
 

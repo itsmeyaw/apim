@@ -427,9 +427,17 @@ fn joined(path: &str, key: &str) -> String {
     }
 }
 
+/// What was replaced by a default, worded for a person: what was there and what is there now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Explained {
+    pub words: String,
+    /// Nothing was there, so that nothing was lost.
+    pub missing: bool,
+}
+
 /// Repairs an Environment in place and returns what was wrong with it, first in Mockoon's wording
 /// and then worded for a person: what was there and what is there now. Unknown properties stay.
-pub(crate) fn repair(environment: &mut Map<String, Value>) -> (Vec<Problem>, Vec<String>) {
+pub(crate) fn repair(environment: &mut Map<String, Value>) -> (Vec<Problem>, Vec<Explained>) {
     let mut walk = Walk::default();
     walk.object(environment, ENVIRONMENT, "");
     (walk.problems, walk.explained)
@@ -438,16 +446,21 @@ pub(crate) fn repair(environment: &mut Map<String, Value>) -> (Vec<Problem>, Vec
 #[derive(Default)]
 struct Walk {
     problems: Vec<Problem>,
-    explained: Vec<String>,
+    explained: Vec<Explained>,
 }
 
 impl Walk {
-    fn report(&mut self, path: &str, problem: &str, explained: &str) {
+    fn report(&mut self, path: &str, problem: &str, explained: &str, missing: bool) {
         self.problems.push(Problem {
             path: path.to_owned(),
             message: problem.to_owned(),
         });
-        self.explained.push(format!("\"{path}\" {explained}"));
+        self.explain(path, explained, missing);
+    }
+
+    fn explain(&mut self, path: &str, explained: &str, missing: bool) {
+        let words = format!("\"{path}\" {explained}");
+        self.explained.push(Explained { words, missing });
     }
 
     fn object(&mut self, object: &mut Map<String, Value>, fields: Fields, path: &str) {
@@ -459,7 +472,7 @@ impl Walk {
                 let value = default(kind);
                 if !matches!(kind, Kind::Optional(_)) {
                     let now = format!("was missing and is now {}", said(&value, kind));
-                    self.report(&path, "is required", &now);
+                    self.report(&path, "is required", &now, true);
                 }
                 object.insert(key.to_owned(), value);
             }
@@ -485,7 +498,7 @@ impl Walk {
         let replacement = default(kind);
         let why = allowed(kind).unwrap_or_else(|| problem.clone());
         let now = format!("{why}, so it is now {}", said(&replacement, kind));
-        self.report(path, &problem, &now);
+        self.report(path, &problem, &now, false);
         *value = replacement;
     }
 
@@ -505,7 +518,7 @@ impl Walk {
             if !item.is_object() {
                 let problem = "must be of type object";
                 let now = format!("{problem}, so it was replaced by the defaults");
-                self.report(&path, problem, &now);
+                self.report(&path, problem, &now, false);
                 *item = default(Kind::Object(fields));
             } else if let Value::Object(object) = item {
                 self.object(object, fields, &path);
@@ -513,8 +526,7 @@ impl Walk {
             if !kept {
                 // What was replaced inside it is gone with it.
                 self.explained.truncate(before);
-                let removed = format!("\"{path}\" could not be used and was removed");
-                self.explained.push(removed);
+                self.explain(&path, "could not be used and was removed", false);
             }
             kept
         });

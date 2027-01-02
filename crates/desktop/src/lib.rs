@@ -79,6 +79,7 @@ enum Place {
 pub(crate) enum Listing {
     Messages,
     Repairs(EnvironmentId),
+    LeftOut(EnvironmentId),
     Problems(EnvironmentId),
 }
 

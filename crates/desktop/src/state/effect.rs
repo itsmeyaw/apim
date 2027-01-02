@@ -5,10 +5,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use mockaw_core::Environment;
+use mockaw_core::{Environment, Stamp};
 use mockaw_server::{Options, Transactions};
 
-use super::{Action, EnvironmentId, Job, Remembered, Settings, Stamp, ThemeChoice, UpdateEffect};
+use super::{Action, EnvironmentId, Job, Remembered, Settings, ThemeChoice, UpdateEffect};
 
 /// Work to do outside the state.
 #[derive(Debug)]
@@ -75,14 +75,14 @@ pub enum ServerEffect {
 pub enum FileEffect {
     SaveList(Box<Remembered>),
     SaveSettings(Box<Settings>),
-    /// Writes the Environment File. Without `force`, a file changed by another program is not
-    /// written over.
+    /// Writes the Environment File. A file found changed by another program is not written over,
+    /// unless the user chose to `replace` whatever is there.
     Write {
         id: EnvironmentId,
         path: PathBuf,
         environment: Box<Environment>,
         revision: u64,
-        force: bool,
+        replace: bool,
     },
     /// Writes a file that a recorded Route answers with.
     WriteFile(PathBuf, Vec<u8>),

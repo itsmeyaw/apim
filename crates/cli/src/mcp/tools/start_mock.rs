@@ -4,14 +4,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use mockaw_core::Environment;
-use mockaw_server::{MockServer, Options, problems};
+use mockaw_server::{MockServer, OpenedFile, Options, problems};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::schema::{changes, data, integer, kind, only, running, told};
-use super::{
-    Done, Head, Loaded, Mocks, Running, Tool, arguments, fingerprint, get_requests, limit, shown,
-};
+use super::schema::{changes, data, integer, kind, only, running, told, warnings};
+use super::{Done, Loaded, Mocks, Running, Tool, arguments, get_requests, limit, shown};
 use crate::log::{Console, Log};
 
 #[derive(Deserialize)]
@@ -33,6 +31,7 @@ fn started() -> Value {
         "description": "The first problems that `validate --strict` reports of the file",
     });
     schema["properties"]["problemCount"] = told("integer", "How many problems the file has");
+    schema["properties"]["warnings"] = warnings();
     schema
 }
 
@@ -62,27 +61,14 @@ pub(super) fn tool() -> Tool {
     }
 }
 
-/// What `validate --strict` reports of an Environment File. Nothing of a specification.
-fn reported(content: &[u8]) -> Vec<String> {
-    let Ok(text) = str::from_utf8(content) else {
-        return Vec::new();
-    };
-    let specification = serde_json::from_str::<Head>(text)
-        .is_ok_and(|head| head.openapi.is_some() || head.swagger.is_some());
-    if specification {
-        return Vec::new();
-    }
-    // A file that was loaded is JSON.
+/// Adds to what `start_mock` says what `validate --strict` reports of the Environment File `text`.
+fn tell_problems(done: &mut Done, text: &str) {
+    // A file that was opened is JSON.
     let Ok(found) = problems(text, true) else {
-        return Vec::new();
+        return;
     };
     let found = found.iter().map(|found| found.problem.to_string());
-    found.collect()
-}
-
-/// Adds to what `start_mock` says what is wrong with the file.
-fn tell_problems(done: &mut Done, content: &[u8]) {
-    let mut problems = reported(content);
+    let mut problems: Vec<String> = found.collect();
     if problems.is_empty() {
         return;
     }
@@ -129,11 +115,14 @@ impl Mocks {
 
     async fn start(&mut self, start: Start) -> Result<Done, String> {
         let failed = |error: String| format!("Failed to start mock server: {error}");
-        let Loaded {
-            file,
+        let Loaded { file, opened } = self.load(&start.data).map_err(failed)?;
+        let warnings = super::warnings(&opened);
+        let OpenedFile {
             mut environment,
-            content,
-        } = self.load(&start.data).await.map_err(failed)?;
+            specification,
+            text,
+            ..
+        } = opened;
         let folder = file
             .parent()
             .map_or_else(|| file.clone(), Path::to_path_buf);
@@ -157,10 +146,7 @@ impl Mocks {
         let port = server.address().port();
         log.info(&format!("Server started on port {port}"));
         let address = format!("{scheme}://{}", server.address());
-        // It has not been shown, so what was seen of it before stays.
-        self.seen
-            .entry(file.clone())
-            .or_insert_with(|| fingerprint(&content));
+        self.served(&start.data, &file, text.as_bytes());
         let running = Running {
             file,
             uuid,
@@ -179,7 +165,10 @@ impl Mocks {
             running.uuid, running.address
         ));
         // It starts all the same, as `mockaw start` does.
-        tell_problems(&mut done, &content);
+        if !specification {
+            tell_problems(&mut done, &text);
+        }
+        done.warn(&warnings);
         self.running.push(running);
         Ok(done)
     }

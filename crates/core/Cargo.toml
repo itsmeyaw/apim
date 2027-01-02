@@ -16,5 +16,9 @@ serde-saphyr = { version = "3.2", default-features = false, features = ["deseria
 thiserror = "2"
 uuid = { version = "1", features = ["v4"] }
 
+[target.'cfg(unix)'.dependencies]
+# Flags for opening a file without waiting for it or following links.
+libc = "0.2"
+
 [lints]
 workspace = true

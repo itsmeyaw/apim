@@ -42,7 +42,7 @@ pub struct Imported {
 
 /// Makes an Environment from a Swagger 2 or `OpenAPI` 3 specification in JSON or YAML.
 ///
-/// `load` reads the documents an external `$ref` names, see [`super::file_loader`]; without it,
+/// `load` reads the documents an external `$ref` names, see [`super::referenced_file`]; without it,
 /// those references are not followed.
 pub fn import(
     specification: &str,

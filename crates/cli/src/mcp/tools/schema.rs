@@ -70,6 +70,16 @@ pub(super) fn array(items: &Value) -> Value {
     json!({ "type": "array", "items": items })
 }
 
+/// Of `Done::warn`.
+pub(super) fn warnings() -> Value {
+    let mut warnings = array(&kind("string"));
+    warnings["description"] =
+        "What an import of an OpenAPI file left out, or what was replaced in \
+        an Environment File as it was invalid or missing"
+            .into();
+    warnings
+}
+
 pub(super) fn kind(kind: &str) -> Value {
     json!({ "type": kind })
 }

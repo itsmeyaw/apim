@@ -29,7 +29,7 @@ use std::time::Duration;
 
 use mockaw_core::{Environment, Opened, Removed};
 
-pub use disk::{Disk, DiskAction, MISSING, OnDisk, Stamp};
+pub use disk::{Disk, DiskAction, OnDisk};
 pub use document::{Document, Row, RowItem};
 pub use edit::{Edit, HeaderChange, HeaderList, ResponseField, RouteField, Setting, clean_path};
 pub use effect::{BackgroundEffect, Effect, FileEffect, ServerEffect, WindowEffect};
@@ -162,6 +162,7 @@ pub enum Listed {
 pub enum Dismiss {
     Undo,
     Repairs(EnvironmentId),
+    LeftOut(EnvironmentId),
     Problems(EnvironmentId),
     Messages,
     /// The second press did not come in time.
@@ -612,6 +613,7 @@ impl Workspace {
                     entry.repairs.clear();
                 }
             }
+            Dismiss::LeftOut(id) => self.set_left_out(id, Vec::new()),
             Dismiss::Problems(id) => {
                 if let Some(entry) = self.environment_mut(id) {
                     entry.problems.clear();

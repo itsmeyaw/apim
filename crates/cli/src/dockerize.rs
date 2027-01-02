@@ -132,7 +132,7 @@ pub(crate) async fn run(args: &Args) -> Result<(), String> {
     let mut files = Vec::with_capacity(args.data.len());
     // All are read before anything is written, as a copy may land on its own source.
     for source in &args.data {
-        let content = data::load(source, None).await?;
+        let content = data::load(source).await?;
         names.push(copy_name(source, &names));
         files.push((source.as_str(), content));
     }
