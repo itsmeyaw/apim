@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
-use tokio::time::{sleep, timeout};
+use tokio::time::{advance, pause, resume, sleep, timeout};
 
 use crate::support::{Server, environment, route, send, start, start_with, uuid};
 
@@ -815,22 +815,52 @@ async fn with_a_callback_on_its_way() -> (Server, TcpStream) {
     (server, sent)
 }
 
+/// The Callback that the owner is told of, which is after its record is kept or dropped.
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+async fn told(server: &Server) -> std::sync::Arc<Transaction> {
+    until(|| {
+        let events = server.events.lock().expect("lock");
+        events.iter().find_map(|event| match event {
+            Event::Transaction(told) if told.callback.is_some() => Some(told.clone()),
+            _ => None,
+        })
+    })
+    .await
+}
+
 #[tokio::test]
 async fn a_callback_sent_before_a_reset_is_not_kept_after_it() {
     let (server, mut sent) = with_a_callback_on_its_way().await;
 
     server.server.reset().expect("resets");
     sent.write_all(OK.as_bytes()).await.expect("answers");
-    // The event comes after the record is kept or dropped.
-    until(|| {
-        let events = server.events.lock().expect("lock");
-        events
-            .iter()
-            .any(|e| matches!(e, Event::Transaction(t) if t.callback.is_some()))
-            .then_some(())
-    })
-    .await;
+    told(&server).await;
 
+    let kept = server.server.transactions().list();
+    assert!(kept.is_empty(), "{kept:?}");
+}
+
+/// On one thread and with an hour of latency, so that only the test ends the wait.
+#[tokio::test]
+async fn a_callback_that_waits_during_a_reset_is_sent_but_not_kept() {
+    let mut target = target(OK).await;
+    let routes = [calling("go", "", &[("late", 3_600_000)], json!({}))];
+    // Its header cannot be rendered, which is told right before the wait.
+    let headers = json!({ "headers": [{ "key": "X-Told", "value": "{{#if}}" }] });
+    let callbacks = json!({ "callbacks": [callback("late", "get", &target.url, headers)] });
+    let server = start(&routes, callbacks).await;
+    server.get("/go").await;
+    error_with(&server, "Header parsing error").await;
+
+    server.server.reset().expect("resets");
+    assert!(target.received.is_empty(), "sent before the reset");
+    // Paused only for this step: a paused clock also runs ahead while a socket is waited for.
+    pause();
+    advance(Duration::from_secs(3_600)).await;
+    resume();
+
+    target.next().await;
+    assert_eq!(told(&server).await.status, 200);
     let kept = server.server.transactions().list();
     assert!(kept.is_empty(), "{kept:?}");
 }
