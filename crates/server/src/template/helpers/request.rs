@@ -64,10 +64,10 @@ fn asked(args: &Args<'_>) -> Result<(Value, Value), Error> {
 }
 
 /// Objects as JSON, and any value as JSON when asked, never escaped.
-fn safe(args: &Args<'_>, value: &Value) -> Result<Value, Error> {
+fn safe(render: &mut Render<'_>, args: &Args<'_>, value: &Value) -> Result<Value, Error> {
     let stringify = args.get(2).truthy();
     let text = if stringify || value.is_object_type() {
-        value.to_json(0, MAX_OUTPUT)?.unwrap_or_default()
+        render.json(value)?.unwrap_or_default()
     } else {
         value.to_text(MAX_OUTPUT)?
     };
@@ -83,7 +83,7 @@ fn body(render: &mut Render<'_>, args: &Args<'_>) -> Result<Value, Error> {
     let body = request.body().clone();
     let data = if body.truthy() { body } else { default.clone() };
     let value = value_at(render, data, &path, default)?;
-    safe(args, &value)
+    safe(render, args, &value)
 }
 
 fn body_raw(render: &mut Render<'_>, args: &Args<'_>) -> Result<Value, Error> {
@@ -99,7 +99,7 @@ fn query_param(render: &mut Render<'_>, args: &Args<'_>) -> Result<Value, Error>
     let (path, default) = asked(args)?;
     let query = request(render)?.query().clone();
     let value = value_at(render, query, &path, default)?;
-    safe(args, &value)
+    safe(render, args, &value)
 }
 
 fn query_param_raw(render: &mut Render<'_>, args: &Args<'_>) -> Result<Value, Error> {

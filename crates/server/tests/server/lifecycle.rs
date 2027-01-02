@@ -1,6 +1,8 @@
 //! Starting, stopping and restarting Mock Servers.
 
 use std::net::TcpListener;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::support::{Server, environment, exchange, restart, route, send, start, start_with};
@@ -239,9 +241,9 @@ async fn no_more_connections_are_open_than_the_limit() {
 }
 
 /// Sends `slow`, then `GET /fast`, to a server with one worker thread, and tells which of the two
-/// was answered first.
+/// was answered first, and the slow answer.
 #[expect(clippy::expect_used, reason = "a test helper fails the test")]
-async fn answered_first(slow_route: Value, slow: String, changes: Value) -> String {
+async fn answered_first(slow_route: Value, slow: String, changes: Value) -> (String, String) {
     let routes = [slow_route, route("get", "fast", "here")];
     let server = start_with(environment(&routes, changes), Options::default()).await;
     let address = server.address();
@@ -254,13 +256,14 @@ async fn answered_first(slow_route: Value, slow: String, changes: Value) -> Stri
     )
     .await;
     assert_eq!(fast.text(), "here");
-    slow.await.expect("answers");
+    let slow = slow.await.expect("answers");
+    assert_eq!(slow.status, 200);
     let events = server.events.lock().expect("lock");
     let mut paths = events.iter().filter_map(|event| match event {
         Event::Transaction(transaction) => Some(transaction.path.clone()),
         _ => None,
     });
-    paths.next().expect("recorded")
+    (paths.next().expect("recorded"), slow.text().to_owned())
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
@@ -273,7 +276,7 @@ async fn a_slow_template_does_not_hold_up_other_requests() {
     });
     let request = "GET /slow HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n".to_owned();
 
-    let first = answered_first(
+    let (first, answer) = answered_first(
         route("get", "slow", &shuffles),
         request,
         json!({ "data": [numbers] }),
@@ -281,6 +284,34 @@ async fn a_slow_template_does_not_hold_up_other_requests() {
     .await;
 
     assert_eq!(first, "/fast");
+    // `data` gives the numbers as JSON text, so its characters are shuffled.
+    assert_eq!(answer.matches("200001").count(), 40, "{answer}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn a_loop_that_the_request_makes_long_does_not_hold_up_other_requests() {
+    let names = "{{#repeat (queryParam 'times')}}{{faker 'person.fullName'}}{{/repeat}}";
+    let request =
+        "GET /slow?times=200000 HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n".to_owned();
+
+    let (first, answer) = answered_first(route("get", "slow", names), request, json!({})).await;
+
+    assert_eq!(first, "/fast");
+    // An error is a short text with status 200 too.
+    assert!(answer.len() > 1_000_000, "{answer}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn short_loops_that_add_up_do_not_hold_up_other_requests() {
+    let name = "{{#repeat 5}}{{faker 'person.fullName'}}{{/repeat}}";
+    let names = format!("{{{{#repeat 40000}}}}{name}{{{{/repeat}}}}");
+    let request = "GET /slow HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n".to_owned();
+
+    let (first, answer) = answered_first(route("get", "slow", &names), request, json!({})).await;
+
+    assert_eq!(first, "/fast");
+    // An error is a short text with status 200 too.
+    assert!(answer.len() > 1_000_000, "{answer}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
@@ -302,9 +333,10 @@ async fn a_slow_rule_does_not_hold_up_other_requests() {
         body.len()
     );
 
-    let first = answered_first(slow, request, json!({})).await;
+    let (first, answer) = answered_first(slow, request, json!({})).await;
 
     assert_eq!(first, "/fast");
+    assert_eq!(answer, "unmatched");
 }
 
 #[tokio::test]
@@ -378,6 +410,42 @@ async fn a_request_from_before_a_reset_leaves_nothing_after_it() {
     assert_eq!(server.get("/who").await.text(), "");
     // What comes after the reset is kept.
     assert_eq!(server.server.transactions().list().len(), 1);
+}
+
+/// Sends requests to a Mock Server with one worker thread and tells how many threads were started.
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+fn threads_started(body: &str) -> usize {
+    let started = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&started);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .on_thread_start(move || {
+            counted.fetch_add(1, Ordering::SeqCst);
+        })
+        .build()
+        .expect("builds");
+    runtime.block_on(async {
+        let routes = [route("get", "loop", body)];
+        let server = start(&routes, json!({})).await;
+        let address = server.address();
+        let request = "GET /loop HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n";
+        let requests: Vec<_> = (0..8)
+            .map(|_| tokio::spawn(send(address, request)))
+            .collect();
+        for request in requests {
+            request.await.expect("answers");
+        }
+    });
+    started.load(Ordering::SeqCst)
+}
+
+#[test]
+fn a_short_loop_stays_on_its_worker() {
+    // On a busy machine the worker can stand still inside the loop, which then counts as long.
+    let stayed = (0..20).any(|_| threads_started("{{#repeat 10}}x{{/repeat}}") == 1);
+
+    assert!(stayed, "another thread is started each time");
 }
 
 /// Sends the head of a request, and gives the connection once the server waits for the body.

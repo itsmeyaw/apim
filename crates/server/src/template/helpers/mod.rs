@@ -43,7 +43,31 @@ pub(crate) struct Block<'a> {
     pub(crate) params: &'a [Arc<str>],
 }
 
+/// Helpers that look at the items of a list and not at what is in them.
+const SHALLOW: [&str; 9] = [
+    "array",
+    "len",
+    "lookup",
+    "objectPath",
+    "oneOf",
+    "reverse",
+    "setVar",
+    "slice",
+    "someOf",
+];
+
 impl<'a> Args<'a> {
+    /// Whether what the Helper looks through fits into `room`. What a block renders is not known
+    /// yet.
+    pub(crate) fn fit(&self, mut room: usize) -> bool {
+        let mut values = self.values.iter().chain(self.hash.values());
+        if self.block.is_some() || SHALLOW.contains(&self.name) {
+            values.map(Value::weight).sum::<usize>() <= room
+        } else {
+            values.all(|value| value.fits(&mut room))
+        }
+    }
+
     fn count(&self) -> usize {
         self.values.len()
     }
@@ -234,7 +258,7 @@ pub(crate) fn value_at(
 
 fn json_path(render: &mut Render<'_>, data: &Value, path: &str) -> Result<Option<Value>, Error> {
     let mut visits = 0;
-    let found = json_path::query(data, path, &mut visits)?;
+    let found = render.through(data, |_| json_path::query(data, path, &mut visits))?;
     render.charge(visits)?;
     Ok(found)
 }

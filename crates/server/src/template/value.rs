@@ -190,6 +190,25 @@ impl Value {
         }
     }
 
+    /// Whether the text, keys and values in it, however deep, fit into `room`, which gets smaller
+    /// by them. Stops at the first that does not.
+    pub(crate) fn fits(&self, room: &mut usize) -> bool {
+        fn take(room: &mut usize, size: usize) -> bool {
+            let left = room.checked_sub(size);
+            *room = left.unwrap_or(0);
+            left.is_some()
+        }
+        take(room, 1)
+            && match self {
+                Self::Array(array) => array.items.iter().all(|item| item.fits(room)),
+                Self::Object(object) => {
+                    let mut items = object.items.iter();
+                    items.all(|(key, item)| take(room, key.len()) && item.fits(room))
+                }
+                value => take(room, value.weight()),
+            }
+    }
+
     /// JavaScript's `===`, where an array or object only equals itself.
     pub(crate) fn strict_equals(&self, other: &Value) -> bool {
         match (self, other) {
@@ -455,5 +474,30 @@ impl Json {
             self.line(level)?;
         }
         self.push("}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_keys_and_values_take_room() {
+        let object = Object::from([("key".into(), Value::string("text"))]);
+        let object = Value::object(object).expect("an object");
+        let value = Value::array(vec![object, Value::Null]).expect("an array");
+
+        assert!(value.fits(&mut 11));
+        assert!(!value.fits(&mut 10));
+    }
+
+    #[test]
+    fn a_value_shared_again_and_again_is_not_read_to_its_end() {
+        let mut value = Value::Null;
+        for _ in 0..MAX_VALUE_DEPTH {
+            value = Value::array(vec![value.clone(), value]).expect("an array");
+        }
+
+        assert!(!value.fits(&mut 1000));
     }
 }
