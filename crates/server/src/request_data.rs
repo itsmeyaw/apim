@@ -158,10 +158,8 @@ impl RequestData {
     }
 
     pub(crate) fn query(&self) -> &Value {
-        self.query.get_or_init(|| {
-            // Express's `extended` query parser: `qs` with its defaults.
-            form::parse(self.head.uri.query().unwrap_or(""), 5)
-        })
+        self.query
+            .get_or_init(|| query_params(self.head.uri.query().unwrap_or("")).into())
     }
 
     /// The body as received, to send it on.
@@ -227,7 +225,7 @@ impl RequestData {
                 .map(Value::from)
                 .map_err(|error| none(error.to_string()))
         } else if content_type.contains("application/x-www-form-urlencoded") {
-            Ok(form::parse(&self.text(), 10))
+            Ok(form::parse(&self.text(), 10).into())
         } else if content_type.contains("multipart/form-data") {
             form::multipart(content_type, &self.raw)
         } else if is_xml(content_type) {
@@ -253,27 +251,41 @@ fn is_json(content_type: &str) -> bool {
     content_type.contains("application/json") || suffixed()
 }
 
+/// The parameters of a query string, as Express's `extended` query parser gives them: `qs` with its
+/// defaults.
+pub(crate) fn query_params(query: &str) -> serde_json::Value {
+    form::parse(query, 5)
+}
+
+/// What Node puts between the values of a repeated header; `None` if it keeps only the first.
+pub(crate) fn separator(name: &str) -> Option<&'static str> {
+    match name {
+        "cookie" => Some("; "),
+        "set-cookie" => Some(","),
+        "age"
+        | "authorization"
+        | "content-length"
+        | "content-type"
+        | "etag"
+        | "expires"
+        | "from"
+        | "host"
+        | "if-modified-since"
+        | "if-unmodified-since"
+        | "last-modified"
+        | "location"
+        | "max-forwards"
+        | "proxy-authorization"
+        | "referer"
+        | "retry-after"
+        | "server"
+        | "user-agent" => None,
+        _ => Some(", "),
+    }
+}
+
 /// Node's `req.headers`: lower case names, and repeated ones joined or dropped by name.
 fn node_headers(headers: &HeaderMap) -> Value {
-    const FIRST_ONLY: [&str; 17] = [
-        "age",
-        "authorization",
-        "content-length",
-        "content-type",
-        "etag",
-        "expires",
-        "from",
-        "host",
-        "if-modified-since",
-        "if-unmodified-since",
-        "last-modified",
-        "location",
-        "max-forwards",
-        "proxy-authorization",
-        "referer",
-        "retry-after",
-        "server",
-    ];
     let entries = headers.keys().map(|name| {
         let mut values = headers
             .get_all(name)
@@ -282,11 +294,10 @@ fn node_headers(headers: &HeaderMap) -> Value {
         let name = name.as_str();
         let value = if name == "set-cookie" {
             Value::shallow_array(values.map(Value::string).collect())
-        } else if FIRST_ONLY.contains(&name) || name == "user-agent" {
-            Value::string(values.next().unwrap_or_default())
-        } else {
-            let separator = if name == "cookie" { "; " } else { ", " };
+        } else if let Some(separator) = separator(name) {
             Value::string(values.collect::<Vec<_>>().join(separator))
+        } else {
+            Value::string(values.next().unwrap_or_default())
         };
         (name.into(), value)
     });
