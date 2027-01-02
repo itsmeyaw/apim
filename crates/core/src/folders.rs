@@ -178,9 +178,7 @@ pub(crate) fn open_at_once(file: &Path, links: bool) -> io::Result<File> {
     let _ = links;
     let opened = options.open(file)?;
     // Asked of what was opened, as something else may take its place at any time.
-    if !opened.metadata()?.is_file() {
-        return Err(io::Error::other("it is not a file"));
-    }
+    must_be_file(&opened)?;
     Ok(opened)
 }
 
