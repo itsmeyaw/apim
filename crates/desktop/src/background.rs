@@ -10,9 +10,7 @@ use std::time::{Duration, SystemTime};
 use std::{io, mem};
 
 use mockaw_core::Environment;
-use mockaw_server::{
-    Event, MAX_TRANSACTIONS, MockServer, Options, Transactions, WebSocketConnection,
-};
+use mockaw_server::{Event, MAX_TRANSACTIONS, MockServer, STOP_LIMIT, WebSocketConnection};
 use tokio::runtime::{Builder, Handle};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::task::{spawn, spawn_blocking};
@@ -20,15 +18,13 @@ use tokio::time::sleep;
 
 use crate::files::Files;
 use crate::state::{
-    Action, DiskAction, Effect, EnvironmentId, Job, LibraryAction, LogsAction, MAX_PROBLEMS,
-    Problem, Report, SocketEntry, SocketEvent,
+    Action, BackgroundEffect, DiskAction, EnvironmentId, FileEffect, Job, LibraryAction,
+    LogsAction, MAX_PROBLEMS, Problem, Report, SaveAction, ServerAction, ServerEffect, SocketEntry,
+    SocketEvent,
 };
 use crate::update::{Source, Updates};
 use crate::watch::{self, Watching};
 use crate::{jobs, store};
-
-/// How long requests in progress get when a Mock Server stops.
-const STOP_LIMIT: Duration = Duration::from_secs(1);
 
 /// What arrived is told of at most this often, so that many requests do not flood the window.
 const ARRIVALS: Duration = Duration::from_millis(50);
@@ -47,14 +43,8 @@ pub struct Places {
 /// Takes results to the window. Called from any thread, so it must not block.
 type Deliver = Arc<dyn Fn(Action) + Send + Sync>;
 
-enum Command {
-    Run(Box<Environment>, Box<Options>, Arc<Transactions>),
-    Update(Box<Environment>, Vec<String>),
-    Stop,
-}
-
 pub(crate) struct Background {
-    effects: Option<UnboundedSender<Effect>>,
+    effects: Option<UnboundedSender<BackgroundEffect>>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -84,7 +74,7 @@ impl Background {
         })
     }
 
-    pub(crate) fn send(&self, effect: Effect) -> Result<(), String> {
+    pub(crate) fn send(&self, effect: BackgroundEffect) -> Result<(), String> {
         let sent = self.effects.as_ref().map(|effects| effects.send(effect));
         match sent {
             Some(Ok(())) => Ok(()),
@@ -110,7 +100,7 @@ impl Drop for Background {
 }
 
 async fn run(
-    mut effects: UnboundedReceiver<Effect>,
+    mut effects: UnboundedReceiver<BackgroundEffect>,
     places: Places,
     watching: bool,
     deliver: Deliver,
@@ -127,47 +117,45 @@ async fn run(
     let updates = Updates::new(places.update, places.data.clone());
     // Sends to the watcher, which ends only when told to below.
     let watch = |message| drop(to_watcher.send(message));
-    let mut servers: HashMap<EnvironmentId, UnboundedSender<Command>> = HashMap::new();
+    let mut servers: HashMap<EnvironmentId, UnboundedSender<ServerEffect>> = HashMap::new();
     while let Some(effect) = effects.recv().await {
         match effect {
             // Awaited, so that the list is read before anything is written.
-            Effect::ReadList => deliver(read_list(places.data.clone()).await),
+            BackgroundEffect::ReadList => deliver(read_list(places.data.clone()).await),
             // Not in the writer task: a URL can take a minute, and saves must not wait for it.
-            Effect::Job(job @ (Job::Import { .. } | Job::Reimport { .. })) => import(job, &deliver),
-            effect @ (Effect::SaveList(_)
-            | Effect::SaveSettings(_)
-            | Effect::Check(..)
-            | Effect::Known(..)
-            | Effect::WriteFile(..)
-            | Effect::Job(_)) => send_to_writer(&writes, effect, &deliver),
-            Effect::Write { id, ref path, .. } => {
-                let added = watch::Message::Add(id, path.clone());
-                send_to_writer(&writes, effect, &deliver);
-                watch(added);
+            BackgroundEffect::File(FileEffect::Job(
+                job @ (Job::Import { .. } | Job::Reimport { .. }),
+            )) => {
+                import(job, &deliver);
             }
-            Effect::Load(id, path) => {
+            BackgroundEffect::File(effect) => {
+                let added = match &effect {
+                    FileEffect::Write { id, path, .. } => {
+                        Some(watch::Message::Add(*id, path.clone()))
+                    }
+                    _ => None,
+                };
+                send_to_writer(&writes, effect, &deliver);
+                if let Some(added) = added {
+                    watch(added);
+                }
+            }
+            BackgroundEffect::Load(id, path) => {
                 watch(watch::Message::Add(id, path.clone()));
                 load(id, path, &files, &deliver);
             }
             // Here and not in the writer task, so that it overtakes the writes queued there.
-            Effect::Abandon(id) => files.abandon(id),
-            Effect::Forget(id, path) => {
+            BackgroundEffect::Abandon(id) => files.abandon(id),
+            BackgroundEffect::Forget(id, path) => {
                 watch(watch::Message::Remove(id));
                 files.forget(&path);
             }
-            Effect::Watching(enabled) => watch(watch::Message::Enable(enabled)),
-            Effect::Later(delay, action) => later(delay, *action, &deliver),
-            Effect::AppUpdate(effect) => updates.carry_out(effect, &deliver),
-            effect @ (Effect::Start { .. } | Effect::Update { .. } | Effect::Stop(_)) => {
-                to_server(&mut servers, effect, &deliver);
+            BackgroundEffect::Watching(enabled) => watch(watch::Message::Enable(enabled)),
+            BackgroundEffect::Later(delay, action) => later(delay, *action, &deliver),
+            BackgroundEffect::AppUpdate(effect) => updates.carry_out(effect, &deliver),
+            BackgroundEffect::Server(id, effect) => {
+                send_to_server(&mut servers, id, effect, &deliver);
             }
-            // The window's own work.
-            Effect::AskDestination(_)
-            | Effect::Announce(_)
-            | Effect::Copy(_)
-            | Effect::Quit
-            | Effect::Relaunch
-            | Effect::Theme(_) => {}
         }
     }
     watch(watch::Message::Stop);
@@ -186,33 +174,9 @@ async fn read_list(folder: Option<PathBuf>) -> Action {
     read.unwrap_or_else(|error| Action::Failed(error.to_string()))
 }
 
-/// Passes an effect about a Mock Server on to its task.
-fn to_server(
-    servers: &mut HashMap<EnvironmentId, UnboundedSender<Command>>,
-    effect: Effect,
-    deliver: &Deliver,
-) {
-    let (id, command) = match effect {
-        Effect::Start {
-            id,
-            environment,
-            options,
-            transactions,
-        } => (id, Command::Run(environment, options, transactions)),
-        Effect::Update {
-            id,
-            environment,
-            disabled_routes,
-        } => (id, Command::Update(environment, disabled_routes)),
-        Effect::Stop(id) => (id, Command::Stop),
-        _ => return,
-    };
-    send_to_server(servers, id, command, deliver);
-}
-
 /// Starts the task that watches the open files.
 fn watch_files(
-    writes: &UnboundedSender<Effect>,
+    writes: &UnboundedSender<FileEffect>,
     enabled: bool,
     deliver: &Deliver,
 ) -> (UnboundedSender<watch::Message>, tokio::task::JoinHandle<()>) {
@@ -223,7 +187,7 @@ fn watch_files(
     (messages, spawn(watching.run(received)))
 }
 
-fn send_to_writer(writes: &UnboundedSender<Effect>, effect: Effect, deliver: &Deliver) {
+fn send_to_writer(writes: &UnboundedSender<FileEffect>, effect: FileEffect, deliver: &Deliver) {
     if writes.send(effect).is_err() {
         deliver(Action::Failed("The writer task failed".to_owned()));
     }
@@ -274,7 +238,7 @@ fn load(id: EnvironmentId, path: PathBuf, files: &Files, deliver: &Deliver) {
 /// Reads and writes Environment Files, the files they answer with and the app's own files, one at a
 /// time and in the order asked, so that a look at a file never sees half of the app's own write.
 async fn write(
-    mut writes: UnboundedReceiver<Effect>,
+    mut writes: UnboundedReceiver<FileEffect>,
     places: Places,
     files: Files,
     deliver: Deliver,
@@ -282,7 +246,7 @@ async fn write(
     while let Some(effect) = writes.recv().await {
         let (places, files) = (places.clone(), files.clone());
         let write = match &effect {
-            Effect::Write { id, revision, .. } => Some((*id, *revision)),
+            FileEffect::Write { id, revision, .. } => Some((*id, *revision)),
             _ => None,
         };
         let done = spawn_blocking(move || file_work(effect, &places, &files)).await;
@@ -293,7 +257,7 @@ async fn write(
                 // Or the Environment would wait for this write for ever.
                 Some((id, revision)) => {
                     let problem = Problem::Failed(error.to_string());
-                    Action::Saved(id, revision, Err(problem))
+                    Action::Save(SaveAction::Saved(id, revision, Err(problem)))
                 }
                 None => Action::Failed(error.to_string()),
             }),
@@ -301,53 +265,52 @@ async fn write(
     }
 }
 
-fn file_work(effect: Effect, places: &Places, files: &Files) -> Option<Action> {
+fn file_work(effect: FileEffect, places: &Places, files: &Files) -> Option<Action> {
     let folder = places.data.as_deref();
     match effect {
-        Effect::SaveList(remembered) => {
+        FileEffect::SaveList(remembered) => {
             let written = store::write(folder?, &remembered);
             written.err().map(Action::Failed)
         }
-        Effect::SaveSettings(settings) => {
+        FileEffect::SaveSettings(settings) => {
             let written = store::write_settings(folder?, &settings);
             written.err().map(Action::Failed)
         }
-        Effect::Write {
+        FileEffect::Write {
             id,
             path,
             environment,
             revision,
-            force,
+            replace,
         } => {
-            let written = files.save(id, &path, &environment, force);
-            (!files.abandoned(id)).then(|| Action::Saved(id, revision, written))
+            let written = files.save(id, &path, &environment, replace);
+            (!files.abandoned(id)).then(|| Action::Save(SaveAction::Saved(id, revision, written)))
         }
-        Effect::Check(id, path) => {
+        FileEffect::Check(id, path) => {
             let found = files.check(&path)?;
             Some(Action::Disk(id, DiskAction::Found(found)))
         }
-        Effect::Known(path, stamp) => {
+        FileEffect::Known(path, stamp) => {
             files.expect(&path, stamp);
             None
         }
-        Effect::WriteFile(path, bytes) => {
+        FileEffect::WriteFile(path, bytes) => {
             let written = std::fs::write(&path, bytes);
             let failed = |error| format!("Cannot write {}: {error}", path.display());
             written.err().map(|error| Action::Failed(failed(error)))
         }
-        Effect::Job(job) => {
+        FileEffect::Job(job) => {
             let report = jobs::run(job, &places.mockoon);
             Some(Action::Library(LibraryAction::Done(report)))
         }
-        _ => None,
     }
 }
 
 /// Each Environment has its own task, so that a slow one holds up nothing else.
 fn send_to_server(
-    servers: &mut HashMap<EnvironmentId, UnboundedSender<Command>>,
+    servers: &mut HashMap<EnvironmentId, UnboundedSender<ServerEffect>>,
     id: EnvironmentId,
-    command: Command,
+    effect: ServerEffect,
     deliver: &Deliver,
 ) {
     let new = || {
@@ -356,7 +319,7 @@ fn send_to_server(
         commands
     };
     let commands = servers.entry(id).or_insert_with(new);
-    if let Err(returned) = commands.send(command) {
+    if let Err(returned) = commands.send(effect) {
         // The task failed: its server is gone with it. A new one takes over.
         let commands = new();
         if commands.send(returned.0).is_err() {
@@ -369,16 +332,20 @@ fn send_to_server(
     }
 }
 
-async fn serve(id: EnvironmentId, mut commands: UnboundedReceiver<Command>, deliver: Deliver) {
+async fn serve(id: EnvironmentId, mut commands: UnboundedReceiver<ServerEffect>, deliver: Deliver) {
     let mut server: Option<MockServer> = None;
     // The only lasting hold on the list of the current run: dropping it closes the list.
     let mut problems = Arc::<Problems>::default();
     while let Some(command) = commands.recv().await {
-        if let Command::Update(environment, disabled_routes) = command {
+        if let ServerEffect::Update {
+            environment,
+            disabled_routes,
+        } = command
+        {
             update(id, server.as_ref(), *environment, disabled_routes, &deliver);
             continue;
         }
-        if matches!(command, Command::Run(..)) {
+        if matches!(command, ServerEffect::Start { .. }) {
             // The window has emptied its list for the new run, so nothing more of the old one is
             // told, also not what fails while its server stops.
             drop(mem::take(&mut problems));
@@ -387,7 +354,11 @@ async fn serve(id: EnvironmentId, mut commands: UnboundedReceiver<Command>, deli
             running.stop(STOP_LIMIT).await;
         }
         match command {
-            Command::Run(environment, options, transactions) => {
+            ServerEffect::Start {
+                environment,
+                options,
+                transactions,
+            } => {
                 let events = events(id, Arc::clone(&deliver), Arc::downgrade(&problems));
                 // In a task of its own, so that a panic becomes an error on this Environment.
                 let start = MockServer::start_with(*environment, *options, events, transactions);
@@ -401,11 +372,11 @@ async fn serve(id: EnvironmentId, mut commands: UnboundedReceiver<Command>, deli
                     Ok(Err(error)) => Err(error.to_string()),
                     Err(error) => Err(error.to_string()),
                 };
-                deliver(Action::Started(id, result));
+                deliver(Action::Server(ServerAction::Started(id, result)));
             }
-            Command::Stop => deliver(Action::Stopped(id)),
+            ServerEffect::Stop => deliver(Action::Server(ServerAction::Stopped(id))),
             // Handled above, without stopping.
-            Command::Update(..) => {}
+            ServerEffect::Update { .. } => {}
         }
     }
     if let Some(running) = server {

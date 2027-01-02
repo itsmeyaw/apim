@@ -11,20 +11,21 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use hyper::StatusCode;
 use hyper::body::Bytes;
-use hyper::header::{self, HeaderMap, HeaderValue};
-use hyper::http::request::Parts;
+use hyper::header::{HeaderMap, HeaderValue};
 use serde_json::{Map, Value, json};
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
-use crate::query;
-use crate::response::{BINARY_BODY, Logged, Response};
+use crate::request_data::{query_params, separator};
 
 /// How many Transactions a Mock Server keeps unless told otherwise.
 pub const MAX_TRANSACTIONS: usize = 1000;
 
 /// How many bytes of each body a Transaction keeps.
 pub const MAX_STORED_BODY: usize = 64 * 1024;
+
+/// What stands for the body of a file that was sent as it is.
+const BINARY_BODY: &str = "#######BINARY-CONTENT#######";
 
 /// How far a slow reader of the event stream may fall behind before it misses Transactions.
 const BACKLOG: usize = 1024;
@@ -117,33 +118,6 @@ impl Headers {
     }
 }
 
-/// What Node puts between the values of a repeated header; `None` if it keeps only the first.
-fn separator(name: &str) -> Option<&'static str> {
-    match name {
-        "cookie" => Some("; "),
-        "set-cookie" => Some(","),
-        "age"
-        | "authorization"
-        | "content-length"
-        | "content-type"
-        | "etag"
-        | "expires"
-        | "from"
-        | "host"
-        | "if-modified-since"
-        | "if-unmodified-since"
-        | "last-modified"
-        | "location"
-        | "max-forwards"
-        | "proxy-authorization"
-        | "referer"
-        | "retry-after"
-        | "server"
-        | "user-agent" => None,
-        _ => Some(", "),
-    }
-}
-
 /// A stored body: at most [`MAX_STORED_BODY`] bytes of it.
 #[derive(Clone, Debug)]
 pub struct Body {
@@ -152,6 +126,8 @@ pub struct Body {
     length: Option<usize>,
     /// Its `Content-Encoding`.
     encoding: Option<HeaderValue>,
+    /// A file that was sent as it is. `bytes` are only [`BINARY_BODY`].
+    file: bool,
 }
 
 impl Body {
@@ -170,6 +146,21 @@ impl Body {
             bytes,
             length,
             encoding,
+            file: false,
+        }
+    }
+
+    /// All of a body.
+    pub(crate) fn whole(bytes: Bytes, encoding: Option<HeaderValue>) -> Self {
+        let length = bytes.len();
+        Self::new(bytes, Some(length), encoding)
+    }
+
+    /// The body of a file that was sent as it is, which is only marked.
+    pub(crate) fn file() -> Self {
+        Self {
+            file: true,
+            ..Self::whole(Bytes::from_static(BINARY_BODY.as_bytes()), None)
         }
     }
 
@@ -202,11 +193,13 @@ impl Body {
                 bytes: bytes.into(),
                 cut: cut || self.cut(),
                 decompressed: true,
+                file: self.file,
             },
             None => Decoded {
                 bytes: self.bytes.as_ref().into(),
                 cut: self.cut(),
                 decompressed: false,
+                file: self.file,
             },
         }
     }
@@ -220,6 +213,15 @@ pub struct Decoded<'a> {
     pub cut: bool,
     /// The bytes are not as they were sent.
     pub decompressed: bool,
+    /// The bytes only stand for a file that was sent, whose content is not kept.
+    pub file: bool,
+}
+
+impl Decoded<'_> {
+    /// The body as text. `None` for a binary one and for a file.
+    pub fn text(&self) -> Option<&str> {
+        readable(&self.bytes, self.cut).filter(|_| !self.file)
+    }
 }
 
 /// The start of the decompressed bytes and whether there is more. `None` if `bytes` are not in
@@ -250,33 +252,6 @@ pub(crate) fn new_uuid() -> Uuid {
 }
 
 impl Transaction {
-    /// Takes what `response` carries for it. The bodies not known yet are left to the caller,
-    /// and so is the response, which is handed back.
-    pub(crate) fn new(head: &Parts, mut response: Response, proxied: bool) -> (Self, Response) {
-        let logged = response.extensions_mut().remove::<Logged>();
-        let route = response.extensions_mut().remove::<Matched>();
-        let encoding = response.headers().get(header::CONTENT_ENCODING);
-        let response_body = logged
-            .map(|Logged(bytes)| Body::new(bytes.clone(), Some(bytes.len()), encoding.cloned()));
-        let transaction = Self {
-            uuid: new_uuid(),
-            time: SystemTime::now(),
-            duration: Duration::ZERO,
-            method: head.method.as_str().to_owned(),
-            path: head.uri.path().to_owned(),
-            query: head.uri.query().unwrap_or("").to_owned(),
-            request_headers: Headers::new(&head.headers),
-            request_body: None,
-            status: response.status().as_u16(),
-            response_headers: Headers::new(response.headers()),
-            response_body,
-            route,
-            proxied,
-            callback: None,
-        };
-        (transaction, response)
-    }
-
     /// The status in words, such as `Not Found`.
     pub fn status_message(&self) -> &'static str {
         if self.callback.is_some() && self.status == 0 {
@@ -289,7 +264,7 @@ impl Transaction {
 
     /// The query as Mockoon's `queryParams` object.
     pub fn query_params(&self) -> Value {
-        query::parse(&self.query)
+        query_params(&self.query)
     }
 
     /// The Transaction as Mockoon writes it in its Admin API and logs: secret headers redacted.
@@ -386,7 +361,7 @@ pub(crate) fn redacted(headers: &Headers) -> Value {
 }
 
 /// The bytes of a body as text. `None` for a binary one. A body that was `cut` may end inside a
-/// character.
+/// character. [`Decoded::text`] also knows a file.
 pub fn readable(bytes: &[u8], cut: bool) -> Option<&str> {
     let text = match std::str::from_utf8(bytes) {
         Ok(text) => text,
@@ -395,7 +370,7 @@ pub fn readable(bytes: &[u8], cut: bool) -> Option<&str> {
         }
         Err(_) => return None,
     };
-    (text != BINARY_BODY && !text.contains('\0')).then_some(text)
+    (!text.contains('\0')).then_some(text)
 }
 
 /// The newest Transactions of one Mock Server, oldest first.
@@ -432,7 +407,7 @@ impl Transactions {
         let over = kept.len().saturating_sub(limit);
         let evicted: Vec<_> = kept.drain(..over).collect();
         drop(kept);
-        // Freed only now, as in `push`.
+        // Freed only now, as in `push_if`.
         drop(evicted);
     }
 
@@ -446,10 +421,6 @@ impl Transactions {
 
     pub fn clear(&self) {
         self.kept().clear();
-    }
-
-    pub(crate) fn push(&self, transaction: Arc<Transaction>) {
-        self.push_if(transaction, || true);
     }
 
     /// Adds `transaction` if `wanted`, which is asked while nothing else can change the list.

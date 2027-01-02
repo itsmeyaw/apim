@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use mockaw_core::Environment;
-use mockaw_server::{Event, MockServer, Options};
+use mockaw_server::{Event, MockServer, Options, STOP_LIMIT};
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use tokio::net::TcpStream;
@@ -110,12 +110,35 @@ pub(crate) struct Server {
 #[expect(clippy::expect_used, reason = "a test helper fails the test")]
 pub(crate) async fn start_with(environment: Environment, options: Options) -> Server {
     let events = Events::default();
-    let seen = Arc::clone(&events);
-    let server = MockServer::start(environment, options, move |event| {
-        seen.lock().expect("lock").push(event);
-    })
-    .await
-    .expect("starts");
+    let server = MockServer::start(environment, options, adding_to(&events))
+        .await
+        .expect("starts");
+    Server { server, events }
+}
+
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+fn adding_to(events: &Events) -> impl Fn(Event) + Send + Sync + 'static {
+    let events = Arc::clone(events);
+    move |event| events.lock().expect("lock").push(event)
+}
+
+/// Stops `server` and starts `environment` as the apps do: with the token, the events and the
+/// Transactions of before.
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+pub(crate) async fn restart(
+    server: Server,
+    environment: Environment,
+    mut options: Options,
+) -> Server {
+    let Server { server, events } = server;
+    if let Some(admin) = &mut options.admin_api {
+        admin.token = server.admin_token().map(str::to_owned);
+    }
+    let transactions = Arc::clone(server.transactions());
+    server.stop(STOP_LIMIT).await;
+    let server = MockServer::start_with(environment, options, adding_to(&events), transactions)
+        .await
+        .expect("restarts");
     Server { server, events }
 }
 

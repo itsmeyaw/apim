@@ -287,6 +287,48 @@ fn import_says_on_stderr_what_it_left_out() {
     );
 }
 
+#[test]
+fn import_says_on_stderr_what_it_replaced() {
+    let folder = Folder::new("repairs");
+    let input = folder.file("env.json");
+    let output = folder.file("out.json");
+    let written = fs::read_to_string(format!("{DATA}/mock-export.json")).expect("reads");
+    let mut file: Value = serde_json::from_str(&written).expect("json");
+    file["port"] = "abc".into();
+    fs::write(&input, file.to_string()).expect("writes");
+
+    let run = mockaw(&["import", "-i", &input, "-o", &output]);
+
+    assert_eq!(run.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "");
+    let stderr = String::from_utf8_lossy(&run.stderr).into_owned();
+    assert!(
+        stderr.starts_with("Warning: \"port\" must be a number, so it is now 3000\nWrote "),
+        "{stderr}"
+    );
+
+    // Many are invalid and one is missing: the first ten are named and the others counted.
+    let response = |status: &str| serde_json::json!({ "statusCode": status });
+    file["routes"][0]["responses"] = (0..11).map(|_| response("x")).collect();
+    file.as_object_mut().expect("an object").remove("latency");
+    fs::write(&input, file.to_string()).expect("writes");
+    let run = mockaw(&["export", "-i", &input, "-o", &output]);
+    let stderr = String::from_utf8_lossy(&run.stderr).into_owned();
+    assert_eq!(run.status.code(), Some(0), "{stderr}");
+    let lines: Vec<&str> = stderr.lines().collect();
+    assert_eq!(lines.len(), 12, "{stderr}");
+    assert_eq!(
+        lines[1],
+        "Warning: \"routes[0].responses[0].statusCode\" must be a number, so it is now 200"
+    );
+    assert_eq!(lines[10], "Warning: 2 more invalid value(s) replaced");
+    // Each Response has 17 properties, of which one is there.
+    assert_eq!(
+        lines[11],
+        "Warning: 177 missing value(s) replaced by the defaults"
+    );
+}
+
 /// A pipe nothing reads, as after `| head` has ended.
 #[cfg(unix)]
 #[test]

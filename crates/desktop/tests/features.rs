@@ -14,19 +14,10 @@ use std::thread;
 
 use common::{Folder, port, shown, wait, window};
 use mockaw_desktop::Window;
-use mockaw_desktop::state::{Action, LibraryAction, OpenEnvironment};
+use mockaw_desktop::state::{Action, LibraryAction, OpenEnvironment, Server};
 use rune::Runtime;
 use serde_json::{Value, json};
-use ui::{choose, click, loaded, on_disk, retype, saved, server, step, type_text};
-
-fn open(folder: &Folder, environment: &Value) -> (Runtime<Window>, PathBuf) {
-    let file = folder.environment("shop.json", environment);
-    let mut rt = window(folder, &[&file]);
-    wait(&mut rt, "the file", loaded);
-    ui::show_route(&mut rt);
-    step(&mut rt);
-    (rt, file)
-}
+use ui::{choose, click, loaded, on_disk, open, retype, saved, server, step, type_text};
 
 fn route(number: u8, method: &str, path: &str, responses: usize) -> Value {
     let responses: Vec<Value> = (0..responses)
@@ -71,11 +62,13 @@ fn route_rows_say_how_responses_are_picked_and_which_routes_are_never_reached() 
     rt.click_by_role_in("route-list", "treeitem", "GET /many");
     step(&mut rt);
     retype(&mut rt, "path", "one");
+    ui::paused(&mut rt);
     assert_eq!(
         shown(&rt).matches("Duplicate of an earlier Route").count(),
         2
     );
     retype(&mut rt, "path", "other");
+    ui::paused(&mut rt);
     assert_eq!(
         shown(&rt).matches("Duplicate of an earlier Route").count(),
         1
@@ -181,6 +174,16 @@ fn a_get_route_of_a_running_server_opens_in_the_browser() {
         off(&rt).as_deref(),
         Some("Open in browser. Start the Mock Server first.")
     );
+    // Nobody can start it while it is on its way.
+    for (on_its_way, why) in [
+        (Server::Starting, "The Mock Server is starting."),
+        (Server::Stopping, "The Mock Server is stopping."),
+    ] {
+        rt.update(|window, _| window.workspace.environments[0].server = on_its_way);
+        step(&mut rt);
+        assert_eq!(off(&rt), Some(format!("Open in browser. {why}")));
+    }
+    rt.update(|window, _| window.workspace.environments[0].server = Server::Stopped);
 
     server(&mut rt, "Start");
     wait(&mut rt, "the start", |w| w.workspace.route_url().is_some());
@@ -356,6 +359,52 @@ fn a_new_environment_is_made_from_a_url_only() {
     assert_eq!(on_disk(&into)["routes"].as_array().map(Vec::len), Some(2));
 }
 
+#[test]
+fn a_reimport_says_what_it_left_out_until_that_is_dismissed() {
+    const LEFT_OUT: &str = "status code(s) that are not a number left out: GET /pets 2XX";
+    const LOSSY: &str = "openapi: 3.0.0\npaths:\n  /pets:\n    get:\n      responses:\n        \
+        '200': { description: fine }\n        2XX: { description: fine }\n";
+    let folder = Folder::new();
+    let (mut rt, _) = open(&folder, &shop(&[route(1, "get", "hello", 1)]));
+    let id = rt.state.workspace.selected.expect("selected");
+    let reimport = |rt: &mut Runtime<Window>| {
+        let action = Action::Library(LibraryAction::Reimport(id, serve(LOSSY)));
+        rt.update(move |window, tx| window.dispatch(action, tx));
+        wait(rt, "the specification", |w| {
+            let reimport = w.workspace.reimport.as_ref();
+            reimport.is_none_or(|reimport| reimport.found.is_some())
+        });
+        step(rt);
+    };
+
+    reimport(&mut rt);
+    assert!(!shown(&rt).contains(LEFT_OUT), "nothing is added yet");
+    click(&mut rt, "button", "Add");
+    assert!(shown(&rt).contains(LEFT_OUT), "{}", shown(&rt));
+    rt.click_by_role_in("left-out", "button", "Dismiss");
+    step(&mut rt);
+    assert!(!shown(&rt).contains(LEFT_OUT));
+
+    // What cannot be added is said too when there is nothing that can.
+    reimport(&mut rt);
+    let text = shown(&rt);
+    assert!(
+        text.contains("nothing new") && text.contains(LEFT_OUT),
+        "{text}"
+    );
+
+    // All of a longer list is in a dialog.
+    rt.update(|window, _| {
+        let lines = (1..=5).map(|n| format!("{n} of a kind"));
+        window.workspace.environments[0].left_out = lines.collect();
+    });
+    step(&mut rt);
+    let text = shown(&rt);
+    assert!(text.contains("3 of a kind") && !text.contains("4 of a kind"));
+    click(&mut rt, "button", "Show all that was left out");
+    assert!(shown(&rt).contains("5 of a kind"));
+}
+
 const EXAMPLES: &str = r#"
 openapi: 3.0.0
 paths:
@@ -435,4 +484,73 @@ fn an_invalid_json_body_is_pointed_out_and_a_body_file_can_be_shown() {
     // What a Template makes is only known while a request is answered.
     retype(&mut rt, "file-path", "bodies/{{urlParam 'id'}}.json");
     assert!(!button(&rt));
+}
+
+#[test]
+fn a_route_whose_requests_another_path_takes_is_marked() {
+    let folder = Folder::new();
+    let environment = shop(&[
+        route(1, "get", "users/:id", 1),
+        route(2, "get", "users/me", 1),
+        // Only some of its requests go to the first one.
+        route(3, "get", "users/:id?", 1),
+    ]);
+    let (mut rt, _) = open(&folder, &environment);
+    let marks = |rt: &Runtime<Window>| shown(rt).matches("Duplicate of an earlier Route").count();
+    assert_eq!(marks(&rt), 1);
+
+    click(&mut rt, "treeitem", "GET /users/me");
+    let why = "An earlier Route, GET /users/:id, matches this path, so requests go to that one.";
+    assert!(shown(&rt).contains(why), "{}", shown(&rt));
+    retype(&mut rt, "path", "me");
+    ui::paused(&mut rt);
+    assert!(!shown(&rt).contains("An earlier Route"));
+    assert_eq!(marks(&rt), 0);
+}
+
+/// A `FALLBACK` Route may answer first, so that not all requests go to the one after it.
+#[test]
+fn a_route_that_earlier_ones_take_together_names_none_of_them() {
+    let folder = Folder::new();
+    let mut maybe = route(1, "get", "users/:id", 1);
+    maybe["responseMode"] = json!("FALLBACK");
+    maybe["responses"][0]["rules"] = json!([{ "target": "query", "modifier": "a", "value": "1" }]);
+    let environment = shop(&[
+        maybe,
+        route(2, "get", "users/:name", 1),
+        route(3, "get", "users/me", 1),
+    ]);
+    let (mut rt, _) = open(&folder, &environment);
+    let text = shown(&rt);
+    assert_eq!(text.matches("Duplicate of an earlier Route").count(), 1);
+
+    click(&mut rt, "treeitem", "GET /users/me");
+    let text = shown(&rt);
+    let all = "Earlier Routes take all requests to this path, so none gets to this one.";
+    assert!(text.contains(all), "{text}");
+    assert!(!text.contains("go to that one"), "{text}");
+}
+
+#[test]
+fn a_path_that_cannot_be_served_is_said_for_every_type_and_with_the_prefix() {
+    let of = |kind: &str, method: &str, path: &str| {
+        let mut route = route(1, method, path, 1);
+        route["type"] = json!(kind);
+        route
+    };
+    for (route, prefix) in [
+        (of("http", "get", "users/("), ""),
+        (of("crud", "", "users/("), ""),
+        (of("ws", "", "users/("), ""),
+        (of("http", "get", "users"), "api("),
+    ] {
+        let folder = Folder::new();
+        let mut environment = shop(std::slice::from_ref(&route));
+        environment["endpointPrefix"] = json!(prefix);
+        let (rt, _) = open(&folder, &environment);
+
+        let text = shown(&rt);
+        let said = "Invalid route path: Unexpected ( at index ";
+        assert!(text.contains(said), "{prefix} {route}: {text}");
+    }
 }

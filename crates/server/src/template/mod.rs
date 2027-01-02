@@ -16,6 +16,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::ops::Range;
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 use mockaw_core::{Environment, Header};
 use tokio::sync::watch;
@@ -39,6 +40,13 @@ const MAX_STEPS: usize = 2_000_000;
 const MAX_OUTPUT: usize = 32 * 1024 * 1024;
 /// Bytes and array elements a Template may make or look through altogether.
 const MAX_WORK: usize = 256 * 1024 * 1024;
+/// How long a Template with a loop may hold its worker and the connections that wait for it. Ten
+/// orders with fake names take about 30 µs, so they stay: to move costs about as much again, and
+/// on one core the threads that it wakes make some requests wait for tens of milliseconds.
+const WORKER_TIME: Duration = Duration::from_micros(500);
+/// Bytes and values one Helper may look through on the worker. Slow ones, such as `sort`, need
+/// about 200 ns for each, so that this takes them a few times [`WORKER_TIME`].
+const WORKER_SIZE: usize = 8 * 1024;
 
 /// Why a Template could not be rendered.
 #[derive(Clone, Debug)]
@@ -121,15 +129,15 @@ pub(crate) struct Rendered<'a> {
     pub(crate) status: Option<u16>,
 }
 
-pub use helpers::NAMES as HELPER_NAMES;
+pub(crate) use helpers::NAMES as HELPER_NAMES;
 
 /// What a Template names that is not there.
 #[derive(Debug, Default)]
-pub struct Unknown {
+pub(crate) struct Unknown {
     /// Data Buckets that are read or written but not in the Environment.
-    pub data_buckets: Vec<String>,
+    pub(crate) data_buckets: Vec<String>,
     /// Helpers that are called but do not exist, so that the call gives nothing.
-    pub helpers: Vec<String>,
+    pub(crate) helpers: Vec<String>,
 }
 
 /// Whether the Template calls a Helper that reads the request being answered.
@@ -139,7 +147,10 @@ pub fn reads_request(source: &str) -> bool {
 
 /// What `source` names that is not there, with each Data Bucket given by its id and name. An error
 /// if it is not a Template.
-pub fn unknown_in_template(source: &str, buckets: &[(&str, &str)]) -> Result<Unknown, String> {
+pub(crate) fn unknown_in_template(
+    source: &str,
+    buckets: &[(&str, &str)],
+) -> Result<Unknown, String> {
     if !source.contains("{{") {
         return Ok(Unknown::default());
     }
@@ -346,9 +357,7 @@ impl Templates {
 
 fn run(template: &Result<Template, Error>, render: &mut Render<'_>) -> Result<String, Error> {
     match template {
-        // Only a loop can make a Template take long. Moving off costs more than most Templates.
-        Ok(template) if template.loops => crate::off_worker(|| render.program(&template.nodes)),
-        Ok(template) => render.program(&template.nodes),
+        Ok(template) => render.template(template),
         Err(error) => Err(error.clone()),
     }
 }

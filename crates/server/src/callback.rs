@@ -6,28 +6,29 @@ use std::borrow::Cow;
 use std::fmt::Display;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::{Arc, OnceLock};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::Duration;
 
 use http_body_util::{BodyExt as _, Full};
 use hyper::body::{Bytes, Incoming};
 use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
 use hyper::{Method, Request, StatusCode, Uri};
-use mockaw_core::{BodyType, Callback, CallbackInvocation};
+use mockaw_core::{Callback, CallbackInvocation};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::{sleep, timeout};
 
 use crate::client::{HttpClient, causes, proxy_client, resolve_url};
-use crate::data_bucket::body_text;
+use crate::content::{self, Problem};
 use crate::events::Event;
-use crate::file;
 use crate::handler::Shared;
 use crate::proxy::set_headers;
 use crate::query::parse_int;
+use crate::record::{Copied, Heads, Recorder};
 use crate::request_data::RequestData;
 use crate::response::encode_url;
 use crate::server::Live;
+use crate::shown_url::{as_read, callback_url};
 use crate::template::Scope;
-use crate::transaction::{self, Headers, MAX_STORED_BODY, Transaction};
+use crate::transaction::{self, Headers};
 
 /// How many Callbacks have led to a request. Mockoon's name, so that a loop through both is
 /// seen by either.
@@ -44,7 +45,6 @@ const TIME_LIMIT: Duration = Duration::from_secs(60);
 const MAX_REDIRECTS: usize = 20;
 
 /// The Callbacks of a Response that was served, carried to where the request is at hand.
-#[derive(Clone)]
 pub(crate) struct Triggered {
     pub(crate) invocations: Vec<CallbackInvocation>,
     /// Whether the Response renders Templates, which decides it for the bodies too.
@@ -107,20 +107,19 @@ struct Call {
     method: Method,
     /// As rendered; it may not be a URL at all.
     url: String,
+    /// The same without a user name and password.
+    shown_url: String,
     headers: HeaderMap,
     body: Option<Bytes>,
     /// What the record shows as the body.
     shown: Option<Bytes>,
 }
 
-/// What the target answered.
+/// What the target answered, or with the status 0 why there is no answer.
 struct Answer {
-    status: StatusCode,
+    status: u16,
     headers: HeaderMap,
-    /// The start of the body, and one byte more than is kept.
-    body: Bytes,
-    /// How long all of it was.
-    length: usize,
+    body: transaction::Body,
 }
 
 /// Starts the Callbacks of a Response. Nothing here waits for them.
@@ -227,11 +226,12 @@ impl Job {
         if body > MAX_PENDING_KIB as usize * 1024 {
             return report(&self.shared, too_large(self.callback()));
         }
-        let Some(_held) = self.live.callbacks.hold(call.url.len() + body) else {
+        let urls = call.url.len() + call.shown_url.len();
+        let Some(_held) = self.live.callbacks.hold(urls + body) else {
             return report(&self.shared, not_sent(self.callback()));
         };
         sleep(self.latency).await;
-        let sent = Instant::now();
+        let recorder = Recorder::start(Arc::clone(&self.live), Arc::clone(&self.shared));
         let answered = match self.live.callbacks.client() {
             Ok(client) => {
                 let exchanged = timeout(TIME_LIMIT, exchange(client, &call)).await;
@@ -242,7 +242,7 @@ impl Job {
             }
             Err(error) => Err(error),
         };
-        self.record(call, sent.elapsed(), answered);
+        self.record(recorder, call, answered);
     }
 
     fn failure(&self, problem: &dyn Display) -> String {
@@ -259,10 +259,14 @@ impl Job {
         let url = self
             .render(&callback.uri, request)
             .map_err(|error| failed(&error))?;
-        let url = if url.starts_with('/') {
-            self.own_url(&url)
+        let (url, shown_url) = if url.starts_with('/') {
+            let own = self.own_url();
+            // Each on its own: joined, a password in the path looks like a part of it.
+            let shown = format!("{}{}", callback_url(&own), callback_url(&url));
+            (own + &url, shown)
         } else {
-            url.into_owned()
+            let shown = callback_url(&url).into_owned();
+            (url.into_owned(), shown)
         };
         let mut headers = HeaderMap::new();
         set_headers(&mut headers, &callback.headers, &|value| {
@@ -304,6 +308,7 @@ impl Job {
         Ok(Call {
             method,
             url,
+            shown_url,
             headers,
             body,
             shown,
@@ -321,7 +326,7 @@ impl Job {
     }
 
     /// Where a URL that starts with `/` leads: this server, or the public base URL.
-    fn own_url(&self, path: &str) -> String {
+    fn own_url(&self) -> String {
         let base = self.live.options.public_base_url.clone();
         let base = base.unwrap_or_else(|| {
             let scheme = if self.shared.environment.tls_options.enabled {
@@ -333,106 +338,68 @@ impl Job {
         });
         let prefix = self.shared.environment.endpoint_prefix.trim_matches('/');
         if prefix.is_empty() {
-            format!("{base}{path}")
+            base
         } else {
-            format!("{base}/{prefix}{path}")
+            format!("{base}/{prefix}")
         }
     }
 
     /// The body as the Callback describes it. `headers` may get the file's content type.
     async fn body(&self, request: &RequestData, headers: &mut HeaderMap) -> Result<Sent, String> {
         let callback = self.callback();
-        let templated = |source: &str| {
-            if !self.templating {
-                return Ok(Sent::As(Bytes::copy_from_slice(source.as_bytes())));
-            }
-            let text = self.render(source, request);
-            let text = text.map_err(|error| self.failure(&error))?;
-            Ok(Sent::As(Bytes::from(text.into_owned())))
+        let file = content::sends_file(callback);
+        let _reading = if file {
+            // Never closed.
+            self.live.callbacks.reading.acquire().await.ok()
+        } else {
+            None
         };
-        match callback.body_type {
-            BodyType::DataBucket if !callback.data_bucket_id.is_empty() => {
-                let bucket = self
-                    .shared
-                    .templates
-                    .data_bucket(&callback.data_bucket_id, request);
-                let Some(content) = bucket.and_then(|bucket| bucket.content()) else {
-                    // Without the Data Bucket, the body is sent as written.
-                    return Ok(Sent::As(Bytes::copy_from_slice(callback.body.as_bytes())));
-                };
-                let text = body_text(&content.value).map_err(|error| self.failure(&error))?;
-                Ok(Sent::As(Bytes::from(text.into_owned())))
-            }
-            BodyType::File if !callback.file_path.is_empty() => {
-                // Never closed.
-                let _reading = self.live.callbacks.reading.acquire().await;
-                let (content, mime) = file::read(&self.shared, &callback.file_path, request)
-                    .await
-                    .map_err(|problem| {
-                        format!(
-                            "Error while attaching file to callback request: {problem} \
-                             (callback `{}`)",
-                            callback.name
-                        )
-                    })?;
-                if !callback.send_file_as_body {
-                    return Ok(Sent::Form(content.into()));
-                }
-                if let Some(mime) = mime.and_then(|mime| HeaderValue::from_str(mime).ok()) {
-                    headers.entry(header::CONTENT_TYPE).or_insert(mime);
-                }
-                if self.templating && mime.is_some_and(file::is_templated) {
-                    templated(&String::from_utf8_lossy(&content))
-                } else {
-                    Ok(Sent::As(content.into()))
-                }
-            }
-            _ => templated(&callback.body),
+        let made = self.shared.contents(request);
+        let (body, mime) = made
+            .callback(callback, self.templating)
+            .await
+            .map_err(|problem| match problem {
+                Problem::File(problem) => format!(
+                    "Error while attaching file to callback request: {problem} (callback `{}`)",
+                    callback.name
+                ),
+                Problem::Body(problem) => self.failure(&problem),
+            })?;
+        if file && !callback.send_file_as_body {
+            return Ok(Sent::Form(body));
         }
+        if let Some(mime) = mime.and_then(|mime| HeaderValue::from_str(mime).ok()) {
+            headers.entry(header::CONTENT_TYPE).or_insert(mime);
+        }
+        Ok(Sent::As(body))
     }
 
-    /// Keeps the Transaction and tells the owner.
-    fn record(&self, call: Call, duration: Duration, answered: Result<Answer, String>) {
-        let callback = self.callback();
-        let url = redacted(&call.url);
-        let (status, headers, body, length) = match answered {
-            Ok(answer) => {
-                let status = answer.status.as_u16();
-                (status, answer.headers, answer.body, answer.length)
+    fn record(&self, recorder: Recorder, call: Call, answered: Result<Answer, String>) {
+        let answer = answered.unwrap_or_else(|error| {
+            report(&self.shared, self.failure(&error));
+            Answer {
+                status: 0,
+                headers: HeaderMap::new(),
+                body: transaction::Body::whole(error.into(), None),
             }
-            Err(error) => {
-                report(&self.shared, self.failure(&error));
-                let length = error.len();
-                (0, HeaderMap::new(), Bytes::from(error), length)
-            }
-        };
-        let encoding = headers.get(header::CONTENT_ENCODING).cloned();
+        });
+        let url = call.shown_url;
         let query = url.split_once('?').map_or("", |(_, query)| query);
         let query = query.split('#').next().unwrap_or("").to_owned();
-        let shown = call.shown;
-        let transaction = Arc::new(Transaction {
-            uuid: transaction::new_uuid(),
-            time: SystemTime::now(),
-            duration,
+        let heads = Heads {
             method: call.method.as_str().to_owned(),
-            path: url.into_owned(),
+            path: url,
             query,
             request_headers: Headers::new(&call.headers),
-            request_body: shown.map(|shown| {
-                let length = shown.len();
-                transaction::Body::new(shown, Some(length), None)
-            }),
-            status,
-            response_headers: Headers::new(&headers),
-            response_body: Some(transaction::Body::new(body, Some(length), encoding)),
+            status: answer.status,
+            response_headers: Headers::new(&answer.headers),
             route: None,
             proxied: false,
-            callback: Some(callback.name.clone()),
-        });
-        if self.live.options.keep_callbacks {
-            self.live.transactions.push(Arc::clone(&transaction));
-        }
-        self.shared.report(Event::Transaction(transaction));
+            callback: Some(self.callback().name.clone()),
+        };
+        let shown = call.shown;
+        let shown = shown.map(|shown| transaction::Body::whole(shown, None));
+        recorder.finish(heads, shown, Some(answer.body));
     }
 }
 
@@ -467,36 +434,18 @@ fn multipart(file: &[u8]) -> (HeaderValue, Bytes) {
     (content_type, body.into())
 }
 
-/// The URL without a user name or password in it.
-fn redacted(url: &str) -> Cow<'_, str> {
-    let Some((scheme, rest)) = url.split_once("://") else {
-        return Cow::Borrowed(url);
-    };
-    let end = rest.find(['/', '\\', '?', '#']).unwrap_or(rest.len());
-    match rest[..end].rfind('@') {
-        Some(at) => Cow::Owned(format!("{scheme}://[REDACTED]{}", &rest[at..])),
-        None => Cow::Borrowed(url),
-    }
-}
-
 /// The URL as `fetch` would request it: what may not stand in one is percent-encoded.
-fn target(url: &str) -> Result<Uri, String> {
-    let cleaned: String = url
-        .trim_matches(|c: char| c <= ' ')
-        .chars()
-        .filter(|c| !matches!(c, '\t' | '\r' | '\n'))
-        .collect();
+/// A failure does not tell the URL.
+fn target(url: &str) -> Result<Uri, &'static str> {
+    let cleaned = as_read(url);
     let sent = cleaned.split('#').next().unwrap_or("");
     let uri = encode_url(sent).parse::<Uri>().ok();
     let uri = uri.filter(|uri| matches!(uri.scheme_str(), Some("http" | "https")));
     let Some(uri) = uri else {
-        return Err(format!("Invalid URL: {}", redacted(url)));
+        return Err("Invalid URL");
     };
     if uri.authority().is_some_and(|a| a.as_str().contains('@')) {
-        return Err(format!(
-            "Request cannot be constructed from a URL that includes credentials: {}",
-            redacted(url)
-        ));
+        return Err("Request cannot be constructed from a URL that includes credentials");
     }
     Ok(uri)
 }
@@ -509,7 +458,7 @@ pub fn callback_path(url: &str) -> Option<String> {
 
 /// Sends the request and follows redirects, as Node's `fetch` does.
 async fn exchange(client: &HttpClient<Full<Bytes>>, call: &Call) -> Result<Answer, String> {
-    let mut uri = target(&call.url)?;
+    let mut uri = target(&call.url).map_err(|problem| format!("{problem}: {}", call.shown_url))?;
     let mut method = call.method.clone();
     let mut headers = call.headers.clone();
     let mut body = call.body.clone();
@@ -561,20 +510,17 @@ async fn answer(
     status: StatusCode,
     (parts, mut incoming): (hyper::http::response::Parts, Incoming),
 ) -> Result<Answer, String> {
-    let mut body = Vec::new();
-    let mut length = 0;
+    let mut body = Copied::default();
     while let Some(frame) = incoming.frame().await {
         let frame = frame.map_err(|error| causes(&error))?;
         if let Some(data) = frame.data_ref() {
-            length += data.len();
-            let room = (MAX_STORED_BODY + 1).saturating_sub(body.len());
-            body.extend_from_slice(&data[..data.len().min(room)]);
+            body.add(data);
         }
     }
+    let encoding = parts.headers.get(header::CONTENT_ENCODING).cloned();
     Ok(Answer {
-        status,
+        status: status.as_u16(),
         headers: parts.headers,
-        body: body.into(),
-        length,
+        body: body.end(encoding),
     })
 }

@@ -5,6 +5,7 @@
 //! match.
 
 use std::cell::Cell;
+use std::sync::LazyLock;
 
 use regress::Regex;
 
@@ -38,12 +39,7 @@ pub(crate) struct Pattern {
 
 impl Pattern {
     pub(crate) fn new(path: &str) -> Result<Self, PatternError> {
-        let chars: Vec<char> = convert_old_syntax(path)?.chars().collect();
-        let tokens = Parser {
-            chars: &chars,
-            index: 0,
-        }
-        .tokens(None, 0)?;
+        let tokens = parse(path)?;
         let sequences = combinations(&tokens)?;
         let sources = sequences
             .iter()
@@ -88,12 +84,7 @@ impl Pattern {
 /// A character this path needs and no request path holds: `?` and `#` end a path, and the server
 /// refuses the others.
 pub(crate) fn never_requested(path: &str) -> Result<Option<char>, PatternError> {
-    let chars: Vec<char> = convert_old_syntax(path)?.chars().collect();
-    let tokens = Parser {
-        chars: &chars,
-        index: 0,
-    }
-    .tokens(None, 0)?;
+    let tokens = parse(path)?;
     let never = |c: &char| "?#<>`".contains(*c) || c.is_ascii_control();
     // An optional part can be left out.
     Ok(tokens.iter().find_map(|token| match token {
@@ -102,14 +93,97 @@ pub(crate) fn never_requested(path: &str) -> Result<Option<char>, PatternError> 
     }))
 }
 
+/// Stands for what a request may have in the place of a parameter. No path holds it.
+pub(crate) const ANY: &str = "\u{1}";
+
+/// What the paths that one way of a path matches start with.
+pub(crate) struct Start {
+    /// In lower case, and [`ANY`] for one with a parameter.
+    pub(crate) segments: Vec<String>,
+    /// Whether more segments may follow.
+    pub(crate) open: bool,
+}
+
+/// What tells which requests a path is for, without compiling it: for each way to take or leave its
+/// optional parts.
+#[derive(Default)]
+pub(crate) struct Outline {
+    pub(crate) starts: Vec<Start>,
+    /// Paths it matches: for each way one, or two with a wildcard, which may be one segment or
+    /// many. Another path that matches all of these is taken to match whatever this one does.
+    pub(crate) samples: Vec<String>,
+}
+
+impl Outline {
+    pub(crate) fn new(path: &str) -> Result<Self, PatternError> {
+        let mut outline = Self::default();
+        for sequence in combinations(&parse(path)?)? {
+            let wildcard = sequence
+                .iter()
+                .position(|token| matches!(token, Token::Wildcard(_)));
+            outline.starts.push(start(&sequence, wildcard));
+            outline.samples.push(sample(&sequence, ANY));
+            if wildcard.is_some() {
+                let many = [ANY; MANY].join("/");
+                outline.samples.push(sample(&sequence, &many));
+            }
+        }
+        // The server joins slashes before it looks for a Route.
+        outline.samples.retain(|sample| !sample.contains("//"));
+        Ok(outline)
+    }
+}
+
+/// The segments of a path that are looked at to tell it from others.
+const DEPTH: usize = 32;
+/// More segments than a path has parameters.
+const MANY: usize = 12;
+
+fn start(tokens: &[&Token], wildcard: Option<usize>) -> Start {
+    let fixed = &tokens[..wildcard.unwrap_or(tokens.len())];
+    let text = sample(fixed, ANY).to_ascii_lowercase();
+    let text = text.trim_end_matches('/');
+    let all = text.split('/').skip(1);
+    // Case is ignored beyond ASCII too, in ways of its own.
+    let simple = all.clone().take(DEPTH).take_while(|one| one.is_ascii());
+    let mut segments: Vec<String> = simple
+        .map(|one| if one.contains(ANY) { ANY } else { one }.to_owned())
+        .collect();
+    let open = wildcard.is_some() || segments.len() < all.count();
+    // A wildcard may go on with the last one.
+    if open {
+        segments.pop();
+    }
+    Start { segments, open }
+}
+
+fn sample(tokens: &[&Token], wildcard: &str) -> String {
+    let parts = tokens.iter().map(|token| match token {
+        Token::Text(text) => text,
+        Token::Param(_) => ANY,
+        Token::Wildcard(_) => wildcard,
+        // `combinations` has removed them.
+        Token::Group(_) => "",
+    });
+    parts.collect()
+}
+
 fn decoded(value: &str) -> String {
     percent_decode(value).unwrap_or_else(|| value.to_owned())
 }
 
 /// Mockoon's rewrite of the syntax of Express 4 (`*`, `:id?`, `(ab)?`, …).
 fn convert_old_syntax(path: &str) -> Result<String, regress::Error> {
+    // Most paths have none of it.
+    if !path.contains(['*', '(', '?', '+']) {
+        return Ok(path.to_owned());
+    }
+    let (wildcard, others) = match &*OLD_SYNTAX {
+        Ok(found) => found,
+        Err(error) => return Err(error.clone()),
+    };
     let wildcards = Cell::new(0);
-    let mut path = Regex::new(r#"(^|/)\*(?![A-Za-z0-9_"])"#)?.replace_all_with(path, |found| {
+    let mut path = wildcard.replace_all_with(path, |found| {
         let number = wildcards.replace(wildcards.get() + 1);
         let slash = if found.as_str(path).starts_with('/') {
             "/"
@@ -118,7 +192,18 @@ fn convert_old_syntax(path: &str) -> Result<String, regress::Error> {
         };
         format!("{slash}*wildcard{number}")
     });
-    for (pattern, replacement) in [
+    for (pattern, replacement) in others {
+        path = pattern.replace_all(&path, replacement);
+    }
+    Ok(path)
+}
+
+/// What finds a wildcard without a name, and the rest of the old syntax with what replaces it.
+type OldSyntax = (Regex, Vec<(Regex, &'static str)>);
+
+/// Compiled once, as that takes far longer than looking for them.
+static OLD_SYNTAX: LazyLock<Result<OldSyntax, regress::Error>> = LazyLock::new(|| {
+    let others = [
         (r"(?<!\\)\(([^)]+)\)\?", "{$1}"),
         (r"(?<!\\)\(([^)]+)\)", "{$1}"),
         (r"([/.~-]):([A-Za-z_$][A-Za-z0-9_$]*)\?", "{$1:$2}"),
@@ -126,10 +211,21 @@ fn convert_old_syntax(path: &str) -> Result<String, regress::Error> {
         (r"/:([A-Za-z_$][A-Za-z0-9_$]*)\*", "{/*$1}"),
         (r"(?<!\\)([a-zA-Z0-9_])\?", "{$1}"),
         (r"(?<!\\)([a-zA-Z0-9_])\+", "$1{$1}"),
-    ] {
-        path = Regex::new(pattern)?.replace_all(&path, replacement);
-    }
-    Ok(path)
+    ];
+    let others = others.map(|(pattern, with)| Ok((Regex::new(pattern)?, with)));
+    Ok((
+        Regex::new(r#"(^|/)\*(?![A-Za-z0-9_"])"#)?,
+        others.into_iter().collect::<Result<_, _>>()?,
+    ))
+});
+
+fn parse(path: &str) -> Result<Vec<Token>, PatternError> {
+    let chars: Vec<char> = convert_old_syntax(path)?.chars().collect();
+    let mut parser = Parser {
+        chars: &chars,
+        index: 0,
+    };
+    parser.tokens(None, 0)
 }
 
 enum Token {

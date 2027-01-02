@@ -10,7 +10,7 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
 
-use crate::support::{Reply, Server, environment, route, send, start_with};
+use crate::support::{Reply, Server, environment, restart, route, send, start_with};
 
 const TOKEN: &str = "test-token";
 
@@ -169,14 +169,10 @@ async fn a_restart_keeps_the_token_and_the_logs() {
     server.get("/test").await;
     let token = server.server.admin_token().expect("token").to_owned();
 
-    let restarted = server
-        .server
-        .restart(environment(&routes, json!({})), Duration::from_secs(5))
-        .await
-        .expect("restarts");
+    let restarted = restart(server, environment(&routes, json!({})), Options::default()).await;
 
-    assert_eq!(restarted.admin_token(), Some(token.as_str()));
-    assert_eq!(restarted.transactions().list().len(), 1);
+    assert_eq!(restarted.server.admin_token(), Some(token.as_str()));
+    assert_eq!(restarted.server.transactions().list().len(), 1);
 }
 
 #[tokio::test]
@@ -465,4 +461,15 @@ async fn events_stream_the_logs_and_then_new_transactions() {
     )
     .await
     .expect("stops");
+}
+
+#[tokio::test]
+async fn an_admin_path_with_capital_letters_is_answered_and_recorded() {
+    let server = server().await;
+
+    let reply = admin(&server, "GET", "/Mockoon-Admin/logs").await;
+
+    assert_eq!(reply.text(), "[]");
+    let recorded = server.server.transactions().list();
+    assert_eq!(recorded.len(), 1, "as Mockoon records it");
 }

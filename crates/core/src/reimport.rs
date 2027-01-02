@@ -20,7 +20,7 @@ impl Reimport {
 
 impl Route {
     /// Whether requests meant for `later`, listed after this Route, go to this one.
-    pub fn covers(&self, later: &Route) -> bool {
+    fn covers(&self, later: &Route) -> bool {
         self.kind == later.kind
             && self.endpoint == later.endpoint
             && (self.kind != RouteType::Http

@@ -200,6 +200,54 @@ fn a_filter_that_is_not_there_is_not_offered() {
     assert!(!offered(&mut rt), "there is no request");
 }
 
+/// Whether the menu Run offers the item, and whether the palette does.
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+fn offered(rt: &mut Runtime<Window>, title: &str) -> [bool; 2] {
+    click(rt, "menuitem", "Run");
+    let named = |e: &ElementInfo| e.label.as_deref() == Some(title);
+    let item = rt.elements().into_iter().find(named);
+    let in_menu = !item.expect("the item").disabled;
+    press(rt, Key::Escape, Mods::NONE);
+    shortcut(rt, 'p', CMD);
+    type_text(rt, title);
+    step(rt);
+    let in_palette = rt.find_by_role("option", title).is_ok();
+    press(rt, Key::Escape, Mods::NONE);
+    [in_menu, in_palette]
+}
+
+#[test]
+fn a_server_command_is_offered_only_while_it_does_something() {
+    const ONE: &str = "Start, Stop or Restart";
+    const ALL: &str = "Start, Stop or Restart All";
+    let folder = Folder::new();
+    let (mut rt, ..) = two(&folder);
+    let restarting = Server::Restarting {
+        port: 3000,
+        slow: false,
+    };
+    // `Shop` is the selected one. The commands are for it, and for both.
+    for (shop, bank, one, all) in [
+        (Server::Stopped, Server::Stopped, true, true),
+        (Server::Running { port: 3000 }, Server::Starting, true, true),
+        (Server::Starting, Server::Stopped, false, true),
+        (restarting, Server::Stopping, false, false),
+        (Server::Stopping, Server::Starting, false, false),
+    ] {
+        let at = format!("{shop:?}, {bank:?}");
+        rt.update(|window, _| {
+            let servers = [shop, bank];
+            let entries = window.workspace.environments.iter_mut();
+            for (entry, server) in entries.zip(servers) {
+                entry.server = server;
+            }
+        });
+        step(&mut rt);
+        assert_eq!(offered(&mut rt, ONE), [one; 2], "{at}");
+        assert_eq!(offered(&mut rt, ALL), [all; 2], "{at}");
+    }
+}
+
 #[test]
 fn what_changes_the_route_of_a_tab_shows_it() {
     let folder = Folder::new();

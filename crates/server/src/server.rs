@@ -1,9 +1,9 @@
-//! Starting, stopping and restarting a Mock Server.
+//! Starting and stopping a Mock Server.
 
 use std::io;
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use mockaw_core::{Environment, TlsOptions, file_within};
@@ -21,7 +21,11 @@ use crate::rules::Counters;
 use crate::template::{Globals, Scope, Seeds, Settings, Templates};
 use crate::tls;
 use crate::transaction::{MAX_TRANSACTIONS, Transactions};
-use crate::websocket::Sockets;
+use crate::websocket::Broadcasts;
+
+/// What the apps give [`MockServer::stop`]. Mockoon gives a server no time; requests in progress get
+/// a moment here.
+pub const STOP_LIMIT: Duration = Duration::from_secs(1);
 
 /// Settings of a Mock Server that are not part of the Environment File.
 #[derive(Clone, Debug)]
@@ -224,7 +228,9 @@ fn load_tls(
 
 /// What the connections of one Mock Server share. The Admin API can replace the Environment.
 pub(crate) struct Live {
-    current: RwLock<Arc<Shared>>,
+    /// Storing an Environment here also tells those that follow it, so none of them can look
+    /// too early and miss it.
+    current: watch::Sender<Arc<Shared>>,
     /// Held from reading `current` to writing it, so that one replacement cannot undo another.
     /// Requests read `current` without it.
     replacing: Mutex<()>,
@@ -236,7 +242,7 @@ pub(crate) struct Live {
     pub(crate) address: SocketAddr,
     /// Told when a Data Bucket is rendered, or all of them again.
     pub(crate) processed: Arc<watch::Sender<()>>,
-    pub(crate) sockets: Sockets,
+    pub(crate) broadcasts: Broadcasts,
     pub(crate) options: Options,
     events: Events,
     pub(crate) transactions: Arc<Transactions>,
@@ -245,8 +251,12 @@ pub(crate) struct Live {
 
 impl Live {
     pub(crate) fn current(&self) -> Arc<Shared> {
-        // Only a whole value is ever stored, so a poisoned lock still holds a good one.
-        Arc::clone(&self.current.read().unwrap_or_else(PoisonError::into_inner))
+        Arc::clone(&self.current.borrow())
+    }
+
+    /// Gives what is current, and is told of each Environment that replaces it.
+    pub(crate) fn follow(&self) -> watch::Receiver<Arc<Shared>> {
+        self.current.subscribe()
     }
 
     /// Keeps other replacements of the Environment waiting. Never held over an `await`, and never
@@ -305,9 +315,8 @@ impl Live {
         let events = Arc::clone(&self.events);
         let counters = &self.counters;
         let shared = Shared::new(environment, options, counters, templates, events)?;
-        *self.current.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(shared);
+        self.current.send_replace(Arc::new(shared));
         self.processed.send_replace(());
-        self.sockets.changed.send_replace(());
         Ok(())
     }
 
@@ -344,7 +353,7 @@ impl Live {
     /// Runs `then` unless a reset has replaced `globals`, and lets no reset happen meanwhile.
     /// `then` must not read `current`: a second read deadlocks if a writer waits in between.
     pub(crate) fn unless_reset(&self, globals: &Arc<Globals>, then: impl FnOnce()) {
-        let current = self.current.read().unwrap_or_else(PoisonError::into_inner);
+        let current = self.current.borrow();
         if Arc::ptr_eq(globals, &current.templates.globals) {
             then();
         }
@@ -430,13 +439,13 @@ impl MockServer {
         let (stop, stopping) = watch::channel(false);
         let live = Arc::new(Live {
             tls: acceptor.is_some(),
-            current: RwLock::new(shared),
+            current: watch::Sender::new(shared),
             replacing: Mutex::default(),
             counters,
             callbacks: Callbacks::default(),
             address,
             processed,
-            sockets: Sockets::default(),
+            broadcasts: Broadcasts::default(),
             options,
             events,
             transactions,
@@ -482,7 +491,7 @@ impl MockServer {
         self.live.options.admin_api.as_ref().and_then(admin::token)
     }
 
-    /// The requests received and their answers. Kept across [`MockServer::restart`].
+    /// The requests received and their answers. [`MockServer::start_with`] can go on with them.
     pub fn transactions(&self) -> &Arc<Transactions> {
         &self.live.transactions
     }
@@ -495,20 +504,6 @@ impl MockServer {
             // Waits until the listener and the connections are dropped.
             drop((&mut self.accepting).await);
         }
-    }
-
-    /// Stops, then starts `environment` with the same options, events, token and Transactions.
-    /// What [`MockServer::start`] says of `events` still holds.
-    pub async fn restart(
-        self,
-        environment: Environment,
-        limit: Duration,
-    ) -> Result<Self, StartError> {
-        let options = self.live.options.clone();
-        let events = Arc::clone(&self.live.events);
-        let transactions = Arc::clone(&self.live.transactions);
-        self.stop(limit).await;
-        Self::spawn(environment, options, events, transactions).await
     }
 }
 

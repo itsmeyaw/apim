@@ -8,8 +8,9 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
 use tokio::task::yield_now;
-use tokio::time::timeout;
+use tokio::time::{self, timeout};
 
+use crate::callbacks::until;
 use crate::support::{
     Server, environment, is_first_again, positions, response, route, start, start_with, tasks,
     until_tasks,
@@ -28,21 +29,63 @@ fn stream(endpoint: &str, mode: &str, bodies: &[&str]) -> Value {
     route
 }
 
-struct Client {
+pub(crate) struct Client {
     stream: TcpStream,
     received: Vec<u8>,
 }
 
-#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+#[expect(
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a test helper fails the test"
+)]
 impl Client {
-    async fn get(address: SocketAddr, path: &str) -> Self {
+    pub(crate) async fn get(address: SocketAddr, path: &str) -> Self {
+        Self::ask(address, path, "").await
+    }
+
+    async fn ask(address: SocketAddr, path: &str, headers: &str) -> Self {
         let mut stream = TcpStream::connect(address).await.expect("connects");
-        let request = format!("GET {path} HTTP/1.1\r\nHost: test\r\n\r\n");
+        let request = format!("GET {path} HTTP/1.1\r\nHost: test\r\n{headers}\r\n");
         stream.write_all(request.as_bytes()).await.expect("sends");
         Self {
             stream,
             received: Vec::new(),
         }
+    }
+
+    /// Asks with a body that [`Client::finish`] sends. Returns when the Mock Server waits for it,
+    /// so what is changed from then on is changed during this request.
+    async fn begin(address: SocketAddr, path: &str) -> Self {
+        let headers = "Expect: 100-continue\r\nContent-Length: 1\r\n";
+        let mut client = Self::ask(address, path, headers).await;
+        while !client.text().ends_with("\r\n\r\n") {
+            assert!(client.read().await, "ended early: {}", client.text());
+        }
+        assert_eq!(client.text(), "HTTP/1.1 100 Continue\r\n\r\n");
+        client.received.clear();
+        client
+    }
+
+    /// Lets `latency` pass at once for a request that waits for it, however late its wait starts.
+    async fn skip(&mut self, latency: Duration) {
+        let mut first = [0];
+        time::pause();
+        let passing = async {
+            for _ in 0..10_000 {
+                time::advance(latency).await;
+                yield_now().await;
+            }
+        };
+        tokio::select! {
+            answered = self.stream.peek(&mut first) => assert_eq!(answered.expect("reads"), 1),
+            () = passing => panic!("no answer after the latency"),
+        }
+        time::resume();
+    }
+
+    async fn finish(&mut self) {
+        self.stream.write_all(b"x").await.expect("sends");
     }
 
     /// Reads on; `false` at the end of the connection.
@@ -59,7 +102,7 @@ impl Client {
     }
 
     /// The head, and the chunks of the body that are complete.
-    fn parts(&self) -> (String, Vec<String>) {
+    pub(crate) fn parts(&self) -> (String, Vec<String>) {
         let text = self.text();
         let Some((head, mut body)) = text.split_once("\r\n\r\n") else {
             return (String::new(), Vec::new());
@@ -76,7 +119,7 @@ impl Client {
         (head.to_ascii_lowercase(), chunks)
     }
 
-    async fn chunks(&mut self, count: usize) -> Vec<String> {
+    pub(crate) async fn chunks(&mut self, count: usize) -> Vec<String> {
         while self.parts().1.len() < count {
             assert!(self.read().await, "ended early: {}", self.text());
         }
@@ -185,6 +228,8 @@ async fn a_reset_restarts_a_broadcast_for_the_clients_that_stay() {
 #[tokio::test]
 async fn a_reset_restarts_a_broadcast_that_nobody_hears() {
     for (mode, responses) in positions() {
+        // Tasks of the last round would be counted as idle ones.
+        until_tasks(0).await;
         let server = start(&[positioned(mode, &responses)], json!({})).await;
         let idle = tasks();
         let mut first = Client::get(server.address(), "/br").await;
@@ -225,6 +270,27 @@ async fn a_client_that_leaves_ends_its_stream_and_its_transaction_is_kept() {
         "{sent}"
     );
     assert_eq!(transaction.status, 200);
+}
+
+#[tokio::test]
+async fn a_stream_from_before_a_reset_is_not_kept_after_it() {
+    let server = start(&[stream("uni", "UNICAST", &["u;"])], json!({})).await;
+    let mut client = Client::get(server.address(), "/uni").await;
+    client.chunks(1).await;
+
+    server.server.reset().expect("resets");
+    let count = client.parts().1.len();
+    client.chunks(count + 1).await;
+    drop(client);
+    // The owner is told after the Transaction is kept or dropped.
+    until(|| {
+        let events = server.events.lock().expect("lock");
+        let told = |event: &Event| matches!(event, Event::Transaction(_));
+        events.iter().any(told).then_some(())
+    })
+    .await;
+
+    assert!(server.server.transactions().list().is_empty());
 }
 
 #[tokio::test]
@@ -320,4 +386,74 @@ async fn callbacks_are_sent_when_the_stream_starts() {
     until_transactions(&server, 2).await;
     let kept = server.server.transactions().list();
     assert!(kept.iter().any(|t| t.callback.as_deref() == Some("hit")));
+}
+
+#[tokio::test]
+async fn a_request_from_before_a_change_leaves_the_broadcast_of_the_changed_route_alone() {
+    let broadcast = |latency: u64| {
+        let mut route = stream("br", "BROADCAST", &["{{queryParam 'x'}};"]);
+        route["responses"][0]["latency"] = json!(latency);
+        route
+    };
+    // Far longer than the change takes, and skipped once it is made.
+    let wait = 30_000;
+    for (what, latencies, body_first) in [
+        ("slow body", (0, 0), false),
+        ("latency of the Response", (wait, 0), true),
+        ("latency of the Environment", (0, wait), true),
+    ] {
+        let (of_response, of_environment) = latencies;
+        let latency = json!({ "latency": of_environment });
+        let server = start(&[broadcast(of_response)], latency).await;
+        let mut early = Client::begin(server.address(), "/br?x=A").await;
+        if body_first {
+            early.finish().await;
+        }
+        let changed = environment(&[broadcast(1)], json!({}));
+        server.server.update(changed, Vec::new()).expect("updates");
+        let mut second = Client::get(server.address(), "/br?x=B").await;
+        assert_eq!(second.chunks(2).await, ["B;", "B;"], "{what}");
+
+        if body_first {
+            early.skip(Duration::from_millis(wait)).await;
+        } else {
+            early.finish().await;
+        }
+        early.end().await;
+
+        // `second` still listens, so a third client gets what is made for it.
+        let mut third = Client::get(server.address(), "/br?x=C").await;
+        assert_eq!(third.chunks(2).await, ["B;", "B;"], "{what}");
+    }
+}
+
+#[tokio::test]
+async fn a_stop_or_a_change_before_the_stream_starts_gives_the_head_and_no_chunk() {
+    for mode in ["UNICAST", "BROADCAST"] {
+        let server = start(&[stream("s", mode, &["old;"])], json!({})).await;
+        let idle = tasks();
+        let mut client = Client::begin(server.address(), "/s").await;
+        let changed = environment(&[stream("s", mode, &["new;"])], json!({}));
+        server.server.update(changed, Vec::new()).expect("updates");
+        client.finish().await;
+        client.end().await;
+        let (head, chunks) = client.parts();
+        assert!(head.starts_with("http/1.1 200 ok"), "{mode}: {head}");
+        assert_eq!(chunks, [""], "{mode}");
+        drop(client);
+        until_tasks(idle).await;
+
+        let mut client = Client::begin(server.address(), "/s").await;
+        let rest = async {
+            client.finish().await;
+            client.end().await;
+        };
+        // The stop comes first: it is polled first, and tells of itself before it waits.
+        tokio::join!(server.server.stop(PATIENCE), rest);
+        let (head, chunks) = client.parts();
+        assert!(head.starts_with("http/1.1 200 ok"), "{mode}: {head}");
+        assert_eq!(chunks, [""], "{mode}");
+        drop(client);
+        until_tasks(0).await;
+    }
 }

@@ -47,8 +47,9 @@ January 2027, with Mockaw 0.1.0. All values are medians, and both programs gave 
   the footprint of all processes of the app after 30 seconds. Processor use is with Stripe's API open.
 - **Command:** Intel Xeon 8488C. Each program had 4 cores, and the load of 64 connections came from
   others. 20 starts, 5 runs for memory and 3 for requests. Mockoon ran on Node.js 24.
-- **On one core** Mockaw answered 5 times as many requests with Templates and 44 times as many with a
-  fixed answer. Mockoon does most of its work on one core, and Mockaw uses all of them.
+- **On one core** Mockaw answered 27 times as many requests with Templates and 42 times as many with a
+  fixed answer. This was measured after 0.1.0, with 5 runs and Node.js 22. Mockoon does most of its
+  work on one core, and Mockaw uses all of them.
 
 </details>
 

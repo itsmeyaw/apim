@@ -1,20 +1,50 @@
 //! Driving the headless window as a user would, shared by the tests that edit.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use crate::common::wait;
+use crate::common::{Folder, wait, window};
 use mockaw_desktop::Window;
 use mockaw_desktop::state::{Action, Content, View};
 use rune::{Key, KeyEvent, Mods, Runtime};
 use serde_json::Value;
 
-pub fn step(rt: &mut Runtime<Window>) {
-    for _ in 0..3 {
+/// A window on one Environment File, with its first Route shown.
+pub fn open(folder: &Folder, environment: &Value) -> (Runtime<Window>, PathBuf) {
+    let file = folder.environment("shop.json", environment);
+    let mut rt = window(folder, &[&file]);
+    wait(&mut rt, "the file", loaded);
+    show_route(&mut rt);
+    step(&mut rt);
+    (rt, file)
+}
+
+/// The UUID of the Route with the number `n`.
+pub fn route(n: u32) -> String {
+    format!("11111111-1111-4111-8111-{n:012}")
+}
+
+/// Lets `count` frames of a sixtieth of a second go by, for a test that needs a count of its own.
+pub fn frames(rt: &mut Runtime<Window>, count: usize) {
+    for _ in 0..count {
         rt.frame(1.0 / 60.0);
     }
 }
 
+/// Shows what an input did. This is shorter than any movement in `docs/motion.md`, so a test still
+/// sees what moves.
+pub fn step(rt: &mut Runtime<Window>) {
+    frames(rt, 3);
+}
+
+/// Lets everything that moves arrive and a tooltip open: a second. A test of how long something
+/// takes counts its own frames.
+pub fn settle(rt: &mut Runtime<Window>) {
+    frames(rt, 60);
+}
+
+/// Clicks and shows what that did. A test of what is there or gone at once does not use this: it
+/// clicks with the runtime and looks after one frame.
 pub fn click(rt: &mut Runtime<Window>, role: &str, name: &str) {
     rt.click_by_role(role, name);
     step(rt);
@@ -168,6 +198,14 @@ pub fn saved(rt: &mut Runtime<Window>, file: &Path, done: impl Fn(&Value) -> boo
     };
     wait(rt, "the save", |_| read().is_some_and(|file| done(&file)));
     on_disk(file)
+}
+
+/// Waits for what comes once typing has paused: the save and the marks of duplicates.
+pub fn paused(rt: &mut Runtime<Window>) {
+    wait(rt, "the pause", |window| {
+        window.workspace.unsaved().next().is_none()
+    });
+    step(rt);
 }
 
 pub fn loaded(window: &Window) -> bool {

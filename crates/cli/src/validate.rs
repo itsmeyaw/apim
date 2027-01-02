@@ -4,10 +4,11 @@ use std::io::{self, IsTerminal as _, Write};
 
 use mockaw_core::openapi::is_specification;
 use mockaw_core::{NEWEST_MIGRATION, Problem};
+use mockaw_server::ProblemKind;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{data, strict, unless_closed};
+use crate::{data, unless_closed};
 
 /// Validate Environment Files.
 #[derive(clap::Args)]
@@ -19,9 +20,9 @@ pub(crate) struct Args {
     /// Path(s) or URL(s) to your Environment File(s)
     #[arg(short, long, value_name = "FILE", required = true, num_args = 1..)]
     data: Vec<String>,
-    /// Also report unknown properties, Route paths that cannot be served, Templates that do not
-    /// parse or call an unknown helper, broken JSON in Data Buckets, references to what does not
-    /// exist and UUIDs used twice
+    /// Also report unknown properties, Route paths that cannot be served, statuses and headers that
+    /// cannot be sent, Templates that do not parse or call an unknown helper, broken JSON in Data
+    /// Buckets, references to what does not exist and UUIDs used twice
     #[arg(long)]
     strict: bool,
     /// Print one JSON document for all files
@@ -69,7 +70,7 @@ impl<'a> Checked<'a> {
 
 /// The problems of one file, or why there is nothing to check.
 async fn check(file: &str, stricter: bool) -> Result<Vec<Entry>, Entry> {
-    let json = data::load(file, None)
+    let json = data::load(file)
         .await
         .map_err(|message| Entry::unchecked("unreadable", message))?;
     examine(file, &json, stricter)
@@ -88,19 +89,22 @@ fn examine(file: &str, json: &str, stricter: bool) -> Result<Vec<Entry>, Entry> 
         );
         is_specification(json).then(|| Entry::unchecked("openapi", message))
     };
-    let found = strict::report(json, stricter)
+    let found = mockaw_server::problems(json, stricter)
         .map_err(|error| specification().unwrap_or_else(|| syntax(error)))?;
     // What a specification lacks of an Environment File says nothing to anyone.
     if found
         .iter()
-        .any(|(kind, _)| matches!(*kind, "schema" | "version"))
+        .any(|found| matches!(found.kind, ProblemKind::Schema | ProblemKind::Version))
         && let Some(found) = specification()
     {
         return Ok(vec![found]);
     }
     let found = found.into_iter();
     Ok(found
-        .map(|(kind, problem)| Entry { kind, problem })
+        .map(|found| Entry {
+            kind: found.kind.name(),
+            problem: found.problem,
+        })
         .collect())
 }
 

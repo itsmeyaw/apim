@@ -1,15 +1,14 @@
 //! Which Response of a WebSocket or streaming Route is next, and what it sends: one text.
 
-use mockaw_core::{BodyType, RouteResponse, RouteType};
+use mockaw_core::RouteResponse;
 use tokio_tungstenite::tungstenite::Utf8Bytes;
 
-use crate::data_bucket::body_text;
-use crate::file;
+use crate::content::{Problem, unservable};
+use crate::file::FILE_ERROR;
 use crate::handler::Shared;
 use crate::request_data::RequestData;
 use crate::routing::Compiled;
 use crate::rules::Looked;
-use crate::template::Scope;
 
 #[derive(Clone)]
 pub(super) enum Push {
@@ -61,66 +60,16 @@ pub(super) async fn render(
     chosen: &RouteResponse,
     request: &RequestData,
 ) -> Option<Push> {
-    let file = chosen.body_type == BodyType::File && !chosen.file_path.is_empty();
-    let content = if file {
-        match file::read(shared, &chosen.file_path, request).await {
-            Ok((content, _)) => String::from_utf8_lossy(&content).into_owned(),
-            Err(problem) => {
-                let message = format!("Error while serving the file content: {problem}");
-                shared.report_route(route, message);
-                let told = format!("Status: 500, File reading error! ({problem})");
-                return Some(Push::Last(told.into()));
-            }
+    let made = shared.contents(request);
+    let (message, told) = match made.message(chosen, route.route().kind).await {
+        Ok(text) => return text.map(|text| Push::Message(text.into_owned().into())),
+        Err(Problem::File(problem)) => {
+            let told = format!("Status: 500, File reading error! ({problem})");
+            let message = format!("{FILE_ERROR}: {problem}");
+            (message, Some(Push::Last(told.into())))
         }
-    } else {
-        content(shared, route, chosen, request)?
+        Err(Problem::Body(problem)) => (unservable(&problem), None),
     };
-    // An HTTP Route does not template a Data Bucket a second time.
-    let bucket = chosen.body_type == BodyType::DataBucket && !chosen.data_bucket_id.is_empty();
-    let as_is = bucket && route.route().kind == RouteType::Http;
-    let content = if chosen.disable_templating || as_is {
-        content
-    } else {
-        let scope = Scope {
-            request: Some(request),
-            // Mockoon ignores what `status` asks for here.
-            response: true,
-        };
-        match shared.templates.render(&content, scope).text {
-            Ok(rendered) => rendered.into_owned(),
-            Err(error) => {
-                let message = format!("Error while serving the content: {error}");
-                shared.report_route(route, message);
-                return None;
-            }
-        }
-    };
-    // An empty file is sent; an empty body is not.
-    (file || !content.is_empty()).then(|| Push::Message(content.into()))
-}
-
-/// The body before its Template. Mockoon renders that of a Data Bucket once more on a WebSocket
-/// Route.
-fn content(
-    shared: &Shared,
-    route: &Compiled,
-    chosen: &RouteResponse,
-    request: &RequestData,
-) -> Option<String> {
-    if chosen.body_type == BodyType::DataBucket && !chosen.data_bucket_id.is_empty() {
-        let bucket = shared
-            .templates
-            .data_bucket(&chosen.data_bucket_id, request);
-        if let Some(content) = bucket.and_then(|bucket| bucket.content()) {
-            return match body_text(&content.value) {
-                Ok(text) => Some(text.into_owned()),
-                Err(error) => {
-                    let message = format!("Error while serving the content: {error}");
-                    shared.report_route(route, message);
-                    None
-                }
-            };
-        }
-    }
-    Some(chosen.body.clone())
+    shared.report_route(route, message);
+    told
 }

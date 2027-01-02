@@ -13,11 +13,7 @@ use mockaw_desktop::Window;
 use mockaw_desktop::state::{Action, Columns, Edit, View};
 use rune::{ElementInfo, Key, Mods, PointerButton, Runtime};
 use serde_json::{Value, json};
-use ui::{loaded, overview, press, step};
-
-fn route(n: u32) -> String {
-    format!("11111111-1111-4111-8111-{n:012}")
-}
+use ui::{loaded, overview, press, route, step};
 
 fn shop(routes: u32) -> Value {
     let made = |n: u32| {

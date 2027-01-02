@@ -15,7 +15,7 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
 
-use crate::support::{Reply, Server, environment, route, send, start, start_with, uuid};
+use crate::support::{Reply, Server, environment, restart, route, send, start, start_with, uuid};
 
 const COMPARED: [&str; 4] = [
     "content-type",
@@ -204,16 +204,8 @@ async fn data_is_new_after_a_restart() {
     write(&server, "POST", "/items", "2").await;
     assert_eq!(server.get("/items").await.text(), "[1,2]");
 
-    let restarted = server
-        .server
-        .restart(items("[1]"), Duration::from_secs(5))
-        .await
-        .expect("restarts");
+    let server = restart(server, items("[1]"), Options::default()).await;
 
-    let server = Server {
-        server: restarted,
-        events: server.events,
-    };
     assert_eq!(server.get("/items").await.text(), "[1]");
 }
 

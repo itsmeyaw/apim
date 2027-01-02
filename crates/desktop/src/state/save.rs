@@ -1,7 +1,9 @@
 //! Autosave: what of an Environment is not yet in its file, and what follows from that for closing
 //! and quitting. The writes themselves happen one at a time outside the state.
 
-use super::{Action, Content, Effect, EnvironmentId, SAVE_DELAY, Workspace};
+use super::{
+    BackgroundEffect, Content, Effect, EnvironmentId, FileEffect, WindowEffect, Workspace,
+};
 
 /// Why an Environment File does not hold the latest edits.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -11,18 +13,37 @@ pub enum Problem {
     Changed,
 }
 
+/// What is saved, and what ends only once everything is.
+#[derive(Debug)]
+pub enum SaveAction {
+    /// Nothing was edited for a moment after the edit with this number.
+    Due(EnvironmentId, u64),
+    /// The file of an Environment holds the edits up to this number, or could not be written.
+    Saved(EnvironmentId, u64, Result<(), Problem>),
+    Retry(EnvironmentId),
+    /// Writes everything unsaved now.
+    Flush,
+    /// Closes, after writing what is unsaved.
+    Close(EnvironmentId),
+    /// Closes and drops what is unsaved.
+    Discard(EnvironmentId),
+    KeepOpen(EnvironmentId),
+    /// The user asked to quit and there are unsaved edits.
+    Quit,
+    CancelQuit,
+    QuitWithoutSaving,
+}
+
 #[derive(Debug, Default)]
 pub struct Save {
     /// Counts the edits.
     pub(super) revision: u64,
     /// The last edit that is in the file.
     pub(super) saved: u64,
-    /// The last edit nothing followed for a while.
+    /// The last edit that does not wait for its timer.
     due: u64,
     /// The last edit sent to be written.
     writing: Option<u64>,
-    /// Writes without looking at what the file holds.
-    force: bool,
     /// The file has never been written.
     pub(super) new: bool,
     pub problem: Option<Problem>,
@@ -33,6 +54,15 @@ impl Save {
     pub fn dirty(&self) -> bool {
         self.revision != self.saved
     }
+
+    /// Gives what is saved a new number, so that it is written again. Returns whether the last edit
+    /// still waited for its timer, which does nothing for an old number.
+    pub(super) fn write_again(&mut self) -> bool {
+        let waited = self.due != self.revision;
+        self.revision += 1;
+        self.due = self.revision;
+        waited
+    }
 }
 
 impl Workspace {
@@ -41,18 +71,8 @@ impl Workspace {
         self.environments.iter().filter(|e| e.save.dirty())
     }
 
-    /// Records an edit.
-    pub(super) fn edited(&mut self, id: EnvironmentId) -> Vec<Effect> {
-        let Some(entry) = self.environment_mut(id) else {
-            return Vec::new();
-        };
-        entry.save.revision += 1;
-        let due = Box::new(Action::SaveDue(id, entry.save.revision));
-        vec![Effect::Later(SAVE_DELAY, due)]
-    }
-
     /// A write of what is unsaved now, unless the file must not be written.
-    fn write(&mut self, id: EnvironmentId) -> Option<Effect> {
+    fn write(&mut self, id: EnvironmentId, replace: bool) -> Option<Effect> {
         let entry = self.environment_mut(id)?;
         let save = &mut entry.save;
         if !save.dirty() || save.problem == Some(Problem::Changed) {
@@ -62,28 +82,32 @@ impl Workspace {
             return None;
         };
         save.writing = Some(save.revision);
-        Some(Effect::Write {
-            id,
-            path: entry.path.clone(),
-            environment: Box::new(document.environment.clone()),
-            revision: save.revision,
-            force: save.force,
-        })
+        Some(
+            FileEffect::Write {
+                id,
+                path: entry.path.clone(),
+                environment: Box::new(document.environment.clone()),
+                revision: save.revision,
+                replace,
+            }
+            .into(),
+        )
     }
 
     /// The first write of a new Environment File, which the user chose to create or replace.
     pub(super) fn write_new(&mut self, id: EnvironmentId) -> Option<Effect> {
         let entry = self.environment_mut(id)?;
         entry.save.revision += 1;
-        entry.save.force = true;
+        // Written at once: no timer follows.
+        entry.save.due = entry.save.revision;
         entry.save.new = true;
-        self.write(id)
+        self.write(id, true)
     }
 
     /// Writes what is unsaved, unless a write is on its way already.
     pub(super) fn write_when_free(&mut self, id: EnvironmentId) -> Option<Effect> {
         let busy = self.environment(id)?.save.writing.is_some();
-        (!busy).then(|| self.write(id)).flatten()
+        (!busy).then(|| self.write(id, false)).flatten()
     }
 
     fn write_everything(&mut self, when_free: bool) -> Vec<Effect> {
@@ -93,10 +117,16 @@ impl Workspace {
                 if when_free {
                     self.write_when_free(id)
                 } else {
-                    self.write(id)
+                    self.write(id, false)
                 }
             })
             .collect()
+    }
+
+    /// What waits for a pause in the edits, other than the save.
+    pub(super) fn edits_paused(&mut self, id: EnvironmentId) -> Option<Effect> {
+        self.environment_mut(id)?.document_mut()?.settle();
+        self.update_server(id)
     }
 
     fn save_due(&mut self, id: EnvironmentId, revision: u64) -> Vec<Effect> {
@@ -107,7 +137,7 @@ impl Workspace {
             return Vec::new();
         }
         entry.save.due = revision;
-        let mut effects: Vec<Effect> = self.update_server(id).into_iter().collect();
+        let mut effects: Vec<Effect> = self.edits_paused(id).into_iter().collect();
         effects.extend(self.write_when_free(id));
         effects
     }
@@ -133,16 +163,15 @@ impl Workspace {
             let changed = problem == Problem::Changed;
             save.problem = Some(problem);
             let said = format!("{} is not saved: {reason}", entry.name());
-            let mut effects = vec![Effect::Announce(said)];
+            let mut effects = vec![WindowEffect::Announce(said).into()];
             // To show the user what the file holds now.
             if changed {
-                effects.push(Effect::Check(id, entry.path.clone()));
+                effects.push(FileEffect::Check(id, entry.path.clone()).into());
             }
             return effects;
         }
         save.saved = save.saved.max(revision);
         save.problem = None;
-        save.force = false;
         save.new = false;
         let mut effects = Vec::new();
         if save.due > save.saved || closing || self.quitting {
@@ -169,7 +198,10 @@ impl Workspace {
     }
 
     fn quit_without_saving(&mut self) -> Vec<Effect> {
-        let mut effects: Vec<Effect> = self.unsaved().map(|e| Effect::Abandon(e.id)).collect();
+        let mut effects: Vec<Effect> = self
+            .unsaved()
+            .map(|e| BackgroundEffect::Abandon(e.id).into())
+            .collect();
         for entry in &mut self.environments {
             entry.save.saved = entry.save.revision;
         }
@@ -178,42 +210,41 @@ impl Workspace {
     }
 
     fn discard(&mut self, id: EnvironmentId) -> Vec<Effect> {
-        let mut effects = vec![Effect::Abandon(id)];
+        let mut effects = vec![BackgroundEffect::Abandon(id).into()];
         effects.extend(self.remove(id));
         effects
     }
 
-    pub(super) fn save(&mut self, action: Action) -> Vec<Effect> {
+    pub(super) fn save(&mut self, action: SaveAction) -> Vec<Effect> {
         match action {
-            Action::SaveDue(id, revision) => self.save_due(id, revision),
-            Action::Saved(id, revision, result) => self.saved(id, revision, result),
-            Action::Close(id) => self.close(id),
-            Action::Discard(id) => self.discard(id),
-            Action::KeepOpen(id) => {
+            SaveAction::Due(id, revision) => self.save_due(id, revision),
+            SaveAction::Saved(id, revision, result) => self.saved(id, revision, result),
+            SaveAction::Close(id) => self.close(id),
+            SaveAction::Discard(id) => self.discard(id),
+            SaveAction::KeepOpen(id) => {
                 if let Some(entry) = self.environment_mut(id) {
                     entry.closing = false;
                 }
                 Vec::new()
             }
-            Action::RetrySave(id) => self.write_when_free(id).into_iter().collect(),
+            SaveAction::Retry(id) => self.write_when_free(id).into_iter().collect(),
             // The last chance: also send what a write on its way does not hold.
-            Action::Flush => {
+            SaveAction::Flush => {
                 let mut effects = self.remember();
                 effects.extend(self.write_everything(false));
                 effects
             }
-            Action::Quit => {
+            SaveAction::Quit => {
                 let pending = self.unsaved().next().is_some();
                 self.quitting = pending;
                 self.write_everything(true)
             }
-            Action::CancelQuit => {
+            SaveAction::CancelQuit => {
                 self.quitting = false;
                 self.keep_update();
                 Vec::new()
             }
-            Action::QuitWithoutSaving => self.quit_without_saving(),
-            _ => Vec::new(),
+            SaveAction::QuitWithoutSaving => self.quit_without_saving(),
         }
     }
 }

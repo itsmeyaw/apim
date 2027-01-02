@@ -1,5 +1,5 @@
-//! Responses whose body is a file. The order of the steps, the templated types, ranges and the
-//! guard of templated paths are Mockoon's, MIT licence, see `THIRD_PARTY_NOTICES.md`.
+//! Reading the files that Responses and Callbacks name, and answering with one over HTTP. Ranges
+//! and the guard of templated paths are Mockoon's, MIT licence, see `THIRD_PARTY_NOTICES.md`.
 
 use std::fs::{self, File};
 use std::io::{self, Read as _, Seek as _, SeekFrom};
@@ -15,36 +15,17 @@ use mockaw_core::{RouteResponse, file_within};
 use tokio::io::{AsyncRead as _, ReadBuf};
 use tokio::task::spawn_blocking;
 
-use crate::handler::{Shared, inline};
 use crate::request_data::RequestData;
-use crate::response::{self, BoxError, Response};
-use crate::template::Scope;
+use crate::response::{self, BoxError, Response, Shown};
+use crate::template::{Scope, Templates};
 
 /// The largest file that is read as a Template, as much as a Template may give.
 const MAX_TEMPLATE_FILE: u64 = 32 << 20;
 const CHUNK: usize = 64 * 1024;
-const FILE_ERROR: &str = "Error while serving the file content";
-
-/// The content types whose files are Templates, as are `.handlebars` files.
-const TEMPLATED_TYPES: [&str; 10] = [
-    "application/json",
-    "text/html",
-    "text/css",
-    "text/csv",
-    "application/javascript",
-    "application/typescript",
-    "text/plain",
-    "application/xhtml+xml",
-    "application/xml",
-    "text/x-handlebars-template",
-];
+pub(crate) const FILE_ERROR: &str = "Error while serving the file content";
 
 /// A content type and its extensions on each line: `mime-types` 2.1.35, as Mockoon has it.
 const MIME_TYPES: &str = include_str!("mime_types.txt");
-
-/// Marks an answer that does not serve the Response.
-#[derive(Clone)]
-pub(crate) struct Unserved;
 
 /// Which files a Mock Server reads.
 pub(crate) struct FileAccess {
@@ -54,8 +35,14 @@ pub(crate) struct FileAccess {
     pub(crate) allowed: Option<Vec<PathBuf>>,
 }
 
+/// A file as headers describe it.
+pub(crate) struct Named {
+    pub(crate) path: PathBuf,
+    pub(crate) mime: Option<&'static str>,
+}
+
 /// The file a path leads to, and for one with a Template the folder it may not leave.
-struct Target {
+pub(crate) struct Target {
     path: PathBuf,
     base: Option<PathBuf>,
     /// The Template gave an absolute path.
@@ -63,109 +50,70 @@ struct Target {
 }
 
 /// Why a templated path is not followed.
-enum Refusal {
+pub(crate) enum Refusal {
     Outside(String),
     /// Mockoon treats this as a file that cannot be read.
     Unreadable(io::Error),
 }
 
-enum Loaded {
-    Template(Vec<u8>),
+pub(crate) enum Loaded {
+    Whole(Vec<u8>),
+    /// Too large to be read as a whole.
     TooLarge,
     /// An open file and its length.
-    Plain(File, u64),
+    Open(File, u64),
 }
 
-/// The answer of a file Response. `Err` holds the status to answer with and why.
-pub(crate) async fn respond(
-    shared: &Shared,
-    chosen: &RouteResponse,
-    request: &RequestData,
-    status: StatusCode,
-    headers: &mut HeaderMap,
-) -> Result<Response, (StatusCode, String)> {
-    let refused = |problem: String| {
-        (
-            status,
-            format!("Error while serving the content: {problem}"),
-        )
-    };
-    let target = locate(shared, &chosen.file_path, request).map_err(refused)?;
-    let path = target.path.clone();
-    let mime = mime_type(&path);
-    let templated = !chosen.disable_templating
-        && (mime.is_some_and(is_templated) || path.extension().is_some_and(|e| e == "handlebars"));
-    let loaded = match open(shared, target, templated).await {
-        Ok(loaded) => loaded,
-        Err(Refusal::Outside(problem)) => return Err(refused(problem)),
-        // Nothing is set for the file yet.
-        Err(Refusal::Unreadable(error)) => {
-            return missing(shared, chosen, request, headers, (status, &path, error));
-        }
-    };
-    describe(headers, chosen, &path, mime);
-    match loaded {
-        Err(error) => missing(shared, chosen, request, headers, (status, &path, error)),
-        Ok(Loaded::TooLarge) => Err((
-            status,
-            format!(
-                "{FILE_ERROR}: {} is larger than 32 MiB, too large for a Template; disable \
-                 templating to send it as it is",
-                path.display()
-            ),
-        )),
-        Ok(Loaded::Template(content)) => render(shared, &content, request, status, headers),
-        Ok(Loaded::Plain(file, size)) => Ok(stream((file, size), mime, request, status, headers)),
-    }
-}
-
-/// Checks and loads off the runtime's workers.
-async fn open(
-    shared: &Shared,
+/// Checks and opens a file off the runtime's workers, and reads it if the `whole` is asked for.
+pub(crate) async fn open(
+    files: &FileAccess,
     target: Target,
-    templated: bool,
+    whole: bool,
 ) -> Result<io::Result<Loaded>, Refusal> {
-    let allowed = shared.files.allowed.clone();
+    let allowed = files.allowed.clone();
     let loading = spawn_blocking(move || {
         target.check_links()?;
-        Ok(load(&target.path, allowed.as_deref(), templated))
+        Ok(load(&target.path, allowed.as_deref(), whole))
     });
     loading
         .await
         .unwrap_or_else(|error| Ok(Err(io::Error::other(error))))
 }
 
-/// The whole file a Callback or a message names, under the same rules as a Response's, and its
-/// content type. It may hold as much as a file that is a Template.
+/// The whole file that `file_path` leads to and its content type. It may hold as much as a file
+/// that is a Template.
 pub(crate) async fn read(
-    shared: &Shared,
+    files: &FileAccess,
+    templates: &Templates,
     file_path: &str,
     request: &RequestData,
 ) -> Result<(Vec<u8>, Option<&'static str>), String> {
-    let target = locate(shared, file_path, request)?;
+    let target = locate(files, templates, file_path, request)?;
     let path = target.path.clone();
     let failed = |error: io::Error| format!("{error}: {}", path.display());
-    let loaded = match open(shared, target, true).await {
+    let loaded = match open(files, target, true).await {
         Ok(loaded) => loaded.map_err(failed)?,
         Err(Refusal::Outside(problem)) => return Err(problem),
         Err(Refusal::Unreadable(error)) => return Err(failed(error)),
     };
     match loaded {
-        Loaded::Template(content) => Ok((content, mime_type(&path))),
-        _ => Err(format!("{} is larger than 32 MiB", path.display())),
+        Loaded::Whole(content) => Ok((content, mime_type(&path))),
+        Loaded::TooLarge | Loaded::Open(..) => {
+            Err(format!("{} is larger than 32 MiB", path.display()))
+        }
     }
-}
-
-/// Whether files of this content type are Templates.
-pub(crate) fn is_templated(mime: &str) -> bool {
-    TEMPLATED_TYPES.contains(&mime)
 }
 
 /// Where `file_path` leads. A path with a Template may not leave the folder written before the
 /// first placeholder, or else the Environment's folder: a request can put anything into it.
-fn locate(shared: &Shared, file_path: &str, request: &RequestData) -> Result<Target, String> {
+pub(crate) fn locate(
+    files: &FileAccess,
+    templates: &Templates,
+    file_path: &str,
+    request: &RequestData,
+) -> Result<Target, String> {
     let written = forward_slashes(file_path);
-    let folder = &shared.files.folder;
+    let folder = &files.folder;
     let resolved = |path: &str| resolve(folder, path).map_err(|error| error.to_string());
     if !has_placeholder(&written) {
         return Ok(Target {
@@ -179,7 +127,7 @@ fn locate(shared: &Shared, file_path: &str, request: &RequestData) -> Result<Tar
         request: Some(request),
         response: false,
     };
-    let rendered = shared.templates.render(&written, scope).text;
+    let rendered = templates.render(&written, scope).text;
     let rendered = rendered.map_err(|error| error.to_string())?;
     // As Node's `isAbsolute`.
     let absolute = Path::new(rendered.as_ref()).has_root();
@@ -207,6 +155,13 @@ fn locate(shared: &Shared, file_path: &str, request: &RequestData) -> Result<Tar
 }
 
 impl Target {
+    pub(crate) fn named(&self) -> Named {
+        Named {
+            path: self.path.clone(),
+            mime: mime_type(&self.path),
+        }
+    }
+
     fn no_base(&self) -> String {
         let path = self.path.display();
         format!("Templated file path requires a non-root base directory ({path})")
@@ -311,8 +266,8 @@ fn static_folder(path: &str) -> Option<&str> {
     fixed.rfind('/').map(|slash| &fixed[..=slash])
 }
 
-/// Opens a regular file, and reads it if it is a Template.
-fn load(path: &Path, allowed: Option<&[PathBuf]>, templated: bool) -> io::Result<Loaded> {
+/// Opens a regular file, and reads it if the `whole` is asked for.
+fn load(path: &Path, allowed: Option<&[PathBuf]>, whole: bool) -> io::Result<Loaded> {
     let file = match allowed {
         // The same answer for a file that is not there.
         Some(folders) => file_within(folders, path).ok_or_else(|| {
@@ -327,8 +282,8 @@ fn load(path: &Path, allowed: Option<&[PathBuf]>, templated: bool) -> io::Result
     }
     let file = File::open(file)?;
     let size = file.metadata()?.len();
-    if !templated {
-        return Ok(Loaded::Plain(file, size));
+    if !whole {
+        return Ok(Loaded::Open(file, size));
     }
     let mut content = Vec::new();
     file.take(MAX_TEMPLATE_FILE + 1).read_to_end(&mut content)?;
@@ -336,7 +291,7 @@ fn load(path: &Path, allowed: Option<&[PathBuf]>, templated: bool) -> io::Result
     Ok(if too_large {
         Loaded::TooLarge
     } else {
-        Loaded::Template(content)
+        Loaded::Whole(content)
     })
 }
 
@@ -351,18 +306,18 @@ fn mime_type(path: &Path) -> Option<&'static str> {
 
 /// The headers Mockoon adds for the file: its content type, unless the Response has one, and its
 /// name, unless it is sent as the body.
-fn describe(headers: &mut HeaderMap, chosen: &RouteResponse, path: &Path, mime: Option<&str>) {
+pub(crate) fn describe(headers: &mut HeaderMap, chosen: &RouteResponse, file: &Named) {
     let own_type = chosen
         .headers
         .iter()
         .any(|header| header.key.eq_ignore_ascii_case("content-type") && !header.value.is_empty());
-    if let Some(mime) = mime.filter(|_| !own_type) {
+    if let Some(mime) = file.mime.filter(|_| !own_type) {
         response::set_content_type(headers, mime);
     }
     if chosen.send_file_as_body {
         return;
     }
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let name = file.path.file_name().unwrap_or_default().to_string_lossy();
     let disposition = format!("attachment; filename=\"{}\"", encode_component(&name));
     if let Ok(disposition) = HeaderValue::from_str(&disposition) {
         headers.insert(header::CONTENT_DISPOSITION, disposition);
@@ -383,50 +338,6 @@ fn encode_component(text: &str) -> String {
         }
     }
     encoded
-}
-
-/// A file that cannot be read: the Response's body with a 404 if it asks for that.
-fn missing(
-    shared: &Shared,
-    chosen: &RouteResponse,
-    request: &RequestData,
-    headers: &mut HeaderMap,
-    (status, path, error): (StatusCode, &Path, io::Error),
-) -> Result<Response, (StatusCode, String)> {
-    if !chosen.fallback_to_404 {
-        let path = path.display();
-        return Err((status, format!("{FILE_ERROR}: {error}: {path}")));
-    }
-    let (status, body) = inline(shared, chosen, request, StatusCode::NOT_FOUND)?;
-    Ok(response::send(status, std::mem::take(headers), &body))
-}
-
-fn render(
-    shared: &Shared,
-    content: &[u8],
-    request: &RequestData,
-    status: StatusCode,
-    headers: &mut HeaderMap,
-) -> Result<Response, (StatusCode, String)> {
-    let content = String::from_utf8_lossy(content);
-    let scope = Scope {
-        request: Some(request),
-        response: true,
-    };
-    let rendered = shared.templates.render(&content, scope);
-    let status = match rendered.status {
-        Some(code) => response::status(code).ok_or_else(|| {
-            (
-                status,
-                format!("{FILE_ERROR}: status {code} cannot be sent"),
-            )
-        })?,
-        None => status,
-    };
-    match rendered.text {
-        Ok(body) => Ok(response::send(status, std::mem::take(headers), &body)),
-        Err(error) => Err((status, format!("{FILE_ERROR}: {error}"))),
-    }
 }
 
 /// The first and last byte a `Range` header asks for, as the `range-parser` 1.3.0 of Mockoon
@@ -466,12 +377,12 @@ fn range(value: &str, size: u64) -> Result<(u64, u64), (StatusCode, &'static str
 
 /// An answer in place of the file, after which Mockoon sends no Callbacks.
 fn unserved(mut refused: Response) -> Response {
-    refused.extensions_mut().insert(Unserved);
+    refused.body_mut().unserved = true;
     refused
 }
 
 /// Sends the file, or the part the request asks for, without reading it into memory.
-fn stream(
+pub(crate) fn stream(
     (mut file, size): (File, u64),
     mime: Option<&str>,
     request: &RequestData,
@@ -513,7 +424,7 @@ fn stream(
         file: tokio::fs::File::from_std(file),
         left: length,
     };
-    response::binary(status, std::mem::take(headers), body.boxed())
+    response::boxed(status, std::mem::take(headers), body.boxed(), Shown::File)
 }
 
 /// The next `left` bytes of a file, read a chunk at a time off the runtime's workers.

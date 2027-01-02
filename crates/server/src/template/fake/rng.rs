@@ -25,16 +25,32 @@ impl Seeds {
 
     pub(crate) fn next_rng(&self) -> Rng {
         let state = self.0.fetch_add(GAMMA, Ordering::Relaxed);
-        Rng(mix(state.wrapping_add(GAMMA)))
+        let start = mix(state.wrapping_add(GAMMA));
+        Rng {
+            start,
+            state: start,
+        }
     }
 }
 
-pub(crate) struct Rng(u64);
+#[derive(Clone)]
+pub(crate) struct Rng {
+    start: u64,
+    state: u64,
+}
 
 impl Rng {
+    /// As it was before its first value.
+    pub(crate) fn restarted(&self) -> Self {
+        Self {
+            start: self.start,
+            state: self.start,
+        }
+    }
+
     pub(crate) fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(GAMMA);
-        mix(self.0)
+        self.state = self.state.wrapping_add(GAMMA);
+        mix(self.state)
     }
 
     /// From 0 up to, not including, 1.

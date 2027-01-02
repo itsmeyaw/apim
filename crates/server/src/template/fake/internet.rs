@@ -304,6 +304,8 @@ fn password(render: &mut Render<'_>, input: &Input<'_>) -> Output {
         )));
     }
     let length = input::bounded(render, input.number("length", 15.0))?;
+    // The characters to choose from are made again for each one.
+    render.ask(length * 7)?;
     let memorable = input.flag("memorable", false);
     let mut password = input.text("prefix")?.unwrap_or_default();
     let vowel = |c: char| "aeiouAEIOU".contains(c);

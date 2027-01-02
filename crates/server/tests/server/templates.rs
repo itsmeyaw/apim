@@ -291,6 +291,44 @@ async fn bodies_are_read_by_their_content_type() {
 }
 
 #[tokio::test]
+async fn fields_that_take_turns_nest_five_times_and_then_get_numbers() {
+    let template = "[{{{stringify (queryParams)}}},{{{stringify (bodyRaw)}}}]";
+    let server = serving(template).await;
+    let nested = json!({ "k": "1" });
+    let nested = json!({ "0": nested, "1": "2", "k": "3" });
+    let nested = json!({ "0": nested, "1": "4", "k": "5" });
+    let nested = json!({ "0": nested, "1": "6", "k": "7" });
+    let nested = json!({ "0": nested, "1": "8", "k": "9" });
+    let below = json!({ "0": nested, "1": "10", "k": "11" });
+    let at = json!({ "0": nested, "1": "10", "k": "11", "3": "12" });
+    for (pairs, expected) in [(11, below), (12, at)] {
+        let fields: Vec<String> = (1..=pairs)
+            .map(|i| format!("{}={i}", if i % 2 == 1 { "a[k]" } else { "a" }))
+            .collect();
+        let fields = fields.join("&");
+        let request = format!(
+            "POST /t/a?{fields} HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\
+             Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n\r\n{fields}",
+            fields.len()
+        );
+        let reply = send(server.address(), &request).await;
+        let seen: Value = serde_json::from_str(reply.text()).expect("JSON");
+        let expected = json!({ "a": expected });
+        assert_eq!(seen, json!([expected, expected]), "{pairs} pairs");
+    }
+}
+
+#[tokio::test]
+async fn multipart_fields_that_take_turns_do_not_nest_without_end() {
+    let field =
+        |name| format!("--x\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\nv\r\n");
+    let turn = field("a[k]") + &field("a");
+    let body = field("n") + &turn.repeat(50_000) + "--x--\r\n";
+    let content_type = "multipart/form-data; boundary=x";
+    assert_eq!(render_with("{{body 'n'}}", content_type, &body).await, "v");
+}
+
+#[tokio::test]
 async fn a_body_that_cannot_be_read_is_reported_and_the_request_answered() {
     let server = serving("[{{body 'a'}}]").await;
     let request = "POST /t/a HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\

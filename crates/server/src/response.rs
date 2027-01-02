@@ -8,37 +8,68 @@ use http_body_util::{BodyExt as _, Full};
 use hyper::StatusCode;
 use hyper::body::Bytes;
 use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
-use mockaw_core::{AS_WRITTEN, Header, RouteResponse};
+use mockaw_core::Header;
 
+use crate::callback::Triggered;
 use crate::request::BodyError;
-
-/// What a Transaction shows as the body of a file that was sent as it is.
-pub const BINARY_BODY: &str = "#######BINARY-CONTENT#######";
+use crate::transaction::Matched;
 
 pub(crate) type BoxError = Box<dyn Error + Send + Sync>;
-/// Boxed, so that a body can also be streamed.
-pub(crate) type Response = hyper::Response<BoxBody<Bytes, BoxError>>;
+/// An answer that is ready to be sent. Boxed, so that a body can also be streamed.
+pub(crate) type Outgoing = hyper::Response<BoxBody<Bytes, BoxError>>;
+/// An answer and what its Transaction tells of it. The recorder makes it [`Outgoing`].
+pub(crate) type Response = hyper::Response<Box<Answer>>;
 
-/// What a Transaction shows as the body of a [`Response`]. A response without it has none.
-#[derive(Clone)]
-pub(crate) struct Logged(pub(crate) Bytes);
-
-/// An answer exactly as given.
-pub(crate) fn full(status: StatusCode, headers: HeaderMap, body: Bytes) -> Response {
-    let body = Full::new(body).map_err(|never| match never {}).boxed();
-    boxed(status, headers, body)
+pub(crate) struct Answer {
+    pub(crate) body: BoxBody<Bytes, BoxError>,
+    pub(crate) shown: Shown,
+    /// The Route and Response that answered.
+    pub(crate) route: Option<Matched>,
+    /// It stands in for a file that cannot be given, so no Callbacks are sent.
+    pub(crate) unserved: bool,
+    /// The Callbacks to send after it.
+    pub(crate) triggered: Option<Triggered>,
 }
 
-fn boxed(status: StatusCode, headers: HeaderMap, body: BoxBody<Bytes, BoxError>) -> Response {
-    let mut response = hyper::Response::new(body);
+/// What a Transaction shows as the body of an answer.
+pub(crate) enum Shown {
+    /// Mockoon records none.
+    Nothing,
+    /// Known before it is sent.
+    Whole(Bytes),
+    /// A file sent as it is, which is only marked.
+    File,
+    /// What is sent, once it is over.
+    AsSent,
+}
+
+/// An answer exactly as given, with no body in its Transaction.
+pub(crate) fn full(status: StatusCode, headers: HeaderMap, body: Bytes) -> Response {
+    shown(status, headers, body, Shown::Nothing)
+}
+
+fn shown(status: StatusCode, headers: HeaderMap, body: Bytes, shown: Shown) -> Response {
+    let body = Full::new(body).map_err(|never| match never {}).boxed();
+    boxed(status, headers, body, shown)
+}
+
+pub(crate) fn boxed(
+    status: StatusCode,
+    headers: HeaderMap,
+    body: BoxBody<Bytes, BoxError>,
+    shown: Shown,
+) -> Response {
+    let mut response = hyper::Response::new(Box::new(Answer {
+        body,
+        shown,
+        route: None,
+        unserved: false,
+        triggered: None,
+    }));
     *response.status_mut() = status;
     *response.headers_mut() = headers;
     response
 }
-
-/// Marks a body that is made while it is sent.
-#[derive(Clone)]
-pub(crate) struct Streamed;
 
 /// The answer of a streaming Route, sent in chunks as they are made.
 pub(crate) fn streamed(
@@ -48,21 +79,7 @@ pub(crate) fn streamed(
 ) -> Response {
     headers.remove(header::CONTENT_LENGTH);
     headers.remove(header::TRANSFER_ENCODING);
-    let mut response = boxed(status, headers, body);
-    response.extensions_mut().insert(Streamed);
-    response
-}
-
-/// A file sent as it is, which a Transaction only marks.
-pub(crate) fn binary(
-    status: StatusCode,
-    headers: HeaderMap,
-    body: BoxBody<Bytes, BoxError>,
-) -> Response {
-    let mut response = boxed(status, headers, body);
-    let marker = Bytes::from_static(BINARY_BODY.as_bytes());
-    response.extensions_mut().insert(Logged(marker));
-    response
+    boxed(status, headers, body, Shown::AsSent)
 }
 
 /// The status a Response asks for, if it can be sent. hyper cannot send 1xx.
@@ -72,31 +89,19 @@ pub(crate) fn status(code: u16) -> Option<StatusCode> {
         .filter(|status| !status.is_informational())
 }
 
-/// Whether a Mock Server can send this status.
-pub fn sendable_status(code: u16) -> bool {
-    status(code).is_some()
-}
-
-/// Whether the headers of a Response are sent [as written](AS_WRITTEN). Templating has to be off
-/// too, so that switching it on gives the usual Response again.
-pub(crate) fn is_as_written(response: &RouteResponse) -> bool {
-    let marked = response.extra.get(AS_WRITTEN);
-    response.disable_templating && marked.and_then(serde_json::Value::as_bool) == Some(true)
-}
-
-/// Whether a Mock Server can send this header of `response`, rather than leaving it out. A
-/// Template's result is only known at a request, so its text is what is checked.
-pub fn sendable_header(response: &RouteResponse, added: &Header) -> bool {
-    if is_as_written(response) {
-        as_written(added).is_some()
-    } else {
-        header(added, Cow::Borrowed).is_some()
-    }
-}
-
 /// A header value holds one byte for each character, as Node writes it.
 fn latin1(value: &str) -> Option<Vec<u8>> {
     value.chars().map(|c| u8::try_from(c).ok()).collect()
+}
+
+/// A header name, if HTTP allows it.
+pub(crate) fn header_name(key: &str) -> Option<HeaderName> {
+    HeaderName::from_bytes(key.as_bytes()).ok()
+}
+
+/// A header value, if HTTP can carry it.
+pub(crate) fn header_value(value: &str) -> Option<HeaderValue> {
+    latin1(value).and_then(|bytes| HeaderValue::from_bytes(&bytes).ok())
 }
 
 /// Where `; charset=` ends in a Content-Type.
@@ -136,16 +141,12 @@ pub(crate) fn header<'a>(
     if key.is_empty() || value.is_empty() {
         return None;
     }
-    let name = HeaderName::from_bytes(key.as_bytes()).ok()?;
-    let value = latin1(&parse(value)).and_then(|bytes| HeaderValue::from_bytes(&bytes).ok())?;
-    Some((name, value))
+    Some((header_name(key)?, header_value(&parse(value))?))
 }
 
 /// A header as written, `None` for one that HTTP cannot carry.
 fn as_written(Header { key, value, .. }: &Header) -> Option<(HeaderName, HeaderValue)> {
-    let name = HeaderName::from_bytes(key.as_bytes()).ok()?;
-    let value = latin1(value).and_then(|bytes| HeaderValue::from_bytes(&bytes).ok())?;
-    Some((name, value))
+    Some((header_name(key)?, header_value(value)?))
 }
 
 /// Adds headers from an Environment or Response, leaving out those [`header`] refuses. Each
@@ -166,8 +167,8 @@ pub(crate) fn add_headers<'a>(
     }
 }
 
-/// The headers of a Response that is sent [as written](AS_WRITTEN): neither Templates nor a
-/// charset. Those HTTP cannot carry are left out.
+/// The headers of a Response that is sent [as written](mockaw_core::AS_WRITTEN): neither Templates
+/// nor a charset. Those HTTP cannot carry are left out.
 pub(crate) fn add_as_written(headers: &mut HeaderMap, added: &[Header]) {
     for (name, value) in added.iter().filter_map(as_written) {
         if name == header::SET_COOKIE {
@@ -178,8 +179,8 @@ pub(crate) fn add_as_written(headers: &mut HeaderMap, added: &[Header]) {
     }
 }
 
-/// Sends the body of a Response [as written](AS_WRITTEN). Only the length is added: for `head`
-/// the one in the headers stays, as it is that of a body that is not sent.
+/// Sends the body of a Response [as written](mockaw_core::AS_WRITTEN). Only the length is added:
+/// for `head` the one in the headers stays, as it is that of a body that is not sent.
 pub(crate) fn written(
     status: StatusCode,
     mut headers: HeaderMap,
@@ -200,10 +201,7 @@ pub(crate) fn written(
     if !(bodiless || head && body.is_empty() && headers.contains_key(header::CONTENT_LENGTH)) {
         headers.insert(header::CONTENT_LENGTH, HeaderValue::from(body.len()));
     }
-    let logged = Logged(body.clone());
-    let mut response = full(status, headers, body);
-    response.extensions_mut().insert(logged);
-    response
+    shown(status, headers, body.clone(), Shown::Whole(body))
 }
 
 /// A Content-Type as Express sets it: text gets a charset.
@@ -267,10 +265,8 @@ pub(crate) fn send(status: StatusCode, mut headers: HeaderMap, text: &str) -> Re
     if matches!(status, StatusCode::NO_CONTENT | StatusCode::NOT_MODIFIED) {
         headers.remove(header::CONTENT_TYPE);
         headers.remove(header::CONTENT_LENGTH);
-        let mut response = full(status, headers, Bytes::new());
-        let logged = Logged(Bytes::copy_from_slice(text.as_bytes()));
-        response.extensions_mut().insert(logged);
-        return response;
+        let text = Bytes::copy_from_slice(text.as_bytes());
+        return shown(status, headers, Bytes::new(), Shown::Whole(text));
     }
     let content_type = headers.get(header::CONTENT_TYPE);
     let mut body = if let Some(charset) = content_type.and_then(|t| charset_value(t.as_bytes())) {
@@ -292,14 +288,12 @@ pub(crate) fn send(status: StatusCode, mut headers: HeaderMap, text: &str) -> Re
     let sent = Bytes::from(body);
     // A Transaction shows the text, but the bytes of a compressed body.
     let compressed = !sent.is_empty() && headers.contains_key(header::CONTENT_ENCODING);
-    let logged = if compressed || sent == text.as_bytes() {
+    let told = if compressed || sent == text.as_bytes() {
         sent.clone()
     } else {
         Bytes::copy_from_slice(text.as_bytes())
     };
-    let mut response = full(status, headers, sent);
-    response.extensions_mut().insert(Logged(logged));
-    response
+    shown(status, headers, sent, Shown::Whole(told))
 }
 
 /// An answer with no body and no Content-Type of its own.
@@ -356,7 +350,7 @@ pub(crate) fn not_found(mut headers: HeaderMap, method: &str, path: &str) -> Res
     headers.insert(header::CONTENT_TYPE, html);
     let mut response = send(StatusCode::NOT_FOUND, headers, &page);
     // Express writes this page itself, so Mockoon records no body for it.
-    response.extensions_mut().remove::<Logged>();
+    response.body_mut().shown = Shown::Nothing;
     response
 }
 

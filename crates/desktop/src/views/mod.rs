@@ -7,6 +7,7 @@ pub(crate) mod commands;
 mod data;
 mod dialogs;
 mod environments;
+mod file_question;
 mod fuzzy;
 mod header;
 mod headers;
@@ -14,6 +15,7 @@ mod library;
 mod logs;
 mod notices;
 pub(crate) mod openapi;
+mod over;
 pub(crate) mod palette;
 pub(crate) mod preferences;
 mod proxy;
@@ -43,13 +45,15 @@ use rune_kit::{
 };
 
 use crate::motion;
-use crate::state::{Action, Columns, Content, OpenEnvironment, ThemeChoice, View};
+use crate::state::{Action, Columns, Content, OpenEnvironment, SaveAction, ThemeChoice, View};
 use crate::theme::{Theme, size, space};
 use crate::{Place, Window};
 
 pub(crate) use adding::{New, fill};
+pub(crate) use dialogs::listed;
 pub(crate) use library::ask_destination;
 pub(crate) use logs::{Half, focused_request, keep_focus};
+pub(crate) use over::{Menu, close_menu, dialog_open};
 pub(crate) use route::{About, Tab, reveal as reveal_response};
 pub(crate) use strip::reveal as reveal_tab;
 
@@ -203,7 +207,7 @@ pub(crate) fn root(window: &Window, cx: &mut Cx<Window>) -> El {
                 .pr(space::NEAR)
                 .child(columns),
         );
-    dialogs(window, &theme, &mut layer);
+    over::draw(window, &theme, &mut layer);
     motion::root(with_overlays(page, layer), cx.system_reduced_motion())
 }
 
@@ -227,37 +231,6 @@ fn with_sidebar(sidebar: El, panel: El, widths: &Widths, theme: &Theme) -> El {
             window.dispatch(Action::Resize(columns), tx);
         })
         .build(&theme.kit)
-}
-
-/// The dialogs that are open, over what is in `layer`.
-fn dialogs(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
-    let below = layer.len();
-    library::offer(window, theme, layer);
-    openapi::view(window, theme, layer);
-    preferences::view(window, theme, layer);
-    dialogs::views(window, theme, layer);
-    update::dialog(window, theme, layer);
-    palette::view(window, theme, layer);
-    motion::dialogs(layer, below);
-}
-
-/// Whether one of the app's dialogs is open. Rune refuses drops then.
-pub(crate) fn dialog_open(window: &Window) -> bool {
-    let workspace = &window.workspace;
-    let unwritten = |e: &OpenEnvironment| e.save.problem.is_some();
-    window.preferences.is_some()
-        || window.specification.is_some()
-        || window.palette.is_some()
-        || window.duplicating
-        || dialogs::listed(window).is_some()
-        || workspace.offer.is_some()
-        || workspace.reimport.is_some()
-        || workspace.update.open
-        || workspace.quitting && workspace.unsaved().any(unwritten)
-        || workspace
-            .environments
-            .iter()
-            .any(|e| e.closing && unwritten(e))
 }
 
 /// What is worked in, on the right.
@@ -588,7 +561,7 @@ fn failed(environment: &OpenEnvironment, reason: &str, theme: &Theme) -> El {
         .key("retry");
     let close = Button::new("Close")
         .variant(ButtonVariant::Neutral)
-        .on_press(send(move || Action::Close(id)))
+        .on_press(send(move || Action::Save(SaveAction::Close(id))))
         .build(k)
         .key("close-failed");
     blank([

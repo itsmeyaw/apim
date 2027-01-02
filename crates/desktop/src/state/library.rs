@@ -6,9 +6,12 @@ use std::path::PathBuf;
 
 use mockaw_core::openapi::Format;
 use mockaw_core::{Environment, Method, Opened, Route};
+use mockaw_server::OpenedFile;
 
+use super::change::Changed;
 use super::{
-    Content, Document, Effect, EnvironmentId, HarExport, ImportStep, View, Workspace, method_label,
+    BackgroundEffect, Content, Document, Effect, EnvironmentId, FileEffect, HarExport, ImportStep,
+    View, WindowEffect, Workspace, method_label,
 };
 
 /// An Environment of Mockoon's that can be copied.
@@ -82,10 +85,11 @@ pub enum Report {
         asked: bool,
         search: u64,
     },
-    /// An import is over. `into` is now to be opened, or there is a problem.
+    /// An import is over. `into` is now to be opened, with what was left out, or there is a
+    /// problem.
     Imported {
         into: PathBuf,
-        result: Result<(), String>,
+        result: Result<Vec<String>, String>,
     },
     /// Files that are now to be opened.
     Added {
@@ -98,10 +102,10 @@ pub enum Report {
     Exported(Result<String, String>),
     /// What a HAR file that was written holds.
     ExportedHar(String),
-    /// The Environment a specification describes, to be added to an open one.
+    /// A specification that was imported, to be added to an open Environment.
     Reimport {
         number: u64,
-        found: Result<Box<Environment>, String>,
+        found: Result<Box<OpenedFile>, String>,
     },
 }
 
@@ -159,7 +163,7 @@ pub struct Addition {
 pub struct Found {
     pub new: Vec<Addition>,
     /// All the specification describes.
-    imported: Box<Environment>,
+    imported: Box<OpenedFile>,
 }
 
 impl Addition {
@@ -188,8 +192,8 @@ impl Workspace {
     /// Says what went well, on screen and to screen readers.
     pub(super) fn tell(&mut self, words: String) -> Vec<Effect> {
         let mut effects = self.tell_until_closed(words);
-        let hide = Box::new(super::Action::HideNote(self.notes));
-        effects.push(Effect::Later(super::NOTE_TIME, hide));
+        let hide = Box::new(super::Action::Dismiss(super::Dismiss::NoteOver(self.notes)));
+        effects.push(BackgroundEffect::Later(super::NOTE_TIME, hide).into());
         effects
     }
 
@@ -201,7 +205,7 @@ impl Workspace {
             words: words.clone(),
             number,
         });
-        vec![Effect::Announce(words)]
+        vec![WindowEffect::Announce(words).into()]
     }
 
     pub(super) fn library(&mut self, action: LibraryAction) -> Vec<Effect> {
@@ -254,14 +258,17 @@ impl Workspace {
             found: None,
             number,
         });
-        vec![Effect::Job(Job::Reimport {
-            specification,
-            number,
-        })]
+        vec![
+            FileEffect::Job(Job::Reimport {
+                specification,
+                number,
+            })
+            .into(),
+        ]
     }
 
     /// Shows what the specification would add.
-    fn preview(&mut self, number: u64, found: Result<Box<Environment>, String>) -> Vec<Effect> {
+    fn preview(&mut self, number: u64, found: Result<Box<OpenedFile>, String>) -> Vec<Effect> {
         let waiting = self.reimport.as_ref().filter(|r| r.number == number);
         // Cancelled, or another one was asked for since.
         let Some(id) = waiting.map(|r| r.id) else {
@@ -281,9 +288,10 @@ impl Workspace {
             return Vec::new();
         };
         let environment = &document.environment;
-        let plan = environment.plan_reimport((*imported).clone());
+        let plan = environment.plan_reimport(imported.environment.clone());
         if plan.is_empty() {
             self.reimport = None;
+            self.set_left_out(id, imported.left_out);
             return self.tell("The specification has nothing new".to_owned());
         }
         let routes = plan.routes.iter();
@@ -308,40 +316,56 @@ impl Workspace {
         else {
             return Vec::new();
         };
-        let entry = self.environment_mut(id);
-        let Some(document) = entry.and_then(|e| e.document_mut()) else {
-            return Vec::new();
-        };
-        // Planned again: a reload may have changed the Environment since the preview.
-        let plan = document.environment.plan_reimport(*found.imported);
-        let (routes, responses) = (plan.routes.len(), plan.responses.len());
-        document.environment.apply_reimport(plan);
-        document.refresh();
-        self.select(Some(id));
-        self.view = View::Routes;
-        let mut effects = self.edited(id);
-        effects.extend(self.update_server(id));
-        effects.extend(self.tell(format!(
-            "Added {routes} Route{} and {responses} Response{}",
-            plural(routes),
-            plural(responses),
-        )));
+        let OpenedFile {
+            environment,
+            left_out,
+            ..
+        } = *found.imported;
+        let mut added = None;
+        let mut effects = self.change(id, |workspace| {
+            let document = workspace.environment_mut(id)?.document_mut()?;
+            // Planned again: a reload may have changed the Environment since the preview.
+            let plan = document.environment.plan_reimport(environment);
+            let new = !plan.is_empty();
+            added = Some((plan.routes.len(), plan.responses.len()));
+            document.environment.apply_reimport(plan);
+            // Said also if nothing is new any more, which saves nothing.
+            workspace.set_left_out(id, left_out);
+            workspace.select(Some(id));
+            workspace.view = View::Routes;
+            new.then_some(Changed::ContentAtOnce)
+        });
+        if let Some((routes, responses)) = added {
+            effects.extend(self.tell(format!(
+                "Added {routes} Route{} and {responses} Response{}",
+                plural(routes),
+                plural(responses),
+            )));
+        }
         effects
+    }
+
+    /// Tells what an import for this Environment left out, in the place of an import before.
+    pub(super) fn set_left_out(&mut self, id: EnvironmentId, left_out: Vec<String>) {
+        if let Some(entry) = self.environment_mut(id) {
+            entry.left_out = left_out;
+        }
     }
 
     /// Starts a search for Mockoon's Environments, which replaces any that still runs.
     pub(super) fn find_mockoon(&mut self, folder: Option<PathBuf>, asked: bool) -> Effect {
         self.searches += 1;
-        Effect::Job(Job::FindMockoon {
+        FileEffect::Job(Job::FindMockoon {
             folder,
             asked,
             search: self.searches,
         })
+        .into()
     }
 
     fn job_in_storage(&mut self, job: impl FnOnce(PathBuf) -> Job) -> Vec<Effect> {
         if let Some(folder) = self.storage_folder() {
-            vec![Effect::Job(job(folder))]
+            vec![FileEffect::Job(job(folder)).into()]
         } else {
             let message = "There is no folder to put new Environments in. Set one in Settings.";
             self.messages.push(message.to_owned());
@@ -424,11 +448,14 @@ impl Workspace {
             return Vec::new();
         };
         let environment = Box::new(document.environment.clone());
-        vec![Effect::Job(Job::Export {
-            environment,
-            to,
-            format,
-        })]
+        vec![
+            FileEffect::Job(Job::Export {
+                environment,
+                to,
+                format,
+            })
+            .into(),
+        ]
     }
 
     fn done(&mut self, report: Report) -> Vec<Effect> {
