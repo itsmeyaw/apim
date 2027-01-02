@@ -417,7 +417,7 @@ fn render(
     let status = match rendered.status {
         Some(code) => response::status(code).ok_or_else(|| {
             (
-                status,
+                StatusCode::INTERNAL_SERVER_ERROR,
                 format!("{FILE_ERROR}: status {code} cannot be sent"),
             )
         })?,
