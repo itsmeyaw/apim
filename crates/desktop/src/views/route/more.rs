@@ -5,11 +5,12 @@ use rune::{El, Icon, Tx};
 use rune_kit::{Kit, MenuItem};
 
 use super::when;
-use crate::state::{Action, Document, Edit, RuleChange, SendChange};
+use crate::Window;
+use crate::state::{Document, Edit, RuleChange, SendChange};
+use crate::views::over::Menu;
 use crate::views::widgets::{
-    MenuAt, OpenMenu, at_end, delete_choice, in_row, lucide, menu, more_in_row,
+    MenuAt, OpenMenu, at_end, delete_choice, edit_item, in_row, lucide, menu, more_in_row,
 };
-use crate::{Menu, Window};
 
 /// What a menu is about.
 #[derive(Clone, Debug)]
@@ -40,14 +41,11 @@ pub(super) fn item_button(window: &Window, about: About, name: String, key: &str
 
 /// A choice that carries out `edit`, or says why it is `off`.
 fn choice(label: &str, icon: &'static Icon, off: Option<&str>, edit: Edit) -> MenuItem {
-    let item = MenuItem::new(label).icon(icon);
     match off {
-        Some(why) => item.help(why).aria_disabled(true),
-        None => item.on_select_tx(move |window: &mut Window, tx: &mut Tx| {
-            window.menu = None;
-            window.dispatch(Action::Edit(edit.clone()), tx);
-        }),
+        Some(why) => MenuItem::new(label).help(why).aria_disabled(true),
+        None => edit_item(label, edit),
     }
+    .icon(icon)
 }
 
 /// The deletion at the end of a menu: the first choice arms it, the second carries it out.

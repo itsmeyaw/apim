@@ -43,7 +43,7 @@ use crate::views::commands::{self, COMMANDS};
 use crate::views::openapi::Source;
 use crate::views::palette::Palette;
 use crate::views::preferences::PreferenceFields;
-use crate::views::{About, Half, MenuAt, New, Tab};
+use crate::views::{Half, Menu, MenuAt, New, Tab};
 
 const TITLE: &str = "Mockaw";
 const SIZE: (f32, f32) = (1100.0, 720.0);
@@ -57,32 +57,6 @@ const SANS: &str = if cfg!(target_os = "macos") {
 } else {
     "Cantarell, Ubuntu, Noto Sans, DejaVu Sans, Liberation Sans"
 };
-
-/// What the menu of the list of Routes is about.
-#[derive(Clone, Debug)]
-enum MenuTarget {
-    /// New Routes and Folders at the root.
-    Add,
-    /// The Route or Folder with this UUID.
-    Row(String),
-}
-
-/// The menu that is open.
-#[derive(Clone, Debug)]
-enum Menu {
-    Routes(MenuTarget),
-    /// Of a part of the Route editor.
-    Part(About),
-    /// Of Add or Import.
-    Files,
-    Environment(EnvironmentId),
-    /// Of all open Routes.
-    Tabs,
-    /// Of the Data Bucket or the Callback that is shown.
-    Setup,
-    /// Of this row of the Logs, or of all requests.
-    Logs(Option<String>),
-}
 
 /// The Folder whose name is being typed, and the name it had.
 struct Renaming {

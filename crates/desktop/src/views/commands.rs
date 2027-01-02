@@ -12,7 +12,7 @@ use crate::state::{
     SaveAction, Server, ServerAction, UpdateAction, View, Workspace,
 };
 use crate::views::palette::Palette;
-use crate::views::{dialog_open, environments, library, openapi, preferences};
+use crate::views::{close_menu, dialog_open, environments, library, openapi, preferences};
 use crate::{Place, Window};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -497,7 +497,7 @@ fn on_files(window: &mut Window, command: Command, tx: &mut Tx) {
 /// Carries out `command`, unless a dialog is in the way or there is nothing for it to act on.
 pub(crate) fn run(window: &mut Window, command: Command, tx: &mut Tx) {
     use Command as C;
-    window.menu = None;
+    close_menu(window);
     if command == C::Palette {
         if window.palette.take().is_none() && !dialog_open(window) {
             window.palette = Some(Palette::default());

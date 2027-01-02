@@ -10,6 +10,7 @@ use rune_kit::code_editor::CodeEditor;
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, MenuItem};
 use serde_json::Value;
 
+use crate::Window;
 use crate::form::BodyField;
 use crate::motion::{self, side};
 use crate::state::{
@@ -18,6 +19,7 @@ use crate::state::{
 };
 use crate::theme::{Theme, naming, size, space, syntax};
 use crate::views::commands::Command;
+use crate::views::over::Menu;
 use crate::views::widgets::{
     Copy, MenuAt, OpenMenu, at, blank, caret, copy, copy_icon_of, copy_line, input, lucide, menu,
     menu_item, more, parts, says, with_keys,
@@ -26,7 +28,6 @@ use crate::views::{
     ROW_PADDING, Widths, beside, centered, library, marked, muted, pane_header, pane_title,
     scrolling, scrolling_within, send, socket_log,
 };
-use crate::{Menu, Window};
 
 const LIST: &str = "log-list";
 /// A row of two lines.

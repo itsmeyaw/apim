@@ -2,17 +2,18 @@
 
 use mockaw_core::Environment;
 use rune::{El, TextEdit, col, text};
-use rune_kit::{ControlSize, IconButton, IconButtonVariant, MenuItem};
+use rune_kit::{ControlSize, IconButton, IconButtonVariant};
 
 use crate::state::{Action, BucketChange, CallbackChange, Document, Edit, View};
 use crate::theme::{Theme, size, space};
 use crate::views::adding::escape_to;
 use crate::views::commands::{self, Command};
+use crate::views::over::Menu;
 use crate::views::widgets::{
-    Lens, MenuAt, OpenMenu, at_end, delete_choice, input, lucide, menu, more, quiet,
+    Lens, MenuAt, OpenMenu, at_end, delete_choice, edit_item, input, lucide, menu, more, quiet,
 };
 use crate::views::{ROW_PADDING, group, marked, pane_header, pane_title, scrolling, send};
-use crate::{Menu, Tx, Window};
+use crate::{Tx, Window};
 
 /// The most points of width for the name of a Data Bucket or a Callback.
 const NAME: f32 = 384.0;
@@ -80,14 +81,6 @@ fn thing(shown: View, document: &Document) -> Option<Thing<'_>> {
     }
 }
 
-/// An item of the menu, which closes it.
-fn choice(label: &str, edit: Edit) -> MenuItem {
-    MenuItem::new(label).on_select_tx(move |window: &mut Window, tx: &mut Tx| {
-        window.menu = None;
-        window.dispatch(Action::Edit(edit.clone()), tx);
-    })
-}
-
 /// The menu that is about the thing that is shown.
 fn show_menu(
     window: &Window,
@@ -100,14 +93,14 @@ fn show_menu(
         return;
     };
     let step = |label: &str, down: bool| {
-        let item = choice(label, (thing.step)(down));
+        let item = edit_item(label, (thing.step)(down));
         match at_end(down, thing.index, thing.count) {
             Some(why) => item.aria_disabled(true).help(why),
             None => item,
         }
     };
     let groups = vec![
-        vec![choice("Duplicate", thing.duplicate.clone()).icon(&lucide::COPY_PLUS)],
+        vec![edit_item("Duplicate", thing.duplicate.clone()).icon(&lucide::COPY_PLUS)],
         vec![
             step("Move up", false).icon(&lucide::CHEVRON_UP),
             step("Move down", true).icon(&lucide::CHEVRON_DOWN),
@@ -115,7 +108,7 @@ fn show_menu(
         vec![delete_choice(
             window,
             format!("delete-{}", thing.uuid),
-            |words| choice(words, thing.delete.clone()),
+            |words| edit_item(words, thing.delete.clone()),
         )],
     ];
     let open = OpenMenu {

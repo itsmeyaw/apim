@@ -8,6 +8,7 @@ use rune::{
 };
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, MenuItem};
 
+use crate::Window;
 use crate::motion;
 use crate::state::{
     Action, Content, Disk, EnvironmentId, FEW, Listed, OpenEnvironment, SaveAction, Server,
@@ -15,6 +16,7 @@ use crate::state::{
 };
 use crate::theme::{Theme, size, space};
 use crate::views::commands::{self, Command};
+use crate::views::over::Menu;
 use crate::views::widgets::{
     CARET, MenuAt, OpenMenu, in_row, input, late, lucide, mark, menu, menu_item, more_in_row,
     on_hover, with_keys, working,
@@ -23,7 +25,6 @@ use crate::views::{
     RING, ROW_PADDING, found, found_line, library, muted, openapi, preferences, reveal, scrolling,
     send, sentence, update,
 };
-use crate::{Menu, Window};
 
 pub(super) fn choose_files(_: &mut Window, tx: &mut Tx) {
     let options = FileDialogOptions {

@@ -1,17 +1,48 @@
-//! What lies over the window: its dialogs. What is drawn, and whether commands and dropped files
-//! have to wait, both follow from [`dialogs`]. The menu that is open is in [`Window`].
+//! What lies over the window: its dialogs and its menu. What is drawn, and whether commands and
+//! dropped files have to wait, both follow from [`dialogs`]. Each view builds its own [`Menu`].
 
 use rune::El;
 use rune_kit::{Dialog, IconButtonVariant};
 
-use crate::state::{HarExport, Offer, OpenEnvironment, Reimporting, Told};
+use crate::state::{EnvironmentId, HarExport, Offer, OpenEnvironment, Reimporting, Told};
 use crate::theme::{Theme, size};
 use crate::views::openapi::{self, Source};
 use crate::views::palette::{self, Palette};
 use crate::views::preferences::{self, PreferenceFields};
 use crate::views::widgets::at;
-use crate::views::{dialogs as views, library, update};
+use crate::views::{About, dialogs as views, library, update};
 use crate::{Window, motion};
+
+/// What the menu of the list of Routes is about.
+#[derive(Clone, Debug)]
+pub(crate) enum MenuTarget {
+    /// New Routes and Folders at the root.
+    Add,
+    /// The Route or Folder with this UUID.
+    Row(String),
+}
+
+/// The menu that is open.
+#[derive(Clone, Debug)]
+pub(crate) enum Menu {
+    Routes(MenuTarget),
+    /// Of a part of the Route editor.
+    Part(About),
+    /// Of Add or Import.
+    Files,
+    Environment(EnvironmentId),
+    /// Of all open Routes.
+    Tabs,
+    /// Of the Data Bucket or the Callback that is shown.
+    Setup,
+    /// Of this row of the Logs, or of all requests.
+    Logs(Option<String>),
+}
+
+/// Closes the menu that is open, whichever it is.
+pub(crate) fn close_menu(window: &mut Window) {
+    window.menu = None;
+}
 
 /// A dialog that is open, with what it shows.
 enum Open<'a> {
@@ -135,8 +166,9 @@ mod tests {
         Remembered, SaveAction, UpdateAction, View, Workspace,
     };
     use crate::views::commands::{self, COMMANDS, Command};
+    use crate::views::over::{Menu, MenuTarget};
     use crate::views::{About, MenuAt, openapi, preferences};
-    use crate::{Listing, Menu, MenuTarget, Window};
+    use crate::{Listing, Window};
 
     /// Two Environments with values that were replaced. The first is selected and has a Route.
     fn workspace() -> Workspace {

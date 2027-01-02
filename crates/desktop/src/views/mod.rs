@@ -52,7 +52,7 @@ pub(crate) use adding::{New, fill};
 pub(crate) use dialogs::listed;
 pub(crate) use library::ask_destination;
 pub(crate) use logs::{Half, focused_request, keep_focus};
-pub(crate) use over::dialog_open;
+pub(crate) use over::{Menu, close_menu, dialog_open};
 pub(crate) use route::{About, Tab, reveal as reveal_response};
 pub(crate) use strip::reveal as reveal_tab;
 

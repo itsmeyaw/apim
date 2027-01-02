@@ -3,8 +3,9 @@
 use rune::{El, Icon, PointerPress, Tx, el, memo};
 use rune_kit::{Kit, Menu, MenuItem};
 
-use crate::Window;
-use crate::motion;
+use crate::state::{Action, Edit};
+use crate::views::close_menu;
+use crate::{Window, motion};
 
 /// The width of a menu with short words.
 const LEAST: f32 = 176.0;
@@ -49,7 +50,7 @@ pub(crate) fn menu(
         .min_width(LEAST)
         .open(true)
         .label(label)
-        .on_close(|window: &mut Window| window.menu = None);
+        .on_close(close_menu);
     let mut menu = match at {
         MenuAt::Pointer(_) => menu.gutter(0.0),
         MenuAt::Button(button) => menu.focus_return(button.clone()),
@@ -74,7 +75,15 @@ pub(crate) fn menu_item(
     MenuItem::new(label)
         .icon(icon)
         .on_select_tx(move |window: &mut Window, tx: &mut Tx| {
-            window.menu = None;
+            close_menu(window);
             run(window, tx);
         })
+}
+
+/// An item that closes the menu and carries out `edit`.
+pub(crate) fn edit_item(label: &str, edit: Edit) -> MenuItem {
+    MenuItem::new(label).on_select_tx(move |window: &mut Window, tx: &mut Tx| {
+        close_menu(window);
+        window.dispatch(Action::Edit(edit.clone()), tx);
+    })
 }

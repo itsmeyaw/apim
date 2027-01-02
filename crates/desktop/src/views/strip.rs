@@ -4,14 +4,15 @@ use mockaw_core::Route;
 use rune::{El, ScrollFade, Tx, col, el, memo, row, text};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit, MenuItem};
 
+use crate::Window;
 use crate::motion;
 use crate::state::{Action, Document, OpenEnvironment, View};
 use crate::theme::{Theme, naming, size, space};
 use crate::views::commands::Command;
+use crate::views::over::{Menu, close_menu};
 use crate::views::routes::method_label;
 use crate::views::widgets::{MenuAt, OpenMenu, lucide, menu, on_hover, with_keys};
 use crate::views::{Widths, send};
-use crate::{Menu, Window};
 
 /// The tab of a Route gets no narrower than this. What does not fit then scrolls.
 const LEAST: f32 = 112.0;
@@ -203,7 +204,7 @@ fn all(window: &Window, document: &Document, theme: &Theme, layer: &mut Vec<El>)
             let action = std::cell::RefCell::new(Some(action));
             MenuItem::new(label).selected(selected).on_select_tx(
                 move |window: &mut Window, tx: &mut Tx| {
-                    window.menu = None;
+                    close_menu(window);
                     if let Some(action) = action.take() {
                         window.dispatch(action, tx);
                     }

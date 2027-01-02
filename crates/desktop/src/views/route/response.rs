@@ -6,11 +6,13 @@ use rune_kit::headless::filter_combobox_options;
 use rune_kit::{ComboboxOption, Kit, Select};
 
 use super::{About, callbacks, more, rules, settings, when};
+use crate::Window;
 use crate::motion;
 use crate::state::{Action, Document, Edit, HeaderList, ResponseField};
 use crate::theme::{Theme, naming, size, space};
 use crate::views::adding::escape_to;
 use crate::views::body::{self, Body, Changes, Keys, bucket_select};
+use crate::views::over::Menu;
 use crate::views::routes::METHOD_WIDTH;
 use crate::views::status::CODES;
 use crate::views::widgets::{
@@ -18,7 +20,6 @@ use crate::views::widgets::{
     more_in_row, query, quiet,
 };
 use crate::views::{marked, muted, scrolling, send};
-use crate::{Menu, Window};
 
 /// The list of Responses is no higher than this, and scrolls. So much of a row is seen at its end
 /// that it shows that it goes on.
