@@ -97,7 +97,8 @@ pub(crate) fn may_be_read_as_under(path: &str) -> bool {
     let mut depth = 0_usize;
     for segment in path.split(['/', '\\']) {
         let as_one = depth + 1;
-        let decoded = percent_decode(segment);
+        let encoded = segment.contains('%');
+        let decoded = encoded.then(|| percent_decode(segment)).flatten();
         let decoded = decoded.as_deref().unwrap_or(segment);
         for part in decoded.split(['/', '\\']) {
             // Java servers take what follows a `;` off.
