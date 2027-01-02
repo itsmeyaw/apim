@@ -116,7 +116,11 @@
             # A program that runs can be renamed, but not written over.
             Remove-Item "$exe.old" -Force -ErrorAction SilentlyContinue
             if (Test-Path $exe) { Move-Item $exe "$exe.old" -Force }
-            Move-Item "$exe.new" $exe
+            try { Move-Item "$exe.new" $exe }
+            catch {
+                if (Test-Path "$exe.old") { Move-Item "$exe.old" $exe }
+                throw
+            }
             Remove-Item "$exe.old" -Force -ErrorAction SilentlyContinue
         }
         Set-PathEntry $folder

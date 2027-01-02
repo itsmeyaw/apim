@@ -39,10 +39,10 @@ function Find-Mockaw {
 }
 
 # Runs the script in a new PowerShell as a user does, then says that the window is still there and
-# which settings the script left behind. Sets $output.
-function Install {
+# which settings the script left behind. $before is run first, in the same session. Sets $output.
+function Install($before = '') {
     # No double quotes: Windows PowerShell loses them on the way to a program.
-    $command = "try { irm $url/install.ps1 | iex; 'done' } catch { 'FAILED: ' + `$_ }; " +
+    $command = "$before try { irm $url/install.ps1 | iex; 'done' } catch { 'FAILED: ' + `$_ }; " +
         "'still here, ' + `$ErrorActionPreference + ' ' + `$ProgressPreference + ' [' + `$base + `$tmp + `$folder + ']'"
     # The policy of a Windows client, under which no script module loads in PowerShell 7.
     $script:output = & $shell -NoProfile -ExecutionPolicy Restricted -Command $command | Out-String
@@ -50,8 +50,8 @@ function Install {
 }
 
 function Succeeds { Install; Assert ($script:output -match '(?m)^done') 'failed' }
-function Fails($with) {
-    Install
+function Fails($with, $before = '') {
+    Install $before
     Assert ($script:output -match 'FAILED: ' -and $script:output.Contains($with)) "should have failed with: $with"
 }
 
@@ -150,6 +150,14 @@ try {
     try { Succeeds }
     finally { Stop-Process -Id $busy.Id, $running.Id -ErrorAction SilentlyContinue }
     Assert ((& "$standalone\mockaw.exe") -eq 'mockaw 9.9.10') 'not updated'
+    Assert ((Get-UserPath) -ceq "$kept$standalone;") "Path: $(Get-UserPath)"
+
+    $case = 'the new command cannot be moved into place'
+    New-Release 9.9.11
+    # A function of this name runs instead of the cmdlet.
+    Fails 'no room' ('function Move-Item { if ($args[0] -like ''*mockaw.exe.new'') { throw ''no room'' }; ' +
+        'Microsoft.PowerShell.Management\Move-Item @args };')
+    Assert ((& "$standalone\mockaw.exe") -eq 'mockaw 9.9.10') 'the old command is gone'
     Assert ((Get-UserPath) -ceq "$kept$standalone;") "Path: $(Get-UserPath)"
 
     $case = 'a Path that is plain text, without a last semicolon'
