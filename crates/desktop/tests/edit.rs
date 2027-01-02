@@ -855,7 +855,7 @@ fn twins(rt: &Runtime<Window>) -> Vec<&'static str> {
             .find(|e| e.key.as_ref() == Some(&key));
         let row = row.expect("a row");
         let said = row.description.unwrap_or_default().contains("Duplicate");
-        assert_eq!(said, document.duplicates.contains(*uuid), "{uuid}");
+        assert_eq!(said, document.duplicates.contains_key(*uuid), "{uuid}");
         said
     };
     [HELLO, TWIN].into_iter().filter(said).collect()

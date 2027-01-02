@@ -442,7 +442,8 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
 - Deleting a Data Bucket or Callback can be undone, which also gives it back to the Responses that
   used it. The notice says how many did. As in Mockoon, a Callback that used a deleted Data Bucket
   and Rules that name it are left as they are.
-- A Route is flagged as a duplicate only when an earlier Route takes its requests.
+- A Route is flagged as a duplicate only when earlier Routes take all its requests, such as
+  `/users/:id` those of `/users/me`.
 - The menus are File, Routes, Run and View; there is no Tools or Help menu. Where the system shows
   no menu bar, as on most Linux desktops, it is in the window.
 - The shortcuts are Mockoon's, for what Mockaw has. There is no zoom, and no new Environment or

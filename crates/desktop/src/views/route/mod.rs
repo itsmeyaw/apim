@@ -73,11 +73,10 @@ fn method(window: &Window, route: &Route, theme: &Theme, layer: &mut Vec<El>) ->
 }
 
 /// Why the path of a Route cannot be served.
-fn path_problem(route: &Route) -> Option<String> {
-    (route.kind == RouteType::Http)
-        .then(|| mockaw_server::path_problem("", &route.endpoint))
-        .flatten()
-        .map(|reason| format!("Invalid route path: {reason}"))
+fn path_problem(document: &Document, route: &Route) -> Option<String> {
+    let prefix = &document.environment.endpoint_prefix;
+    let reason = mockaw_server::path_problem(prefix, &route.endpoint)?;
+    Some(format!("Invalid route path: {reason}"))
 }
 
 /// Why requests for the Route do not reach it, if the Route itself shows that.
@@ -87,18 +86,25 @@ fn path_warning(document: &Document, route: &Route) -> Option<String> {
     if query.is_some_and(|query| query.contains('=')) {
         return Some("A path cannot contain query parameters. Add them to the request.".to_owned());
     }
-    let duplicate = if route.kind == RouteType::Http {
-        "An earlier Route has the same method and path, so requests go to that one."
+    let taker = document.taker(route)?;
+    let why = if (taker.kind, &taker.endpoint) != (route.kind, path) {
+        let method = method_label(taker);
+        format!(
+            "An earlier Route, {method} /{}, matches this path",
+            taker.endpoint
+        )
+    } else if route.kind == RouteType::Http {
+        "An earlier Route has the same method and path".to_owned()
     } else {
-        "An earlier Route has the same path, so requests go to that one."
+        "An earlier Route has the same path".to_owned()
     };
-    document.is_duplicate_route().then(|| duplicate.to_owned())
+    Some(format!("{why}, so requests go to that one."))
 }
 
 /// Under the path, what keeps requests from it: an error of its own or another Route.
 fn path_note(document: &Document, route: &Route, theme: &Theme) -> Option<El> {
     let c = &theme.kit.c;
-    let problem = path_problem(route).map(|words| (words, c.danger.fg));
+    let problem = path_problem(document, route).map(|words| (words, c.danger.fg));
     let warning = || path_warning(document, route).map(|words| (words, c.warning.fg));
     let (words, color) = problem.or_else(warning)?;
     let note = text(words)
@@ -112,8 +118,8 @@ fn path_note(document: &Document, route: &Route, theme: &Theme) -> Option<El> {
     Some(note)
 }
 
-fn path_field(window: &Window, route: &Route, theme: &Theme) -> El {
-    let invalid = path_problem(route).is_some();
+fn path_field(window: &Window, document: &Document, route: &Route, theme: &Theme) -> El {
+    let invalid = path_problem(document, route).is_some();
     let k = &theme.kit;
     let slash = text("/")
         .key("slash")
@@ -220,7 +226,7 @@ fn address(
                     col()
                         .grow(1.0)
                         .min_w(0.0)
-                        .child(path_field(window, route, theme)),
+                        .child(path_field(window, document, route, theme)),
                 ),
         )
         .children(off.into_iter().flatten())

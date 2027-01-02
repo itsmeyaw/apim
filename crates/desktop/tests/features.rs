@@ -427,3 +427,48 @@ fn an_invalid_json_body_is_pointed_out_and_a_body_file_can_be_shown() {
     retype(&mut rt, "file-path", "bodies/{{urlParam 'id'}}.json");
     assert!(!button(&rt));
 }
+
+#[test]
+fn a_route_whose_requests_another_path_takes_is_marked() {
+    let folder = Folder::new();
+    let environment = shop(&[
+        route(1, "get", "users/:id", 1),
+        route(2, "get", "users/me", 1),
+        // Only some of its requests go to the first one.
+        route(3, "get", "users/:id?", 1),
+    ]);
+    let (mut rt, _) = open(&folder, &environment);
+    let marks = |rt: &Runtime<Window>| shown(rt).matches("Duplicate of an earlier Route").count();
+    assert_eq!(marks(&rt), 1);
+
+    click(&mut rt, "treeitem", "GET /users/me");
+    let why = "An earlier Route, GET /users/:id, matches this path, so requests go to that one.";
+    assert!(shown(&rt).contains(why), "{}", shown(&rt));
+    retype(&mut rt, "path", "me");
+    assert!(!shown(&rt).contains("An earlier Route"));
+    assert_eq!(marks(&rt), 0);
+}
+
+#[test]
+fn a_path_that_cannot_be_served_is_said_for_every_type_and_with_the_prefix() {
+    let of = |kind: &str, method: &str, path: &str| {
+        let mut route = route(1, method, path, 1);
+        route["type"] = json!(kind);
+        route
+    };
+    for (route, prefix) in [
+        (of("http", "get", "users/("), ""),
+        (of("crud", "", "users/("), ""),
+        (of("ws", "", "users/("), ""),
+        (of("http", "get", "users"), "api("),
+    ] {
+        let folder = Folder::new();
+        let mut environment = shop(&[route.clone()]);
+        environment["endpointPrefix"] = json!(prefix);
+        let (rt, _) = open(&folder, &environment);
+
+        let text = shown(&rt);
+        let said = "Invalid route path: Unexpected ( at index ";
+        assert!(text.contains(said), "{prefix} {route}: {text}");
+    }
+}

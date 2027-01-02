@@ -446,6 +446,16 @@ impl Workspace {
             return Vec::new();
         };
         let toggles = matches!(edit, Edit::ToggleRoute(_) | Edit::ToggleRoutesIn(_));
+        // These say nothing of which requests a Route is for, and are typed into the most.
+        let inside = matches!(
+            edit,
+            Edit::Response(_)
+                | Edit::Headers(..)
+                | Edit::Rules(_)
+                | Edit::Sends(_)
+                | Edit::Bucket(_)
+                | Edit::Callback(_)
+        );
         let before = tabs(document);
         let deletes = match &edit {
             Edit::Delete(uuid) if document.knows(uuid) => Some(uuid.clone()),
@@ -461,9 +471,9 @@ impl Workspace {
         // Nothing is left to apply of a deletion, whether or not there was something to delete.
         let changed = removed.is_some() || document.apply(edit);
         // Rows show much of a Route: its path, mode, Responses and whether it is ever reached.
-        if changed {
+        if changed && !inside {
             document.refresh();
-        } else if toggles {
+        } else if changed || toggles {
             document.list();
         }
         let moved = tabs(document) != before;

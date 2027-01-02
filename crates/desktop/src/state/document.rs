@@ -1,8 +1,9 @@
 //! An Environment read from its file: what is selected in it and the Route list as it is shown.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 
 use mockaw_core::{ChildType, Environment, FolderChild, Opened, Route, RouteResponse, RouteType};
+use mockaw_server::taken_routes;
 
 /// A line of the Route list.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,8 +41,9 @@ pub struct Document {
     pub disabled: BTreeSet<String>,
     /// Only Routes that match it are listed.
     pub filter: String,
-    /// UUIDs of Routes whose requests an earlier Route of the list takes.
-    pub duplicates: HashSet<String>,
+    /// UUIDs of Routes whose requests an earlier Route of the list takes, each with that of the
+    /// earlier one.
+    pub duplicates: HashMap<String, String>,
     /// The Route list in the order it is shown.
     pub rows: Vec<Row>,
     /// Counts the changes to `rows`.
@@ -133,22 +135,13 @@ fn drop_empty_folders(list: &mut Vec<Row>) {
     *list = kept;
 }
 
-/// The Routes whose requests an earlier Route of the list takes. Only Routes of the same path can.
-fn duplicates(environment: &Environment) -> HashSet<String> {
-    let mut earlier: HashMap<&str, Vec<&Route>> = HashMap::new();
-    let mut found = HashSet::new();
-    for row in rows(environment, &BTreeSet::new(), "") {
-        let RowItem::Route { index } = row.item else {
-            continue;
-        };
-        let route = &environment.routes[index];
-        let same = earlier.entry(&route.endpoint).or_default();
-        if same.iter().any(|other| other.covers(route)) {
-            found.insert(row.uuid);
-        }
-        same.push(route);
-    }
-    found
+/// The Routes that never answer, as earlier ones take all their requests.
+fn duplicates(environment: &Environment) -> HashMap<String, String> {
+    let taken = taken_routes(environment).into_iter();
+    taken
+        .filter(|(_, taken)| taken.all)
+        .map(|(uuid, taken)| (uuid.to_owned(), taken.by.uuid.clone()))
+        .collect()
 }
 
 impl Document {
@@ -165,7 +158,7 @@ impl Document {
             collapsed: opened.collapsed_folders.into_iter().collect(),
             disabled: opened.disabled_routes.into_iter().collect(),
             filter: String::new(),
-            duplicates: HashSet::new(),
+            duplicates: HashMap::new(),
             rows: Vec::new(),
             version: 0,
         };
@@ -320,10 +313,10 @@ impl Document {
         responses.iter().find(|r| &r.uuid == uuid)
     }
 
-    /// Whether an earlier Route of the list takes the requests of the selected one.
-    pub fn is_duplicate_route(&self) -> bool {
-        let route = self.route.as_ref();
-        route.is_some_and(|uuid| self.duplicates.contains(uuid))
+    /// The earlier Route of the list that takes the requests of this one.
+    pub fn taker(&self, route: &Route) -> Option<&Route> {
+        let taker = self.duplicates.get(&route.uuid)?;
+        self.environment.routes.iter().find(|r| r.uuid == *taker)
     }
 
     /// Whether this is the Response a CRUD Route serves its Data Bucket with.
