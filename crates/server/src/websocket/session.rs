@@ -30,7 +30,7 @@ use crate::transaction::MAX_STORED_BODY;
 /// Replies waiting for their latency, at most. Nothing more is read until one is sent.
 const MAX_PENDING: usize = 64;
 /// Bytes of the messages that those replies answer. Past it, too, nothing more is read, so a
-/// connection holds at most this, one message, and the upgrade request once for each reply.
+/// connection holds at most this, one message, and the parameters of the path for each reply.
 const MAX_PENDING_BYTES: usize = 16 << 20;
 /// How much is read at a time. It is kept for every connection.
 const READ_BUFFER: usize = 4 * 1024;
@@ -135,7 +135,7 @@ impl Session {
         route: &Compiled,
     ) -> Self {
         let connection = Arc::new(WebSocketConnection::new(&head, route.route()));
-        let request = RequestData::socket(head, peer, &route.route().endpoint);
+        let request = RequestData::socket(Arc::new(head), peer, &route.route().endpoint);
         Self {
             upgrade,
             follow: Follow::new(live, route.route(), request),

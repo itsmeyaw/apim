@@ -199,6 +199,7 @@ where
         return Ok(websocket::accept(&live, &shared, peer, request, &socket));
     }
     let (head, body) = request.into_parts();
+    let head = Arc::new(head);
     let limit = shared.max_request_body_size;
     let path = head.uri.path();
     // What the Admin API answers or protects never leaves this server.
