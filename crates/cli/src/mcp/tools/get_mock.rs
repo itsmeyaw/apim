@@ -204,7 +204,7 @@ impl Mocks {
         let room = limit::RESULT.saturating_sub(limit::size(&json!(warnings)));
         let mut done = get(opened.environment, asked, room)?;
         done.warn(&warnings);
-        self.known.remember(&file, opened.text.as_bytes());
+        self.saw(&asked.data, &file, opened.text.as_bytes());
         Ok(done)
     }
 }

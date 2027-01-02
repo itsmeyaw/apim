@@ -147,10 +147,7 @@ impl Mocks {
         let port = server.address().port();
         log.info(&format!("Server started on port {port}"));
         let address = format!("{scheme}://{}", server.address());
-        // It has not been shown, so what was seen of it before stays.
-        if self.known.get(&file).is_none() {
-            self.known.remember(&file, text.as_bytes());
-        }
+        self.served(&start.data, &file, text.as_bytes());
         let running = Running {
             file,
             uuid,

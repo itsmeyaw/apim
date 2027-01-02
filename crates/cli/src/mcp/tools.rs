@@ -15,13 +15,14 @@ mod set_response;
 mod start_mock;
 mod stop_mock;
 
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, LazyLock};
 
-use mockaw_core::{KnownFiles, file_within};
+use mockaw_core::{KnownFiles, file_within, fingerprint};
 use mockaw_server::{MockServer, OpenedFile, References, STOP_LIMIT, open_text};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -151,6 +152,8 @@ pub(super) struct Mocks {
     /// What each file held when the client last saw or wrote it, by its path with links and `..`
     /// followed.
     known: KnownFiles,
+    /// Which file each path led to then.
+    led: HashMap<PathBuf, PathBuf>,
 }
 
 impl Mocks {
@@ -159,6 +162,7 @@ impl Mocks {
             folders,
             running: Vec::new(),
             known: KnownFiles::default(),
+            led: HashMap::new(),
         }
     }
 
@@ -212,6 +216,30 @@ impl Mocks {
         let opened = opened.or_else(|failure| openapi::rescue(name, failure, |_| Ok(false)))?;
         openapi::warn(&opened.left_out);
         Ok(Loaded { file, opened })
+    }
+
+    /// The client saw or wrote `content`, in the `file` that `data` leads to.
+    fn saw(&mut self, data: &str, file: &Path, content: &[u8]) {
+        self.led.insert(PathBuf::from(data), file.to_owned());
+        self.known.remember(file, content);
+    }
+
+    /// Like [`Self::saw`], for what was not shown: what the client saw before stays.
+    fn served(&mut self, data: &str, file: &Path, content: &[u8]) {
+        let led = self.led.entry(PathBuf::from(data));
+        led.or_insert_with(|| file.to_owned());
+        if self.known.get(file).is_none() {
+            self.known.remember(file, content);
+        }
+    }
+
+    /// Whether `data` now leads to another file than the client saw, or `file` holds something
+    /// else.
+    fn changed(&self, data: &str, file: &Path, content: &[u8]) -> bool {
+        let led = self.led.get(Path::new(data));
+        let known = self.known.get(file);
+        led.is_some_and(|led| led != file)
+            || known.is_some_and(|known| known != fingerprint(content))
     }
 
     /// Where the mock server with this UUID is in the list of the running ones.

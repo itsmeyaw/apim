@@ -4,9 +4,7 @@
 use std::fs;
 use std::path::Path;
 
-use mockaw_core::{
-    BodyType, Environment, Header, Method, Problem, RouteResponse, RouteType, fingerprint,
-};
+use mockaw_core::{BodyType, Environment, Header, Method, Problem, RouteResponse, RouteType};
 use mockaw_server::{route_path, sendable_header, sendable_status};
 use serde::{Deserialize, de::IntoDeserializer as _};
 use serde_json::{Value, json};
@@ -444,8 +442,7 @@ impl Mocks {
                     .to_owned(),
             )
         };
-        let known = self.known.get(&file);
-        if known.is_some_and(|known| known != fingerprint(&old)) {
+        if self.changed(data, &file, &old) {
             return Err(changed());
         }
         let mut environment = editable(&old).map_err(failed)?;
@@ -455,7 +452,7 @@ impl Mocks {
         let applied = asked.apply(&mut environment)?;
         let new = checked(&before, &environment)?;
         // What was changed is what may be written over, also if the client never looked at it.
-        self.known.remember(&file, &old);
+        self.saw(data, &file, &old);
         // Nor if a link has taken its place, which could lead out of the allowed folders.
         let in_place = || Ok(fs::canonicalize(&file)? == file);
         let saved = self.known.save(&file, new.as_bytes(), in_place);

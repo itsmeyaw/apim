@@ -362,9 +362,9 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
   that way at once.
 - `set_response` refuses a change that adds something `validate --strict` reports. What the file
   had before does not stop it.
-- `set_response` writes nothing if the file changed on disk since it was last read, is from an
-  older version, or would lose or change something else when saved. A saved file is formatted as
-  the app writes it.
+- `set_response` writes nothing if the file changed on disk since it was last read, if its path is a
+  link that leads to another file since, if it is from an older version, or if it would lose or
+  change something else when saved. A saved file is formatted as the app writes it.
 - Every tool gives its result as data too (`structuredContent`), says which data with an
   `outputSchema` and has annotations. A long result is cut and says so: it holds about 64 KiB of
   data, sent both as text and as data.

@@ -2467,3 +2467,66 @@ fn a_number_too_large_to_hold_is_refused_by_name() {
     write!(waiting, "GET /test HTTP/1.1\r\nHost: localhost\r\n\r\n").unwrap();
     assert_eq!(client.close(), "");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_link_that_leads_elsewhere_since_it_was_read_is_not_written_through() {
+    use std::os::unix::fs::symlink;
+
+    let home = Home::new("retargeted");
+    let first = whole_environment(&home, "named/first.json", &environment(FIRST, "First"));
+    let second = whole_environment(&home, "named/second.json", &environment(SECOND, "Second"));
+    let link = home.path("named/link.json");
+    assert!(symlink(&first, &link).is_ok());
+    let mut client = Client::new(home.command(&["--data-dir", "named"]));
+
+    assert!(client.result("get_mock", &json!({ "data": link }))["isError"] != true);
+    assert!(std::fs::remove_file(&link).is_ok());
+    assert!(symlink(&second, &link).is_ok());
+    let before = std::fs::read(&second).ok();
+    let arguments = json!({ "data": link, "method": "get", "path": "/test", "body": "mine" });
+    let (text, failed) = client.call("set_response", &arguments);
+    assert!(failed && text.contains("changed on disk"), "{text}");
+    // Serving it does not show it.
+    client.start(&link);
+    let (text, failed) = client.call("set_response", &arguments);
+    assert!(failed && text.contains("changed on disk"), "{text}");
+    assert_eq!(std::fs::read(&second).ok(), before);
+
+    assert!(client.result("get_mock", &json!({ "data": link }))["isError"] != true);
+    client.structured("set_response", &arguments);
+    assert_ne!(std::fs::read(&second).ok(), before);
+    client.close();
+}
+
+#[cfg(unix)]
+#[test]
+fn two_spellings_of_a_file_are_known_as_the_same_file() {
+    use std::os::unix::fs::symlink;
+
+    let home = Home::new("spellings");
+    let file = whole_environment(&home, "named/first.json", &environment(FIRST, "First"));
+    home.write("named/sub/x.json", "{}");
+    let (link, around) = (
+        home.path("named/link.json"),
+        home.path("named/sub/../first.json"),
+    );
+    assert!(symlink(&file, &link).is_ok());
+    let mut client = Client::new(home.command(&["--data-dir", "named"]));
+    let set = |data: &Path| json!({ "data": data, "method": "get", "path": "/test", "body": "x" });
+
+    assert!(client.result("get_mock", &json!({ "data": link }))["isError"] != true);
+    // What is written by one name is no change for the others.
+    for data in [&file, &link, &around, &link] {
+        client.structured("set_response", &set(data));
+    }
+    let mut theirs = json_in(&file);
+    theirs["name"] = "Theirs".into();
+    assert!(std::fs::write(&file, theirs.to_string()).is_ok());
+    for data in [&file, &link, &around] {
+        let (text, failed) = client.call("set_response", &set(data));
+        assert!(failed && text.contains("changed on disk"), "{text}");
+    }
+    assert_eq!(json_in(&file)["name"], "Theirs");
+    client.close();
+}
