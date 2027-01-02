@@ -291,6 +291,16 @@ async fn bodies_are_read_by_their_content_type() {
 }
 
 #[tokio::test]
+async fn multipart_fields_that_take_turns_do_not_nest_without_end() {
+    let field =
+        |name| format!("--x\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\nv\r\n");
+    let turn = field("a[k]") + &field("a");
+    let body = field("n") + &turn.repeat(50_000) + "--x--\r\n";
+    let content_type = "multipart/form-data; boundary=x";
+    assert_eq!(render_with("{{body 'n'}}", content_type, &body).await, "v");
+}
+
+#[tokio::test]
 async fn a_body_that_cannot_be_read_is_reported_and_the_request_answered() {
     let server = serving("[{{body 'a'}}]").await;
     let request = "POST /t/a HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\

@@ -158,10 +158,8 @@ impl RequestData {
     }
 
     pub(crate) fn query(&self) -> &Value {
-        self.query.get_or_init(|| {
-            // Express's `extended` query parser: `qs` with its defaults.
-            form::parse(self.head.uri.query().unwrap_or(""), 5)
-        })
+        self.query
+            .get_or_init(|| query_params(self.head.uri.query().unwrap_or("")).into())
     }
 
     /// The body as received, to send it on.
@@ -227,7 +225,7 @@ impl RequestData {
                 .map(Value::from)
                 .map_err(|error| none(error.to_string()))
         } else if content_type.contains("application/x-www-form-urlencoded") {
-            Ok(form::parse(&self.text(), 10))
+            Ok(form::parse(&self.text(), 10).into())
         } else if content_type.contains("multipart/form-data") {
             form::multipart(content_type, &self.raw)
         } else if is_xml(content_type) {
@@ -251,6 +249,12 @@ fn is_json(content_type: &str) -> bool {
         after.is_some_and(|after| after.contains("+json"))
     };
     content_type.contains("application/json") || suffixed()
+}
+
+/// The parameters of a query string, as Express's `extended` query parser gives them: `qs` with its
+/// defaults.
+pub(crate) fn query_params(query: &str) -> serde_json::Value {
+    form::parse(query, 5)
 }
 
 /// Node's `req.headers`: lower case names, and repeated ones joined or dropped by name.
