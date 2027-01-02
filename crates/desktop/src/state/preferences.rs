@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use mockaw_server::{AdminApi, MAX_TRANSACTIONS, Options};
 
-use super::{Effect, Workspace};
+use super::{BackgroundEffect, Effect, FileEffect, WindowEffect, Workspace};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ThemeChoice {
@@ -155,12 +155,12 @@ impl Workspace {
         if old == *new {
             return Vec::new();
         }
-        let mut effects = vec![Effect::SaveSettings(Box::new(new.clone()))];
+        let mut effects = vec![FileEffect::SaveSettings(Box::new(new.clone())).into()];
         if old.theme != new.theme {
-            effects.push(Effect::Theme(new.theme));
+            effects.push(WindowEffect::Theme(new.theme).into());
         }
         if (old.watch == WatchMode::Off) != (new.watch == WatchMode::Off) {
-            effects.push(Effect::Watching(new.watch != WatchMode::Off));
+            effects.push(BackgroundEffect::Watching(new.watch != WatchMode::Off).into());
         }
         if new.check_for_updates && !old.check_for_updates {
             effects.extend(self.check_automatically());

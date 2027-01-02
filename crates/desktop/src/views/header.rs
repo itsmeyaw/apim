@@ -4,7 +4,7 @@ use rune::{El, row, text};
 use rune_kit::{Button, ButtonVariant, Kit};
 
 use crate::Window;
-use crate::state::{Action, OpenEnvironment, Server};
+use crate::state::{Action, OpenEnvironment, Server, ServerAction};
 use crate::theme::{Theme, size, space};
 use crate::views::commands::Command;
 use crate::views::widgets::{beside, explain, lucide, with_keys, working};
@@ -34,17 +34,17 @@ fn busy(label: &str, variant: ButtonVariant, doing: &str, k: &Kit) -> El {
 fn server_buttons(environment: &OpenEnvironment, theme: &Theme) -> Vec<El> {
     let k = &theme.kit;
     let id = environment.id;
-    let button = |label: &str, variant, action: fn(_) -> Action| {
+    let button = |label: &str, variant, action: fn(_) -> ServerAction| {
         Button::new(label)
             .variant(variant)
-            .on_press(send(move || action(id)))
+            .on_press(send(move || Action::Server(action(id))))
     };
     if environment.document().is_none() {
         return Vec::new();
     }
     match environment.server {
         Server::Stopped | Server::Failed(_) => {
-            let start = button("Start", ButtonVariant::Submit, Action::Start);
+            let start = button("Start", ButtonVariant::Submit, ServerAction::Start);
             let start = start.build(k).key(START_STOP);
             vec![shortcut(start, "Start the Mock Server")]
         }
@@ -58,14 +58,14 @@ fn server_buttons(environment: &OpenEnvironment, theme: &Theme) -> Vec<El> {
                 ButtonVariant::Ghost
             };
             let kit = k.clone();
-            let restart = button("Restart", variant, Action::Restart)
+            let restart = button("Restart", variant, ServerAction::Restart)
                 .leading_with(move |color| {
                     working(&lucide::ROTATE_CW, BUTTON_ICON, restarting, color, &kit)
                 })
                 .aria_disabled(restarting)
                 .build(k)
                 .key("restart");
-            let stop = button("Stop", ButtonVariant::Neutral, Action::Stop)
+            let stop = button("Stop", ButtonVariant::Neutral, ServerAction::Stop)
                 .aria_disabled(restarting)
                 .build(k)
                 .key(START_STOP);

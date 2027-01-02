@@ -36,8 +36,8 @@ use crate::background::Background;
 use crate::form::Form;
 use crate::motion::{Side, side};
 use crate::state::{
-    Action, Effect, EnvironmentId, HarExport, LibraryAction, LogsAction, ThemeChoice, UpdateAction,
-    View, WatchMode, Workspace,
+    Action, BackgroundEffect, Effect, EnvironmentId, HarExport, LibraryAction, LogsAction,
+    SaveAction, ThemeChoice, UpdateAction, View, WatchMode, WindowEffect, Workspace,
 };
 use crate::views::commands::{self, COMMANDS};
 use crate::views::openapi::Source;
@@ -293,23 +293,30 @@ impl Window {
         self.form.sync(&self.workspace);
         for effect in effects {
             match effect {
-                Effect::Announce(text) => tx.announce(text, LiveRegion::Polite),
-                Effect::Copy(text) => tx.copy(text),
-                Effect::Quit => tx.quit(),
-                Effect::Relaunch => tx.relaunch(),
-                Effect::Theme(theme) => tx.set_color_scheme(match theme {
-                    ThemeChoice::System => ColorScheme::System,
-                    ThemeChoice::Dark => ColorScheme::Dark,
-                    ThemeChoice::Light => ColorScheme::Light,
-                }),
-                Effect::AskDestination(specification) => {
-                    views::ask_destination(self, &specification, tx);
-                }
-                effect => self.send(effect),
+                Effect::Window(effect) => self.perform(effect, tx),
+                Effect::Background(effect) => self.send(effect),
             }
         }
         self.update_menu();
         self.update_title(tx);
+    }
+
+    /// The window's own work.
+    fn perform(&mut self, effect: WindowEffect, tx: &mut Tx) {
+        match effect {
+            WindowEffect::Announce(text) => tx.announce(text, LiveRegion::Polite),
+            WindowEffect::Copy(text) => tx.copy(text),
+            WindowEffect::Quit => tx.quit(),
+            WindowEffect::Relaunch => tx.relaunch(),
+            WindowEffect::Theme(theme) => tx.set_color_scheme(match theme {
+                ThemeChoice::System => ColorScheme::System,
+                ThemeChoice::Dark => ColorScheme::Dark,
+                ThemeChoice::Light => ColorScheme::Light,
+            }),
+            WindowEffect::AskDestination(specification) => {
+                views::ask_destination(self, &specification, tx);
+            }
+        }
     }
 
     /// As Mockoon does: the app's name and the selected Environment's.
@@ -345,7 +352,7 @@ impl Window {
     fn may_quit(&mut self, tx: &mut Tx) -> bool {
         let saved = self.workspace.unsaved().next().is_none();
         if !saved {
-            self.dispatch(Action::Quit, tx);
+            self.dispatch(Action::Save(SaveAction::Quit), tx);
         }
         saved
     }
@@ -353,11 +360,15 @@ impl Window {
     /// Applies `action` where there is no frame to draw yet or any more.
     fn apply(&mut self, action: Action) {
         for effect in self.workspace.apply(action) {
-            self.send(effect);
+            match effect {
+                // It needs a frame.
+                Effect::Window(_) => {}
+                Effect::Background(effect) => self.send(effect),
+            }
         }
     }
 
-    fn send(&mut self, effect: Effect) {
+    fn send(&mut self, effect: BackgroundEffect) {
         let sent = self.background.as_ref().map(|b| b.send(effect));
         if let Some(Err(message)) = sent {
             self.workspace.apply(Action::Failed(message));
@@ -451,7 +462,7 @@ pub fn app(places: Places, launch: impl FnOnce() -> Launch + 'static) -> App<Win
             }
         })
         .on_quit(|window, _| {
-            window.apply(Action::Flush);
+            window.apply(Action::Save(SaveAction::Flush));
             if let Some(background) = &mut window.background {
                 background.close();
             }

@@ -8,7 +8,8 @@ use mockaw_core::openapi::Format;
 use mockaw_core::{Environment, Method, Opened, Route};
 
 use super::{
-    Content, Document, Effect, EnvironmentId, HarExport, ImportStep, View, Workspace, method_label,
+    BackgroundEffect, Content, Document, Effect, EnvironmentId, FileEffect, HarExport, ImportStep,
+    View, WindowEffect, Workspace, method_label,
 };
 
 /// An Environment of Mockoon's that can be copied.
@@ -188,8 +189,8 @@ impl Workspace {
     /// Says what went well, on screen and to screen readers.
     pub(super) fn tell(&mut self, words: String) -> Vec<Effect> {
         let mut effects = self.tell_until_closed(words);
-        let hide = Box::new(super::Action::HideNote(self.notes));
-        effects.push(Effect::Later(super::NOTE_TIME, hide));
+        let hide = Box::new(super::Action::Dismiss(super::Dismiss::NoteOver(self.notes)));
+        effects.push(BackgroundEffect::Later(super::NOTE_TIME, hide).into());
         effects
     }
 
@@ -201,7 +202,7 @@ impl Workspace {
             words: words.clone(),
             number,
         });
-        vec![Effect::Announce(words)]
+        vec![WindowEffect::Announce(words).into()]
     }
 
     pub(super) fn library(&mut self, action: LibraryAction) -> Vec<Effect> {
@@ -254,10 +255,13 @@ impl Workspace {
             found: None,
             number,
         });
-        vec![Effect::Job(Job::Reimport {
-            specification,
-            number,
-        })]
+        vec![
+            FileEffect::Job(Job::Reimport {
+                specification,
+                number,
+            })
+            .into(),
+        ]
     }
 
     /// Shows what the specification would add.
@@ -332,16 +336,17 @@ impl Workspace {
     /// Starts a search for Mockoon's Environments, which replaces any that still runs.
     pub(super) fn find_mockoon(&mut self, folder: Option<PathBuf>, asked: bool) -> Effect {
         self.searches += 1;
-        Effect::Job(Job::FindMockoon {
+        FileEffect::Job(Job::FindMockoon {
             folder,
             asked,
             search: self.searches,
         })
+        .into()
     }
 
     fn job_in_storage(&mut self, job: impl FnOnce(PathBuf) -> Job) -> Vec<Effect> {
         if let Some(folder) = self.storage_folder() {
-            vec![Effect::Job(job(folder))]
+            vec![FileEffect::Job(job(folder)).into()]
         } else {
             let message = "There is no folder to put new Environments in. Set one in Settings.";
             self.messages.push(message.to_owned());
@@ -424,11 +429,14 @@ impl Workspace {
             return Vec::new();
         };
         let environment = Box::new(document.environment.clone());
-        vec![Effect::Job(Job::Export {
-            environment,
-            to,
-            format,
-        })]
+        vec![
+            FileEffect::Job(Job::Export {
+                environment,
+                to,
+                format,
+            })
+            .into(),
+        ]
     }
 
     fn done(&mut self, report: Report) -> Vec<Effect> {

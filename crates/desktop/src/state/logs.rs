@@ -12,7 +12,10 @@ use jiff::tz::TimeZone;
 use mockaw_server::{Headers, MAX_TRANSACTIONS, Transaction, Transactions, har_file_name};
 
 use super::recorded::{File, known, recorded, target};
-use super::{Action, Effect, EnvironmentId, Job, SocketEntry, View, Workspace, curl};
+use super::{
+    Action, Effect, EnvironmentId, FileEffect, Job, SocketEntry, View, WindowEffect, Workspace,
+    curl,
+};
 
 /// Something done in the Logs view, or what a Mock Server reports about what it received.
 #[derive(Debug)]
@@ -375,8 +378,20 @@ impl Workspace {
                 self.go_to_route(&route, &response);
                 Vec::new()
             }
-            action => {
-                self.change_list(action);
+            LogsAction::Filter(filter) => {
+                if let Some(logs) = self.selected_logs() {
+                    logs.set_filter(filter);
+                }
+                Vec::new()
+            }
+            LogsAction::Select(id) => {
+                if let Some(logs) = self.selected_logs() {
+                    logs.select(&id);
+                }
+                Vec::new()
+            }
+            LogsAction::Clear => {
+                self.clear_logs();
                 Vec::new()
             }
         };
@@ -417,7 +432,7 @@ impl Workspace {
         if self.refuse_open(&to) {
             return Vec::new();
         }
-        vec![Effect::Job(Job::ExportHar { export, to })]
+        vec![FileEffect::Job(Job::ExportHar { export, to }).into()]
     }
 
     fn selected_logs(&mut self) -> Option<&mut Logs> {
@@ -425,27 +440,16 @@ impl Workspace {
         Some(&mut self.environment_mut(id)?.logs)
     }
 
-    fn change_list(&mut self, action: LogsAction) {
-        // Who empties the list has seen the failed Callbacks in it.
-        if matches!(action, LogsAction::Clear)
-            && let Some(entry) = self.selected.and_then(|id| self.environment_mut(id))
-        {
-            entry.problems = entry.problems_not_in_logs().into_iter().cloned().collect();
-        }
-        let Some(logs) = self.selected_logs() else {
+    fn clear_logs(&mut self) {
+        let Some(entry) = self.selected.and_then(|id| self.environment_mut(id)) else {
             return;
         };
-        match action {
-            LogsAction::Filter(filter) => logs.set_filter(filter),
-            LogsAction::Select(id) => logs.select(&id),
-            // As in Mockoon, clearing takes the filter with it.
-            LogsAction::Clear => {
-                logs.store.clear();
-                logs.set_filter(String::new());
-                logs.forget();
-            }
-            _ => {}
-        }
+        // Who empties the list has seen the failed Callbacks in it.
+        entry.problems = entry.problems_not_in_logs().into_iter().cloned().collect();
+        entry.logs.store.clear();
+        // As in Mockoon, clearing takes the filter with it.
+        entry.logs.set_filter(String::new());
+        entry.logs.forget();
     }
 
     /// Recording starts the Mock Server if it is not running, as in Mockoon.
@@ -469,11 +473,11 @@ impl Workspace {
         };
         let start = on && !entry.serving();
         let mut effects = if start {
-            self.server(&Action::Start(id))
+            self.start(id, false)
         } else {
             Vec::new()
         };
-        effects.push(Effect::Announce(said));
+        effects.push(WindowEffect::Announce(said).into());
         effects
     }
 
@@ -572,7 +576,7 @@ impl Workspace {
             effects.extend(self.remember());
             effects.extend(self.edited(id));
         }
-        effects.push(Effect::Announce(said));
+        effects.push(WindowEffect::Announce(said).into());
         effects
     }
 
@@ -595,7 +599,7 @@ impl Workspace {
                 self.copy(from, command)
             }
             Err(words) => {
-                let said = Effect::Announce(words.clone());
+                let said = WindowEffect::Announce(words.clone()).into();
                 entry.logs.notice = Some(Notice { words, route: None });
                 vec![said]
             }
@@ -622,5 +626,5 @@ impl Workspace {
 
 /// The write of the file a recorded Route answers with.
 fn write_file(folder: &std::path::Path, file: Option<File>) -> Option<Effect> {
-    file.map(|(name, bytes)| Effect::WriteFile(folder.join(name), bytes))
+    file.map(|(name, bytes)| FileEffect::WriteFile(folder.join(name), bytes).into())
 }

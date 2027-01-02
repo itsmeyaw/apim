@@ -9,7 +9,7 @@ use std::fs;
 
 use common::{Folder, get, named, port, wait};
 use mockaw_core::Environment;
-use mockaw_desktop::state::{Action, Document, LogsAction, Server, View};
+use mockaw_desktop::state::{Action, Document, LogsAction, Server, ServerAction, View};
 use mockaw_desktop::{Launch, Places, Window};
 use rune::{ElementInfo, Env, Key, KeyEvent, Mods, Runtime};
 use serde_json::{Value, json};
@@ -587,7 +587,7 @@ fn what_comes_by_itself_takes_the_keyboard_from_nobody() {
     assert_eq!(at(&rt), before, "undo");
 
     let id = named(&rt.state, "Shop").id;
-    rt.update(move |window, tx| window.dispatch(Action::Start(id), tx));
+    rt.update(move |window, tx| window.dispatch(Action::Server(ServerAction::Start(id)), tx));
     wait(&mut rt, "the start", |w| {
         matches!(named(w, "Shop").server, Server::Running { .. })
     });

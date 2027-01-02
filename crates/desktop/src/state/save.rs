@@ -1,7 +1,10 @@
 //! Autosave: what of an Environment is not yet in its file, and what follows from that for closing
 //! and quitting. The writes themselves happen one at a time outside the state.
 
-use super::{Action, Content, Effect, EnvironmentId, SAVE_DELAY, Workspace};
+use super::{
+    Action, BackgroundEffect, Content, Effect, EnvironmentId, FileEffect, SAVE_DELAY, WindowEffect,
+    Workspace,
+};
 
 /// Why an Environment File does not hold the latest edits.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -9,6 +12,27 @@ pub enum Problem {
     Failed(String),
     /// Another program changed or removed the file since it was read. Nothing more is written.
     Changed,
+}
+
+/// What is saved, and what ends only once everything is.
+#[derive(Debug)]
+pub enum SaveAction {
+    /// Nothing was edited for a moment after the edit with this number.
+    Due(EnvironmentId, u64),
+    /// The file of an Environment holds the edits up to this number, or could not be written.
+    Saved(EnvironmentId, u64, Result<(), Problem>),
+    Retry(EnvironmentId),
+    /// Writes everything unsaved now.
+    Flush,
+    /// Closes, after writing what is unsaved.
+    Close(EnvironmentId),
+    /// Closes and drops what is unsaved.
+    Discard(EnvironmentId),
+    KeepOpen(EnvironmentId),
+    /// The user asked to quit and there are unsaved edits.
+    Quit,
+    CancelQuit,
+    QuitWithoutSaving,
 }
 
 #[derive(Debug, Default)]
@@ -47,8 +71,8 @@ impl Workspace {
             return Vec::new();
         };
         entry.save.revision += 1;
-        let due = Box::new(Action::SaveDue(id, entry.save.revision));
-        vec![Effect::Later(SAVE_DELAY, due)]
+        let due = Box::new(Action::Save(SaveAction::Due(id, entry.save.revision)));
+        vec![BackgroundEffect::Later(SAVE_DELAY, due).into()]
     }
 
     /// A write of what is unsaved now, unless the file must not be written.
@@ -62,13 +86,16 @@ impl Workspace {
             return None;
         };
         save.writing = Some(save.revision);
-        Some(Effect::Write {
-            id,
-            path: entry.path.clone(),
-            environment: Box::new(document.environment.clone()),
-            revision: save.revision,
-            force: save.force,
-        })
+        Some(
+            FileEffect::Write {
+                id,
+                path: entry.path.clone(),
+                environment: Box::new(document.environment.clone()),
+                revision: save.revision,
+                force: save.force,
+            }
+            .into(),
+        )
     }
 
     /// The first write of a new Environment File, which the user chose to create or replace.
@@ -133,10 +160,10 @@ impl Workspace {
             let changed = problem == Problem::Changed;
             save.problem = Some(problem);
             let said = format!("{} is not saved: {reason}", entry.name());
-            let mut effects = vec![Effect::Announce(said)];
+            let mut effects = vec![WindowEffect::Announce(said).into()];
             // To show the user what the file holds now.
             if changed {
-                effects.push(Effect::Check(id, entry.path.clone()));
+                effects.push(FileEffect::Check(id, entry.path.clone()).into());
             }
             return effects;
         }
@@ -169,7 +196,10 @@ impl Workspace {
     }
 
     fn quit_without_saving(&mut self) -> Vec<Effect> {
-        let mut effects: Vec<Effect> = self.unsaved().map(|e| Effect::Abandon(e.id)).collect();
+        let mut effects: Vec<Effect> = self
+            .unsaved()
+            .map(|e| BackgroundEffect::Abandon(e.id).into())
+            .collect();
         for entry in &mut self.environments {
             entry.save.saved = entry.save.revision;
         }
@@ -178,42 +208,41 @@ impl Workspace {
     }
 
     fn discard(&mut self, id: EnvironmentId) -> Vec<Effect> {
-        let mut effects = vec![Effect::Abandon(id)];
+        let mut effects = vec![BackgroundEffect::Abandon(id).into()];
         effects.extend(self.remove(id));
         effects
     }
 
-    pub(super) fn save(&mut self, action: Action) -> Vec<Effect> {
+    pub(super) fn save(&mut self, action: SaveAction) -> Vec<Effect> {
         match action {
-            Action::SaveDue(id, revision) => self.save_due(id, revision),
-            Action::Saved(id, revision, result) => self.saved(id, revision, result),
-            Action::Close(id) => self.close(id),
-            Action::Discard(id) => self.discard(id),
-            Action::KeepOpen(id) => {
+            SaveAction::Due(id, revision) => self.save_due(id, revision),
+            SaveAction::Saved(id, revision, result) => self.saved(id, revision, result),
+            SaveAction::Close(id) => self.close(id),
+            SaveAction::Discard(id) => self.discard(id),
+            SaveAction::KeepOpen(id) => {
                 if let Some(entry) = self.environment_mut(id) {
                     entry.closing = false;
                 }
                 Vec::new()
             }
-            Action::RetrySave(id) => self.write_when_free(id).into_iter().collect(),
+            SaveAction::Retry(id) => self.write_when_free(id).into_iter().collect(),
             // The last chance: also send what a write on its way does not hold.
-            Action::Flush => {
+            SaveAction::Flush => {
                 let mut effects = self.remember();
                 effects.extend(self.write_everything(false));
                 effects
             }
-            Action::Quit => {
+            SaveAction::Quit => {
                 let pending = self.unsaved().next().is_some();
                 self.quitting = pending;
                 self.write_everything(true)
             }
-            Action::CancelQuit => {
+            SaveAction::CancelQuit => {
                 self.quitting = false;
                 self.keep_update();
                 Vec::new()
             }
-            Action::QuitWithoutSaving => self.quit_without_saving(),
-            _ => Vec::new(),
+            SaveAction::QuitWithoutSaving => self.quit_without_saving(),
         }
     }
 }

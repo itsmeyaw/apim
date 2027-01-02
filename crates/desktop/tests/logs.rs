@@ -15,7 +15,8 @@ use std::time::{Duration, Instant};
 use common::{Folder, named, port, shown, wait, window};
 use mockaw_desktop::Window;
 use mockaw_desktop::state::{
-    Action, Content, Effect, LibraryAction, LogsAction, Report, Server, Settings, View,
+    Action, BackgroundEffect, Content, Effect, LibraryAction, LogsAction, Report, Server, Settings,
+    View,
 };
 use rune::{ElementInfo, Key, KeyEvent, Mods, Runtime};
 use serde_json::{Value, json};
@@ -1045,7 +1046,9 @@ fn all_requests_and_one_are_exported_without_secrets() {
     let done = Action::Library(LibraryAction::Done(report));
     let effects = rt.state.workspace.apply(done);
     assert!(
-        !effects.iter().any(|e| matches!(e, Effect::Later(..))),
+        !effects
+            .iter()
+            .any(|e| matches!(e, Effect::Background(BackgroundEffect::Later(..)))),
         "goes away by itself"
     );
     rt.update(|_, _| {});

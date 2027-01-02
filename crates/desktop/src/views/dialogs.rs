@@ -8,7 +8,7 @@ use rune_kit::{
 };
 
 use crate::motion;
-use crate::state::{Action, MAX_PROBLEMS, OpenEnvironment, Told};
+use crate::state::{Action, Dismiss, MAX_PROBLEMS, OpenEnvironment, SaveAction, Told};
 use crate::theme::{Theme, size, space};
 use crate::views::notices::{problems, unrepeated};
 use crate::views::routes::method_label;
@@ -58,7 +58,7 @@ pub(super) fn names<'a>(environments: impl Iterator<Item = &'a OpenEnvironment>)
 }
 
 fn cancel_quit(window: &mut Window, tx: &mut rune::Tx) {
-    window.dispatch(Action::CancelQuit, tx);
+    window.dispatch(Action::Save(SaveAction::CancelQuit), tx);
     tx.cancel_quit();
 }
 
@@ -71,7 +71,7 @@ fn quitting(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
         names(workspace.unsaved())
     );
     let leave = |window: &mut Window, tx: &mut rune::Tx| {
-        window.dispatch(Action::QuitWithoutSaving, tx);
+        window.dispatch(Action::Save(SaveAction::QuitWithoutSaving), tx);
     };
     let dialog = Dialog::new("quit", "Quit without saving?")
         .description(words)
@@ -100,10 +100,16 @@ fn closing(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
     let dialog = Dialog::new("close", "Close without saving?")
         .description(words)
         .open(true)
-        .on_close_tx(send(move || Action::KeepOpen(id)))
+        .on_close_tx(send(move || Action::Save(SaveAction::KeepOpen(id))))
         .footer(choices(
-            ("Keep open", send(move || Action::KeepOpen(id))),
-            ("Close without saving", send(move || Action::Discard(id))),
+            (
+                "Keep open",
+                send(move || Action::Save(SaveAction::KeepOpen(id))),
+            ),
+            (
+                "Close without saving",
+                send(move || Action::Save(SaveAction::Discard(id))),
+            ),
             theme,
         ));
     question(dialog, theme, layer);
@@ -295,7 +301,7 @@ fn undo(window: &Window, k: &Kit) -> Option<El> {
         .key("undo");
     let close = |window: &mut Window| {
         // Nothing follows from it.
-        window.workspace.apply(Action::DismissUndo);
+        window.workspace.apply(Action::Dismiss(Dismiss::Undo));
     };
     let about = undo.note.as_ref();
     Some(toast(key, (&undo.words, about), Some(back), close, k))
