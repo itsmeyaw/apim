@@ -35,6 +35,10 @@ Darwin)
         -c 'Add :CFBundleDocumentTypes:0:LSItemContentTypes array' \
         -c 'Add :CFBundleDocumentTypes:0:LSItemContentTypes:0 string public.json' \
         "$app/Contents/Info.plist"
+    # The Homebrew cask links this `mockaw`, so its place must stay.
+    cargo build --release --locked -p mockaw-cli
+    mkdir "$app/Contents/Helpers"
+    cp target/release/mockaw "$app/Contents/Helpers/"
     # The ad-hoc signature Apple Silicon needs. It covers Info.plist, so it comes last.
     codesign --force --deep --sign - "$app"
     mkdir -p "$out/dmg/.background"
@@ -48,7 +52,6 @@ Darwin)
         "dist/Mockaw-$version-macos-arm64.dmg"
     update_payload "$app" macos-arm64 aarch64-apple-darwin Mockaw.app
 
-    cargo build --release --locked -p mockaw-cli
     name="mockaw-cli-$version-macos-arm64"
     cli_folder "$name" target/release/mockaw
     tar -czf "dist/$name.tar.gz" -C "$out" "$name"

@@ -10,8 +10,9 @@ Mockaw @VERSION@. Mockaw is not affiliated with Mockoon.
 The app updates itself from the `.tar.zst` files and `latest.json`, where this release has them;
 you need none of them.
 
-With Homebrew: `brew install --cask itsmeyaw/tap/mockaw` (app), `brew install itsmeyaw/tap/mockaw-cli`
-(command). With Scoop: `scoop bucket add itsmeyaw https://github.com/itsmeyaw/scoop-bucket`, then
+With Homebrew: `brew install --cask itsmeyaw/tap/mockaw` (app and command), or
+`brew install itsmeyaw/tap/mockaw-cli` (only the command). With Scoop:
+`scoop bucket add itsmeyaw https://github.com/itsmeyaw/scoop-bucket`, then
 `scoop install itsmeyaw/mockaw` (app) or `itsmeyaw/mockaw-cli` (command). Both skip the warning at the
 first start, [as their pages say](https://github.com/itsmeyaw/homebrew-tap). They may get a new
 version up to a day later.

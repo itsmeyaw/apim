@@ -79,8 +79,8 @@ Download Mockaw from the [releases page](https://github.com/itsmeyaw/mockaw/rele
 Or use [Homebrew](https://github.com/itsmeyaw/homebrew-tap) on macOS and Linux:
 
 ```sh
-brew install --cask itsmeyaw/tap/mockaw         # the desktop app, macOS only
-brew install itsmeyaw/tap/mockaw-cli            # the command
+brew install --cask itsmeyaw/tap/mockaw         # the desktop app and the command, macOS only
+brew install itsmeyaw/tap/mockaw-cli            # only the command
 ```
 
 Or [Scoop](https://github.com/itsmeyaw/scoop-bucket) on Windows:

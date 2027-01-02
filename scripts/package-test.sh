@@ -62,6 +62,7 @@ Darwin)
     for notice in LICENSE THIRD_PARTY_NOTICES.md THIRD_PARTY_LICENSES.txt; do
         test -f "$app/Contents/Resources/$notice" || fail "no $notice in the app"
     done
+    "$app/Contents/Helpers/mockaw" validate --data packaging/smoke.json || fail "no command in the app"
     rank=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDocumentTypes:0:LSHandlerRank' "$app/Contents/Info.plist")
     test "$rank" = Alternate || fail "the app claims .json as $rank"
     cmp -s packaging/dmg/DS_Store "$tmp/dmg/.DS_Store" || fail "no window layout in the disk image"
