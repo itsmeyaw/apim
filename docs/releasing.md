@@ -34,7 +34,8 @@ before 1.0.0. Other commits open no pull request and are not listed.
 - **Edit last**: when `main` moves on, release-plz closes an edited pull request and opens a new one.
 - The text goes on the release page and into the app's update window, which shows it as plain text, cut
   at 4000 characters.
-- GitHub starts no checks for this pull request by itself. The Release run does them before you approve.
+- GitHub starts no checks for this pull request by itself, and `main` asks for them. As an administrator,
+  merge it without waiting for them: the Release run does them before you approve.
 
 ## When something goes wrong
 
