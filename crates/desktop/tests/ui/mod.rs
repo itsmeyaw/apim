@@ -1,16 +1,41 @@
 //! Driving the headless window as a user would, shared by the tests that edit.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use crate::common::wait;
+use crate::common::{Folder, wait, window};
 use mockaw_desktop::Window;
 use mockaw_desktop::state::{Action, Content, View};
 use rune::{Key, KeyEvent, Mods, Runtime};
 use serde_json::Value;
 
+/// A window on one Environment File, with its first Route shown.
+pub fn open(folder: &Folder, environment: &Value) -> (Runtime<Window>, PathBuf) {
+    let file = folder.environment("shop.json", environment);
+    let mut rt = window(folder, &[&file]);
+    wait(&mut rt, "the file", loaded);
+    show_route(&mut rt);
+    step(&mut rt);
+    (rt, file)
+}
+
+/// The UUID of the Route with the number `n`.
+pub fn route(n: u32) -> String {
+    format!("11111111-1111-4111-8111-{n:012}")
+}
+
+/// Shows what an input did. This is shorter than any movement in `docs/motion.md`, so a test still
+/// sees what moves.
 pub fn step(rt: &mut Runtime<Window>) {
     for _ in 0..3 {
+        rt.frame(1.0 / 60.0);
+    }
+}
+
+/// Lets everything that moves arrive and a tooltip open: a second. A test of how long something
+/// takes counts its own frames.
+pub fn settle(rt: &mut Runtime<Window>) {
+    for _ in 0..60 {
         rt.frame(1.0 / 60.0);
     }
 }

@@ -11,7 +11,7 @@ use mockaw_desktop::{Launch, Places, Window};
 use rune::{ElementInfo, Env, Key, Mods, Runtime, Shortcut};
 use serde_json::{Value, json};
 use std::net::TcpListener;
-use ui::{click, loaded, overview, press, server, step, tab, tap, view};
+use ui::{click, loaded, overview, press, server, settle, step, tab, tap, view};
 
 const SMALLEST: (f32, f32) = (900.0, 560.0);
 const HELLO: &str = "11111111-1111-4111-8111-111111111111";
@@ -51,12 +51,6 @@ fn environment() -> Value {
 fn running(window: &Window) -> bool {
     let mut environments = window.workspace.environments.iter();
     environments.any(|e| matches!(e.server, Server::Running { .. }))
-}
-
-fn settle(rt: &mut Runtime<Window>) {
-    for _ in 0..90 {
-        rt.frame(1.0 / 60.0);
-    }
 }
 
 /// The smallest window, with one Environment open.
