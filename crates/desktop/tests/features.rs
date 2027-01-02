@@ -463,7 +463,7 @@ fn a_path_that_cannot_be_served_is_said_for_every_type_and_with_the_prefix() {
         (of("http", "get", "users"), "api("),
     ] {
         let folder = Folder::new();
-        let mut environment = shop(&[route.clone()]);
+        let mut environment = shop(std::slice::from_ref(&route));
         environment["endpointPrefix"] = json!(prefix);
         let (rt, _) = open(&folder, &environment);
 
