@@ -1,14 +1,18 @@
 //! The application state: actions in, state and effects out. No window.
 
+use std::io::{Read as _, Write as _};
+use std::net::TcpStream;
 use std::path::PathBuf;
+use std::sync::Arc;
 
-use mockaw_core::{Environment, Opened};
+use mockaw_core::{Environment, Opened, RouteType};
 use mockaw_desktop::state::{
-    Action, BackgroundEffect, DiskAction, Dismiss, Edit, Effect, EnvironmentId, FileEffect,
-    ImportStep, Install, Job, LibraryAction, MAX_PROBLEMS, OnDisk, Release, Remembered, Report,
-    SaveAction, Server, ServerAction, ServerEffect, Setting, Settings, Step, UpdateAction,
-    UpdateEffect, WatchMode, WindowEffect, Workspace,
+    Action, BackgroundEffect, DiskAction, Dismiss, Document, Edit, Effect, EnvironmentId,
+    FileEffect, ImportStep, Install, Job, LibraryAction, LogsAction, MAX_PROBLEMS, OnDisk, Release,
+    Remembered, Report, SaveAction, Server, ServerAction, ServerEffect, Setting, Settings, Step,
+    UpdateAction, UpdateEffect, View, WatchMode, WindowEffect, Workspace,
 };
+use mockaw_server::{MockServer, Options, Transactions};
 
 fn paths(names: &[&str]) -> Vec<PathBuf> {
     names.iter().map(PathBuf::from).collect()
@@ -704,24 +708,286 @@ fn with_folder() -> Box<Opened> {
     Box::new(Environment::parse_or_repair(&json).expect("an Environment"))
 }
 
-/// Two Environments whose Mock Servers run. The first is selected and shows its second Route; its
-/// Folder is closed.
-fn two_running() -> Workspace {
+/// Two Environments whose Mock Servers run, and the Transactions of the first. It is selected and
+/// shows its second Route; its Folder is closed.
+fn two_running() -> (Workspace, Arc<Transactions>) {
     let mut workspace = workspace(&["/a", "/b"]);
     let ids: Vec<EnvironmentId> = workspace.environments.iter().map(|e| e.id).collect();
+    let mut kept = Vec::new();
     for id in ids {
         workspace.apply(Action::Loaded(id, Ok(with_folder())));
-        workspace.apply(Action::Server(ServerAction::Start(id)));
+        for effect in workspace.apply(Action::Server(ServerAction::Start(id))) {
+            if let Effect::Background(BackgroundEffect::Server(_, start)) = effect
+                && let ServerEffect::Start { transactions, .. } = start
+            {
+                kept.push(transactions);
+            }
+        }
         workspace.apply(Action::Server(ServerAction::Started(id, Ok(3000))));
     }
     workspace.apply(Action::SelectRoute(ROUTE.to_owned()));
     workspace.apply(Action::ToggleFolder(FOLDER.to_owned()));
-    workspace
+    (workspace, kept.swap_remove(0))
+}
+
+/// Has a Mock Server answer a request that no Route takes.
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+fn ask(transactions: &Arc<Transactions>) {
+    let mut environment = with_folder().environment;
+    environment.port = 0;
+    let options = Options::default();
+    let runtime = tokio::runtime::Runtime::new().expect("a runtime");
+    let start = MockServer::start_with(environment, options, |_| {}, Arc::clone(transactions));
+    let server = runtime.block_on(start).expect("a Mock Server");
+    let address = ("127.0.0.1", server.address().port());
+    let mut stream = TcpStream::connect(address).expect("a connection");
+    let request = b"GET /nobody HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+    stream.write_all(request).expect("a request");
+    stream.read_to_end(&mut Vec::new()).expect("an answer");
+}
+
+/// Shows what a specification with one Route more would add to the Environment at `index`.
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+fn preview_reimport(workspace: &mut Workspace, index: usize) -> Action {
+    let id = workspace.environments[index].id;
+    let ask = LibraryAction::Reimport(id, "spec".to_owned());
+    let effects = workspace.apply(Action::Library(ask));
+    let number = effects.iter().find_map(|e| match e {
+        Effect::Background(BackgroundEffect::File(FileEffect::Job(Job::Reimport {
+            number,
+            ..
+        }))) => Some(*number),
+        _ => None,
+    });
+    let number = number.expect("a job");
+    let mut found = with_folder().environment;
+    "new".clone_into(&mut found.routes[1].endpoint);
+    let found = Ok(Box::new(found));
+    let report = Report::Reimport { number, found };
+    workspace.apply(Action::Library(LibraryAction::Done(report)));
+    Action::Library(LibraryAction::ApplyReimport)
+}
+
+/// A change: its name, which Environment it changes, what makes it after what has to come before,
+/// and what has to follow: a save of the Environment File, one of what is remembered, and an update
+/// of the Mock Server at once.
+type Change = (
+    &'static str,
+    usize,
+    fn(&mut Workspace, &Arc<Transactions>) -> Action,
+    [bool; 3],
+);
+
+const CHANGES: [Change; 18] = [
+    (
+        "a setting",
+        0,
+        |_, _| Action::Edit(Edit::Setting(Setting::Name("New".to_owned()))),
+        [true, false, false],
+    ),
+    (
+        "a setting that stays as it is",
+        0,
+        |_, _| Action::Edit(Edit::Setting(Setting::Name("Shop".to_owned()))),
+        [false, false, false],
+    ),
+    (
+        "a new Route",
+        0,
+        |_, _| Action::Edit(Edit::AddRoute(RouteType::Http, None)),
+        [true, true, false],
+    ),
+    (
+        "a new Folder at the root",
+        0,
+        |_, _| Action::Edit(Edit::AddFolder(None)),
+        [true, false, false],
+    ),
+    (
+        "a new Folder in a closed one, which opens",
+        0,
+        |_, _| Action::Edit(Edit::AddFolder(Some(FOLDER.to_owned()))),
+        [true, true, false],
+    ),
+    (
+        "a Route moved into a closed Folder, which opens",
+        0,
+        |_, _| Action::Edit(Edit::MoveIn(ROUTE.to_owned())),
+        [true, true, false],
+    ),
+    (
+        "a Route deleted that has a tab",
+        0,
+        |_, _| Action::Edit(Edit::Delete(ROUTE.to_owned())),
+        [true, true, false],
+    ),
+    (
+        "a Route deleted that has none",
+        0,
+        |_, _| Action::Edit(Edit::Delete(INSIDE.to_owned())),
+        [true, false, false],
+    ),
+    (
+        "a Route switched off",
+        0,
+        |_, _| Action::Edit(Edit::ToggleRoute(ROUTE.to_owned())),
+        [false, true, true],
+    ),
+    (
+        "the Routes of a Folder switched off",
+        0,
+        |_, _| Action::Edit(Edit::ToggleRoutesIn(FOLDER.to_owned())),
+        [false, true, true],
+    ),
+    (
+        "a Route copied into another Environment",
+        1,
+        |workspace, _| Action::CopyRoute(workspace.environments[1].id),
+        [true, true, false],
+    ),
+    (
+        "a deleted Route put back",
+        0,
+        |workspace, _| {
+            workspace.apply(Action::Edit(Edit::Delete(ROUTE.to_owned())));
+            Action::Undo
+        },
+        [true, true, false],
+    ),
+    (
+        "a reimport",
+        0,
+        |workspace, _| preview_reimport(workspace, 0),
+        [true, false, true],
+    ),
+    (
+        "a reimport from another view",
+        0,
+        |workspace, _| {
+            workspace.apply(Action::Show(View::Logs));
+            preview_reimport(workspace, 0)
+        },
+        [true, true, true],
+    ),
+    (
+        "a reimport into another Environment",
+        1,
+        |workspace, _| preview_reimport(workspace, 1),
+        [true, true, true],
+    ),
+    (
+        "a reimport that a reload was faster than",
+        0,
+        |workspace, _| {
+            let apply = preview_reimport(workspace, 0);
+            let mut theirs = with_folder();
+            "new".clone_into(&mut theirs.environment.routes[1].endpoint);
+            let id = workspace.environments[0].id;
+            let found = DiskAction::Found(OnDisk::Changed((1, 1), Ok(theirs)));
+            workspace.apply(Action::Disk(id, found));
+            workspace.apply(Action::Server(ServerAction::Started(id, Ok(3000))));
+            apply
+        },
+        [false, false, false],
+    ),
+    (
+        "a recorded request",
+        0,
+        |workspace, transactions| {
+            workspace.apply(Action::Logs(LogsAction::Record(true)));
+            ask(transactions);
+            Action::Logs(LogsAction::Arrived(
+                workspace.environments[0].id,
+                Vec::new(),
+            ))
+        },
+        [true, false, false],
+    ),
+    (
+        "a Route made from a request",
+        0,
+        |workspace, transactions| {
+            ask(transactions);
+            workspace.apply(Action::Show(View::Logs));
+            let row = workspace.environments[0].logs.rows[0].id.clone();
+            workspace.apply(Action::Logs(LogsAction::Select(row)));
+            Action::Logs(LogsAction::CreateRoute)
+        },
+        [true, true, false],
+    ),
+];
+
+/// What quitting now would save to be remembered.
+#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+fn on_quitting(workspace: &mut Workspace) -> Remembered {
+    let effects = workspace.apply(Action::Save(SaveAction::Flush));
+    list_of(&effects).expect("a list").clone()
+}
+
+/// What a new start shows of `workspace`, from its files and what is remembered.
+fn started_again(workspace: &Workspace, remembered: Remembered) -> Workspace {
+    let mut again = Workspace::default();
+    again.apply(Action::ListRead {
+        remembered,
+        problem: None,
+        writable: true,
+    });
+    let ids: Vec<EnvironmentId> = again.environments.iter().map(|e| e.id).collect();
+    for (id, entry) in ids.into_iter().zip(&workspace.environments) {
+        if let Some(document) = entry.document() {
+            let opened = Opened {
+                environment: document.environment.clone(),
+                ..*with_folder()
+            };
+            again.apply(Action::Loaded(id, Ok(Box::new(opened))));
+        }
+    }
+    again
+}
+
+#[test]
+fn what_has_to_follow_a_change_follows_every_change() {
+    for (name, index, prepare, expected) in CHANGES {
+        let (mut workspace, transactions) = two_running();
+        let action = prepare(&mut workspace, &transactions);
+        let before = on_quitting(&mut workspace);
+        let effects = workspace.apply(action);
+
+        let changed = workspace.environments[index].id;
+        let due = effects.iter().any(|e| {
+            matches!(
+                e,
+                Effect::Background(BackgroundEffect::Later(_, action))
+                    if matches!(**action, Action::Save(SaveAction::Due(id, _)) if id == changed)
+            )
+        });
+        let list = list_of(&effects).cloned();
+        let at_once = updates(&effects, changed);
+        assert_eq!([due, list.is_some(), at_once], expected, "{name}");
+
+        // Content that waits to be saved gets to the Mock Server together with the save.
+        let later = run_out(&mut workspace, effects);
+        assert_eq!(updates(&later, changed), due, "{name}");
+
+        let after = on_quitting(&mut workspace);
+        assert_eq!(list.as_ref().unwrap_or(&before), &after, "{name}");
+        assert_eq!(list.is_some(), before != after, "{name}");
+
+        let again = started_again(&workspace, after);
+        for (now, then) in workspace.environments.iter().zip(&again.environments) {
+            let listed = |d: &Document| (d.rows.clone(), d.duplicates.clone());
+            assert_eq!(
+                now.document().map(listed),
+                then.document().map(listed),
+                "{name}"
+            );
+        }
+    }
 }
 
 #[test]
 fn a_folder_is_remembered_only_if_it_opens_or_closes() {
-    let mut workspace = two_running();
+    let (mut workspace, _) = two_running();
     workspace.apply(Action::SelectRoute(INSIDE.to_owned()));
     let closed = |effects: &[Effect]| list_of(effects).map(|r| r.collapsed_folders.len());
     let toggle = || Action::ToggleFolder(FOLDER.to_owned());
@@ -738,7 +1004,7 @@ fn a_folder_is_remembered_only_if_it_opens_or_closes() {
 
 #[test]
 fn a_folder_that_a_moved_route_opens_is_remembered() {
-    let mut workspace = two_running();
+    let (mut workspace, _) = two_running();
     let effects = workspace.apply(Action::Edit(Edit::MoveIn(ROUTE.to_owned())));
     let remembered = list_of(&effects).expect("the list is saved");
     assert!(remembered.collapsed_folders.is_empty(), "{effects:?}");

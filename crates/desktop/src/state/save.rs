@@ -2,8 +2,7 @@
 //! and quitting. The writes themselves happen one at a time outside the state.
 
 use super::{
-    Action, BackgroundEffect, Content, Effect, EnvironmentId, FileEffect, SAVE_DELAY, WindowEffect,
-    Workspace,
+    BackgroundEffect, Content, Effect, EnvironmentId, FileEffect, WindowEffect, Workspace,
 };
 
 /// Why an Environment File does not hold the latest edits.
@@ -63,16 +62,6 @@ impl Workspace {
     /// The Environments with edits their files do not hold.
     pub fn unsaved(&self) -> impl Iterator<Item = &super::OpenEnvironment> {
         self.environments.iter().filter(|e| e.save.dirty())
-    }
-
-    /// Records an edit.
-    pub(super) fn edited(&mut self, id: EnvironmentId) -> Vec<Effect> {
-        let Some(entry) = self.environment_mut(id) else {
-            return Vec::new();
-        };
-        entry.save.revision += 1;
-        let due = Box::new(Action::Save(SaveAction::Due(id, entry.save.revision)));
-        vec![BackgroundEffect::Later(SAVE_DELAY, due).into()]
     }
 
     /// A write of what is unsaved now, unless the file must not be written.

@@ -2,6 +2,7 @@
 //! the messages for the user. No UI here: an [`Action`] goes in and the [`Effect`]s that have to be
 //! carried out come back.
 
+mod change;
 mod curl;
 mod disk;
 mod document;
