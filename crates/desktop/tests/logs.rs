@@ -890,6 +890,27 @@ fn right_click(rt: &mut Runtime<Window>, name: &str) {
     rt.frame(1.0 / 60.0);
 }
 
+#[test]
+fn a_har_file_is_written_though_its_environment_was_closed_since() {
+    let folder = Folder::new();
+    let hello = route(1, "get", "first", json!({ "body": "hello" }));
+    let file = folder.environment("mock.json", &environment("Mock", 0, &[hello]));
+    let mut rt = started(&folder, &[&file], &["Mock"]);
+    let port = port(&rt.state, "Mock");
+    show_logs(&mut rt);
+    get(port, "/first");
+    wait(&mut rt, "the request", |w| listed(w) == 1);
+    export(&mut rt, ALL, "Export all as HAR…");
+    export(&mut rt, "Actions for Mock", "Close");
+    wait(&mut rt, "the close", |w| {
+        w.workspace.environments.is_empty()
+    });
+    let out = folder.0.join("all.har");
+    save_as(&mut rt, Some(&out));
+    assert!(said(&mut rt).starts_with("Exported 1 request. "));
+    assert_eq!(entries(&har(&out)), 1);
+}
+
 /// Whether the button `key` of the detail is told that it has copied.
 fn says_copied(rt: &Runtime<Window>, key: &str) -> bool {
     let environment = rt.state.workspace.selected_environment();

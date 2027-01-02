@@ -3,8 +3,7 @@
 use mockaw_core::openapi::Format;
 use rune::text::measure;
 use rune::{
-    Color, Cx, El, FileDialogOptions, Icon, Key, KeyEvent, LiveRegion, ScrollFade, Tx, col, el,
-    memo, row, text,
+    Color, Cx, El, Icon, Key, KeyEvent, LiveRegion, ScrollFade, Tx, col, el, memo, row, text,
 };
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, MenuItem};
 
@@ -16,6 +15,7 @@ use crate::state::{
 };
 use crate::theme::{Theme, size, space};
 use crate::views::commands::{self, Command};
+use crate::views::file_question::{FileQuestion, SPECIFICATION};
 use crate::views::widgets::{
     CARET, MenuAt, OpenMenu, in_row, input, late, lucide, mark, menu, more_in_row, on_hover,
     with_keys, working,
@@ -26,42 +26,24 @@ use crate::views::{
 };
 
 pub(super) fn choose_files(_: &mut Window, tx: &mut Tx) {
-    let options = FileDialogOptions {
-        title: "Open Environment Files".into(),
-        ..FileDialogOptions::default()
-    }
-    .filter(
-        "Environment Files and OpenAPI specifications",
-        &["json", "yaml", "yml"],
-    );
-    tx.open_files(options, |window: &mut Window, answer, tx| {
-        let action = match answer {
-            Ok(Some(paths)) => Action::Open(paths),
-            Ok(None) => return,
-            Err(error) => Action::Failed(format!(
-                "Cannot show the file dialog: {error}. You can name files on the command line."
-            )),
-        };
-        window.dispatch(action, tx);
-    });
+    FileQuestion::files("Open Environment Files")
+        .types(
+            "Environment Files and OpenAPI specifications",
+            SPECIFICATION,
+        )
+        .way_round("You can drop files on this window.")
+        .ask_for_all(tx, |window, paths, tx| {
+            window.dispatch(Action::Open(paths), tx);
+        });
 }
 
 pub(super) fn choose_new_file(window: &mut Window, tx: &mut Tx) {
-    let options = FileDialogOptions {
-        title: "New Environment".into(),
-        directory: window.workspace.storage_folder(),
-        file_name: Some("new-environment.json".into()),
-        ..FileDialogOptions::default()
-    }
-    .filter("Environment Files", &["json"]);
-    tx.save_file(options, |window: &mut Window, answer, tx| {
-        let action = match answer {
-            Ok(Some(path)) => Action::Create(path),
-            Ok(None) => return,
-            Err(error) => Action::Failed(format!("Cannot show the file dialog: {error}.")),
-        };
-        window.dispatch(action, tx);
-    });
+    FileQuestion::new_file("New Environment", "new-environment.json".into())
+        .directory(window.workspace.storage_folder())
+        .types("Environment Files", &["json"])
+        .ask(tx, |window, path, tx| {
+            window.dispatch(Action::Create(path), tx);
+        });
 }
 
 /// The dot before a name.

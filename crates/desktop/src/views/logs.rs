@@ -19,13 +19,14 @@ use crate::state::{
 };
 use crate::theme::{Theme, naming, size, space, syntax};
 use crate::views::commands::Command;
+use crate::views::file_question::FileQuestion;
 use crate::views::widgets::{
     Copy, MenuAt, OpenMenu, at, blank, caret, copy, copy_icon_of, copy_line, input, lucide, menu,
     more, parts, says, with_keys,
 };
 use crate::views::{
-    ROW_PADDING, Widths, beside, centered, library, marked, muted, pane_header, pane_title,
-    scrolling, scrolling_within, send, socket_log,
+    ROW_PADDING, Widths, beside, centered, marked, muted, pane_header, pane_title, scrolling,
+    scrolling_within, send, socket_log,
 };
 
 const LIST: &str = "log-list";
@@ -197,8 +198,9 @@ fn nobody(transaction: &Transaction) -> bool {
 /// Asks where to write a HAR file.
 pub(super) fn choose_har(export: HarExport, tx: &mut Tx) {
     let name = export.file_name();
-    library::save_to(tx, "Export Logs as HAR", None, name, move |path| {
-        logs_action(LogsAction::Export(Box::new(export), path))
+    FileQuestion::new_file("Export Logs as HAR", name).ask(tx, move |window, path, tx| {
+        let action = logs_action(LogsAction::Export(Box::new(export), path));
+        window.dispatch(action, tx);
     });
 }
 
