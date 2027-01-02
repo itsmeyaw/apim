@@ -63,9 +63,16 @@ Linux)
     # rune bundle names no file argument in the desktop entry unless it also claims a file type,
     # which on Linux could make the app the default for .json. `%F` lets "Open With" pass a file.
     dpkg-deb --raw-extract "$out"/*.deb "$out/deb"
+    # The `mockaw` command, which `rune bundle` does not put in.
+    cargo build --release --locked -p mockaw-cli
+    install -m 0755 target/release/mockaw "$out/deb/usr/bin/mockaw"
     sed -i 's/^Exec=mockaw-desktop$/Exec=mockaw-desktop %F/' "$out"/deb/usr/share/applications/*.desktop
     sed -i 's/^Maintainer: .*/Maintainer: itsmeyaw <itsmeyaw@users.noreply.github.com>/' \
         "$out/deb/DEBIAN/control"
+    # As `rune bundle` counts it: every installed byte, in KiB.
+    size=$(find "$out/deb" -type f ! -path "$out/deb/DEBIAN/*" -printf '%s\n' |
+        awk '{ bytes += $1 } END { print int((bytes + 1023) / 1024) }')
+    sed -i "s/^Installed-Size: .*/Installed-Size: $size/" "$out/deb/DEBIAN/control"
     dpkg-deb --root-owner-group -Zxz --build "$out/deb" "dist/mockaw-desktop_${version}_amd64.deb"
     cp "$out"/*.AppImage "dist/Mockaw-$version-linux-x86_64.AppImage"
     ;;
