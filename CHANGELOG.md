@@ -2,10 +2,9 @@
 
 What a user of Mockaw notices, newest first ([how it is made](docs/releasing.md)).
 
-## [0.1.0](https://github.com/itsmeyaw/mockaw/releases/tag/v0.1.0) - 2027-01-01
+## [0.1.0](https://github.com/itsmeyaw/mockaw/releases/tag/v0.1.0) - 2027-01-02
 
-The first release of Mockaw: mock HTTP APIs on your own computer, with the environment files of
-Mockoon.
+The first release of Mockaw: mock HTTP APIs on your own computer. Compatible with Mockoon.
 
 - A desktop app for macOS, Windows and Linux to edit environments, run mock servers and read their logs.
 - The `mockaw` command to start, check, import and export environments, and to make a container image.
