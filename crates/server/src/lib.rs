@@ -3,6 +3,7 @@
 //! [`MockServer::start`] runs one Environment on the caller's tokio runtime.
 
 mod admin;
+mod answerer;
 mod callback;
 mod client;
 mod content;

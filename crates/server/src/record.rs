@@ -181,7 +181,9 @@ impl Recorder {
         proxied: bool,
     ) -> Outgoing {
         let (parts, answer) = response.into_parts();
-        let Answer { body, shown, route } = *answer;
+        let Answer {
+            body, shown, route, ..
+        } = *answer;
         let encoding = parts.headers.get(header::CONTENT_ENCODING).cloned();
         let heads = Heads {
             method: head.method.as_str().to_owned(),

@@ -27,10 +27,6 @@ pub(crate) const FILE_ERROR: &str = "Error while serving the file content";
 /// A content type and its extensions on each line: `mime-types` 2.1.35, as Mockoon has it.
 const MIME_TYPES: &str = include_str!("mime_types.txt");
 
-/// Marks an answer that does not serve the Response.
-#[derive(Clone)]
-pub(crate) struct Unserved;
-
 /// Which files a Mock Server reads.
 pub(crate) struct FileAccess {
     /// Relative paths start here.
@@ -381,7 +377,7 @@ fn range(value: &str, size: u64) -> Result<(u64, u64), (StatusCode, &'static str
 
 /// An answer in place of the file, after which Mockoon sends no Callbacks.
 fn unserved(mut refused: Response) -> Response {
-    refused.extensions_mut().insert(Unserved);
+    refused.body_mut().unserved = true;
     refused
 }
 

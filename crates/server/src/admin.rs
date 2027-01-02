@@ -83,14 +83,18 @@ pub(crate) fn under(path: &str) -> bool {
     start.is_some_and(|start| start.eq_ignore_ascii_case(PREFIX.as_bytes()))
 }
 
-/// The answer to a request under the Admin API's path, or `None` to leave it to the Routes.
-pub(crate) fn answer(live: &Arc<Live>, request: &RequestData) -> Option<Response> {
+/// The answer to a request whose path is [`under`] the Admin API's, or `None` to leave it to the
+/// Routes.
+pub(crate) fn answer(
+    live: &Arc<Live>,
+    admin: &AdminApi,
+    request: &RequestData,
+) -> Option<Response> {
     let head = &request.head;
-    // Express ignores case and a trailing slash.
-    let path = head.uri.path().to_ascii_lowercase();
-    let rest = path.strip_prefix(PREFIX)?;
-    let rest = rest.strip_suffix('/').unwrap_or(rest);
-    let admin = live.options.admin_api.as_ref()?;
+    // Express ignores case and a trailing slash. As sent, a variable's name keeps its case.
+    let sent = head.uri.path().get(PREFIX.len()..)?;
+    let sent = sent.strip_suffix('/').unwrap_or(sent);
+    let rest = sent.to_ascii_lowercase();
     let mut headers = HeaderMap::new();
     let allowed = cors(&mut headers, &admin.cors_origins, &head.headers);
     if head.method == Method::OPTIONS {
@@ -119,10 +123,7 @@ pub(crate) fn answer(live: &Arc<Live>, request: &RequestData) -> Option<Response
         method => method,
     };
     let ok = |headers, value: Value| send_json(StatusCode::OK, headers, &value);
-    // As sent, so that a variable's name keeps its case.
-    let sent = head.uri.path().get(PREFIX.len()..)?;
-    let sent = sent.strip_suffix('/').unwrap_or(sent);
-    let response = match (method, rest) {
+    let response = match (method, rest.as_str()) {
         ("GET", "") => ok(
             headers,
             json!({ "response": "Welcome to Mockoon's admin API. Check the documentation at \
