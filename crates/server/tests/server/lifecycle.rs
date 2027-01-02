@@ -256,7 +256,7 @@ async fn answered_first(slow_route: Value, slow: String, changes: Value) -> Stri
     )
     .await;
     assert_eq!(fast.text(), "here");
-    slow.await.expect("answers");
+    assert_eq!(slow.await.expect("answers").status, 200);
     let events = server.events.lock().expect("lock");
     let mut paths = events.iter().filter_map(|event| match event {
         Event::Transaction(transaction) => Some(transaction.path.clone()),
