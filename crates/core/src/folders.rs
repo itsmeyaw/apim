@@ -157,8 +157,8 @@ pub fn read_file(path: &Path) -> io::Result<Vec<u8>> {
 }
 
 /// Opens a file to read it, without waiting for the other end of a pipe or for a device, which are
-/// refused. With `links`, the path may be one or lead through them.
-pub(crate) fn open_at_once(file: &Path, links: bool) -> io::Result<File> {
+/// refused. With `follow_links`, the path may be one or lead through them.
+pub(crate) fn open_at_once(file: &Path, follow_links: bool) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
@@ -167,7 +167,7 @@ pub(crate) fn open_at_once(file: &Path, links: bool) -> io::Result<File> {
         let flags = libc::O_NONBLOCK | libc::O_NOCTTY;
         // No part of the path may be a link, which leaves `open_and_compare` nothing to find.
         #[cfg(target_os = "macos")]
-        let flags = if links {
+        let flags = if follow_links {
             flags
         } else {
             flags | libc::O_NOFOLLOW_ANY
@@ -175,7 +175,7 @@ pub(crate) fn open_at_once(file: &Path, links: bool) -> io::Result<File> {
         options.custom_flags(flags);
     }
     #[cfg(not(target_os = "macos"))]
-    let _ = links;
+    let _ = follow_links;
     let opened = options.open(file)?;
     // Asked of what was opened, as something else may take its place at any time.
     must_be_file(&opened)?;
