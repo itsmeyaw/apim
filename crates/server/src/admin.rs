@@ -24,7 +24,7 @@ use tokio::sync::mpsc;
 use tokio::time::{Instant, interval_at};
 
 use crate::query;
-use crate::request_data::RequestData;
+use crate::request_data::{RequestData, query_params};
 use crate::response::{self, BoxError, Response};
 use crate::server::Live;
 use crate::transaction::Transaction;
@@ -101,7 +101,7 @@ pub(crate) fn answer(live: &Arc<Live>, request: &RequestData) -> Option<Response
             response::empty(StatusCode::FORBIDDEN, headers)
         });
     }
-    let parameters = query::parse(head.uri.query().unwrap_or(""));
+    let parameters = query_params(head.uri.query().unwrap_or(""));
     let provided = bearer(&head.headers).or_else(|| {
         // Browsers cannot set headers on an event stream.
         let events = head.method == Method::GET && head.uri.path() == "/mockoon-admin/events";
