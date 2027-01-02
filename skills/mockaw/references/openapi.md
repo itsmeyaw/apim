@@ -36,7 +36,8 @@ interface: set `"127.0.0.1"`, or start with `--hostname 127.0.0.1`.
 `import` and `start` warn on stderr, one line for each kind: Responses with an empty body although
 the specification describes one; examples with `externalValue`, which is not fetched; examples
 without a value; examples over the 100; other media types with examples; and status codes that are
-not a number, such as `2XX`. Read these lines, then add what is missing to the Environment File.
+not a number, such as `2XX`. Over MCP, `get_mock` and `start_mock` give them as `warnings`. Read
+these lines, then add what is missing to the Environment File.
 
 ## Choose between the Responses
 

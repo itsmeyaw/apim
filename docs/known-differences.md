@@ -42,6 +42,11 @@ says that it is one and to run `import` first, where Mockoon lists the propertie
   Environment Files of the newest format, and the command that lists them. It starts all the same,
   and writes nothing else to stdout or to its log file.
 - `import` says on stderr how many Routes it wrote and under which prefix.
+- `start`, `import` and `export` say on stderr which invalid values of an Environment File they
+  replaced, such as a port that is not a number: the first ten, and how many more. What was missing
+  is counted in one line.
+- An Environment File is told from its content, whatever its name ends in. Mockoon reads a `.yaml` or
+  `.yml` file as a specification only, and tries every file as a specification first.
 - `validate --json` prints the result as one JSON document, and goes on to the next file
   when one cannot be read. A path given to `validate` has to be valid UTF-8.
 
@@ -307,7 +312,9 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
 - One response of a specification gives at most 100 of its `examples`; the rest are left out and
   counted in a warning. Mockoon takes them all.
 - `import` and `start` say on stderr which Responses have an empty body although the specification
-  describes one, and which examples and status codes were left out.
+  describes one, and which examples and status codes were left out. The result of an `mcp` tool says
+  so as well.
+- The app says in a notice above the Environment what an import or reimport left out.
 
 ## OpenAPI export
 
@@ -366,7 +373,10 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
 - A tool refuses an argument that it does not have, and names it. `null` for an optional argument
   is the same as leaving it out.
 - A message of more than 4 MiB ends the program.
-- No tool reads a file over 64 MiB. `list_mocks` names those it leaves out.
+- No tool reads a file over 64 MiB, also not one that a specification refers to. `list_mocks` names
+  those it leaves out.
+- `get_mock` and `start_mock` say what the import of a specification left out, and which values of
+  an Environment File were replaced (`warnings`).
 - `get_guide` gives the guide of `mockaw skill`, and the server's `instructions` point to it.
 - Cloud tools are left out.
 
