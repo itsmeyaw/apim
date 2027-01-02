@@ -26,6 +26,7 @@ use crate::query::parse_int;
 use crate::request_data::RequestData;
 use crate::response::encode_url;
 use crate::server::Live;
+use crate::shown_url::{as_read, callback_url};
 use crate::template::Scope;
 use crate::transaction::{self, Headers, MAX_STORED_BODY, Transaction};
 
@@ -107,6 +108,8 @@ struct Call {
     method: Method,
     /// As rendered; it may not be a URL at all.
     url: String,
+    /// The same without a user name and password.
+    shown_url: String,
     headers: HeaderMap,
     body: Option<Bytes>,
     /// What the record shows as the body.
@@ -227,7 +230,8 @@ impl Job {
         if body > MAX_PENDING_KIB as usize * 1024 {
             return report(&self.shared, too_large(self.callback()));
         }
-        let Some(_held) = self.live.callbacks.hold(call.url.len() + body) else {
+        let urls = call.url.len() + call.shown_url.len();
+        let Some(_held) = self.live.callbacks.hold(urls + body) else {
             return report(&self.shared, not_sent(self.callback()));
         };
         sleep(self.latency).await;
@@ -259,10 +263,14 @@ impl Job {
         let url = self
             .render(&callback.uri, request)
             .map_err(|error| failed(&error))?;
-        let url = if url.starts_with('/') {
-            self.own_url(&url)
+        let (url, shown_url) = if url.starts_with('/') {
+            let own = self.own_url();
+            // Each on its own: joined, a password in the path looks like a part of it.
+            let shown = format!("{}{}", callback_url(&own), callback_url(&url));
+            (own + &url, shown)
         } else {
-            url.into_owned()
+            let shown = callback_url(&url).into_owned();
+            (url.into_owned(), shown)
         };
         let mut headers = HeaderMap::new();
         set_headers(&mut headers, &callback.headers, &|value| {
@@ -304,6 +312,7 @@ impl Job {
         Ok(Call {
             method,
             url,
+            shown_url,
             headers,
             body,
             shown,
@@ -321,7 +330,7 @@ impl Job {
     }
 
     /// Where a URL that starts with `/` leads: this server, or the public base URL.
-    fn own_url(&self, path: &str) -> String {
+    fn own_url(&self) -> String {
         let base = self.live.options.public_base_url.clone();
         let base = base.unwrap_or_else(|| {
             let scheme = if self.shared.environment.tls_options.enabled {
@@ -333,9 +342,9 @@ impl Job {
         });
         let prefix = self.shared.environment.endpoint_prefix.trim_matches('/');
         if prefix.is_empty() {
-            format!("{base}{path}")
+            base
         } else {
-            format!("{base}/{prefix}{path}")
+            format!("{base}/{prefix}")
         }
     }
 
@@ -394,7 +403,7 @@ impl Job {
     /// Keeps the Transaction and tells the owner.
     fn record(&self, call: Call, duration: Duration, answered: Result<Answer, String>) {
         let callback = self.callback();
-        let url = redacted(&call.url);
+        let url = call.shown_url;
         let (status, headers, body, length) = match answered {
             Ok(answer) => {
                 let status = answer.status.as_u16();
@@ -415,7 +424,7 @@ impl Job {
             time: SystemTime::now(),
             duration,
             method: call.method.as_str().to_owned(),
-            path: url.into_owned(),
+            path: url,
             query,
             request_headers: Headers::new(&call.headers),
             request_body: shown.map(|shown| {
@@ -467,36 +476,18 @@ fn multipart(file: &[u8]) -> (HeaderValue, Bytes) {
     (content_type, body.into())
 }
 
-/// The URL without a user name or password in it.
-fn redacted(url: &str) -> Cow<'_, str> {
-    let Some((scheme, rest)) = url.split_once("://") else {
-        return Cow::Borrowed(url);
-    };
-    let end = rest.find(['/', '\\', '?', '#']).unwrap_or(rest.len());
-    match rest[..end].rfind('@') {
-        Some(at) => Cow::Owned(format!("{scheme}://[REDACTED]{}", &rest[at..])),
-        None => Cow::Borrowed(url),
-    }
-}
-
 /// The URL as `fetch` would request it: what may not stand in one is percent-encoded.
-fn target(url: &str) -> Result<Uri, String> {
-    let cleaned: String = url
-        .trim_matches(|c: char| c <= ' ')
-        .chars()
-        .filter(|c| !matches!(c, '\t' | '\r' | '\n'))
-        .collect();
+/// A failure does not tell the URL.
+fn target(url: &str) -> Result<Uri, &'static str> {
+    let cleaned = as_read(url);
     let sent = cleaned.split('#').next().unwrap_or("");
     let uri = encode_url(sent).parse::<Uri>().ok();
     let uri = uri.filter(|uri| matches!(uri.scheme_str(), Some("http" | "https")));
     let Some(uri) = uri else {
-        return Err(format!("Invalid URL: {}", redacted(url)));
+        return Err("Invalid URL");
     };
     if uri.authority().is_some_and(|a| a.as_str().contains('@')) {
-        return Err(format!(
-            "Request cannot be constructed from a URL that includes credentials: {}",
-            redacted(url)
-        ));
+        return Err("Request cannot be constructed from a URL that includes credentials");
     }
     Ok(uri)
 }
@@ -509,7 +500,7 @@ pub fn callback_path(url: &str) -> Option<String> {
 
 /// Sends the request and follows redirects, as Node's `fetch` does.
 async fn exchange(client: &HttpClient<Full<Bytes>>, call: &Call) -> Result<Answer, String> {
-    let mut uri = target(&call.url)?;
+    let mut uri = target(&call.url).map_err(|problem| format!("{problem}: {}", call.shown_url))?;
     let mut method = call.method.clone();
     let mut headers = call.headers.clone();
     let mut body = call.body.clone();

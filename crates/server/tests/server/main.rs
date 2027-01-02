@@ -12,6 +12,7 @@ mod replacing;
 mod responses;
 mod routing;
 mod rules;
+mod shown_urls;
 mod specification;
 mod streaming;
 mod support;
