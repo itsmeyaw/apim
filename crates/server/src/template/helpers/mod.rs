@@ -44,10 +44,8 @@ pub(crate) struct Block<'a> {
 }
 
 /// Helpers that look at the items of a list and not at what is in them.
-const SHALLOW: [&str; 11] = [
+const SHALLOW: [&str; 9] = [
     "array",
-    "filter",
-    "find",
     "len",
     "lookup",
     "objectPath",
@@ -59,12 +57,15 @@ const SHALLOW: [&str; 11] = [
 ];
 
 impl<'a> Args<'a> {
-    /// How much the Helper looks through. What a block renders is not known yet.
-    pub(crate) fn size(&self) -> usize {
-        let shallow = self.block.is_some() || SHALLOW.contains(&self.name);
-        let size = if shallow { Value::weight } else { Value::size };
-        let values = self.values.iter().chain(self.hash.values());
-        values.map(size).fold(0, usize::saturating_add)
+    /// Whether what the Helper looks through fits into `room`. What a block renders is not known
+    /// yet.
+    pub(crate) fn fit(&self, mut room: usize) -> bool {
+        let mut values = self.values.iter().chain(self.hash.values());
+        if self.block.is_some() || SHALLOW.contains(&self.name) {
+            values.map(Value::weight).sum::<usize>() <= room
+        } else {
+            values.all(|value| value.fits(&mut room))
+        }
     }
 
     fn count(&self) -> usize {

@@ -79,6 +79,7 @@ pub(super) fn bounded(render: &mut Render<'_>, count: f64) -> Result<usize, Fail
     )]
     let count = count.max(0.0).ceil() as usize;
     render.charge(count.saturating_mul(8))?;
+    render.ask(count)?;
     Ok(count)
 }
 

@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use indexmap::IndexMap;
 
-use super::fake::Rng;
+use super::fake::{Fail, Rng};
 use super::helpers::{self, Args, Block};
 use super::lexer::Path;
 use super::parser::{Call, Expression, Node, Template};
@@ -41,6 +41,8 @@ pub(super) struct Render<'a> {
     /// Since when it holds its worker. `None` while it is off the worker, and for a Template
     /// without a loop, which stays there.
     on_worker: Option<Instant>,
+    /// The items and characters that the Faker method being run was asked for.
+    asked: usize,
     /// How often it has moved off its worker, so that a loop sees when something in it had to.
     moves: usize,
 }
@@ -108,6 +110,7 @@ impl<'a> Render<'a> {
             steps: 0,
             work: 0,
             on_worker: None,
+            asked: 0,
             moves: 0,
         }
     }
@@ -170,7 +173,13 @@ impl<'a> Render<'a> {
 
     /// Runs `work`, which looks through all of `value`, off the worker if that is long.
     pub(super) fn through<T>(&mut self, value: &Value, work: impl FnOnce(&mut Self) -> T) -> T {
-        let large = self.is_large(|| value.size());
+        let large = self.is_large(|mut room| value.fits(&mut room));
+        self.off_worker_if(large, work)
+    }
+
+    /// Runs `work`, which makes `size` bytes, off the worker if that is long.
+    pub(super) fn making<T>(&mut self, size: usize, work: impl FnOnce(&mut Self) -> T) -> T {
+        let large = self.is_large(|room| size <= room);
         self.off_worker_if(large, work)
     }
 
@@ -179,9 +188,36 @@ impl<'a> Render<'a> {
         self.through(value, |_| value.to_json(0, MAX_OUTPUT))
     }
 
-    /// Whether looking through this much is too long for the worker.
-    fn is_large(&self, size: impl FnOnce() -> usize) -> bool {
-        self.on_worker.is_some() && size() > WORKER_SIZE
+    /// Runs a Faker method. It starts over off the worker if it is asked for too much, which only
+    /// the method itself can tell.
+    pub(super) fn faking<T>(
+        &mut self,
+        method: impl Fn(&mut Self) -> Result<T, Fail>,
+    ) -> Result<T, Fail> {
+        let (rng, steps, work) = (self.rng.clone(), self.steps, self.work);
+        self.asked = 0;
+        let result = method(self);
+        if result.is_ok() || !self.is_large(|room| self.asked <= room) {
+            return result;
+        }
+        // The same random values as without the first try.
+        self.rng = rng.or_else(|| self.rng.as_ref().map(Rng::restarted));
+        (self.steps, self.work) = (steps, work);
+        self.off_worker(method)
+    }
+
+    /// Counts what a Faker method is asked for; an error stops one that goes on off the worker.
+    pub(super) fn ask(&mut self, amount: usize) -> Result<(), Error> {
+        self.asked = self.asked.saturating_add(amount);
+        if self.is_large(|room| self.asked <= room) {
+            return Err(Error::new("too much for the worker"));
+        }
+        Ok(())
+    }
+
+    /// Whether something is too long for the worker, as it does not fit into the room given.
+    fn is_large(&self, fits: impl FnOnce(usize) -> bool) -> bool {
+        self.on_worker.is_some() && !fits(WORKER_SIZE)
     }
 
     fn off_worker_if<T>(&mut self, long: bool, work: impl FnOnce(&mut Self) -> T) -> T {
@@ -269,7 +305,7 @@ impl<'a> Render<'a> {
                     Value::Undefined | Value::Null if lone => Value::string(""),
                     value => value,
                 });
-                let large = self.is_large(|| value.weight());
+                let large = self.is_large(|room| value.weight() <= room);
                 return self.off_worker_if(large, |render| {
                     helpers::block_helper_missing(render, value, block)
                 });
@@ -305,7 +341,7 @@ impl<'a> Render<'a> {
             hash,
             block,
         };
-        let large = self.is_large(|| args.size());
+        let large = self.is_large(|room| args.fit(room));
         let result = self
             .off_worker_if(large, |render| helper(render, args))
             .map_err(|error| error.at(call.line))?;
@@ -438,15 +474,20 @@ mod tests {
     use super::*;
     use crate::template::{Seeds, Settings};
 
-    /// How often `source` moves off its worker. The Data Bucket `long` holds one long text.
-    fn moves(source: &str) -> usize {
+    /// What `source` gives, and how often it moves off its worker. The Data Bucket `long` holds one
+    /// long text and `short` a few words.
+    fn rendered(source: &str) -> (String, usize) {
         let long = json!({
             "uuid": "1f0a6a0e-8f9b-4a53-9a55-0d8f7a6c1b2e", "id": "long", "name": "long",
             "value": json!([["a".repeat(2 * WORKER_SIZE)]]).to_string(),
         });
+        let short = json!({
+            "uuid": "3f0a6a0e-8f9b-4a53-9a55-0d8f7a6c1b2e", "id": "short", "name": "short",
+            "value": r#"[{ "name": "Ada" }, { "name": "Grace" }]"#,
+        });
         let environment = json!({
             "uuid": "2f0a6a0e-8f9b-4a53-9a55-0d8f7a6c1b2e", "lastMigration": 33, "name": "test",
-            "port": 3000, "routes": [], "rootChildren": [], "data": [long],
+            "port": 3000, "routes": [], "rootChildren": [], "data": [long, short],
         });
         let environment = Environment::parse(&environment.to_string()).expect("environment");
         let settings = Settings {
@@ -460,14 +501,19 @@ mod tests {
         let templates = Templates::new(&environment.environment, settings, None);
         let mut render = Render::new(&templates, Scope::default());
         let template = Template::parse(source).expect("a Template");
-        render.template(&template).expect("renders");
-        render.moves
+        let text = render.template(&template).expect("renders");
+        (text, render.moves)
+    }
+
+    /// How often one call in a loop that runs once moves.
+    fn moves(call: &str) -> usize {
+        rendered(&format!("{{{{#repeat 1}}}}{{{{{call}}}}}{{{{/repeat}}}}")).1
     }
 
     #[test]
     fn nested_short_loops_that_add_up_move_once_for_each_level() {
         let short = "{{#repeat 5}}{{uuid}}{{/repeat}}";
-        let moves = moves(&format!("{{{{#repeat 5000}}}}{short}{{{{/repeat}}}}"));
+        let (_, moves) = rendered(&format!("{{{{#repeat 5000}}}}{short}{{{{/repeat}}}}"));
 
         assert!((1..=2).contains(&moves), "{moves}");
     }
@@ -478,16 +524,72 @@ mod tests {
             "join (dataRaw 'long')",
             "data 'long'",
             "dataRaw 'long' '$..*'",
+            "filter (dataRaw 'long') 1",
         ] {
-            assert!(
-                moves(&format!("{{{{#repeat 1}}}}{{{{{call}}}}}{{{{/repeat}}}}")) > 0,
-                "{call}"
-            );
+            assert!(moves(call) > 0, "{call}");
+        }
+    }
+
+    #[test]
+    fn a_helper_moves_when_it_is_asked_for_much() {
+        for call in [
+            "len (padStart 'x' 9000)",
+            "len (padEnd 'x' '9000')",
+            "len (faker 'string.alpha' 9000)",
+            "len (faker 'string.alpha' '9000')",
+            "len (faker 'string.alpha' length=9000)",
+            "len (faker 'string.alpha' length=(object min=9000 max=9001))",
+            "len (faker 'lorem.words' (object min=9000 max=9001))",
+            "len (faker 'internet.password' length=2000)",
+            "len (faker 'lorem.paragraphs' 1000)",
+            "len (faker 'helpers.fromRegExp' '[a-z]{9000}')",
+            "len (faker 'helpers.fake' (concat 'a {' '{string.alpha(9000)}' '}'))",
+            "len (faker 'helpers.uniqueArray' (split (padEnd '' 2000 'a ')) 1)",
+        ] {
+            assert!(moves(call) > 0, "{call}");
+        }
+    }
+
+    #[test]
+    fn a_helper_that_does_little_stays() {
+        for call in [
+            "int 1 100000",
+            "faker 'number.int' 100000",
+            "faker 'number.int' min=1 max=100000",
+            "faker 'finance.amount' min=1 max=100000",
+            "faker 'string.alpha' 10",
+            "len (padStart '7' 8)",
+            "len (filter (dataRaw 'short') (object name='Ada'))",
+        ] {
+            // On a busy machine the worker can stand still for so long that the loop moves.
+            assert!((0..20).any(|_| moves(call) == 0), "{call}");
+        }
+    }
+
+    #[test]
+    fn a_faker_method_that_moves_gives_the_same_values() {
+        for before in ["", "{{uuid}}"] {
+            let call = format!("{before}{{{{faker 'lorem.paragraphs' 1000}}}}{{{{uuid}}}}");
+
+            let (on, _) = rendered(&call);
+            let (off, moves) = rendered(&format!(
+                "{{{{#repeat 1 comma=false}}}}{call}{{{{/repeat}}}}"
+            ));
+
+            assert!(moves > 0);
+            assert!(on == off, "other values after {before:?}");
         }
     }
 
     #[test]
     fn a_template_without_a_loop_does_not_move() {
-        assert_eq!(moves("{{#if 1}}{{len (data 'long')}}{{/if}}"), 0);
+        for call in [
+            "data 'long'",
+            "padStart 'x' 9000",
+            "faker 'string.alpha' 9000",
+        ] {
+            let source = format!("{{{{#if 1}}}}{{{{len ({call})}}}}{{{{/if}}}}");
+            assert_eq!(rendered(&source).1, 0, "{call}");
+        }
     }
 }
