@@ -378,3 +378,34 @@ async fn a_request_from_before_a_change_leaves_the_broadcast_of_the_changed_rout
         assert_eq!(third.chunks(2).await, ["B;", "B;"], "{what}");
     }
 }
+
+#[tokio::test]
+async fn a_stop_or_a_change_before_the_stream_starts_gives_the_head_and_no_chunk() {
+    for mode in ["UNICAST", "BROADCAST"] {
+        let server = start(&[stream("s", mode, &["old;"])], json!({})).await;
+        let idle = tasks();
+        let mut client = Client::begin(server.address(), "/s").await;
+        let changed = environment(&[stream("s", mode, &["new;"])], json!({}));
+        server.server.update(changed, Vec::new()).expect("updates");
+        client.finish().await;
+        client.end().await;
+        let (head, chunks) = client.parts();
+        assert!(head.starts_with("http/1.1 200 ok"), "{mode}: {head}");
+        assert_eq!(chunks, [""], "{mode}");
+        drop(client);
+        until_tasks(idle).await;
+
+        let mut client = Client::begin(server.address(), "/s").await;
+        let rest = async {
+            client.finish().await;
+            client.end().await;
+        };
+        // The stop comes first: it is polled first, and tells of itself before it waits.
+        tokio::join!(server.server.stop(PATIENCE), rest);
+        let (head, chunks) = client.parts();
+        assert!(head.starts_with("http/1.1 200 ok"), "{mode}: {head}");
+        assert_eq!(chunks, [""], "{mode}");
+        drop(client);
+        until_tasks(0).await;
+    }
+}

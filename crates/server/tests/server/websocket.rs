@@ -879,3 +879,101 @@ async fn files_outside_the_allowed_folders_are_not_sent() {
         assert_eq!(closed(&mut client).await, None);
     }
 }
+
+#[tokio::test]
+async fn a_stop_or_a_change_closes_a_connection_whose_reply_waits() {
+    for stop in [false, true] {
+        let mut slow = response("late");
+        // Longer than the test may take.
+        slow["latency"] = json!(60_000);
+        let server = start(&[socket("slow", &[slow], json!({}))], json!({})).await;
+        let mut client = connect(server.address(), "/slow").await;
+        say(&mut client, "x").await;
+        let came = |event: &Event| matches!(event, Event::WebSocketMessage { .. });
+        let read = async {
+            while !server.events.lock().expect("lock").iter().any(came) {
+                yield_now().await;
+            }
+        };
+        timeout(PATIENCE, read).await.expect("is read");
+        if stop {
+            let (code, ()) = tokio::join!(closed(&mut client), server.server.stop(PATIENCE));
+            assert_eq!(code, Some(1001));
+        } else {
+            let changed = socket("slow", &[response("new")], json!({}));
+            let changed = environment(&[changed], json!({}));
+            server.server.update(changed, Vec::new()).expect("updates");
+            assert_eq!(closed(&mut client).await, Some(1012));
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_client_that_joins_during_a_change_leaves_the_broadcast_of_the_changed_route_alone() {
+    let broadcast = |place: &str| {
+        let body = format!("{place} {{{{queryParam 'x'}}}}");
+        environment(
+            &[socket("br", &[response(&body)], streaming("BROADCAST"))],
+            json!({}),
+        )
+    };
+    let (opened, mut waiting) = tokio::sync::mpsc::unbounded_channel();
+    let (release, released) = mpsc::channel::<()>();
+    let released = Mutex::new(released);
+    let connections = AtomicUsize::new(0);
+    let events = move |event| {
+        // The first client waits between its upgrade and its first look at the Route.
+        let first = || connections.fetch_add(1, Ordering::Relaxed) == 0;
+        if matches!(event, Event::WebSocketOpened(_)) && first() {
+            opened.send(()).expect("the test waits");
+            let released = released.lock().expect("lock");
+            // Over too when the test fails and drops `release`.
+            block_in_place(|| released.recv_timeout(PATIENCE).unwrap_or_else(drop));
+        }
+    };
+    let server = MockServer::start(broadcast("old"), Options::default(), events)
+        .await
+        .expect("starts");
+    let mut early = connect(server.address(), "/br?x=A").await;
+    let held = timeout(PATIENCE, waiting.recv()).await;
+    held.expect("in time").expect("is held");
+
+    server
+        .update(broadcast("new"), Vec::new())
+        .expect("updates");
+    let mut second = connect(server.address(), "/br?x=B").await;
+    assert_eq!(hear(&mut second).await, "new B");
+    release.send(()).expect("is held");
+
+    assert_eq!(closed(&mut early).await, Some(1012));
+    let mut third = connect(server.address(), "/br?x=C").await;
+    assert_eq!(hears(&mut third, 2).await, ["new B", "new B"]);
+}
+
+#[tokio::test]
+async fn a_reset_leaves_the_count_of_a_connection_as_it_is() {
+    // Chosen by number, as a sequence would start again by itself on a slow machine.
+    let [_, (mode, responses)] = positions();
+    let mut unicast = streaming("UNICAST");
+    unicast["responseMode"] = mode;
+    let sequential = json!({ "responseMode": "SEQUENTIAL" });
+    let routes = [
+        socket("uni", &responses, unicast),
+        socket("replies", &["a", "b", "c"].map(response), sequential),
+    ];
+    let server = start(&routes, json!({})).await;
+    let mut replied = connect(server.address(), "/replies").await;
+    assert_eq!(replies(&mut replied, &["x"]).await, ["a"]);
+    let mut streamed = connect(server.address(), "/uni").await;
+    assert_eq!(hears(&mut streamed, 2).await, ["first 1", "second 2"]);
+
+    server.server.reset().expect("resets");
+
+    assert_eq!(replies(&mut replied, &["x", "x"]).await, ["b", "c"]);
+    // The global variable starts again, the Responses do not.
+    let mut message = hear(&mut streamed).await;
+    while !message.ends_with(" 1") {
+        message = hear(&mut streamed).await;
+    }
+    assert_eq!(message, "later 1");
+}
