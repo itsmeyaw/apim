@@ -57,10 +57,7 @@ const TRIES: usize = 3;
 /// looked at, and only that one is read.
 pub fn read_real_file(file: &Path, largest: usize) -> io::Result<Option<Vec<u8>>> {
     for _ in 0..TRIES {
-        let opened = open_at_once(file)?;
-        if !opened.metadata()?.is_file() {
-            return Err(io::Error::other("it is not a file"));
-        }
+        let opened = open_at_once(file, false)?;
         if !is_at(&opened, file)? {
             continue;
         }
@@ -73,8 +70,17 @@ pub fn read_real_file(file: &Path, largest: usize) -> io::Result<Option<Vec<u8>>
     Err(io::Error::other("another file took its place"))
 }
 
-/// Opens a file to read it, without waiting for the other end of a pipe or for a device.
-fn open_at_once(file: &Path) -> io::Result<File> {
+/// What the file at `path` holds, also if that is a link. What is no file, such as a pipe, is an
+/// error and is not waited for.
+pub fn read_file(path: &Path) -> io::Result<Vec<u8>> {
+    let mut content = Vec::new();
+    open_at_once(path, true)?.read_to_end(&mut content)?;
+    Ok(content)
+}
+
+/// Opens a file to read it, without waiting for the other end of a pipe or for a device, which are
+/// refused. With `links`, the path may be one or lead through them.
+pub(crate) fn open_at_once(file: &Path, links: bool) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
@@ -83,10 +89,21 @@ fn open_at_once(file: &Path) -> io::Result<File> {
         let flags = libc::O_NONBLOCK | libc::O_NOCTTY;
         // No part of the path may be a link, which leaves `is_at` nothing to find.
         #[cfg(target_os = "macos")]
-        let flags = flags | libc::O_NOFOLLOW_ANY;
+        let flags = if links {
+            flags
+        } else {
+            flags | libc::O_NOFOLLOW_ANY
+        };
         options.custom_flags(flags);
     }
-    options.open(file)
+    #[cfg(not(target_os = "macos"))]
+    let _ = links;
+    let opened = options.open(file)?;
+    // Asked of what was opened, as something else may take its place at any time.
+    if !opened.metadata()?.is_file() {
+        return Err(io::Error::other("it is not a file"));
+    }
+    Ok(opened)
 }
 
 /// Whether `opened` is what is at `path` now, with no link on the way.

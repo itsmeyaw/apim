@@ -1065,6 +1065,43 @@ fn quitting_without_saving_leaves_the_queued_writes_undone() {
     assert_eq!(fs::read(&file).expect("the file"), before);
 }
 
+/// Nobody writes to the pipe, so who waits for it waits for ever.
+#[cfg(unix)]
+#[test]
+fn a_pipe_in_the_place_of_a_file_holds_up_no_other_write() {
+    use std::process::Command;
+
+    let folder = Folder::new();
+    let (mut rt, file) = shop_window(&folder);
+    pause(&mut rt);
+    let pipe = folder.0.join("pipe");
+    let made = Command::new("mkfifo").arg(&pipe).status();
+    assert!(made.expect("mkfifo").success());
+    fs::rename(&pipe, &file).expect("in its place");
+    // The watcher has it looked at.
+    pause(&mut rt);
+
+    edit_name(&mut rt, "Mine");
+    let mut light = rt.state.workspace.settings.clone();
+    light.theme = ThemeChoice::Light;
+    send(&mut rt, Action::Prefer(Box::new(light)));
+    let settings = folder.0.join("settings.json");
+    // Not `wait`: the window would wait for the writer when it is dropped.
+    for _ in 0..5 {
+        pause(&mut rt);
+    }
+    let written = fs::read_to_string(&settings).is_ok_and(|text| text.contains("light"));
+    if !written {
+        std::mem::forget(rt);
+        panic!("the writer is held up");
+    }
+    let problem = named(&rt.state, "Mine").save.problem.as_ref();
+    assert_eq!(
+        problem,
+        Some(&Problem::Failed("it is not a file".to_owned()))
+    );
+}
+
 #[test]
 fn a_change_that_cannot_be_served_stops_the_mock_server_and_says_why() {
     let folder = Folder::new();

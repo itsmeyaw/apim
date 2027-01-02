@@ -16,7 +16,7 @@ mod schema;
 
 pub use edit::{Place, Removed};
 pub use file::{OpenError, Opened, check};
-pub use folders::{APP_ID, app_data_folder, file_within, read_real_file};
+pub use folders::{APP_ID, app_data_folder, file_within, read_file, read_real_file};
 pub use known::{KnownFiles, MISSING, Stamp, fingerprint};
 pub use migrations::NEWEST as NEWEST_MIGRATION;
 pub use model::{

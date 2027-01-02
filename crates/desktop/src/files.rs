@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::{fs, io};
 
-use mockaw_core::{Environment, KnownFiles, Opened, Stamp, fingerprint};
+use mockaw_core::{Environment, KnownFiles, Opened, Stamp, fingerprint, read_file};
 use mockaw_server::recognize;
 
 use crate::state::{EnvironmentId, OnDisk, Problem};
@@ -47,7 +47,7 @@ impl Files {
     /// Compares a file with what was last read or written, without taking the new content as
     /// seen. `None` if the file cannot be read now: a later change or the next save tells more.
     pub(crate) fn check(&self, path: &Path) -> Option<OnDisk> {
-        let content = match fs::read(path) {
+        let content = match read_file(path) {
             Ok(content) => content,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Some(OnDisk::Gone),
             Err(_) => return None,

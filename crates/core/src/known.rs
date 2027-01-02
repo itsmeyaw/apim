@@ -3,12 +3,13 @@
 //! replacing is not found, and lost.
 
 use std::collections::HashMap;
-use std::fs::{self, File};
+use std::fs::File;
 use std::hash::{DefaultHasher, Hasher as _};
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use crate::folders::open_at_once;
 use crate::save::replace_file_if;
 
 /// Tells one content of a file from another: its length and a hash.
@@ -25,16 +26,14 @@ pub fn fingerprint(content: &[u8]) -> Stamp {
 
 /// The file at `path` and its length. `None` if nothing is there.
 fn open(path: &Path) -> io::Result<Option<(File, u64)>> {
-    match fs::metadata(path) {
-        // Asked before opening it, as that could block for a pipe.
-        Ok(found) if !found.is_file() => return Err(io::Error::other("it is not a file")),
-        Ok(_) => {}
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error),
+    match open_at_once(path, true) {
+        Ok(file) => {
+            let length = file.metadata()?.len();
+            Ok(Some((file, length)))
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
     }
-    let file = File::open(path)?;
-    let length = file.metadata()?.len();
-    Ok(Some((file, length)))
 }
 
 /// The fingerprint of a file of this length. If it grows meanwhile, no more is read than tells so.

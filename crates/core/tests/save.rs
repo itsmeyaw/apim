@@ -235,6 +235,12 @@ fn a_save_that_fails_leaves_what_is_known() {
 #[cfg(unix)]
 mod unix {
     use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::process::Command;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc::channel;
+    use std::thread;
+    use std::time::Duration;
 
     use super::*;
 
@@ -338,6 +344,39 @@ mod unix {
         let error = known.save(&path, b"mine", || Ok(true));
         error.expect_err("what is there cannot be shown");
         known.accept(&path).expect_err("nor be replaced");
+    }
+
+    /// Nobody writes to the pipe, so who waits for it waits for ever.
+    #[test]
+    fn a_pipe_that_takes_the_place_of_the_file_holds_up_no_look() {
+        let directory = Directory::new("known-pipe");
+        let [path, pipe, kept, next] =
+            ["env.json", "pipe", "kept", "next"].map(|name| directory.0.join(name));
+        fs::write(&path, "read").expect("write");
+        fs::hard_link(&path, &kept).expect("link");
+        let made = Command::new("mkfifo").arg(&pipe).status();
+        assert!(made.expect("mkfifo").success());
+        let over = Arc::new(AtomicBool::new(false));
+        let (ended, place) = (Arc::clone(&over), path.clone());
+        let swapping = thread::spawn(move || {
+            while !ended.load(Ordering::Relaxed) {
+                for from in [&pipe, &kept] {
+                    fs::hard_link(from, &next).expect("link");
+                    fs::rename(&next, &place).expect("rename");
+                }
+            }
+        });
+
+        let (done, looked) = channel();
+        thread::spawn(move || {
+            let known = KnownFiles::default();
+            let looks = (0..20_000).filter(|_| known.accept(&path).is_ok());
+            done.send(looks.count())
+        });
+        let looks = looked.recv_timeout(Duration::from_secs(30));
+        over.store(true, Ordering::Relaxed);
+        assert!(looks.expect("a look waits for the pipe") > 0);
+        swapping.join().expect("swapped");
     }
 
     #[test]
