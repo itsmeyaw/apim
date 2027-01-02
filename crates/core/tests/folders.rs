@@ -60,6 +60,35 @@ fn what_took_the_place_of_a_checked_file_is_not_read() {
     assert_eq!(error.to_string(), "it is not a file");
 }
 
+/// Opening a socket fails, and opening a terminal where there is none: neither is tried.
+#[cfg(target_os = "linux")]
+#[test]
+fn what_is_no_file_is_not_opened() {
+    // Not in the folder of the tests, as the path of a socket has to be short.
+    let folder = fs::canonicalize(std::env::temp_dir()).expect("is there");
+    let socket = folder.join(format!("mockaw-{}", std::process::id()));
+    let _listener = std::os::unix::net::UnixListener::bind(&socket).expect("binds");
+
+    for path in [&socket, Path::new("/dev/tty")] {
+        let error = read_real_file(path, 100).expect_err("not read");
+        assert_eq!(error.to_string(), "it is not a file", "{}", path.display());
+    }
+    fs::remove_file(socket).expect("removes");
+}
+
+#[test]
+fn a_file_without_read_permission_gives_the_usual_error() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let file = folders("permission").join("in/sub/file");
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).expect("sets");
+
+    // None for root, who may read it.
+    let usual = fs::read(&file).err().map(|error| error.to_string());
+    let error = read_real_file(&file, 100).err();
+    assert_eq!(error.map(|error| error.to_string()), usual);
+}
+
 /// Elsewhere the check takes more than one look, which such a program can hit.
 #[cfg(target_os = "linux")]
 #[test]

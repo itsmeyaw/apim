@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use mockaw_core::openapi::Document;
+use mockaw_core::read_real_file;
 use mockaw_server::reference_loader;
 use serde_json::{Value, json};
 use tokio::task::spawn_blocking;
@@ -23,7 +24,13 @@ async fn load(
     references: Vec<String>,
 ) -> Vec<Result<Document, String>> {
     let started = Instant::now().checked_sub(ago).expect("a time");
-    let mut load = reference_loader("api.json", "x".repeat(read), started, MAX_BYTES);
+    let mut load = reference_loader(
+        "api.json",
+        "x".repeat(read),
+        started,
+        MAX_BYTES,
+        read_real_file,
+    );
     spawn_blocking(move || references.iter().map(|r| load(None, r)).collect())
         .await
         .expect("loads")
@@ -66,7 +73,13 @@ async fn files_count_against_the_bytes_of_the_import() {
     let folder = fs::canonicalize(folder).expect("is there");
     let specification = folder.join("api.json").to_string_lossy().into_owned();
     let text = "x".repeat(MAX_BYTES - 1);
-    let mut load = reference_loader(&specification, text, Instant::now(), MAX_BYTES);
+    let mut load = reference_loader(
+        &specification,
+        text,
+        Instant::now(),
+        MAX_BYTES,
+        read_real_file,
+    );
 
     let refused = spawn_blocking(move || load(None, "pet.json"))
         .await
@@ -90,8 +103,20 @@ async fn a_document_over_the_size_for_one_is_not_loaded_from_a_url_either() {
     let url = |name| format!("http://{}/{name}", server.address());
     let (fits, large) = (url("fits"), url("large"));
     let text = |left: usize| "x".repeat(MAX_BYTES - left);
-    let mut ample = reference_loader("api.json", text(2 * LARGEST), Instant::now(), LARGEST);
-    let mut short = reference_loader("api.json", text(LARGEST - 1), Instant::now(), LARGEST);
+    let mut ample = reference_loader(
+        "api.json",
+        text(2 * LARGEST),
+        Instant::now(),
+        LARGEST,
+        read_real_file,
+    );
+    let mut short = reference_loader(
+        "api.json",
+        text(LARGEST - 1),
+        Instant::now(),
+        LARGEST,
+        read_real_file,
+    );
 
     let loaded =
         spawn_blocking(move || [ample(None, &large), ample(None, &fits), short(None, &large)]);
@@ -116,7 +141,13 @@ async fn nothing_is_read_twice_however_it_is_spelled() {
     let folder = fs::canonicalize(folder).expect("is there");
     let specification = folder.join("api.json").to_string_lossy().into_owned();
     let text = "the specification".to_owned();
-    let mut load = reference_loader(&specification, text, Instant::now(), MAX_BYTES);
+    let mut load = reference_loader(
+        &specification,
+        text,
+        Instant::now(),
+        MAX_BYTES,
+        read_real_file,
+    );
     let change = folder.clone();
 
     let loaded = spawn_blocking(move || {
@@ -150,7 +181,13 @@ async fn a_specification_from_a_url_is_not_fetched_again_for_itself() {
     let server = serving(0).await;
     let url = format!("HTTP://{}/pet", server.address());
     let text = "the specification".to_owned();
-    let mut load = reference_loader(&url, text.clone(), Instant::now(), MAX_BYTES);
+    let mut load = reference_loader(
+        &url,
+        text.clone(),
+        Instant::now(),
+        MAX_BYTES,
+        read_real_file,
+    );
 
     let itself = spawn_blocking(move || load(None, "pet")).await;
 
