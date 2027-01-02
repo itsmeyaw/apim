@@ -51,6 +51,8 @@ download_cli() {
 # put FILE TO: a program, replaced in one step, also while it runs.
 put() {
     mkdir -p "$(dirname "$2")"
+    # `cp` writes through a link that is left at that place.
+    rm -f "$2.new"
     cp "$1" "$2.new"
     chmod 755 "$2.new"
     mv -f "$2.new" "$2"

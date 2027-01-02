@@ -194,6 +194,18 @@ for foreign in file link dangling; do
     [ -x "$home/Applications/Mockaw.AppImage" ] || fail "no app"
 done
 
+case="a link left where a program is copied to"
+release 9.9.9
+machine Linux x86_64
+mkdir -p "$home/Applications" "$home/.local/share/mockaw-install"
+echo mine >"$home/mine"
+ln -s "$home/mine" "$home/Applications/Mockaw.AppImage.new"
+ln -s "$home/mine" "$home/.local/share/mockaw-install/mockaw.new"
+install
+succeeds
+same "$(cat "$home/mine")" mine
+same "$("$home/.local/bin/mockaw" --version)" "mockaw 9.9.9 linux-x64"
+
 case="another mockaw first on PATH"
 release 9.9.9
 machine Linux x86_64
