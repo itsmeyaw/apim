@@ -1,65 +1,28 @@
-//! Reading the files an `$ref` names.
+//! Finding the files an `$ref` names.
 
-use std::fs::{self, File};
-use std::io::{Error, ErrorKind, Read as _};
+use std::fs;
+use std::io::{Error, ErrorKind, Result};
 use std::path::{Path, PathBuf};
 
-use super::deref::Document;
-
-/// Loads the files that a specification at `specification` refers to, for [`super::import`].
+/// The file that `reference` leads to, with links followed, as written in the document at `from` or
+/// else in the specification. Read it with [`crate::read_real_file`].
 ///
-/// Only files under the folder of the specification are read, so that a specification from someone
-/// else cannot copy other files into the Environment. None of more than `largest` bytes is read.
-/// URLs are refused.
-pub fn file_loader(
-    specification: &Path,
-    largest: usize,
-) -> impl FnMut(Option<&str>, &str) -> Result<Document, String> + Send + use<> {
-    let specification = specification.to_owned();
-    move |from, reference| {
-        if reference.contains("://") || from.is_some_and(|from| from.contains("://")) {
-            return Err("URLs are not supported yet".to_owned());
-        }
-        let path = locate(&specification, from.map(Path::new), reference);
-        let document = path.and_then(|path| read(&path, largest));
-        document.map_err(|error| error.to_string())
+/// `folder` is the one of the specification, and `from` was given by this function: the links of
+/// both were followed. Only files under that folder are given, so that a specification from someone
+/// else cannot copy other files into the Environment.
+pub fn referenced_file(folder: &Path, from: Option<&Path>, reference: &str) -> Result<PathBuf> {
+    let denied = |reason| Error::new(ErrorKind::PermissionDenied, reason);
+    if reference.contains("://") {
+        return Err(denied("URLs are not supported yet"));
     }
-}
-
-fn folder(file: &Path) -> std::io::Result<PathBuf> {
-    let folder = file.parent().filter(|p| !p.as_os_str().is_empty());
-    fs::canonicalize(folder.unwrap_or(Path::new(".")))
-}
-
-fn denied(reason: impl Into<String>) -> Error {
-    Error::new(ErrorKind::PermissionDenied, reason.into())
-}
-
-/// The file that `reference` leads to, if it may be read.
-fn locate(specification: &Path, from: Option<&Path>, reference: &str) -> std::io::Result<PathBuf> {
-    let beside = from.unwrap_or(specification);
-    let path = fs::canonicalize(folder(beside)?.join(reference))?;
-    if !path.starts_with(folder(specification)?) {
+    let beside = from.and_then(Path::parent).unwrap_or(folder);
+    let path = fs::canonicalize(beside.join(reference))?;
+    if !path.starts_with(folder) {
         return Err(denied("it is outside the folder of the specification"));
     }
-    // A pipe or a device could block or never end.
+    // Opening some devices does something.
     if !path.is_file() {
         return Err(denied("it is not a file"));
     }
     Ok(path)
-}
-
-fn read(path: &Path, largest: usize) -> std::io::Result<Document> {
-    let mut content = Vec::new();
-    // One byte more tells that there is more.
-    let most = (largest as u64).saturating_add(1);
-    File::open(path)?.take(most).read_to_end(&mut content)?;
-    if content.len() > largest {
-        return Err(denied(format!("it is larger than {} MiB", largest >> 20)));
-    }
-    let content = String::from_utf8(content);
-    Ok(Document {
-        content: content.map_err(|error| Error::new(ErrorKind::InvalidData, error))?,
-        location: path.to_string_lossy().into_owned(),
-    })
 }

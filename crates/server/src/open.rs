@@ -2,10 +2,11 @@
 //! printed here: who opens one decides what becomes of what was learned.
 
 use std::fs;
+use std::path::Path;
 use std::time::Instant;
 
 use mockaw_core::openapi::{self, ImportError, LoadReference, is_specification};
-use mockaw_core::{Environment, OpenError, Opened};
+use mockaw_core::{Environment, Explained, OpenError, Opened};
 
 use crate::client::fetch_text;
 use crate::specification::{MAX_BYTES, is_url, reference_loader};
@@ -20,8 +21,8 @@ pub struct OpenedFile {
     pub text: String,
     /// What the import left out of a specification, one line for each kind.
     pub left_out: Vec<String>,
-    /// What was replaced in an Environment File, worded for a person.
-    pub repairs: Vec<String>,
+    /// What was replaced in an Environment File.
+    pub repairs: Vec<Explained>,
 }
 
 impl OpenedFile {
@@ -61,7 +62,7 @@ pub enum OpenFailure {
 pub enum References {
     Ignored,
     Followed,
-    /// Followed, but to no file of more than so many bytes.
+    /// Followed, but to nothing of more than so many bytes.
     FollowedUpTo(usize),
 }
 
@@ -77,6 +78,16 @@ pub async fn read_text(from: &str, token: Option<&str>) -> Result<String, String
     }
 }
 
+/// `path` with the links and `..` of its folder followed. If the file is a link itself, references
+/// still start from where that is.
+fn in_real_folder(path: &str) -> Option<String> {
+    let path = Path::new(path);
+    let folder = path.parent()?;
+    let folder = Path::new(".").join(folder);
+    let real = fs::canonicalize(folder).ok()?.join(path.file_name()?);
+    real.to_str().map(str::to_owned)
+}
+
 /// Opens what is at a path or a URL, see [`read_text`] and [`open_text`].
 pub async fn open(
     from: &str,
@@ -85,15 +96,17 @@ pub async fn open(
 ) -> Result<OpenedFile, OpenFailure> {
     let started = Instant::now();
     let text = read_text(from, token).await;
+    let real = (!is_url(from)).then(|| in_real_folder(from)).flatten();
     parse(
-        from,
+        real.as_deref().unwrap_or(from),
         text.map_err(OpenFailure::Unreadable)?,
         references,
         started,
     )
 }
 
-/// Opens `text`, which was read from the path or URL `from`.
+/// Opens `text`, which was read from `from`: a URL, or a path with links and `..` followed, which
+/// is not done again, as the path may lead elsewhere since it was checked.
 ///
 /// Call it on a tokio runtime, from a thread that may wait: the import reads what a specification
 /// refers to.
@@ -132,7 +145,7 @@ fn parse(
         References::Followed => Some(MAX_BYTES),
         References::FollowedUpTo(largest) => Some(largest),
     };
-    let mut load = largest.map(|largest| reference_loader(from, text.len(), started, largest));
+    let mut load = largest.map(|largest| reference_loader(from, text.clone(), started, largest));
     let load = load.as_mut().map(|load| load as &mut LoadReference<'_>);
     match openapi::import(&text, load) {
         Ok(imported) => Ok(OpenedFile {

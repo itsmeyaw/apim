@@ -16,7 +16,7 @@ mod schema;
 
 pub use edit::{Place, Removed};
 pub use file::{OpenError, Opened, check};
-pub use folders::{APP_ID, app_data_folder, file_within};
+pub use folders::{APP_ID, app_data_folder, file_within, read_real_file};
 pub use known::{KnownFiles, MISSING, Stamp, fingerprint};
 pub use migrations::NEWEST as NEWEST_MIGRATION;
 pub use model::{
@@ -26,4 +26,4 @@ pub use model::{
 };
 pub use reimport::Reimport;
 pub use save::{replace_file, replace_file_with};
-pub use schema::{AS_WRITTEN, Problem, did_you_mean, json_schema, unknown_properties, was_missing};
+pub use schema::{AS_WRITTEN, Explained, Problem, did_you_mean, json_schema, unknown_properties};

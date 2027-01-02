@@ -375,8 +375,8 @@ Templates are read by our own engine, which follows handlebars.js 4.7.10 and Moc
 - A tool refuses an argument that it does not have, and names it. `null` for an optional argument
   is the same as leaving it out.
 - A message of more than 4 MiB ends the program.
-- No tool reads a file over 64 MiB, also not one that a specification refers to. `list_mocks` names
-  those it leaves out.
+- No tool reads a file over 64 MiB, also not one that a specification refers to, by path or by URL.
+  `list_mocks` names those it leaves out.
 - `get_mock` and `start_mock` say what the import of a specification left out, and which values of
   an Environment File were replaced (`warnings`).
 - `get_guide` gives the guide of `mockaw skill`, and the server's `instructions` point to it.

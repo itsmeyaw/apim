@@ -17,8 +17,8 @@ pub struct Opened {
     pub environment: Environment,
     /// What was wrong in the file and has been replaced by a default.
     pub repairs: Vec<String>,
-    /// The same, worded for a person: what was there and what is there now.
-    pub explained: Vec<String>,
+    /// The same, worded for a person.
+    pub explained: Vec<schema::Explained>,
     /// UUIDs of Routes an old file had switched off. The format no longer stores this.
     pub disabled_routes: Vec<String>,
     /// UUIDs of Folders an old file had collapsed. The format no longer stores this.
