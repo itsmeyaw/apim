@@ -14,7 +14,7 @@ use crate::Window;
 use crate::form::BodyField;
 use crate::motion::{self, side};
 use crate::state::{
-    Action, Document, Entry, HarExport, LogRow, Logs, LogsAction, Notice, OpenEnvironment, Server,
+    Action, Document, Entry, HarExport, LogRow, Logs, LogsAction, Notice, OpenEnvironment, Status,
     after_prefix, local_time,
 };
 use crate::theme::{Theme, naming, size, space, syntax};
@@ -1167,10 +1167,10 @@ fn first_step(window: &Window, environment: &OpenEnvironment, theme: &Theme) -> 
 /// What is shown before the first request.
 fn no_requests(window: &Window, environment: &OpenEnvironment, theme: &Theme) -> El {
     let k = &theme.kit;
-    let hint = if environment.server.is_up() || environment.server == Server::Starting {
-        "Send one to see it here."
-    } else {
-        "Start the Mock Server and send it one."
+    let hint = match environment.status() {
+        Status::Stopped | Status::Failed => "Start the Mock Server and send it one.".to_owned(),
+        Status::Stopping => Status::Stopping.sentence(),
+        _ => "Send one to see it here.".to_owned(),
     };
     let words = says("No requests yet", [muted(hint, theme)], theme);
     let step = first_step(window, environment, theme);

@@ -32,6 +32,11 @@ impl Status {
             Self::Failed => "Did not start",
         }
     }
+
+    /// What a Mock Server is doing, as a sentence.
+    pub fn sentence(self) -> String {
+        format!("The Mock Server is {}.", self.words().to_lowercase())
+    }
 }
 
 /// What the main control of a Mock Server is for. Of several Mock Servers, the first of these that
@@ -85,8 +90,7 @@ impl Control {
     }
 
     pub fn why_off(self) -> Option<String> {
-        let doing = self.doing?.words().to_lowercase();
-        Some(format!("The Mock Server is {doing}."))
+        self.doing.map(Status::sentence)
     }
 
     /// What a press does now.

@@ -78,7 +78,7 @@ pub enum ServerAction {
 
 impl OpenEnvironment {
     /// Whether a Mock Server is running or about to.
-    pub(super) fn serving(&self) -> bool {
+    pub fn serving(&self) -> bool {
         self.server.is_up() || self.server.is_starting()
     }
 
@@ -124,15 +124,19 @@ impl Workspace {
     }
 
     /// Why a browser cannot open the selected Route now.
-    pub fn route_closed(&self) -> Option<&'static str> {
+    pub fn route_closed(&self) -> Option<String> {
         let environment = self.selected_environment()?;
         let route = environment.document()?.selected_route()?;
         match route.kind {
-            RouteType::Ws => Some("A browser cannot open a WebSocket."),
+            RouteType::Ws => Some("A browser cannot open a WebSocket.".to_owned()),
             RouteType::Http if !matches!(route.method, Method::Get | Method::All) => {
-                Some("A browser opens only what answers GET.")
+                Some("A browser opens only what answers GET.".to_owned())
             }
-            _ => (!environment.server.is_up()).then_some("Start the Mock Server first."),
+            _ if environment.server.is_up() => None,
+            _ => {
+                let off = environment.control()?.why_off();
+                Some(off.unwrap_or_else(|| "Start the Mock Server first.".to_owned()))
+            }
         }
     }
 

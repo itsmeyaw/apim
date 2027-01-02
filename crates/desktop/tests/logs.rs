@@ -1825,3 +1825,27 @@ fn record_picked_in_the_menu_while_the_server_stops_records() {
     get(port(&rt.state, "Mock"), "/new");
     wait(&mut rt, "the request", |w| listed(w) > 0);
 }
+
+#[test]
+fn logs_say_to_start_the_mock_server_only_when_that_can_be_done() {
+    let folder = Folder::new();
+    let file = folder.environment("mock.json", &environment("Mock", 0, &[]));
+    let mut rt = started(&folder, &[&file], &[]);
+    show_logs(&mut rt);
+    let to_start = "Start the Mock Server and send it one.";
+    for (server, words) in [
+        (Server::Stopped, to_start),
+        (Server::Starting, "Send one to see it here."),
+        (Server::Running { port: 3000 }, "Send one to see it here."),
+        (Server::Stopping, "The Mock Server is stopping."),
+        (Server::Failed("no".to_owned()), to_start),
+    ] {
+        let at = format!("{server:?}");
+        rt.update(|window, _| window.workspace.environments[0].server = server);
+        settle(&mut rt);
+        let shown = shown(&rt);
+        assert!(shown.contains(words), "{at}: {shown}");
+        assert_eq!(shown.contains(to_start), words == to_start, "{at}");
+        assert_eq!(has(&rt, "start-from-logs"), words == to_start, "{at}");
+    }
+}
