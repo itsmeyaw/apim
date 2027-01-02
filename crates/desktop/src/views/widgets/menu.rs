@@ -1,6 +1,6 @@
 //! Menus, which open at the pointer or under the button that was pressed.
 
-use rune::{El, PointerPress, el, memo};
+use rune::{El, Icon, PointerPress, Tx, el, memo};
 use rune_kit::{Kit, Menu, MenuItem};
 
 use crate::Window;
@@ -24,17 +24,11 @@ pub(crate) struct OpenMenu<'a> {
     /// What a screen reader calls it.
     pub(crate) label: &'a str,
     pub(crate) at: &'a MenuAt,
-    pub(crate) close: fn(&mut Window),
 }
 
 /// Shows a menu with its items in `groups`.
 pub(crate) fn menu(
-    OpenMenu {
-        key,
-        label,
-        at,
-        close,
-    }: OpenMenu<'_>,
+    OpenMenu { key, label, at }: OpenMenu<'_>,
     groups: Vec<Vec<MenuItem>>,
     k: &Kit,
     layer: &mut Vec<El>,
@@ -55,7 +49,7 @@ pub(crate) fn menu(
         .min_width(LEAST)
         .open(true)
         .label(label)
-        .on_close(close);
+        .on_close(|window: &mut Window| window.menu = None);
     let mut menu = match at {
         MenuAt::Pointer(_) => menu.gutter(0.0),
         MenuAt::Button(button) => menu.focus_return(button.clone()),
@@ -69,4 +63,18 @@ pub(crate) fn menu(
     let below = layer.len();
     menu.build_overlay(k, layer);
     motion::menus(layer, below);
+}
+
+/// An item that closes the menu and does what `run` says.
+pub(crate) fn menu_item(
+    label: &str,
+    icon: &'static Icon,
+    run: impl Fn(&mut Window, &mut Tx) + 'static,
+) -> MenuItem {
+    MenuItem::new(label)
+        .icon(icon)
+        .on_select_tx(move |window: &mut Window, tx: &mut Tx| {
+            window.menu = None;
+            run(window, tx);
+        })
 }

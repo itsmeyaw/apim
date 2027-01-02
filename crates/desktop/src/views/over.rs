@@ -1,5 +1,5 @@
 //! What lies over the window: its dialogs. What is drawn, and whether commands and dropped files
-//! have to wait, both follow from [`dialogs`].
+//! have to wait, both follow from [`dialogs`]. The menu that is open is in [`Window`].
 
 use rune::El;
 use rune_kit::{Dialog, IconButtonVariant};
@@ -134,8 +134,8 @@ mod tests {
         Remembered, SaveAction, UpdateAction, View, Workspace,
     };
     use crate::views::commands::{self, COMMANDS, Command};
-    use crate::views::{openapi, preferences};
-    use crate::{Listing, Window};
+    use crate::views::{About, MenuAt, openapi, preferences};
+    use crate::{Listing, Menu, MenuTarget, Window};
 
     /// Two Environments with values that were replaced. The first is selected and has a Route.
     fn workspace() -> Workspace {
@@ -343,6 +343,27 @@ mod tests {
         let first = rt.state.workspace.selected;
         run(&mut rt, Command::NextEnvironment);
         assert_ne!(rt.state.workspace.selected, first);
+    }
+
+    #[test]
+    fn every_command_closes_the_menu() {
+        let mut rt = window();
+        rt.update(|window, tx| {
+            let menus = [
+                Menu::Routes(MenuTarget::Add),
+                Menu::Part(About::Response),
+                Menu::Files,
+                Menu::Environment(id(window, 0)),
+                Menu::Tabs,
+                Menu::Setup,
+                Menu::Logs(None),
+            ];
+            for menu in menus {
+                window.menu = Some((menu.clone(), MenuAt::Button("any".to_owned())));
+                commands::run(window, Command::StartStopAll, tx);
+                assert!(window.menu.is_none(), "{menu:?}");
+            }
+        });
     }
 
     #[test]

@@ -10,7 +10,6 @@ use rune_kit::code_editor::CodeEditor;
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, MenuItem};
 use serde_json::Value;
 
-use crate::Window;
 use crate::form::BodyField;
 use crate::motion::{self, side};
 use crate::state::{
@@ -21,12 +20,13 @@ use crate::theme::{Theme, naming, size, space, syntax};
 use crate::views::commands::Command;
 use crate::views::widgets::{
     Copy, MenuAt, OpenMenu, at, blank, caret, copy, copy_icon_of, copy_line, input, lucide, menu,
-    more, parts, says, with_keys,
+    menu_item, more, parts, says, with_keys,
 };
 use crate::views::{
     ROW_PADDING, Widths, beside, centered, library, marked, muted, pane_header, pane_title,
     scrolling, scrolling_within, send, socket_log,
 };
+use crate::{Menu, Window};
 
 const LIST: &str = "log-list";
 /// A row of two lines.
@@ -218,20 +218,6 @@ fn export(window: &mut Window, only: Option<&str>, sensitive: bool, tx: &mut Tx)
     }
 }
 
-/// An item of the menu of the Logs view, which closes it.
-fn menu_item(
-    label: &str,
-    icon: &'static Icon,
-    run: impl Fn(&mut Window, &mut Tx) + 'static,
-) -> MenuItem {
-    MenuItem::new(label)
-        .icon(icon)
-        .on_select_tx(move |window: &mut Window, tx: &mut Tx| {
-            window.logs_menu = None;
-            run(window, tx);
-        })
-}
-
 /// The two ways to export every kept request, or the one in the row `only`.
 fn exports([plain, sensitive]: [&str; 2], only: Option<&str>) -> Vec<MenuItem> {
     let item = |label: &str, sensitive: bool| {
@@ -312,9 +298,9 @@ fn one_items(logs: &Logs, id: &str, at: &MenuAt) -> Vec<Vec<MenuItem>> {
         .collect()
 }
 
-/// The menu at `window.logs_menu`.
+/// The menu of a request or of all.
 fn show_menu(window: &Window, logs: &Logs, theme: &Theme, layer: &mut Vec<El>) {
-    let Some((only, at)) = &window.logs_menu else {
+    let Some((Menu::Logs(only), at)) = &window.menu else {
         return;
     };
     let (label, groups) = match only {
@@ -325,7 +311,6 @@ fn show_menu(window: &Window, logs: &Logs, theme: &Theme, layer: &mut Vec<El>) {
         key: "logs-menu",
         label,
         at,
-        close: |window| window.logs_menu = None,
     };
     menu(open, groups, &theme.kit, layer);
 }
@@ -334,7 +319,7 @@ fn show_menu(window: &Window, logs: &Logs, theme: &Theme, layer: &mut Vec<El>) {
 fn more_button((key, name): (&str, &str), only: Option<String>, k: &Kit) -> El {
     let at = MenuAt::Button(key.to_owned());
     let open = move |window: &mut Window, _: &mut Tx| {
-        window.logs_menu = Some((only.clone(), at.clone()));
+        window.menu = Some((Menu::Logs(only.clone()), at.clone()));
     };
     more(name.to_owned(), open, k).key(key)
 }
@@ -417,7 +402,7 @@ fn item(window: &Window, index: usize, theme: &Theme) -> El {
         Entry::Http(_) => {
             let id = listed.id.clone();
             content.on_secondary_press(move |window: &mut Window, at, _| {
-                window.logs_menu = Some((Some(id.clone()), MenuAt::Pointer(at)));
+                window.menu = Some((Menu::Logs(Some(id.clone())), MenuAt::Pointer(at)));
             })
         }
         Entry::Socket(_) => content,

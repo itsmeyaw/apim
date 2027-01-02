@@ -8,7 +8,6 @@ use mockaw_server::is_url;
 use rune::{El, FileDialogOptions, Icon, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Checkbox, CheckboxColors, Dialog, Kit, MenuItem};
 
-use crate::Window;
 use crate::state::{
     Action, Candidate, DiskAction, EnvironmentId, ImportStep, LibraryAction, Offer,
 };
@@ -16,6 +15,7 @@ use crate::theme::{Theme, space};
 use crate::views::commands::{self, Command};
 use crate::views::widgets::{self, MenuAt, OpenMenu, WIDER, Way, blank, logo, lucide, says, ways};
 use crate::views::{hint, muted, openapi, scrolling_rows, send};
+use crate::{Menu, Window};
 
 fn library(
     action: impl Fn() -> LibraryAction + 'static,
@@ -164,9 +164,9 @@ const IMPORT_MENU: [Choice; 3] = {
     ]
 };
 
-/// The menu at `window.files_menu`.
+/// The menu of Add or Import.
 pub(super) fn menu(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
-    let Some(at) = &window.files_menu else {
+    let Some((Menu::Files, at)) = &window.menu else {
         return;
     };
     let (label, ways) = match at {
@@ -186,7 +186,6 @@ pub(super) fn menu(window: &Window, theme: &Theme, layer: &mut Vec<El>) {
         key: "files-menu",
         label,
         at,
-        close: |window| window.files_menu = None,
     };
     widgets::menu(menu, vec![items.into()], &theme.kit, layer);
 }

@@ -38,7 +38,7 @@ pub(super) use icon::{
 pub(crate) use json::pretty;
 pub(super) use logo::logo;
 pub(crate) use menu::MenuAt;
-pub(super) use menu::{OpenMenu, menu};
+pub(super) use menu::{OpenMenu, menu, menu_item};
 pub(super) use number::{Number, number, number_lens};
 pub(super) use parts::{Part, parts};
 pub(super) use quiet::{documentation, quiet, quiet_select};

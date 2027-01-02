@@ -5,11 +5,11 @@ use rune::{El, Icon, Tx};
 use rune_kit::{Kit, MenuItem};
 
 use super::when;
-use crate::Window;
 use crate::state::{Action, Document, Edit, RuleChange, SendChange};
 use crate::views::widgets::{
     MenuAt, OpenMenu, at_end, delete_choice, in_row, lucide, menu, more_in_row,
 };
+use crate::{Menu, Window};
 
 /// What a menu is about.
 #[derive(Clone, Debug)]
@@ -24,7 +24,7 @@ pub(crate) enum About {
 
 /// Whether the menu of the button `key` is open.
 pub(super) fn is_open(window: &Window, key: &str) -> bool {
-    let menu = window.part_menu.as_ref();
+    let menu = window.menu.as_ref();
     menu.is_some_and(|(_, at)| matches!(at, MenuAt::Button(button) if button == key))
 }
 
@@ -33,7 +33,7 @@ pub(super) fn item_button(window: &Window, about: About, name: String, key: &str
     let shown = is_open(window, key);
     let at = MenuAt::Button(key.to_owned());
     let open = move |window: &mut Window, _: &mut Tx| {
-        window.part_menu = Some((about.clone(), at.clone()));
+        window.menu = Some((Menu::Part(about.clone()), at.clone()));
     };
     in_row(more_in_row(name, shown, open, k), key)
 }
@@ -44,7 +44,7 @@ fn choice(label: &str, icon: &'static Icon, off: Option<&str>, edit: Edit) -> Me
     match off {
         Some(why) => item.help(why).aria_disabled(true),
         None => item.on_select_tx(move |window: &mut Window, tx: &mut Tx| {
-            window.part_menu = None;
+            window.menu = None;
             window.dispatch(Action::Edit(edit.clone()), tx);
         }),
     }
@@ -180,7 +180,8 @@ pub(super) fn view(
     k: &Kit,
     layer: &mut Vec<El>,
 ) {
-    let (Some((about, at)), Some(response)) = (&window.part_menu, document.selected_response())
+    let (Some((Menu::Part(about), at)), Some(response)) =
+        (&window.menu, document.selected_response())
     else {
         return;
     };
@@ -206,7 +207,6 @@ pub(super) fn view(
         key: "part-menu",
         label,
         at,
-        close: |window| window.part_menu = None,
     };
     if let Some(groups) = groups {
         menu(open, groups, k, layer);

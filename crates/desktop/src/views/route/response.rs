@@ -6,7 +6,6 @@ use rune_kit::headless::filter_combobox_options;
 use rune_kit::{ComboboxOption, Kit, Select};
 
 use super::{About, callbacks, more, rules, settings, when};
-use crate::Window;
 use crate::motion;
 use crate::state::{Action, Document, Edit, HeaderList, ResponseField};
 use crate::theme::{Theme, naming, size, space};
@@ -19,6 +18,7 @@ use crate::views::widgets::{
     more_in_row, query, quiet,
 };
 use crate::views::{marked, muted, scrolling, send};
+use crate::{Menu, Window};
 
 /// The list of Responses is no higher than this, and scrolls. So much of a row is seen at its end
 /// that it shows that it goes on.
@@ -98,7 +98,7 @@ fn status_of(route: &Route, response: &RouteResponse) -> Option<u16> {
 fn open_menu(window: &mut Window, uuid: &str, at: MenuAt, tx: &mut Tx) {
     // The menu is about the one that is shown.
     window.dispatch(Action::SelectResponse(uuid.to_owned()), tx);
-    window.part_menu = Some((About::Response, at));
+    window.menu = Some((Menu::Part(About::Response), at));
 }
 
 /// The name of the selected Response, as a field.

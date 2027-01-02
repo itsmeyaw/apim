@@ -4,7 +4,6 @@ use mockaw_core::Route;
 use rune::{El, ScrollFade, Tx, col, el, memo, row, text};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit, MenuItem};
 
-use crate::Window;
 use crate::motion;
 use crate::state::{Action, Document, OpenEnvironment, View};
 use crate::theme::{Theme, naming, size, space};
@@ -12,6 +11,7 @@ use crate::views::commands::Command;
 use crate::views::routes::method_label;
 use crate::views::widgets::{MenuAt, OpenMenu, lucide, menu, on_hover, with_keys};
 use crate::views::{Widths, send};
+use crate::{Menu, Window};
 
 /// The tab of a Route gets no narrower than this. What does not fit then scrolls.
 const LEAST: f32 = 112.0;
@@ -198,12 +198,12 @@ fn open(document: &Document) -> impl Iterator<Item = &Route> {
 fn all(window: &Window, document: &Document, theme: &Theme, layer: &mut Vec<El>) -> El {
     let k = &theme.kit;
     let count = document.open.len();
-    if let Some(at) = &window.tabs_menu {
+    if let Some((Menu::Tabs, at)) = &window.menu {
         let item = |label: String, action: Action, selected: bool| {
             let action = std::cell::RefCell::new(Some(action));
             MenuItem::new(label).selected(selected).on_select_tx(
                 move |window: &mut Window, tx: &mut Tx| {
-                    window.tabs_menu = None;
+                    window.menu = None;
                     if let Some(action) = action.take() {
                         window.dispatch(action, tx);
                     }
@@ -222,7 +222,6 @@ fn all(window: &Window, document: &Document, theme: &Theme, layer: &mut Vec<El>)
             key: "open-routes-menu",
             label: "Open Routes",
             at,
-            close: |window| window.tabs_menu = None,
         };
         menu(open, groups, k, layer);
     }
@@ -232,7 +231,7 @@ fn all(window: &Window, document: &Document, theme: &Theme, layer: &mut Vec<El>)
         .role("button")
         .label(format!("All {count} open Routes"))
         .help("All open Routes")
-        .expanded(window.tabs_menu.is_some())
+        .expanded(matches!(window.menu, Some((Menu::Tabs, _))))
         .focusable(true)
         .h(size::CONTROL)
         .ml(space::NEAR)
@@ -242,7 +241,7 @@ fn all(window: &Window, document: &Document, theme: &Theme, layer: &mut Vec<El>)
         .radius(k.radius.md)
         .hover(k.c.hover)
         .on_press(|window: &mut Window| {
-            window.tabs_menu = Some(MenuAt::Button(MORE.to_owned()));
+            window.menu = Some((Menu::Tabs, MenuAt::Button(MORE.to_owned())));
         })
         .child(text(count.to_string()).font(k.ty.ui_medium).color(ink))
         .child(rune::icon(&lucide::CHEVRON_DOWN, size::ICON).color(ink))

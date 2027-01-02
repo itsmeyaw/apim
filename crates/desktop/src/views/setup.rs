@@ -12,7 +12,7 @@ use crate::views::widgets::{
     Lens, MenuAt, OpenMenu, at_end, delete_choice, input, lucide, menu, more, quiet,
 };
 use crate::views::{ROW_PADDING, group, marked, pane_header, pane_title, scrolling, send};
-use crate::{Tx, Window};
+use crate::{Menu, Tx, Window};
 
 /// The most points of width for the name of a Data Bucket or a Callback.
 const NAME: f32 = 384.0;
@@ -83,12 +83,12 @@ fn thing(shown: View, document: &Document) -> Option<Thing<'_>> {
 /// An item of the menu, which closes it.
 fn choice(label: &str, edit: Edit) -> MenuItem {
     MenuItem::new(label).on_select_tx(move |window: &mut Window, tx: &mut Tx| {
-        window.setup_menu = None;
+        window.menu = None;
         window.dispatch(Action::Edit(edit.clone()), tx);
     })
 }
 
-/// The menu at `window.setup_menu`, which is about the thing that is shown.
+/// The menu that is about the thing that is shown.
 fn show_menu(
     window: &Window,
     shown: View,
@@ -96,7 +96,7 @@ fn show_menu(
     theme: &Theme,
     layer: &mut Vec<El>,
 ) {
-    let (Some(at), Some(thing)) = (&window.setup_menu, thing(shown, document)) else {
+    let (Some((Menu::Setup, at)), Some(thing)) = (&window.menu, thing(shown, document)) else {
         return;
     };
     let step = |label: &str, down: bool| {
@@ -122,7 +122,6 @@ fn show_menu(
         key: "setup-menu",
         label: &format!("{} actions", thing.one),
         at,
-        close: |window| window.setup_menu = None,
     };
     menu(open, groups, &theme.kit, layer);
 }
@@ -157,7 +156,7 @@ pub(super) fn thing_header(
     // Its words, not its edge, are in line with what is under it.
     let field = col().w_full().max_w(NAME).ml(-space::NEAR).child(field);
     let open = |window: &mut Window, _: &mut Tx| {
-        window.setup_menu = Some(MenuAt::Button(MENU.to_owned()));
+        window.menu = Some((Menu::Setup, MenuAt::Button(MENU.to_owned())));
     };
     let more = more(format!("Actions for the {one} {called}"), open, k).key(MENU);
     pane_header(col().child(field), vec![more])
@@ -203,7 +202,7 @@ fn thing_line(
     line(key, name, selected, action, theme).on_secondary_press(
         move |window: &mut Window, at, tx: &mut Tx| {
             window.dispatch(select(), tx);
-            window.setup_menu = Some(MenuAt::Pointer(at));
+            window.menu = Some((Menu::Setup, MenuAt::Pointer(at)));
         },
     )
 }

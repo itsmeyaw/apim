@@ -58,7 +58,7 @@ const SANS: &str = if cfg!(target_os = "macos") {
     "Cantarell, Ubuntu, Noto Sans, DejaVu Sans, Liberation Sans"
 };
 
-/// What an open menu is about.
+/// What the menu of the list of Routes is about.
 #[derive(Clone, Debug)]
 enum MenuTarget {
     /// New Routes and Folders at the root.
@@ -67,10 +67,21 @@ enum MenuTarget {
     Row(String),
 }
 
-#[derive(Debug)]
-struct RowMenu {
-    target: MenuTarget,
-    at: MenuAt,
+/// The menu that is open.
+#[derive(Clone, Debug)]
+enum Menu {
+    Routes(MenuTarget),
+    /// Of a part of the Route editor.
+    Part(About),
+    /// Of Add or Import.
+    Files,
+    Environment(EnvironmentId),
+    /// Of all open Routes.
+    Tabs,
+    /// Of the Data Bucket or the Callback that is shown.
+    Setup,
+    /// Of this row of the Logs, or of all requests.
+    Logs(Option<String>),
 }
 
 /// The Folder whose name is being typed, and the name it had.
@@ -103,9 +114,8 @@ pub struct Window {
     /// The text in the editable fields.
     pub form: Form,
     background: Option<Background>,
-    menu: Option<RowMenu>,
-    /// The menu of a part of the Route editor, while it is open.
-    part_menu: Option<(About, MenuAt)>,
+    /// The menu that is open, and where. Every command closes it.
+    menu: Option<(Menu, MenuAt)>,
     /// What is being typed to find a Response, and when the last of it was.
     typed: Option<(String, f64)>,
     renaming: Option<Renaming>,
@@ -129,24 +139,14 @@ pub struct Window {
     find: TextEdit,
     /// Whether the list of Environments is in use with the pointer, and with the keyboard.
     list_in_use: [bool; 2],
-    /// The menu of Add or Import, while it is open.
-    files_menu: Option<MenuAt>,
-    /// The Environment whose menu is open, and where.
-    environment_menu: Option<(EnvironmentId, MenuAt)>,
     /// Where an `OpenAPI` specification is to be read from, while that is asked.
     specification: Option<Source>,
     /// The fields of the settings dialog, while it is open.
     preferences: Option<PreferenceFields>,
-    /// The menu of all open Routes, while it is open.
-    tabs_menu: Option<MenuAt>,
     /// Whether the last frame had room for the list of Routes beside a Route.
     list_beside: Cell<bool>,
     /// What the tabs of the open Routes do after the last thing done.
     tabs_move: motion::Tabs,
-    /// The menu of the Data Bucket or the Callback that is shown, while it is open.
-    setup_menu: Option<MenuAt>,
-    /// The menu of the Logs view: the row it is about, or all requests, and where it opened.
-    logs_menu: Option<(Option<String>, MenuAt)>,
     /// Which side of an exchange the Logs view shows, whichever request is selected.
     log_half: Half,
     log_side: Side,
@@ -173,7 +173,6 @@ impl Window {
             form: Form::default(),
             background: None,
             menu: None,
-            part_menu: None,
             typed: None,
             renaming: None,
             selects: HashMap::new(),
@@ -187,15 +186,10 @@ impl Window {
             listing: None,
             find: TextEdit::default(),
             list_in_use: [false; 2],
-            files_menu: None,
-            environment_menu: None,
             specification: None,
             preferences: None,
-            tabs_menu: None,
             list_beside: Cell::new(true),
             tabs_move: motion::Tabs::default(),
-            setup_menu: None,
-            logs_menu: None,
             log_half: Half::default(),
             log_side: Side::default(),
             confirm_export: None,

@@ -21,7 +21,7 @@ use crate::views::widgets::{
     in_row, input, late, lens, lucide, menu, more_in_row, says, ways, with_keys,
 };
 use crate::views::{RING, ROW_PADDING, adding, found_line, muted, scrolling, send};
-use crate::{MenuTarget, Renaming, RowMenu, Window};
+use crate::{Menu, MenuTarget, Renaming, Window};
 
 /// Points a Route moves to the right for each Folder around it.
 const INDENT: f32 = 16.0;
@@ -72,7 +72,7 @@ const KINDS: [(&str, RouteType, &rune::Icon, Command); 3] = [
 
 /// Opens the menu of a row, or of the Route that is shown.
 pub(super) fn open_menu(window: &mut Window, target: MenuTarget, at: MenuAt) {
-    window.menu = Some(RowMenu { target, at });
+    window.menu = Some((Menu::Routes(target), at));
 }
 
 /// The key of the row of a Route or Folder, which is what gets the focus.
@@ -406,8 +406,7 @@ fn route_item(
 
 /// Whether the menu of a row is open.
 fn has_menu(window: &Window, uuid: &str) -> bool {
-    let menu = window.menu.as_ref();
-    menu.is_some_and(|m| matches!(&m.target, MenuTarget::Row(row) if row == uuid))
+    matches!(&window.menu, Some((Menu::Routes(MenuTarget::Row(row)), _)) if row == uuid)
 }
 
 /// What the row of a Route or Folder shows. It is kept until `version` changes, which has to have
@@ -768,12 +767,11 @@ fn filter_field(window: &Window, k: &Kit) -> El {
 
 /// The menu of a row, or of the Route that is shown, while it is open.
 pub(super) fn row_menu(window: &Window, document: &Document, theme: &Theme, layer: &mut Vec<El>) {
-    if let Some(RowMenu { target, at }) = &window.menu {
+    if let Some((Menu::Routes(target), at)) = &window.menu {
         let open = OpenMenu {
             key: "route-menu",
             label: "Route actions",
             at,
-            close: |window| window.menu = None,
         };
         menu(open, entries(window, document, target), &theme.kit, layer);
     }
