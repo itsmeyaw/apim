@@ -5,7 +5,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::limit::{self, cut_strings};
-use super::schema::{array, kind, object, reads, told, uuid};
+use super::schema::{array, integer, kind, object, only, reads, told, uuid};
 use super::{Done, Mocks, Tool, arguments};
 
 /// How many requests each mock keeps, so that memory stays low.
@@ -31,7 +31,7 @@ pub(super) fn tool() -> Tool {
              first, each with the answer it got, as in the log: secret headers are \
              hidden. Each mock keeps its newest {KEPT}.",
         )),
-        input: object(
+        input: only(
             json!({
                 "uuid": uuid(),
                 "method": told("string", "Only requests with this method"),
@@ -40,8 +40,9 @@ pub(super) fn tool() -> Tool {
                     "Only requests to this path, such as /users/42, or answered by the Route \
                      with this path, such as /users/:id",
                 ),
-                "limit": told(
-                    "integer",
+                "limit": integer(
+                    0,
+                    None,
                     &format!("How many to give, at most {KEPT}; {GIVEN} without it"),
                 ),
             }),

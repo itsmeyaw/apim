@@ -44,7 +44,7 @@ struct Tool {
     input: Value,
     output: Value,
     annotations: Value,
-    /// Gets the arguments as they were sent.
+    /// Gets the arguments once [`schema::check`] has passed them.
     action: for<'a> fn(&'a mut Mocks, &'a Value) -> Answer<'a>,
 }
 
@@ -172,6 +172,9 @@ impl Mocks {
         // A call without arguments is one with none.
         let none = json!({});
         let given = if given.is_null() { &none } else { given };
+        if let Err(error) = schema::check(&tool.input, given) {
+            return Some(Err(format!("Invalid arguments: {error}")));
+        }
         Some((tool.action)(self, given).await)
     }
 

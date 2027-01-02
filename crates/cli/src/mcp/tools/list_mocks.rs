@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use mockaw_core::file_within;
 use serde_json::{Value, json};
 
-use super::schema::{array, kind, object, reads, told};
+use super::schema::{array, kind, object, only, reads, told};
 use super::{Done, Head, MAX_FILE, Mocks, TOO_LARGE, Tool, limit, read};
 
 pub(super) fn tool() -> Tool {
@@ -29,7 +29,7 @@ pub(super) fn tool() -> Tool {
              port and path, and OpenAPI specifications. Looks in the Mockaw app's \
              data folder and the folders given with --data-dir.",
         ),
-        input: object(json!({}), &[]),
+        input: only(json!({}), &[]),
         output: object(
             json!({ "mocks": array(&listed), "cut": told("string", "What was left out and why") }),
             &["mocks"],

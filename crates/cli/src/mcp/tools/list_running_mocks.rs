@@ -2,7 +2,7 @@
 
 use serde_json::json;
 
-use super::schema::{array, object, reads, running, told};
+use super::schema::{array, object, only, reads, running, told};
 use super::{Done, Mocks, Tool, limit};
 
 pub(super) fn tool() -> Tool {
@@ -12,7 +12,7 @@ pub(super) fn tool() -> Tool {
             "Lists the mock servers started in this session, with their UUID, name \
              and port.",
         ),
-        input: object(json!({}), &[]),
+        input: only(json!({}), &[]),
         output: object(
             json!({
                 "mocks": array(&running()),

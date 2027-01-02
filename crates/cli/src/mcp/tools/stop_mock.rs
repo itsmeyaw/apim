@@ -3,7 +3,7 @@
 use serde::Deserialize;
 use serde_json::json;
 
-use super::schema::{changes, kind, object, uuid};
+use super::schema::{changes, kind, object, only, uuid};
 use super::{Done, Mocks, Tool, arguments, stop_server};
 
 #[derive(Deserialize)]
@@ -15,7 +15,7 @@ pub(super) fn tool() -> Tool {
     Tool {
         name: "stop_mock",
         description: "Stops a mock server started in this session.".to_owned(),
-        input: object(json!({ "uuid": uuid() }), &["uuid"]),
+        input: only(json!({ "uuid": uuid() }), &["uuid"]),
         output: object(
             json!({ "uuid": kind("string"), "name": kind("string") }),
             &["uuid", "name"],

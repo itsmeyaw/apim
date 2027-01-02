@@ -3,7 +3,7 @@
 use serde::Deserialize;
 use serde_json::json;
 
-use super::schema::{kind, object, reads, told};
+use super::schema::{kind, object, only, reads, told};
 use super::{Done, Tool, arguments};
 use crate::skill;
 
@@ -19,7 +19,7 @@ pub(super) fn tool() -> Tool {
              Responses, Rules, Templates and Data Buckets. Read it before you write or \
              change a mock. Without a topic, the overview."
             .to_owned(),
-        input: object(
+        input: only(
             json!({
                 "topic": told(
                     "string",

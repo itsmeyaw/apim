@@ -8,7 +8,7 @@ use mockaw_server::{MockServer, Options};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::schema::{changes, data, kind, object, running, told};
+use super::schema::{changes, data, integer, kind, only, running, told};
 use super::{
     Done, Head, Loaded, Mocks, Running, Tool, arguments, fingerprint, get_requests, limit, shown,
 };
@@ -46,10 +46,14 @@ pub(super) fn tool() -> Tool {
              started too, and the result lists them. TLS without a certificate of its own uses \
              Mockaw's, one per installation, kept in ~/.mockaw/tls."
             .to_owned(),
-        input: object(
+        input: only(
             json!({
                 "data": data(),
-                "port": told("integer", "Port to use instead of the file's; 0 takes a free one"),
+                "port": integer(
+                    0,
+                    Some(u16::MAX),
+                    "Port to use instead of the file's; 0 takes a free one",
+                ),
             }),
             &["data"],
         ),

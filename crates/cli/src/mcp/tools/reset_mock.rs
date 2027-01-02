@@ -3,7 +3,7 @@
 use serde::Deserialize;
 use serde_json::json;
 
-use super::schema::{changes, kind, object, uuid};
+use super::schema::{changes, kind, object, only, uuid};
 use super::{Done, Mocks, Tool, arguments};
 
 #[derive(Deserialize)]
@@ -20,7 +20,7 @@ pub(super) fn tool() -> Tool {
              too, and requests still being answered are not added. Its file is not \
              changed."
             .to_owned(),
-        input: object(json!({ "uuid": uuid() }), &["uuid"]),
+        input: only(json!({ "uuid": uuid() }), &["uuid"]),
         output: object(
             json!({
                 "uuid": kind("string"),

@@ -6,7 +6,7 @@ use std::{fs, io};
 use serde::Deserialize;
 use serde_json::json;
 
-use super::schema::{changes, kind, object, told};
+use super::schema::{changes, integer, kind, object, only, told};
 use super::{Done, Mocks, Tool, arguments, fingerprint, shown};
 use crate::init;
 
@@ -25,7 +25,7 @@ pub(super) fn tool() -> Tool {
              CRUD Route /todos that refuses a new todo without a title. Change it \
              with set_response. A file that exists is never overwritten."
             .to_owned(),
-        input: object(
+        input: only(
             json!({
                 "data": told(
                     "string",
@@ -33,8 +33,9 @@ pub(super) fn tool() -> Tool {
                      Mockaw app's data folder or one given with --data-dir",
                 ),
                 "name": told("string", "Name of the mock"),
-                "port": told(
-                    "integer",
+                "port": integer(
+                    0,
+                    Some(u16::MAX),
                     &format!("Port the file names; {} without it", init::PORT),
                 ),
             }),

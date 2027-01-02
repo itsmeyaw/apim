@@ -7,7 +7,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::limit::{self, fit};
-use super::schema::{data, kind, method, object, path, reads, route, told};
+use super::schema::{data, kind, method, object, only, path, reads, route, told};
 use super::{Done, Mocks, Tool, arguments, fingerprint, routes};
 
 /// How many Data Buckets a summary names.
@@ -22,8 +22,7 @@ struct Get {
     method: Option<String>,
     path: Option<String>,
     route: Option<String>,
-    #[serde(default)]
-    summary: bool,
+    summary: Option<bool>,
 }
 
 pub(super) fn tool() -> Tool {
@@ -36,7 +35,7 @@ pub(super) fn tool() -> Tool {
              is given as the Environment it becomes. TLS passphrase and proxy \
              credentials are hidden.",
         ),
-        input: object(
+        input: only(
             json!({
                 "data": data(),
                 "method": method(),
@@ -150,6 +149,7 @@ fn shown(kind: &str, value: &Value, cut: Option<String>) -> Result<Done, String>
 
 fn get(mut environment: Environment, asked: &Get) -> Result<Done, String> {
     hide_passwords(&mut environment);
+    let short = asked.summary.unwrap_or_default();
     let cut = "Long texts are cut to keep the result small.";
     let route = match (&asked.method, &asked.path) {
         (Some(method), Some(path)) => {
@@ -174,7 +174,7 @@ fn get(mut environment: Environment, asked: &Get) -> Result<Done, String> {
             shown("summary", &summary, Some(note))
         };
     }
-    if !asked.summary {
+    if !short {
         let value = serde_json::to_value(&environment).map_err(|error| error.to_string())?;
         if let Some((value, was_cut)) = fit(value) {
             let note = format!("{cut} Ask for one Route with `method` and `path`.");
@@ -183,7 +183,7 @@ fn get(mut environment: Environment, asked: &Get) -> Result<Done, String> {
     }
     let (summary, left_out) = summary(&environment);
     let mut notes: Vec<_> = left_out.into_iter().collect();
-    if !asked.summary {
+    if !short {
         notes.insert(
             0,
             "The file is too large to give whole; this is its summary. Ask for one Route with \

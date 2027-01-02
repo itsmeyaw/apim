@@ -11,7 +11,7 @@ use mockaw_server::{route_path, sendable_header, sendable_status};
 use serde::{Deserialize, de::IntoDeserializer as _};
 use serde_json::{Value, json};
 
-use super::schema::{changes, kind, method, object, path, route, told};
+use super::schema::{changes, integer, kind, method, object, only, path, route, told};
 use super::{Done, Mocks, Tool, arguments, fingerprint, read, routes};
 use crate::strict;
 
@@ -37,8 +37,7 @@ struct Set {
     data: String,
     method: String,
     path: String,
-    #[serde(default)]
-    add: bool,
+    add: Option<bool>,
     route: Option<String>,
     response: Option<Choice>,
     status: Option<u16>,
@@ -85,7 +84,7 @@ pub(super) fn tool() -> Tool {
              and a mock running from it answers the new way at once. Refused if the \
              file changed on disk since it was read."
             .to_owned(),
-        input: object(
+        input: only(
             json!({
                 "data": told(
                     "string",
@@ -99,14 +98,17 @@ pub(super) fn tool() -> Tool {
                      With it, a Route that is there already is left as it is",
                 ),
                 "route": route(),
-                "response": told(
-                    "string",
-                    "Which Response, if the Route has several: its number from 1, label or UUID",
-                ),
-                "status": told("integer", "HTTP status code"),
+                "response": {
+                    "type": ["string", "integer"],
+                    "minimum": 1,
+                    "description": "Which Response, if the Route has several: its number from 1, \
+                                    label or UUID",
+                },
+                // What `sendable_status` lets through.
+                "status": integer(200, Some(999), "HTTP status code"),
                 "headers": {
                     "type": "array",
-                    "items": object(
+                    "items": only(
                         json!({ "key": kind("string"), "value": kind("string") }),
                         &["key", "value"],
                     ),
@@ -118,7 +120,7 @@ pub(super) fn tool() -> Tool {
                      Response had one. It may use Handlebars Templates such as \
                      {{urlParam 'id'}}",
                 ),
-                "latency": told("integer", "Milliseconds to wait before answering"),
+                "latency": integer(0, None, "Milliseconds to wait before answering"),
             }),
             &["data", "method", "path"],
         ),
@@ -264,7 +266,7 @@ impl Set {
     /// Appends the Route that `method` and `path` name, and gives its UUID.
     fn new_route(&self, environment: &mut Environment) -> Result<String, String> {
         let absent = || routes::absent(environment, &self.method, &self.path, CLOSEST);
-        if !self.add {
+        if !self.add.unwrap_or_default() {
             return Err(format!(
                 "{} Nothing was changed. To add it, call set_response again with `add: true`.",
                 absent()
@@ -320,7 +322,9 @@ impl Set {
 
     /// Makes the change in `environment`.
     fn apply(&self, environment: &mut Environment) -> Result<Applied, String> {
-        if self.add && !routes::named(environment, &self.method, &self.path).is_empty() {
+        if self.add.unwrap_or_default()
+            && !routes::named(environment, &self.method, &self.path).is_empty()
+        {
             return Err(format!(
                 "{} {} is a Route already, so nothing was changed. Leave out `add` to change it.",
                 self.method.to_ascii_uppercase(),
