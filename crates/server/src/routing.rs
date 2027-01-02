@@ -18,8 +18,8 @@ use crate::template::value::{Object, Value};
 
 /// The enabled Routes, in the order they are tried.
 pub(crate) struct Routes {
-    http: Vec<Compiled>,
-    web_sockets: Vec<Compiled>,
+    http: Vec<Arc<Compiled>>,
+    web_sockets: Vec<Arc<Compiled>>,
 }
 
 pub(crate) struct Compiled {
@@ -182,7 +182,7 @@ impl Routes {
             .filter_map(|route| {
                 let path = route_path(&environment.endpoint_prefix, &route.endpoint);
                 match Compiled::new(route, environment, counters, &path) {
-                    Ok(compiled) => Some(compiled),
+                    Ok(compiled) => Some(Arc::new(compiled)),
                     Err(error) => {
                         report(Event::Error {
                             message: format!("Invalid route path: {error}"),
@@ -206,7 +206,7 @@ impl Routes {
         method: &'a str,
         path: &'a str,
     ) -> impl Iterator<Item = Hit<'a>> {
-        let hits = move |compiled: &'a Compiled| compiled.hits(method, path);
+        let hits = move |compiled: &'a Arc<Compiled>| compiled.hits(method, path);
         self.http.iter().flat_map(hits).flatten()
     }
 
@@ -217,18 +217,13 @@ impl Routes {
     /// The first WebSocket Route whose path this is.
     pub(crate) fn web_socket_at(&self, path: &str) -> Option<&Compiled> {
         let mut routes = self.web_sockets.iter();
-        routes.find(|compiled| compiled.pattern.matches(path))
+        let found = routes.find(|compiled| compiled.pattern.matches(path));
+        found.map(Arc::as_ref)
     }
 
-    pub(crate) fn find(&self, uuid: &str) -> Option<&Compiled> {
+    pub(crate) fn find(&self, uuid: &str) -> Option<&Arc<Compiled>> {
         let mut routes = self.web_sockets.iter().chain(&self.http);
         routes.find(|compiled| compiled.route.uuid == uuid)
-    }
-
-    /// The Route that `route` was, if it is still there as it was.
-    pub(crate) fn unchanged(&self, route: &Arc<Route>) -> Option<&Compiled> {
-        self.find(&route.uuid)
-            .filter(|compiled| compiled.route == *route)
     }
 }
 

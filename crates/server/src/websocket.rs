@@ -5,6 +5,7 @@
 //! `server.ts`, MIT licence, see `THIRD_PARTY_NOTICES.md`.
 
 mod broadcast;
+mod follow;
 mod handshake;
 mod push;
 mod session;
@@ -108,7 +109,7 @@ pub(crate) fn accept<B>(
     };
     let upgrade = hyper::upgrade::on(&mut request);
     let (head, _) = request.into_parts();
-    let session = Session::new(Arc::clone(live), upgrade, head, peer, route);
+    let session = Session::new(live, upgrade, head, peer, route);
     *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(session);
     response
 }
