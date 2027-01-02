@@ -36,13 +36,34 @@ pub(crate) struct Client {
 #[expect(clippy::expect_used, reason = "a test helper fails the test")]
 impl Client {
     pub(crate) async fn get(address: SocketAddr, path: &str) -> Self {
+        Self::ask(address, path, "").await
+    }
+
+    async fn ask(address: SocketAddr, path: &str, headers: &str) -> Self {
         let mut stream = TcpStream::connect(address).await.expect("connects");
-        let request = format!("GET {path} HTTP/1.1\r\nHost: test\r\n\r\n");
+        let request = format!("GET {path} HTTP/1.1\r\nHost: test\r\n{headers}\r\n");
         stream.write_all(request.as_bytes()).await.expect("sends");
         Self {
             stream,
             received: Vec::new(),
         }
+    }
+
+    /// Asks with a body that [`Client::finish`] sends. Returns when the Mock Server waits for it,
+    /// so what is changed from then on is changed during this request.
+    async fn begin(address: SocketAddr, path: &str) -> Self {
+        let headers = "Expect: 100-continue\r\nContent-Length: 1\r\n";
+        let mut client = Self::ask(address, path, headers).await;
+        while !client.text().ends_with("\r\n\r\n") {
+            assert!(client.read().await, "ended early: {}", client.text());
+        }
+        assert_eq!(client.text(), "HTTP/1.1 100 Continue\r\n\r\n");
+        client.received.clear();
+        client
+    }
+
+    async fn finish(&mut self) {
+        self.stream.write_all(b"x").await.expect("sends");
     }
 
     /// Reads on; `false` at the end of the connection.
@@ -320,4 +341,40 @@ async fn callbacks_are_sent_when_the_stream_starts() {
     until_transactions(&server, 2).await;
     let kept = server.server.transactions().list();
     assert!(kept.iter().any(|t| t.callback.as_deref() == Some("hit")));
+}
+
+#[tokio::test]
+async fn a_request_from_before_a_change_leaves_the_broadcast_of_the_changed_route_alone() {
+    let broadcast = |latency: u64| {
+        let mut route = stream("br", "BROADCAST", &["{{queryParam 'x'}};"]);
+        route["responses"][0]["latency"] = json!(latency);
+        route
+    };
+    let wait = 1000;
+    for (what, latencies, body_first) in [
+        ("slow body", (0, 0), false),
+        ("latency of the Response", (wait, 0), true),
+        ("latency of the Environment", (0, wait), true),
+    ] {
+        let (of_response, of_environment) = latencies;
+        let latency = json!({ "latency": of_environment });
+        let server = start(&[broadcast(of_response)], latency).await;
+        let mut early = Client::begin(server.address(), "/br?x=A").await;
+        if body_first {
+            early.finish().await;
+        }
+        let changed = environment(&[broadcast(1)], json!({}));
+        server.server.update(changed, Vec::new()).expect("updates");
+        let mut second = Client::get(server.address(), "/br?x=B").await;
+        assert_eq!(second.chunks(2).await, ["B;", "B;"], "{what}");
+
+        if !body_first {
+            early.finish().await;
+        }
+        early.end().await;
+
+        // `second` still listens, so a third client gets what is made for it.
+        let mut third = Client::get(server.address(), "/br?x=C").await;
+        assert_eq!(third.chunks(2).await, ["B;", "B;"], "{what}");
+    }
 }

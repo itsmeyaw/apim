@@ -47,13 +47,17 @@ impl Broadcasts {
 
     /// Listens to a Route, starting its ticker if this is its only client. Mockoon makes every
     /// message for the request of the first client; so does the ticker, until all have left.
+    /// `None` if the Route has changed since the client asked for it.
     pub(super) fn join(
         &self,
         live: &Arc<Live>,
         route: &Arc<Route>,
         request: impl FnOnce() -> RequestData,
-    ) -> Receiver<Push> {
+    ) -> Option<Receiver<Push>> {
         let mut channels = self.lock();
+        // Looked up under the lock, so that a client from before a change cannot take the channel
+        // of the changed Route.
+        live.current().routes.unchanged(route)?;
         let new = || Channel {
             route: Arc::clone(route),
             position: Position {
@@ -69,7 +73,7 @@ impl Broadcasts {
             *channel = new();
         }
         if channel.running {
-            return channel.sender.subscribe();
+            return Some(channel.sender.subscribe());
         }
         channel.sender = Sender::new(BACKLOG);
         channel.running = true;
@@ -82,7 +86,7 @@ impl Broadcasts {
             request: request(),
         };
         tokio::spawn(ticker.run());
-        receiver
+        Some(receiver)
     }
 }
 

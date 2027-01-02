@@ -145,7 +145,9 @@ impl Source {
             None => Source::Replies,
             Some(StreamingMode::Unicast) => Source::Own(ticks(route)),
             Some(StreamingMode::Broadcast) => {
-                Source::Shared(live.sockets.broadcasts.join(live, route, request))
+                let joined = live.sockets.broadcasts.join(live, route, request);
+                // A Route that has changed sends nothing more.
+                joined.map_or(Source::Replies, Source::Shared)
             }
         }
     }
