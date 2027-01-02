@@ -120,6 +120,9 @@ async fn sent(set: &Value) -> [String; 4] {
 
     let mut client = Client::get(server.address(), "/streaming").await;
     let streaming = or_nothing(&server, "/streaming", client.chunks(1).await.remove(0));
+    // Always the status of the Response, whatever the chunks ask for or run into.
+    let (head, _) = client.parts();
+    assert!(head.starts_with("http/1.1 200 "), "{set}: {head}");
 
     let mut client = connect(server.address(), "/ws").await;
     say(&mut client, "first").await;
@@ -181,6 +184,16 @@ fn cases() -> Vec<(&'static str, Value, [&'static str; 4])> {
                 "\u{fffd}GET",
                 "\u{fffd}GET",
                 // How a Transaction shows the bytes.
+                "\u{fffd}{{method}}",
+            ],
+        ),
+        (
+            "a streaming or WebSocket Route sends a file as text without templating too",
+            with(file("bytes.bin"), &json!({ "disableTemplating": true })),
+            [
+                "200 <not UTF-8>",
+                "\u{fffd}{{method}}",
+                "\u{fffd}{{method}}",
                 "\u{fffd}{{method}}",
             ],
         ),

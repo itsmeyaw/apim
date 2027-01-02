@@ -59,7 +59,7 @@ impl Client {
     }
 
     /// The head, and the chunks of the body that are complete.
-    fn parts(&self) -> (String, Vec<String>) {
+    pub(crate) fn parts(&self) -> (String, Vec<String>) {
         let text = self.text();
         let Some((head, mut body)) = text.split_once("\r\n\r\n") else {
             return (String::new(), Vec::new());
