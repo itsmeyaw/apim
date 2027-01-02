@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
 use tokio::task::yield_now;
-use tokio::time::timeout;
+use tokio::time::{self, timeout};
 
 use crate::support::{
     Server, environment, is_first_again, positions, response, route, start, start_with, tasks,
@@ -33,7 +33,11 @@ pub(crate) struct Client {
     received: Vec<u8>,
 }
 
-#[expect(clippy::expect_used, reason = "a test helper fails the test")]
+#[expect(
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a test helper fails the test"
+)]
 impl Client {
     pub(crate) async fn get(address: SocketAddr, path: &str) -> Self {
         Self::ask(address, path, "").await
@@ -60,6 +64,23 @@ impl Client {
         assert_eq!(client.text(), "HTTP/1.1 100 Continue\r\n\r\n");
         client.received.clear();
         client
+    }
+
+    /// Lets `latency` pass at once for a request that waits for it, however late its wait starts.
+    async fn skip(&mut self, latency: Duration) {
+        let mut first = [0];
+        time::pause();
+        let passing = async {
+            for _ in 0..10_000 {
+                time::advance(latency).await;
+                yield_now().await;
+            }
+        };
+        tokio::select! {
+            answered = self.stream.peek(&mut first) => assert_eq!(answered.expect("reads"), 1),
+            () = passing => panic!("no answer after the latency"),
+        }
+        time::resume();
     }
 
     async fn finish(&mut self) {
@@ -352,7 +373,8 @@ async fn a_request_from_before_a_change_leaves_the_broadcast_of_the_changed_rout
         route["responses"][0]["latency"] = json!(latency);
         route
     };
-    let wait = 1000;
+    // Far longer than the change takes, and skipped once it is made.
+    let wait = 30_000;
     for (what, latencies, body_first) in [
         ("slow body", (0, 0), false),
         ("latency of the Response", (wait, 0), true),
@@ -370,7 +392,9 @@ async fn a_request_from_before_a_change_leaves_the_broadcast_of_the_changed_rout
         let mut second = Client::get(server.address(), "/br?x=B").await;
         assert_eq!(second.chunks(2).await, ["B;", "B;"], "{what}");
 
-        if !body_first {
+        if body_first {
+            early.skip(Duration::from_millis(wait)).await;
+        } else {
             early.finish().await;
         }
         early.end().await;
