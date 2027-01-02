@@ -6,7 +6,7 @@
 
 **Mock HTTP APIs on your own computer.**<br>
 A desktop app and a `mockaw` command, written in Rust.<br>
-Both read and write [Mockoon](https://mockoon.com) environment files.
+Compatible with [Mockoon](https://mockoon.com).
 
 [**Download**](https://github.com/itsmeyaw/mockaw/releases) &nbsp;·&nbsp; [Features](#features) &nbsp;·&nbsp; [Install](#install) &nbsp;·&nbsp; [Command line](#command-line) &nbsp;·&nbsp; [Coding agents](#use-with-a-coding-agent) &nbsp;·&nbsp; [Report an issue](https://github.com/itsmeyaw/mockaw/issues/new)
 
@@ -60,7 +60,7 @@ commit.
 
 | | |
 |---|---|
-| **Opens** | Mockoon environment files, also of older versions, and Swagger 2 and OpenAPI 3 in JSON or YAML |
+| **Opens** | Its own files, environments from Mockoon, and Swagger 2 and OpenAPI 3 in JSON or YAML |
 | **Exports** | OpenAPI 3, HAR, and a Dockerfile for your mock |
 | **Serves** | HTTP, HTTPS, WebSockets and server-sent events, with CORS, latency and a proxy |
 | **Runs on** | macOS, Windows and Linux, in a terminal, and as a container |
@@ -96,7 +96,7 @@ scoop install itsmeyaw/mockaw-cli               # the command
 > notes say what to do. Installing with Homebrew or Scoop skips that check.
 
 The desktop app looks for a new version at the start and once a day, which **Settings** can switch
-off, and installs it only after you agree ([how](docs/update-key.md#what-the-app-does)).
+off, and installs it only after you agree.
 
 ## First use
 
@@ -174,10 +174,9 @@ docker run -p 3000:3000 -v "$PWD/mock.json:/data/mock.json:ro" \
 
 ## Mockaw and Mockoon
 
-Mockaw is **not affiliated with Mockoon**. The environment files are the same, so you can try Mockaw on
-what you have and go back. Most of Mockoon works the same way; what does not is listed in
-[docs/known-differences.md](docs/known-differences.md). Parts are derived from Mockoon and other
-projects: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Mockaw is an independent project, **not affiliated with Mockoon**. It is compatible with Mockoon, so you
+can bring the environments you have, and most of them work the same way. Parts are derived from Mockoon
+and other projects: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Build from source
 
@@ -196,9 +195,7 @@ crates/
   cli/        the mockaw command
   desktop/    the desktop app, built with Rune
 skills/       the guide that `mockaw skill` prints
-docs/         decisions, differences from Mockoon and how to release
 ```
 
 `scripts/quality.sh` is the check every change passes. `scripts/package.sh` builds the release
-packages of the system it runs on; [docs/dmg-window.md](docs/dmg-window.md) is about the window of the
-Mac disk image, and [docs/releasing.md](docs/releasing.md) about making a release.
+packages of the system it runs on.
