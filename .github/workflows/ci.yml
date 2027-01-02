@@ -77,3 +77,25 @@ jobs:
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libxkbcommon-dev libwayland-dev
       - run: cargo test --locked --workspace
+
+  # The install scripts, on each kind of system they install on, with the latest release.
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - if: runner.os != 'Windows'
+        run: scripts/install-test.sh --release
+      - name: PowerShell 7
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: scripts/install-test.ps1 -Release
+      - name: Windows PowerShell 5.1
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: scripts/install-test.ps1 -Release
