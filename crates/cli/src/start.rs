@@ -415,7 +415,10 @@ impl Args {
         served
     }
 
-    /// Restarts with `environment`, or with the one before if that fails.
+    /// Restarts with `environment`, or with the one before if that fails: nobody may be looking at
+    /// the log, and the clients still need answers. The desktop app stays down instead, as
+    /// Mockoon's does: its window says why, and would otherwise show an Environment that is not
+    /// the one being served.
     async fn replace(&self, served: &mut Served, environment: Environment) {
         if let Some(server) = served.server.take() {
             served.log.info("Server stopped");
