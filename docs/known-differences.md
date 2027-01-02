@@ -34,8 +34,8 @@ says that it is one and to run `import` first, where Mockoon lists the propertie
   Environment File.
 - `mockaw init` writes a small Environment File to start from.
 - `validate --strict` also reports unknown properties; Route paths that cannot be served, that read
-  like a query string (`users?page=1`) or that have a segment such as `{id}`; Templates that do not
-  parse or call a helper that does not exist; Data Buckets that start like JSON and do not parse;
+  like a query string (`users?page=1`) or that have a segment such as `{id}`; statuses and headers
+  that cannot be sent; Templates that do not parse or call a helper that does not exist; Data Buckets that start like JSON and do not parse;
   references to Data Buckets, Callbacks, Routes and Folders that are not there; and UUIDs that two
   Routes, Folders or Callbacks share.
 - `start` says on stderr, in one line, how many problems `validate --strict` finds in its

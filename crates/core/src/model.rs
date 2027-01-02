@@ -12,6 +12,8 @@ use std::sync::Arc;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 
+use crate::schema::AS_WRITTEN;
+
 /// Properties of an object that are not part of the model. They are saved again as they were.
 pub type Extra = Map<String, Value>;
 
@@ -316,6 +318,15 @@ pub struct RouteResponse {
     pub extra: Extra,
     #[serde(skip)]
     pub key_order: KeyOrder,
+}
+
+impl RouteResponse {
+    /// Whether the headers are sent [as written](AS_WRITTEN). Templating has to be off too, so that
+    /// switching it on gives the usual Response again.
+    pub fn is_as_written(&self) -> bool {
+        let marked = self.extra.get(AS_WRITTEN).and_then(Value::as_bool);
+        self.disable_templating && marked == Some(true)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

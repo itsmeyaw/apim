@@ -1632,6 +1632,33 @@ fn a_status_or_header_that_cannot_be_sent_is_not_saved() {
     client.close();
 }
 
+/// A file may hold what cannot be sent. That does not stop another change, nor giving it again.
+#[test]
+fn a_status_or_header_that_could_not_be_sent_before_may_stay() {
+    let home = Home::new("unsent");
+    let mut mock = environment(FIRST, "First");
+    let headers = json!([
+        { "key": "A B", "value": "1" }, { "key": "X-Empty", "value": "" },
+        { "key": "", "value": "" },
+    ]);
+    mock["routes"][0]["responses"][0]["statusCode"] = 101.into();
+    mock["routes"][0]["responses"][0]["headers"] = headers.clone();
+    let file = whole_environment(&home, "named/first.json", &mock);
+    let mut client = Client::new(home.command(&["--data-dir", "named"]));
+
+    for change in [json!({ "latency": 1 }), json!({ "headers": headers })] {
+        let mut arguments = json!({ "data": file, "method": "get", "path": "/test" });
+        for (name, value) in change.as_object().into_iter().flatten() {
+            arguments[name] = value.clone();
+        }
+        client.structured("set_response", &arguments);
+    }
+    let more =
+        json!({ "headers": [{ "key": "A B", "value": "1" }, { "key": "C D", "value": "1" }] });
+    refuses(&mut client, &file, &[("get", "/test", more, "C D")]);
+    client.close();
+}
+
 #[test]
 fn a_change_that_cannot_be_served_is_not_saved() {
     let home = Home::new("invalid");

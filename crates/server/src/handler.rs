@@ -465,7 +465,7 @@ fn add_response_headers(
     request: &RequestData,
     headers: &mut HeaderMap,
 ) -> bool {
-    let written = response::is_as_written(chosen);
+    let written = chosen.is_as_written();
     if written {
         response::add_as_written(headers, &chosen.headers);
     } else {

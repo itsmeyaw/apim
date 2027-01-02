@@ -1,6 +1,6 @@
 //! What is wrong with an Environment.
 
-use mockaw_server::problems;
+use mockaw_server::{ProblemKind, problems};
 use serde_json::{Value, json};
 
 /// The example of the guide after `change`.
@@ -211,4 +211,170 @@ fn accepts_a_uuid_that_nothing_can_mistake() {
     });
 
     assert_eq!(lines, [""; 0]);
+}
+
+/// Each kind, with the name that `validate --json` has for it, the place and what is wrong there.
+#[test]
+fn each_problem_has_a_kind_a_place_and_a_subject() {
+    let file = example(|file| {
+        file["prot"] = json!(3000);
+        file["port"] = json!("x");
+        file["rootChildren"] =
+            json!([{ "uuid": "00000000-0000-4000-8000-000000000000", "type": "route" }]);
+        file["data"][0]["value"] = json!("[1,]");
+        file["routes"][1]["uuid"] = file["routes"][0]["uuid"].clone();
+        file["routes"][1]["endpoint"] = json!("a(");
+        let response = &mut file["routes"][1]["responses"][0];
+        response["body"] = json!("{{nohelper 1}}");
+        response["statusCode"] = json!(101);
+        response["headers"] = json!([
+            { "key": "A B", "value": "1" }, { "key": "C", "value": "{{#if}" },
+        ]);
+    });
+
+    let found = problems(&file, true).expect("JSON");
+
+    let told = found.iter().map(|one| {
+        let place = one.problem.path.as_str();
+        (one.kind.name(), place, one.subject.as_str())
+    });
+    let twice = "d9673255-9321-47dd-872c-b1bbdb4f5d40";
+    assert_eq!(
+        told.collect::<Vec<_>>(),
+        [
+            ("schema", "port", ""),
+            ("unknown-property", "prot", ""),
+            ("duplicate-uuid", "routes[1].uuid", twice),
+            (
+                "reference",
+                "rootChildren[0].uuid",
+                "00000000-0000-4000-8000-000000000000"
+            ),
+            ("json", "data[0].value", "[1,]"),
+            ("route-path", "routes[1].endpoint", "a("),
+            (
+                "template",
+                "routes[1].responses[0].headers[1].value",
+                "{{#if}"
+            ),
+            ("header", "routes[1].responses[0].headers[0].key", "A B"),
+            ("status", "routes[1].responses[0].statusCode", "101"),
+            ("template", "routes[1].responses[0].body", "nohelper"),
+        ]
+    );
+
+    let newer = example(|file| file["lastMigration"] = json!(10_000));
+    let found = problems(&newer, true).expect("JSON");
+    let kinds: Vec<_> = found.iter().map(|found| found.kind).collect();
+    assert_eq!(kinds, [ProblemKind::Version]);
+}
+
+#[test]
+fn reports_a_status_that_cannot_be_sent() {
+    for status in [json!(101), json!(199), json!("100"), json!(102.5)] {
+        let lines = strict(|file| file["routes"][0]["responses"][0]["statusCode"] = status.clone());
+
+        assert_eq!(lines.len(), 1, "{status}: {lines:?}");
+    }
+    assert_eq!(
+        strict(|file| file["routes"][0]["responses"][0]["statusCode"] = json!(101)),
+        [
+            "\"routes[0].responses[0].statusCode\" asks for status 101, which cannot be sent, so \
+             the request gets a 500"
+        ]
+    );
+    for status in [200, 204, 304, 599, 999] {
+        let lines = strict(|file| file["routes"][0]["responses"][0]["statusCode"] = json!(status));
+
+        assert_eq!(lines, [""; 0], "{status}");
+    }
+}
+
+/// What the format does not allow is said once, and replaced when the file is opened.
+#[test]
+fn says_only_once_that_there_is_no_such_status() {
+    for status in [42, 1000] {
+        let lines = strict(|file| file["routes"][0]["responses"][0]["statusCode"] = json!(status));
+
+        assert_eq!(lines.len(), 1, "{status}: {lines:?}");
+    }
+}
+
+#[test]
+fn reports_headers_that_cannot_be_sent() {
+    let bad = json!([
+        { "key": "Bad Name", "value": "1" }, { "key": "X-Price", "value": "5 \u{20ac}" },
+        { "key": "X-Line", "value": "a\nb" },
+    ]);
+    let lines = strict(|file| file["routes"][0]["responses"][0]["headers"] = bad.clone());
+
+    let at = "\"routes[0].responses[0].headers";
+    assert_eq!(
+        lines,
+        [
+            format!(
+                "{at}[0].key\" is \"Bad Name\", which HTTP does not allow as a header name, so the \
+                 header is not sent"
+            ),
+            format!(
+                "{at}[1].value\" holds \"\u{20ac}\", which a header cannot carry, so the header is \
+                 not sent"
+            ),
+            format!(
+                "{at}[2].value\" holds \"\\n\", which a header cannot carry, so the header is not \
+                 sent"
+            ),
+        ]
+    );
+    // Wherever headers are sent from.
+    let lines = strict(|file| {
+        file["proxyMode"] = json!(true);
+        for list in ["headers", "proxyReqHeaders", "proxyResHeaders"] {
+            file[list] = bad.clone();
+        }
+        file["callbacks"] = json!([{
+            "uuid": "3d4e1f43-3b7d-4a27-9d0c-6a7b0c6a1f43", "id": "abcd", "name": "Audit",
+            "documentation": "", "method": "post", "uri": "http://localhost/", "headers": bad,
+            "body": "", "bodyType": "INLINE", "filePath": "", "sendFileAsBody": true,
+            "databucketID": "",
+        }]);
+    });
+    assert_eq!(lines.len(), 12, "{lines:?}");
+}
+
+#[test]
+fn accepts_headers_that_are_sent_or_not_meant_to_be() {
+    let lines = strict(|file| {
+        file["headers"] = json!([{ "key": "", "value": "" }]);
+        // Without Proxy Mode these are not used.
+        file["proxyReqHeaders"] = json!([{ "key": "Bad Name", "value": "1" }]);
+        file["routes"][0]["responses"][0]["headers"] = json!([
+            { "key": "", "value": "" }, { "key": "X-Empty", "value": "" },
+            { "key": "", "value": "\u{20ac}" }, { "key": "X-Latin", "value": "caf\u{e9}\ta" },
+            // What it gives is only known at a request.
+            { "key": "X-Lines", "value": "{{#if true}}\n1\n{{/if}}" },
+        ]);
+        // A WebSocket Route sends neither.
+        let route = &mut file["routes"][1];
+        route["type"] = json!("ws");
+        route["responses"][0]["statusCode"] = json!(101);
+        route["responses"][0]["headers"] = json!([{ "key": "Bad Name", "value": "1" }]);
+    });
+
+    assert_eq!(lines, [""; 0]);
+}
+
+/// As the headers of a Response made from a Transaction are, which are no Templates.
+#[test]
+fn checks_all_of_a_header_that_is_sent_as_written() {
+    let lines = strict(|file| {
+        let response = &mut file["routes"][0]["responses"][0];
+        response["disableTemplating"] = json!(true);
+        response["mockawAsWritten"] = json!(true);
+        response["headers"] = json!([
+            { "key": "X-Empty", "value": "" }, { "key": "X-Price", "value": "{{5}} \u{20ac}" },
+        ]);
+    });
+
+    assert_eq!(lines.len(), 1, "{lines:?}");
 }

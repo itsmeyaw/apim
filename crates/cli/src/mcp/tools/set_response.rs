@@ -2,12 +2,13 @@
 //! asked to, and leaves the rest of the file as it was.
 
 use std::fs;
+use std::ops::RangeInclusive;
 use std::path::Path;
 
 use mockaw_core::{
     BodyType, Environment, Header, Method, Problem, RouteResponse, RouteType, replace_file_if,
 };
-use mockaw_server::{ProblemKind, problems, route_path, sendable_header, sendable_status};
+use mockaw_server::{ProblemKind, problems, route_path};
 use serde::{Deserialize, de::IntoDeserializer as _};
 use serde_json::{Value, json};
 
@@ -16,6 +17,9 @@ use super::{Done, Mocks, Tool, arguments, fingerprint, read, routes};
 
 /// The Routes named when the one asked for is not there.
 const CLOSEST: usize = 5;
+
+/// What `status` may be: no 1xx, as a Mock Server cannot send those.
+const STATUS: RangeInclusive<u16> = 200..=999;
 
 /// A Response by its number from 1, or by its label or UUID.
 #[derive(Deserialize)]
@@ -103,8 +107,7 @@ pub(super) fn tool() -> Tool {
                     "description": "Which Response, if the Route has several: its number from 1, \
                                     label or UUID",
                 },
-                // What `sendable_status` lets through.
-                "status": integer(200, Some(999), "HTTP status code"),
+                "status": integer(*STATUS.start(), Some(*STATUS.end()), "HTTP status code"),
                 "headers": {
                     "type": "array",
                     "items": only(
@@ -300,27 +303,31 @@ impl Set {
         Ok(uuid)
     }
 
-    /// What is given must be what a Mock Server can send, by its own rules.
-    fn check_sendable(&self, response: &RouteResponse) -> Result<(), String> {
-        if let Some(status) = self.status
-            && !sendable_status(status)
-        {
-            return Err(format!("A Mock Server cannot send status {status}."));
+    /// A header without a name or value is not sent. That is no problem of a file, which holds such
+    /// rows, but a mistake where one is asked for that `response` does not have.
+    fn refuse_empty(&self, response: &RouteResponse) -> Result<(), String> {
+        let sent = |NewHeader { key, value }: &NewHeader| {
+            !key.is_empty() && (!value.is_empty() || response.is_as_written())
+        };
+        let had = |new: &NewHeader| {
+            let mut old = response.headers.iter();
+            old.any(|old| old.key == new.key && old.value == new.value)
+        };
+        let mut given = self.headers.iter().flatten();
+        match given.find(|new| !sent(new) && !had(new)) {
+            Some(NewHeader { key, .. }) => Err(format!(
+                "A Mock Server does not send the header `{}`: its name or value is empty.",
+                key.escape_debug()
+            )),
+            None => Ok(()),
         }
-        for NewHeader { key, value } in self.headers.iter().flatten() {
-            if !sendable_header(response, &Header::new(key.as_str(), value.as_str())) {
-                return Err(format!(
-                    "A Mock Server cannot send the header `{}` with that value: HTTP does not \
-                     allow the name or the value, or one of them is empty.",
-                    key.escape_debug()
-                ));
-            }
-        }
-        Ok(())
     }
 
     /// Makes the change in `environment`.
     fn apply(&self, environment: &mut Environment) -> Result<Applied, String> {
+        if let Some(status) = self.status.filter(|status| !STATUS.contains(status)) {
+            return Err(format!("A Mock Server cannot send status {status}."));
+        }
         if self.add.unwrap_or_default()
             && !routes::named(environment, &self.method, &self.path).is_empty()
         {
@@ -362,10 +369,10 @@ impl Set {
         if let Some(latency) = self.latency {
             response.latency = latency;
         }
+        self.refuse_empty(response)?;
         if let Some(headers) = &self.headers {
             response.headers = replaced(&response.headers, headers);
         }
-        self.check_sendable(response)?;
         Ok(Applied {
             added,
             response: response.uuid.clone(),

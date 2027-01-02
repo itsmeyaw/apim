@@ -574,7 +574,7 @@ fn check_number(value: &mut Value, min: f64, max: f64) -> Result<(), String> {
 }
 
 /// The number a JSON value stands for. Mockoon also reads numbers written as strings.
-pub(crate) fn as_number(value: &Value) -> Option<f64> {
+pub fn as_number(value: &Value) -> Option<f64> {
     match value {
         Value::Number(number) => number.as_f64(),
         Value::String(text) => text.trim().parse().ok().filter(|n: &f64| n.is_finite()),

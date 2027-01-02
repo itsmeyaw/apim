@@ -3,10 +3,11 @@
 
 use std::collections::{HashMap, HashSet};
 
-use mockaw_core::{Problem, did_you_mean};
+use mockaw_core::{AS_WRITTEN, Problem, as_number, did_you_mean};
 use serde_json::Value;
 
 use crate::pattern::{Pattern, never_requested};
+use crate::response::{header_name, header_value, status};
 use crate::routing::route_path;
 use crate::template::{HELPER_NAMES, unknown_in_template};
 
@@ -29,6 +30,10 @@ pub enum ProblemKind {
     /// Something is named that is not in the Environment.
     Reference,
     DuplicateUuid,
+    /// A status that cannot be sent.
+    Status,
+    /// A header that cannot be sent.
+    Header,
 }
 
 impl ProblemKind {
@@ -43,6 +48,8 @@ impl ProblemKind {
             Self::Json => "json",
             Self::Reference => "reference",
             Self::DuplicateUuid => "duplicate-uuid",
+            Self::Status => "status",
+            Self::Header => "header",
         }
     }
 }
@@ -156,6 +163,55 @@ impl Check<'_> {
         }
     }
 
+    /// Headers that a Mock Server leaves out although they say something: an empty one is normal
+    /// in a file. Of a Template only the name is checked, as its text is not what is sent.
+    fn headers_sent(&mut self, path: &str, headers: &Value, as_written: bool) {
+        for (index, header) in items(headers) {
+            let (key, value) = (text(&header["key"]), text(&header["value"]));
+            if key.is_empty() || value.is_empty() {
+                continue;
+            }
+            if header_name(key).is_none() {
+                let message = format!(
+                    "is \"{}\", which HTTP does not allow as a header name, so the header is not \
+                     sent",
+                    key.escape_debug()
+                );
+                let path = format!("{path}[{index}].key");
+                self.report(ProblemKind::Header, key, path, message);
+            }
+            if value.contains("{{") && !as_written {
+                continue;
+            }
+            let fits = |c: &char| header_value(c.encode_utf8(&mut [0; 4])).is_some();
+            if let Some(wrong) = value.chars().find(|c| !fits(c)) {
+                let message = format!(
+                    "holds \"{}\", which a header cannot carry, so the header is not sent",
+                    wrong.escape_debug()
+                );
+                let path = format!("{path}[{index}].value");
+                self.report(ProblemKind::Header, value, path, message);
+            }
+        }
+    }
+
+    fn status(&mut self, path: &str, value: &Value) {
+        // The format has no others, which the schema tells.
+        let code = as_number(value).filter(|code| (100.0..1000.0).contains(code));
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "it is in range, and opening the file cuts off a fraction too"
+        )]
+        let code = code.map(|code| code as u16);
+        if let Some(code) = code.filter(|&code| status(code).is_none()) {
+            let message =
+                format!("asks for status {code}, which cannot be sent, so the request gets a 500");
+            let path = format!("{path}.statusCode");
+            self.report(ProblemKind::Status, &code.to_string(), path, message);
+        }
+    }
+
     /// The body, file path and Data Bucket of a Response or Callback: only what its `bodyType`
     /// uses.
     fn body(&mut self, path: &str, of: &Value, templated: bool) {
@@ -205,9 +261,16 @@ impl Check<'_> {
         }
     }
 
-    fn response(&mut self, path: &str, response: &Value) {
-        self.header_values(&format!("{path}.headers"), &response["headers"]);
+    /// A WebSocket Route sends neither the status nor the headers.
+    fn response(&mut self, path: &str, response: &Value, web_socket: bool) {
         let templated = response["disableTemplating"] != true;
+        let headers = format!("{path}.headers");
+        self.header_values(&headers, &response["headers"]);
+        if !web_socket {
+            let as_written = !templated && response[AS_WRITTEN] == true;
+            self.headers_sent(&headers, &response["headers"], as_written);
+            self.status(path, &response["statusCode"]);
+        }
         self.body(path, response, templated);
         for (index, sent) in items(&response["callbacks"]) {
             let uuid = text(&sent["uuid"]);
@@ -252,7 +315,8 @@ impl Check<'_> {
             let path = format!("routes[{index}]");
             self.route_path(format!("{path}.endpoint"), text(&route["endpoint"]));
             for (index, response) in items(&route["responses"]) {
-                self.response(&format!("{path}.responses[{index}]"), response);
+                let path = format!("{path}.responses[{index}]");
+                self.response(&path, response, text(&route["type"]) == "ws");
             }
         }
     }
@@ -262,7 +326,9 @@ impl Check<'_> {
         for (index, callback) in items(&file["callbacks"]) {
             let path = format!("callbacks[{index}]");
             self.template(format!("{path}.uri"), &callback["uri"]);
-            self.header_values(&format!("{path}.headers"), &callback["headers"]);
+            let headers = format!("{path}.headers");
+            self.header_values(&headers, &callback["headers"]);
+            self.headers_sent(&headers, &callback["headers"], false);
             self.body(&path, callback, true);
         }
     }
@@ -392,6 +458,9 @@ fn check(file: &Value) -> Vec<Found> {
     }
     for list in ["headers", "proxyReqHeaders", "proxyResHeaders"] {
         check.header_values(list, &file[list]);
+        if list == "headers" || file["proxyMode"] == true {
+            check.headers_sent(list, &file[list], false);
+        }
     }
     for (index, bucket) in items(&file["data"]) {
         let path = format!("data[{index}].value");
