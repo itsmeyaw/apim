@@ -11,7 +11,7 @@ use std::{io, mem};
 
 use mockaw_core::Environment;
 use mockaw_server::{
-    Event, MAX_TRANSACTIONS, MockServer, Options, Transactions, WebSocketConnection,
+    Event, MAX_TRANSACTIONS, MockServer, Options, STOP_LIMIT, Transactions, WebSocketConnection,
 };
 use tokio::runtime::{Builder, Handle};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -26,9 +26,6 @@ use crate::state::{
 use crate::update::{Source, Updates};
 use crate::watch::{self, Watching};
 use crate::{jobs, store};
-
-/// How long requests in progress get when a Mock Server stops.
-const STOP_LIMIT: Duration = Duration::from_secs(1);
 
 /// What arrived is told of at most this often, so that many requests do not flood the window.
 const ARRIVALS: Duration = Duration::from_millis(50);

@@ -23,6 +23,10 @@ use crate::tls;
 use crate::transaction::{MAX_TRANSACTIONS, Transactions};
 use crate::websocket::Sockets;
 
+/// What the apps give [`MockServer::stop`]. Mockoon gives a server no time; requests in progress get
+/// a moment here.
+pub const STOP_LIMIT: Duration = Duration::from_secs(1);
+
 /// Settings of a Mock Server that are not part of the Environment File.
 #[derive(Clone, Debug)]
 #[expect(
