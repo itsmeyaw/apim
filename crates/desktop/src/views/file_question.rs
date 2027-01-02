@@ -78,8 +78,9 @@ impl FileQuestion {
         self
     }
 
-    /// Takes the answer only if what it is for is still there. Without this it is always taken,
-    /// which is right where `take` carries all that it changes.
+    /// Takes the answer only if `still_wanted` holds then, as it has to when this is asked: so
+    /// something changed in between if it does not, which the user is told. Without this the
+    /// answer is always taken, which is right where `take` carries all that it changes.
     pub(crate) fn only_if(mut self, still_wanted: impl Fn(&Window) -> bool + 'static) -> Self {
         self.still_wanted = Box::new(still_wanted);
         self
@@ -135,7 +136,8 @@ impl FileQuestion {
                     return end(window, Answer::Chosen(choice.paths), tx);
                 }
                 Ok(Some(_)) => format!(
-                    "The {what} you chose was not used, because what it was for is no longer open."
+                    "The {what} you chose was not used, because something changed in Mockaw while \
+                     the file dialog was open."
                 ),
                 Ok(None) => return end(window, Answer::Nothing, tx),
                 Err(error) if error.0 == IS_OPEN => return end(window, Answer::Busy, tx),

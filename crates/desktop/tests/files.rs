@@ -740,7 +740,8 @@ fn a_specification_waits_for_an_open_file_dialog() {
     asked_to_save(&mut rt, "pets.json");
 }
 
-const NOT_USED: &str = "was not used, because what it was for is no longer open.";
+const NOT_USED: &str =
+    "was not used, because something changed in Mockaw while the file dialog was open.";
 
 /// Two Environments, whose Responses send a file.
 fn shop_and_bank(data: &Folder, folder: &Folder) -> Runtime<Window> {
@@ -827,6 +828,20 @@ fn a_late_path_is_not_put_on_what_was_selected_since() {
     answer(&mut rt, Some(folder.0.join("body.txt")));
     assert!(body_path(&rt.state, "Bank").ends_with("body.txt"));
     assert_eq!(rt.state.workspace.messages.len(), 1);
+
+    // Also in the same Environment, and if it was not the user who changed what is shown.
+    wait(&mut rt, "the save", |w| !named(w, "Bank").save.dirty());
+    click(&mut rt, "button", "Browse for the file path");
+    let mut other = shop("Bank", 0);
+    other["routes"][0]["uuid"] = json!("22222222-2222-4222-8222-222222222222");
+    folder.environment("bank.json", &other);
+    wait(&mut rt, "the reload", |w| {
+        let document = named(w, "Bank").document();
+        document.is_some_and(|d| d.environment.routes[0].uuid.starts_with('2'))
+    });
+    answer(&mut rt, Some(folder.0.join("other.txt")));
+    assert_eq!(body_path(&rt.state, "Bank"), "");
+    assert_eq!(rt.state.workspace.messages.len(), 2);
 }
 
 #[test]
